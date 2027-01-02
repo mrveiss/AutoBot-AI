@@ -813,18 +813,13 @@ async def _run_background_doc_indexing():
     After the finished run, patches HNSW pickle metadata so PersistentClient instances load it.
     """
     try:
-        from services.knowledge.doc_index_lease import index_until_finished
+        from services.knowledge.doc_index_lease import index_until_finished, log_run_end
         from services.knowledge.doc_indexer import get_doc_indexer_service
 
         result = await index_until_finished(get_doc_indexer_service())  # one worker, not all of them
         if result is None:
             return  # another worker finished the run, or it ran out of attempts
-        logger.info(
-            "Doc Index: done — %d indexed, %d skipped in %.1fs",
-            result.success,
-            result.skipped,
-            result.elapsed_seconds,
-        )
+        log_run_end(result)
 
         from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked

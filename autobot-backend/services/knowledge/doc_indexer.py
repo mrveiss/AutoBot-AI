@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_flag
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.kb_doc_set import in_doc_set
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from services.knowledge.index_cache_paths import doc_index_hashes
 
 if TYPE_CHECKING:
@@ -622,7 +623,8 @@ class DocIndexerService:
 
         file_str = str(file_path)
         if not file_path.exists():
-            return IndexResult(total_files=1, failed=1, errors=[f"File not found: {file_str}"])
+            missing = f"File not found: {entry_name(file_str, self._root_dir)}"
+            return IndexResult(total_files=1, failed=1, errors=[missing])
         try:
             # Unconditional, so force cannot bypass it; before the cache or store record is touched (#20886).
             reason = self._full_reindex_reason()
@@ -643,19 +645,20 @@ class DocIndexerService:
     async def _embed_one_file(self, file_path: Path, tier: int) -> IndexResult:
         """Read, chunk and embed one file; a failure is returned as a failed result."""
         file_str = str(file_path)
+        rel_path = entry_name(file_str, self._root_dir)
         try:
             # #7467: was sync `file_path.read_text` blocking the event loop.
             content = await asyncio.to_thread(file_path.read_text, encoding="utf-8")
             if not content.strip():
                 return IndexResult(total_files=1, skipped=1)
-            rel_path = entry_name(file_str, self._root_dir)
             indexed, total_chunks = await self._index_file_chunks(file_str, content, rel_path, tier)
             if total_chunks == 0:
                 return IndexResult(total_files=1, skipped=1)
             return IndexResult(total_files=1, success=int(indexed > 0), failed=int(indexed == 0))
         except Exception as e:
-            logger.error("Error indexing %s: %s", file_str, e)
-            return IndexResult(total_files=1, failed=1, errors=[f"{file_str}: {e}"])
+            failure = describe_failure(e)  # the error's own text may hold what an entry must not keep
+            logger.error("Error indexing %s: %s", rel_path, failure)
+            return IndexResult(total_files=1, failed=1, errors=[f"{rel_path}: {failure}"])
 
     async def _index_single_file_content(self, file_path: str, tier: int, result: IndexResult) -> None:
         """Read, chunk, and index a single file. Helper for index_all (#1385)."""
@@ -678,9 +681,10 @@ class DocIndexerService:
                 result.failed += 1
 
         except Exception as e:
-            logger.error("Error indexing %s: %s", rel_path, e)
+            failure = describe_failure(e)
+            logger.error("Error indexing %s: %s", rel_path, failure)
             result.failed += 1
-            result.errors.append(f"{rel_path}: {e}")
+            result.errors.append(f"{rel_path}: {failure}")
 
     def _apply_incremental_filter(
         self,
@@ -783,7 +787,6 @@ class DocIndexerService:
         indexed_paths = await self._index_listed_files(files, total_result, start_time, new_hashes)
         if indexed_paths:  # Issue #4564: KBSynthesizer after ingest (best-effort)
             fire_and_forget(self._run_kb_synthesis(indexed_paths), name="doc-indexer-kb-synthesis")
-        await asyncio.to_thread(self._record_run, new_hashes)
         total_result.elapsed_seconds = round(time.time() - start_time, 2)
         store_guard.log_run_summary(total_result, self._collection)
         return total_result
@@ -841,12 +844,6 @@ class DocIndexerService:
             same_store = store_guard.load_recorded_store(HASH_CACHE_FILE) in (None, self._store)
             _save_hash_cache(store_guard.surviving_hashes(_load_hash_cache(), changes, same_store))
             store_guard.save_recorded_store(self._store, HASH_CACHE_FILE)
-
-    def _record_run(self, new_hashes: Dict[str, str]) -> None:
-        """Persist the hash cache (a failed document gets "") and the store this run embedded into."""
-        if new_hashes:
-            failed = [_normalize_path(p, self._root_dir)[1] for p in self._embed_progress.failed]
-            self._write_hashes({**new_hashes, **dict.fromkeys(failed, "")})
 
     async def open_store_for_adoption(self) -> tuple[str, Any]:
         """The configured store and its existing collection, without initialising or recreating it (#20886)."""

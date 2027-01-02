@@ -18,6 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_ID_LENGTH, doc_chunk_id
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
 from services.knowledge.doc_index_batches import Piece, batches
+from services.knowledge.doc_index_lease import writing_under_lease
 from services.knowledge.sync_queue_in_work import raise_if_claim_lost, writing_under_claim
 
 logger = get_logger(__name__)
@@ -36,7 +37,7 @@ def existing_ids(collection: Any, rel_path: str) -> Set[str]:
 
 def _delete_rows(collection: Any, ids: List[str]) -> None:
     """In a thread, and some time after the last look at the claim: refused once another worker may have the file."""
-    with writing_under_claim():
+    with writing_under_claim(), writing_under_lease():
         collection.delete(ids=ids)
 
 

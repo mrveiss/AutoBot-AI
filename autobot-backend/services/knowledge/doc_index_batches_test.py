@@ -135,7 +135,9 @@ def test_only_the_too_long_piece_is_split_and_its_neighbours_stay_in_batches(cap
         stored = _stored(model, store, *neighbours[:3], "a" * 8 + "b" * 8, *neighbours[3:])
 
     base = doc_index_orphans.chunk_base_id(REL, "s3", 3)
-    assert stored == {p.base for p in _pieces(*neighbours[:3], "x", *neighbours[3:])}
+    assert {i[: doc_index_orphans.BASE_ID_LENGTH] for i in stored} == {
+        p.base for p in _pieces(*neighbours[:3], "x", *neighbours[3:])
+    }
     assert {f"{base}_L0", f"{base}_R0"} <= set(store.rows) and base not in store.rows
     half = store.rows[f"{base}_L0"]
     assert (half["chunk_id_parent"], half["split_depth"], half["chunk_id"]) == (base, 0, f"{base}_L0")

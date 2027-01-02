@@ -6,6 +6,7 @@
 
 import asyncio
 import itertools
+import logging
 import re
 import threading
 from pathlib import Path
@@ -330,6 +331,29 @@ async def test_the_shutdown_ends_the_run_and_releases_the_lease(redis, factory) 
     assert await redis.get(runs.DOC_INDEX_RUN_KEY) is None
 
 
+async def test_nothing_is_written_once_the_lease_time_has_passed(indexer, factory, monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RUN_ATTEMPTS", 1)
+    lease = LeaderLease(runs.DOC_INDEX_RUN_KEY, client_factory=factory)  # no renewal within the test
+
+    def _stand_still(_name: str) -> None:
+        lease.held_until = 0.0  # the time passed while the model answered
+
+    indexer._embed_model.hook = _stand_still
+
+    assert await asyncio.wait_for(runs.index_until_finished(indexer, factory, lease), 5) is None
+
+    assert indexer._collection.count() == 0 and _hashed() == set()
+    assert (await runs.run_status(factory))["complete"] is False
+
+
+@pytest.mark.parametrize("failed, outcome", [(0, "done"), (3, "incomplete")], ids=["done", "incomplete"])
+def test_the_closing_line_says_whether_the_run_completed(caplog, failed: int, outcome: str) -> None:
+    with caplog.at_level(logging.INFO, logger=runs.logger.name):
+        runs.log_run_end(IndexResult(success=1, failed=failed))
+
+    assert f"Doc Index: {outcome}" in caplog.text and f"{failed} failed" in caplog.text
+
+
 # --- a full re-index that was cut short goes on with the documents that are missing ---------------------------
 
 
@@ -407,3 +431,23 @@ async def test_a_document_stored_in_part_is_done_again(indexer, docs, monkeypatc
     await indexer.index_all()
 
     assert indexer._embed_model.asked == ["doc0", "second"]
+
+
+async def test_a_mark_set_while_the_run_goes_on_outlasts_it(indexer) -> None:
+    def _marked_meanwhile(name: str) -> None:
+        if name == "doc2":  # the queue's re-index of a finished document failed
+            indexer._write_hashes({"docs/doc0.md": ""})
+
+    indexer._embed_model.hook = _marked_meanwhile
+
+    await indexer.index_all()
+
+    assert _hashed() == {"docs/doc1.md", "docs/doc2.md"}
+    assert doc_indexer._load_hash_cache()["docs/doc0.md"] == ""
+
+
+@pytest.mark.parametrize("force", [True, False], ids=["force", "first-run"])
+async def test_every_document_of_a_run_over_everything_gets_its_hash(indexer, force: bool) -> None:
+    await indexer.index_all(force=force)
+
+    assert len(_hashed()) == 3

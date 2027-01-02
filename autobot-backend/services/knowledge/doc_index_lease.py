@@ -16,8 +16,11 @@ with no failure completes the run, and what is written as completed is never tak
 import asyncio
 import multiprocessing
 import os
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Coroutine, Dict, Tuple
+from typing import Any, Awaitable, Callable, Coroutine, Dict, Iterator, Tuple
 
 from autobot_shared.env_utils import env_registered
 from autobot_shared.leader_lease import LeaderLease
@@ -35,6 +38,34 @@ RETRY_PAUSE_S = env_registered("AUTOBOT_DOC_INDEX_RETRY_PAUSE_S", positive_finit
 STATE_TTL_S = env_registered("AUTOBOT_DOC_INDEX_STATE_TTL_S")
 
 _task: asyncio.Task | None = None  # this worker's startup run, for the shutdown to end
+
+
+class _Holding:
+    """One attempt's time under the lease; *over* once the attempt has ended, whoever holds the lease next."""
+
+    def __init__(self, lease: LeaderLease) -> None:
+        self.lease, self.over = lease, False
+
+
+#: The holding of the attempt this context belongs to; copied into its threads.
+_HOLDING: ContextVar[_Holding | None] = ContextVar("doc_index_run_holding", default=None)
+
+
+class LeaseRanOut(BaseException):
+    """A write was refused: the run's lease time has passed. Not an ``Exception``, so no document takes it."""
+
+
+@contextmanager
+def writing_under_lease() -> Iterator[None]:
+    """Around each write of a thread: refused once the attempt ended, or the lease time has passed since its renewal.
+
+    A worker that stood still wakes in its threads before its loop can cancel the run, and by then another
+    worker may have written the same rows. Outside a leased run this does nothing.
+    """
+    holding = _HOLDING.get()
+    if holding is not None and (holding.over or time.monotonic() >= holding.lease.held_until):
+        raise LeaseRanOut("the doc index run lease has run out")
+    yield
 
 
 def start_index_run(run: Coroutine[Any, Any, None]) -> None:
@@ -109,6 +140,24 @@ class _RunState:
             logger.warning("Doc Index: end of the run not recorded: %s", describe_failure(exc))
 
 
+def _completed(result: Any) -> bool:
+    """Whether every document was reached and stored: a refusal has errors, a failed document a count."""
+    return not result.errors and not result.failed
+
+
+def log_run_end(result: Any) -> None:
+    """The closing line of the startup run."""
+    log, outcome = (logger.info, "done") if _completed(result) else (logger.warning, "incomplete")
+    log(
+        "Doc Index: %s — %d indexed, %d failed, %d skipped in %.1fs",
+        outcome,
+        result.success,
+        result.failed,
+        result.skipped,
+        result.elapsed_seconds,
+    )
+
+
 def _settled(seen: Dict[str, str], counted_here: int) -> bool:
     """Whether nothing is left for this worker to do: completed, or out of attempts."""
     return "completed_at" in seen or max(counted_here, int(seen.get("attempts", 0))) >= RUN_ATTEMPTS
@@ -117,18 +166,24 @@ def _settled(seen: Dict[str, str], counted_here: int) -> bool:
 async def _attempt(indexer: Any, lease: LeaderLease | None, state: _RunState, number: int) -> Tuple[bool, Any]:
     """One ``index_all``, under *lease* when held: (completed, its result, or None when it did not return)."""
 
+    holding = _Holding(lease) if lease else None
+
     async def _run() -> Tuple[bool, Any]:
+        _HOLDING.set(holding)
         result = await indexer.index_all(force=False)
-        complete = not result.errors and not result.failed  # a refusal has errors, a failed document a count
+        complete = _completed(result)
         await state.end(complete=complete)  # before the lease is released
         return complete, result
 
     try:
         return await (lease.run_while_held(_run) if lease else _run())
-    except Exception as exc:  # a lost lease or any other failure: bounded, and the run is incremental
+    except (Exception, LeaseRanOut) as exc:  # a lost lease or any other failure: bounded, and incremental
         logger.warning("Doc Index: attempt %d of %d ended early: %s", number, RUN_ATTEMPTS, describe_failure(exc))
         await state.end(complete=False)
         return False, None
+    finally:
+        if holding:
+            holding.over = True  # a thread it left behind writes nothing more
 
 
 async def _ask(lease: LeaderLease) -> bool | None:

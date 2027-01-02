@@ -228,7 +228,6 @@ class EmbedProgress:
     def __init__(self, interval_s: float = EMBED_PROGRESS_INTERVAL_S) -> None:
         self._interval = interval_s
         self._count = 0
-        self.failed: list[str] = []  # paths whose indexing failed this run: they get no hash
         self._last = self._start = time.monotonic()
 
     @property
@@ -262,13 +261,11 @@ async def index_listed_files(
     """Index each (path, tier) in turn with per-file progress; return the paths that stored chunks."""
     indexed: list[str] = []
     for position, (file_path, tier) in enumerate(files, 1):
-        before, failed_before, chunks_before = result.success, result.failed, progress.count
+        before, chunks_before = result.success, progress.count
         await index_one(file_path, tier, result)
         log_file_progress(
             position, len(files), os.path.relpath(file_path, root), progress.count - chunks_before, started
         )
         if result.success > before:
             indexed.append(file_path)
-        if result.failed > failed_before:
-            progress.failed.append(file_path)
     return indexed

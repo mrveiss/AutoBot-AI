@@ -17,6 +17,7 @@ from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import doc_chunk_id, stamp_chunk_id
 from knowledge.platform_docs import PLATFORM_DOCS_GRANT
+from services.knowledge.doc_index_lease import writing_under_lease
 from services.knowledge.sync_queue_in_work import writing_under_claim
 
 logger = get_logger(__name__)
@@ -151,7 +152,8 @@ def embed_rows(model: Any, pieces: List[Piece], rel_path: str, depth: int = 0) -
 def _upsert_rows(collection: Any, progress: Any, rows: List[Tuple[Piece, list]]) -> List[str]:
     """One store call; returns the ids of the rows it stored."""
     ids = [piece.chunk_id for piece, _ in rows]
-    with writing_under_claim():  # this runs in a thread, which the cancel of a lost claim does not end (#24247)
+    # this runs in a thread, which the cancel of a lost claim or lease does not end (#24247, #24613)
+    with writing_under_claim(), writing_under_lease():
         collection.upsert(
             ids=ids,
             embeddings=[vector for _, vector in rows],
