@@ -651,10 +651,11 @@ describe('ChatInterface', () => {
       await waitFor(() => expect(sent[1]).toContain('/chat/direct'))
     })
 
-    it('sends no comment while the command still waits, because its denial was refused', async () => {
+    it('sends no comment and keeps the dialog while the command still waits, because its denial was refused', async () => {
       const sent = await comment('error')
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(sent).toHaveLength(1)
+      expect(screen.getByText('comment')).toBeTruthy() // the dialog, with what was typed
     })
   })
 

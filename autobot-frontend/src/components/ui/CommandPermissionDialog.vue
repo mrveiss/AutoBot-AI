@@ -227,14 +227,14 @@ const handleDeny = async () => {
 const handleComment = () => { showCommentInput.value = true }
 
 // The page denies the command first and then sends the comment: the reply waits for that decision, and no other
-// message of the chat is worked on until it is made (#16805).
+// message of the chat is worked on until it is made (#16805). The page also closes the dialog, once the command is
+// denied: until then the comment stays here, to be sent again.
 const submitComment = () => {
   if (!commentText.value.trim()) {
     errorComment.value = new Error(t('ui.commandPermission.enterComment'))
     return
   }
   emit('commented', { command: props.command ?? '', comment: commentText.value })
-  closeDialog()
 }
 
 const cancelComment = () => {

@@ -901,8 +901,11 @@ const onCommandDenied = ({ reason }: { command: string; reason: string }) => {
 }
 
 // The denial first, then the comment as a message: the running reply waits for the decision, and a message sent
-// before it would wait behind that reply (#16805).
+// before it would wait behind that reply (#16805). The dialog stays open, with the comment, until the denial is made.
+let denyingWithComment = false
 const onCommandCommented = async ({ comment }: { command: string; comment: string }) => {
+  if (denyingWithComment) return
+  denyingWithComment = true
   const chatId = store.currentSessionId
   try {
     if (pendingCommand.value.terminalSessionId) {
@@ -932,6 +935,8 @@ const onCommandCommented = async ({ comment }: { command: string; comment: strin
   } catch (error) {
     logger.error('Error sending command comment/denial:', error)
     notify(t('chat.interface.feedbackFailed'), 'error')
+  } finally {
+    denyingWithComment = false
   }
 }
 
