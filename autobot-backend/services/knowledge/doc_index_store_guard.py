@@ -250,13 +250,10 @@ def log_file_progress(index: int, total: int, rel_path: str, chunks: int, starte
     logger.info("Doc indexer %d/%d %s chunks=%d elapsed=%.1fs", index, total, rel_path, chunks, time.time() - started)
 
 
-def surviving_hashes(cached: dict, new: dict, failed_rel: list, same_store: bool) -> dict:
+def surviving_hashes(cached: dict, new: dict, same_store: bool) -> dict:
     """The hash cache to save: the previous store's hashes are dropped when this run embedded into a
-    different one, and a failed document has none, so the next incremental run retries it."""
-    merged = {**(cached if same_store else {}), **new}
-    for rel in failed_rel:
-        merged.pop(rel, None)
-    return merged
+    different one. An entry of "" is a file that is not stored as it is now, so a later run does it."""
+    return {**(cached if same_store else {}), **new}
 
 
 async def index_listed_files(

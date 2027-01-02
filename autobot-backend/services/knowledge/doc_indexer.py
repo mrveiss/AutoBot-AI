@@ -531,14 +531,18 @@ class DocIndexerService:
         return self._create_collection(self.COLLECTION_NAME, model_name, embed_dim)
 
     def needs_indexing(self) -> bool:
-        """Whether the collection is empty or lacks a documentation file (#24433)."""
+        """Whether the collection is empty, lacks a documentation file, or one is marked "" (#24433, #24613)."""
         if not self._initialized or not self._collection:
             return True
         # #10420: a dim-mismatch recreate wiped the index (getattr: __new__-built fixtures skip __init__).
         if getattr(self, "_needs_reindex", False):
             return True
-        indexable = (self._collection, _select_files(self._root_dir), [], self._root_dir)
-        return store_guard.read_count(self._collection) == 0 or bool(store_guard.with_unindexed(*indexable))
+        files = _select_files(self._root_dir)
+        indexable = (self._collection, files, [], self._root_dir)
+        if store_guard.read_count(self._collection) == 0 or store_guard.with_unindexed(*indexable):
+            return True
+        cache = _load_hash_cache()  # only what is discovered: a deleted file's "" is nothing to do
+        return any(cache.get(_normalize_path(path, self._root_dir)[1]) == "" for path, _ in files)
 
     def _full_reindex_reason(self) -> str | None:
         """Why this run must re-embed everything (None: it need not); refuses on an unknown or moved store (#20886)."""
@@ -584,28 +588,15 @@ class DocIndexerService:
     _store = ""  # where initialize() opened the vector store; set per instance (#20886)
     embedding_model_name: str | None = None  # set by initialize(); class default keeps __new__-built fixtures safe
 
-    def _check_hash_and_update_cache(self, file_str: str, force: bool) -> bool:
-        """Check incremental hash cache; update cache entry if changed. Issue #2735.
-
-        Returns True if the file should be skipped (hash unchanged and not forced).
-        Extracted from index_file to keep parent under 65 lines.
-
-        Uses normalized (resolved) paths for consistent cache keys (#4382).
-        """
-        if force:
-            return False
-        _, rel_path = _normalize_path(file_str, self._root_dir)
-        cache = _load_hash_cache()
+    def _due_hash(self, file_str: str, force: bool) -> str | None:
+        """The hash to record once the file is stored, or None to skip it (unchanged, #2735)."""
         current_hash = _compute_file_hash(file_str)
-        if not current_hash:
-            # Unreadable file: preserve cached hash and skip to avoid false-changed.
-            return True
-        if cache.get(rel_path) == current_hash:
-            return True
-        cache[rel_path] = current_hash
-        _save_hash_cache(cache)
-        store_guard.save_recorded_store(self._store, HASH_CACHE_FILE)
-        return False
+        if force:
+            return current_hash
+        _, rel_path = _normalize_path(file_str, self._root_dir)
+        # Unreadable: keep the cached hash and skip, to avoid false-changed.
+        unchanged = not current_hash or _load_hash_cache().get(rel_path) == current_hash
+        return None if unchanged else current_hash
 
     async def _index_file_chunks(self, file_str: str, content: str, rel_path: str, tier: int) -> tuple[int, int]:
         """Chunk content and index all chunks; return (success_count, chunk_count). Issue #2735."""
@@ -639,9 +630,15 @@ class DocIndexerService:
         except (store_guard.CollectionCountUnknown, store_guard.StoreLocationChanged) as e:
             logger.error("Doc indexer refusing to index %s: %s", file_str, e)
             return IndexResult(total_files=1, failed=1, errors=[str(e)])
-        if self._check_hash_and_update_cache(file_str, force):
+        file_hash = self._due_hash(file_str, force)
+        if file_hash is None:
             return IndexResult(total_files=1, skipped=1)
-        return await self._embed_one_file(file_path, tier)
+        rel_path = _normalize_path(file_str, self._root_dir)[1]
+        await asyncio.to_thread(self._write_hashes, {rel_path: ""})
+        result = await self._embed_one_file(file_path, tier)
+        if not result.failed:
+            await asyncio.to_thread(self._write_hashes, {rel_path: file_hash})
+        return result
 
     async def _embed_one_file(self, file_path: Path, tier: int) -> IndexResult:
         """Read, chunk and embed one file; a failure is returned as a failed result."""
@@ -828,29 +825,28 @@ class DocIndexerService:
     async def _index_and_record(
         self, new_hashes: Dict[str, str], file_path: str, tier: int, result: IndexResult
     ) -> None:
-        """Index one file, then record its hash; a failed one gets none (#24613)."""
+        """Index one file, then record its hash; a failed one gets "" (#24613)."""
         failed_before = result.failed
         await self._index_single_file_content(file_path, tier, result)
         rel_path = _normalize_path(file_path, self._root_dir)[1]
-        file_hash = None if result.failed > failed_before else new_hashes.get(rel_path)
+        file_hash = "" if result.failed > failed_before else new_hashes.get(rel_path, "")
         await asyncio.to_thread(self._write_hashes, {rel_path: file_hash})
 
-    def _write_hashes(self, changes: Dict[str, str | None]) -> None:
-        """Apply {path: hash, or None for no hash} to the cache and record the store. Blocking.
+    def _write_hashes(self, changes: Dict[str, str]) -> None:
+        """Apply {path: hash} to the cache and record the store. Blocking.
 
-        The hashes of a run into another store say nothing about this one and are dropped."""
+        "" stands for a file that is not stored as it is now (planned, cut short or failed): its key
+        stays, so its old rows are still served. The hashes of a run into another store are dropped."""
         with exclusive_file_lock(doc_index_hashes(HASH_CACHE_FILE)):
             same_store = store_guard.load_recorded_store(HASH_CACHE_FILE) in (None, self._store)
-            kept = {rel: value for rel, value in changes.items() if value is not None}
-            gone = [rel for rel, value in changes.items() if value is None]
-            _save_hash_cache(store_guard.surviving_hashes(_load_hash_cache(), kept, gone, same_store))
+            _save_hash_cache(store_guard.surviving_hashes(_load_hash_cache(), changes, same_store))
             store_guard.save_recorded_store(self._store, HASH_CACHE_FILE)
 
     def _record_run(self, new_hashes: Dict[str, str]) -> None:
-        """Persist the hash cache (a failed document gets no hash) and the store this run embedded into."""
+        """Persist the hash cache (a failed document gets "") and the store this run embedded into."""
         if new_hashes:
             failed = [_normalize_path(p, self._root_dir)[1] for p in self._embed_progress.failed]
-            self._write_hashes({**new_hashes, **dict.fromkeys(failed)})
+            self._write_hashes({**new_hashes, **dict.fromkeys(failed, "")})
 
     async def open_store_for_adoption(self) -> tuple[str, Any]:
         """The configured store and its existing collection, without initialising or recreating it (#20886)."""

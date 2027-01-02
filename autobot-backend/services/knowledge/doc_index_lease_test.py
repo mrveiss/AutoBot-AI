@@ -5,6 +5,7 @@
 """The startup documentation index run is finished by one worker, and a run cut short is taken up (#24613)."""
 
 import asyncio
+import itertools
 import re
 import threading
 from pathlib import Path
@@ -53,6 +54,10 @@ def _cut_at(wanted: str):
             raise _Cut
 
     return _hook
+
+
+def _fails(_name: str) -> None:
+    raise ConnectionError("model away")
 
 
 def _empty_collection():
@@ -179,22 +184,59 @@ async def test_another_error_is_tried_again_within_the_same_bound(factory) -> No
     assert result.success == 1 and indexer.index_all.await_count == 2
 
 
-async def test_a_refused_run_is_not_tried_again(factory) -> None:
+async def test_a_refused_run_is_an_ended_attempt(factory, monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RUN_ATTEMPTS", 2)
+    refusal = IndexResult(total_files=2, errors=["the row count is unknown"])
     indexer = MagicMock()
-    indexer.index_all = AsyncMock(return_value=IndexResult(total_files=2, errors=["the store moved"]))
+    indexer.index_all = AsyncMock(side_effect=[refusal, IndexResult(success=2)])
 
-    assert await runs.index_until_finished(indexer, factory) is None
+    assert (await runs.index_until_finished(indexer, factory)).success == 2
+    assert (await runs.run_status(factory))["complete"] is True
 
+
+async def test_failed_documents_leave_the_run_incomplete_and_the_last_result_is_returned(factory, monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RUN_ATTEMPTS", 2)
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(return_value=IndexResult(success=100, failed=176))
+
+    result = await runs.index_until_finished(indexer, factory)
+
+    assert result.failed == 176 and indexer.index_all.await_count == 2
     status = await runs.run_status(factory)
-    assert indexer.index_all.await_count == 1
     assert (status["complete"], status["another_attempt_follows"]) == (False, False)
 
 
-async def test_a_waiting_worker_does_nothing_once_the_holder_finished(redis, factory, server) -> None:
+async def test_an_attempt_that_ends_late_does_not_take_back_a_completed_run(factory) -> None:
+    state = runs._RunState(factory)
+    await state.end(complete=True)
+    completed_at = (await runs.run_status(factory))["ended_at"]
+
+    await state.end(complete=False)
+
+    status = await runs.run_status(factory)
+    assert (status["complete"], status["ended_at"]) == (True, completed_at)
+
+
+class _Watched(LeaderLease):
+    """A lease that says when another worker's has refused it."""
+
+    def __init__(self, factory, worker_id: str = "waiting") -> None:
+        super().__init__(runs.DOC_INDEX_RUN_KEY, worker_id=worker_id, client_factory=factory)
+        self.refused = asyncio.Event()
+
+    async def hold_or_refresh(self):
+        held = await super().hold_or_refresh()
+        if held is False:
+            self.refused.set()
+        return held
+
+
+async def test_a_waiting_worker_does_nothing_once_the_holder_finished(redis, factory) -> None:
     await redis.set(runs.DOC_INDEX_RUN_KEY, "another-worker")
-    indexer = _finished()
-    waiting = asyncio.create_task(runs.index_until_finished(indexer, factory))
-    await redis.hset(runs.state_key(), "complete", "1")
+    indexer, lease = _finished(), _Watched(factory)
+    waiting = asyncio.create_task(runs.index_until_finished(indexer, factory, lease))
+    await asyncio.wait_for(lease.refused.wait(), 5)
+    await redis.hset(runs.state_key(), "completed_at", "2027-01-01T00:00:00+00:00")
 
     assert await asyncio.wait_for(waiting, 5) is None
     indexer.index_all.assert_not_awaited()
@@ -202,11 +244,62 @@ async def test_a_waiting_worker_does_nothing_once_the_holder_finished(redis, fac
 
 async def test_a_waiting_worker_takes_over_from_a_holder_that_is_gone(redis, factory) -> None:
     await redis.set(runs.DOC_INDEX_RUN_KEY, "another-worker")
-    indexer = _finished()
-    waiting = asyncio.create_task(runs.index_until_finished(indexer, factory))
+    indexer, lease = _finished(), _Watched(factory)
+    waiting = asyncio.create_task(runs.index_until_finished(indexer, factory, lease))
+    await asyncio.wait_for(lease.refused.wait(), 5)
     await redis.delete(runs.DOC_INDEX_RUN_KEY)
 
     assert (await asyncio.wait_for(waiting, 5)).success == 1
+
+
+async def test_of_two_workers_exactly_one_finishes_the_run(factory) -> None:
+    one, other = _Watched(factory, "one"), _Watched(factory, "other")
+
+    async def _until_one_is_refused(**_kwargs):
+        waits = [asyncio.ensure_future(lease.refused.wait()) for lease in (one, other)]
+        _, pending = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        for wait in pending:
+            wait.cancel()
+        return IndexResult(success=1)
+
+    indexers = [MagicMock(), MagicMock()]
+    for indexer in indexers:
+        indexer.index_all = AsyncMock(side_effect=_until_one_is_refused)
+
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            runs.index_until_finished(indexers[0], factory, one),
+            runs.index_until_finished(indexers[1], factory, other),
+        ),
+        5,
+    )
+
+    assert sum(result is not None for result in results) == 1
+    assert sum(indexer.index_all.await_count for indexer in indexers) == 1
+
+
+async def test_a_worker_that_redis_has_answered_starts_no_run_while_it_is_silent() -> None:
+    async def _silent(**_kwargs):
+        return None
+
+    asked_often = asyncio.Event()
+    answers = itertools.chain([False], itertools.repeat(None))
+    calls = []
+
+    async def _ask():
+        calls.append(None)
+        if len(calls) >= 4:
+            asked_often.set()
+        return next(answers)
+
+    lease, indexer = MagicMock(), _finished()
+    lease.hold_or_refresh = _ask
+    waiting = asyncio.create_task(runs.index_until_finished(indexer, _silent, lease))
+    await asyncio.wait_for(asked_often.wait(), 5)
+    waiting.cancel()
+    await asyncio.gather(waiting, return_exceptions=True)
+
+    indexer.index_all.assert_not_awaited()
 
 
 async def test_with_no_redis_the_run_goes_ahead() -> None:
@@ -277,6 +370,31 @@ async def test_a_forced_run_into_another_store_is_not_refused_the_next_time(inde
     result = await indexer.index_all()
 
     assert result.errors == [] and indexer._embed_model.asked == ["doc1", "doc2"]
+
+
+async def test_a_half_stored_or_failed_file_starts_a_run_and_a_deleted_one_does_not(indexer, docs) -> None:
+    indexer._initialized = True
+    await indexer.index_all()
+    assert indexer.needs_indexing() is False
+
+    indexer._write_hashes({"docs/gone.md": ""})
+    assert indexer.needs_indexing() is False
+    indexer._write_hashes({"docs/doc1.md": ""})
+    assert indexer.needs_indexing() is True
+
+
+async def test_a_single_file_that_fails_is_marked_to_be_done_again(indexer, docs) -> None:
+    indexer._initialized = True
+    await indexer.index_all()
+    await asyncio.to_thread(docs[0].write_text, "# Doc\n\n" + "doc0 changed " * 60, encoding="utf-8")
+    indexer._embed_model.hook = _fails
+
+    result = await indexer.index_file(docs[0])
+
+    assert result.failed == 1 and doc_indexer._load_hash_cache()["docs/doc0.md"] == ""
+    indexer._embed_model.hook = lambda _name: None
+    assert (await indexer.index_file(docs[0])).success == 1
+    assert doc_indexer._load_hash_cache()["docs/doc0.md"]
 
 
 async def test_a_document_stored_in_part_is_done_again(indexer, docs, monkeypatch) -> None:

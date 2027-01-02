@@ -2551,7 +2551,6 @@ async def get_documentation_stats(
     """
     all_docs = await _get_indexed_docs()
 
-    # Calculate stats
     total_chunks = sum(doc.get("chunks", 0) for doc in all_docs)
 
     # Get unique file paths for doc count
@@ -2566,6 +2565,7 @@ async def get_documentation_stats(
 
     return {
         "success": True,
+        "doc_index_run": await run_status(),
         "stats": {
             "total_documents": len(unique_files),
             "total_indexed_entries": len(all_docs),
