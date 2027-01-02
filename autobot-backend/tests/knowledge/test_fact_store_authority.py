@@ -28,6 +28,7 @@ from sqlalchemy.ext.compiler import compiles
 import knowledge.facts as facts_module
 from knowledge import fact_store
 from models.knowledge_fact import KnowledgeFact
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._fake_kb import FactsFakeKB
 
 _LEGACY = ({"content": "legacy body", "metadata": '{"category": "old"}'}, {"category": "old"})

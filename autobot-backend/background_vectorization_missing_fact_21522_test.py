@@ -110,7 +110,7 @@ async def test_the_retention_cleanup_deletes_by_the_one_delete(monkeypatch) -> N
     kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "success"})
     monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
 
-    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == 1
+    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (1, [])
 
     kb.delete_fact_if_unchanged.assert_awaited_once_with("f1", None, _skip_bm25_refresh=True)
 
@@ -122,7 +122,8 @@ async def test_the_orphan_cleanup_keeps_a_fact_that_changed_since_it_was_judged(
     kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "changed"})
     monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
     orphans = {"orphaned_facts": [{"fact_key": "fact:f1"}, {"fact_key": "fact:ext:feed:2"}]}
-    monkeypatch.setattr(knowledge_maintenance, "find_orphaned_facts", AsyncMock(return_value=orphans))
+    listed = orphans["orphaned_facts"]
+    monkeypatch.setattr(knowledge_maintenance, "_scan_redis_for_orphans", lambda _client: (len(listed), listed))
     monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
 
     answer = await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)

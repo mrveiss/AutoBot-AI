@@ -191,7 +191,6 @@
       "filesCopiedKept": "Copiados, mas o original permaneceu: {files}.",
       "deleteFailed": "Falha ao excluir alguns bate-papos",
       "sharedSuccess": "Bate-papo compartilhado com sucesso",
-      "sharedSearchBehind": "O conhecimento partilhado está guardado, mas a pesquisa ainda não foi atualizada.",
       "showFallbackChip": "Mostrar selo de reserva"
     },
     "interface": {
@@ -821,6 +820,8 @@
     "confirmDeleteVoice": "Excluir voz \"{name}\"?",
     "languageVoicesActive": "Vozes específicas do idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Excluir perfil de voz",
+    "voiceNotOffered": "Essa voz não está disponível para si, por isso é usada a voz predefinida.",
+    "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
     "speech": {
       "url": "um link",

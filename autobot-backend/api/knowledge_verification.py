@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 
-from api.knowledge_error_mapping import raise_fact_error
+from api.knowledge_error_mapping import raise_fact_error, raise_if_fact_refused
 from api.schemas_knowledge import (
     KnowledgeVerificationApproveResponse,
     KnowledgeVerificationConfigResponse,
@@ -175,6 +175,7 @@ async def approve_fact(
 
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
     if not is_saved(result):
+        raise_if_fact_refused(result)
         msg = result.get("message", "Update failed")
         raise_fact_error(msg)
 
@@ -237,6 +238,7 @@ async def reject_fact(
     }
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
     if not is_saved(result):
+        raise_if_fact_refused(result)
         msg = result.get("message", "Update failed")
         raise_fact_error(msg)
 

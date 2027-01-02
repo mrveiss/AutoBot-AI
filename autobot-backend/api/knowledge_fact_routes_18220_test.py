@@ -14,6 +14,7 @@ from api import knowledge_collaboration as collab
 from api import knowledge_ownership as own
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 ALICE = {"user_id": "alice", "role": "user"}
 ADMIN = {"user_id": "root", "role": "admin"}
@@ -113,9 +114,15 @@ def _own_kb(metadata):
 
 
 def _own_request():
-    request = MagicMock()
-    request.state.user = {"user_id": "root"}
-    return request
+    return MagicMock()
+
+
+def _own_patches(kb):
+    """The ownership route's knowledge base, with the real signature, and its signed-in caller."""
+    return (
+        patch.object(own, "get_or_create_knowledge_base", autospec=True, return_value=kb),
+        patch.object(own, "resolve_human_user", autospec=True, return_value={"user_id": "root"}),
+    )
 
 
 async def _own_call(name, kb):
@@ -125,7 +132,8 @@ async def _own_call(name, kb):
                 return await collab.share_knowledge("f1", _share_req(), MagicMock(), ADMIN)
             return await collab.unshare_knowledge("f1", "u2", MagicMock(), ADMIN, entity_type="user")
     request = _own_request()
-    with patch.object(own, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+    knowledge, caller = _own_patches(kb)
+    with knowledge, caller:
         return await own.update_fact_visibility("f1", SimpleNamespace(visibility="private"), request, ADMIN)
 
 

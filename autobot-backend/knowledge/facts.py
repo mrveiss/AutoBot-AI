@@ -23,6 +23,7 @@ from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_claim import under_fact_claim
 from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
 from knowledge.fact_entries import with_search_note, write_fact_entries, write_fact_hash
@@ -995,6 +996,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             return False
         return written
 
+    @under_fact_claim
     @invalidates_fact_rows
     async def update_fact(
         self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None, *, touch: bool = True
@@ -1014,13 +1016,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             metadata = await own_organization(metadata, current_metadata)  # #24050: before the first write
             if refused := reserved_category_error(metadata, current_metadata):  # #22348
                 return refused
-            # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so that
-            # _durable_update_or_adopt/fact_store hash the (unchanged) stored content instead.
+            # #13708 round 4 (BLOCK 2): None for a metadata-only update, so the stored content is what gets hashed.
             raw_new_content = None
             if content is not None:
-                # #13708 round 4: same reasoning as store_fact -- the new dedup hash must
-                # key on what the caller submitted, not the redacted text two different
-                # secrets would otherwise collide on.
+                # #13708 round 4: as in store_fact, the dedup hash keys on what the caller submitted,
+                # not on the redacted text, where two different secrets would collide.
                 raw_new_content = content
                 content, _ = sanitize_fact_content(content, current_metadata)  # keeps the fact's own route
                 # Issue #1375: Refresh dedup key + fingerprint on content change

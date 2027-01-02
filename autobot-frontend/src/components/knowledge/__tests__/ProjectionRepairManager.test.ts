@@ -60,8 +60,8 @@ describe('ProjectionRepairManager', () => {
 
   it('asks before restoring facts Redis does not hold, and again when their number changed', async () => {
     vi.mocked(apiClient.call)
-      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 3 })
-      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 2 })
+      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 3, awaiting_digest: 'first' })
+      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 2, awaiting_digest: 'second' })
       .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 0 })
     confirm.mockResolvedValue(true)
 
@@ -69,7 +69,10 @@ describe('ProjectionRepairManager', () => {
 
     expect(confirm).toHaveBeenCalledTimes(2)
     const sent = vi.mocked(apiClient.call).mock.calls.slice(1).map((call) => call[2])
-    expect(sent).toEqual([{ body: { confirm_restore: 3 } }, { body: { confirm_restore: 2 } }])
+    expect(sent).toEqual([
+      { body: { confirm_restore: 3, confirm_digest: 'first' } },
+      { body: { confirm_restore: 2, confirm_digest: 'second' } }
+    ])
   })
 
   it('says that the vector count was not checked', async () => {

@@ -186,7 +186,6 @@
       "filesCopiedKept": "Kopiert, aber das Original ist geblieben: {files}.",
       "deleteFailed": "Einige Chats konnten nicht gelöscht werden",
       "sharedSuccess": "Chat erfolgreich geteilt",
-      "sharedSearchBehind": "Das geteilte Wissen ist gespeichert, aber die Suche wurde noch nicht aktualisiert.",
       "showFallbackChip": "Fallback-Badge anzeigen"
     },
     "interface": {
@@ -805,6 +804,8 @@
     "confirmDeleteVoice": "Stimme „{name}“ löschen?",
     "languageVoicesActive": "{count} sprachspezifische(n) Stimme(n) konfiguriert",
     "confirmDeleteVoiceTitle": "Stimmprofil löschen",
+    "voiceNotOffered": "Diese Stimme steht Ihnen nicht zur Verfügung, daher wird die Standardstimme verwendet.",
+    "speechNotPermitted": "Ihr Konto darf die Sprachausgabe nicht verwenden.",
     "tapToEnableAudio": "Tippen Sie irgendwo, um die Audiowiedergabe zu aktivieren",
     "speech": {
       "url": "ein Link",

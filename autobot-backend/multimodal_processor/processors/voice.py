@@ -13,6 +13,7 @@ Part of Issue #381 - God Class Refactoring
 import asyncio
 import dataclasses
 import time
+from pathlib import Path
 from typing import Any, Dict, Tuple
 
 import numpy as np
@@ -34,6 +35,7 @@ from media.audio.pipeline import (
     whisper_loadable,
 )
 from media.audio.speech_input import samples_from_file
+from media.core.pipeline import decode_base64_media
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
@@ -254,7 +256,10 @@ class VoiceProcessor(BaseModalProcessor):
         """A short clip runs under ``processing_timeout``; a longer recording takes as long as it needs (#23731).
 
         An upload's bytes are a FILE (WAV/webm/ogg/...), so they are decoded first (#17778).
+        Text is the base64 of such a file (#24529).
         """
+        if isinstance(input_data.data, str):
+            input_data = dataclasses.replace(input_data, data=decode_base64_media(input_data.data))
         if not (isinstance(input_data.data, bytes) and input_data.data):
             return await asyncio.wait_for(self._process_audio(input_data), timeout=self.processing_timeout)
         try:
@@ -372,8 +377,8 @@ class VoiceProcessor(BaseModalProcessor):
 
         try:
             # Prepare audio data (Issue #315 - extracted method)
-            if isinstance(input_data.data, str):  # read on the loop: a timeout then stops the decoder as well
-                input_data = dataclasses.replace(input_data, data=await samples_from_file(input_data.data))
+            if isinstance(input_data.data, Path):  # read on the loop: a timeout then stops the decoder as well
+                input_data = dataclasses.replace(input_data, data=await samples_from_file(str(input_data.data)))
             audio_array, sampling_rate = await asyncio.to_thread(self._prepare_audio_data, input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)

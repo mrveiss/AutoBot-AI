@@ -17,9 +17,9 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.redis_utils import delete_if_holder
 from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from chat_history import ChatHistoryManager
+from security.session_owner_claim import release_owner_claim
 from security.session_owner_errors import SessionOwnerUnreadable
 from security.session_ownership import SessionOwnershipValidator, build_owner_metadata
 from services.approval_execution import add_system_comment, register_post_approval_action
@@ -130,14 +130,6 @@ async def _owner_elsewhere(manager, validator, session_id: str, owner: str) -> s
     return await _claim(validator, session_id, owner)
 
 
-async def _release_claim(validator, session_id: str, owner: str) -> None:
-    try:
-        await delete_if_holder(validator.redis, validator._get_ownership_key(session_id), owner)
-        await validator.redis.srem(validator._get_user_sessions_key(owner), session_id)
-    except Exception as exc:  # the failure that brought us here is the one to raise
-        logger.warning("Could not release the claim on session %s: %s", session_id, type(exc).__name__)
-
-
 async def _audited_write(approval: "Approval", manager, user_id: str, self_approved: bool) -> "AuditEvent":
     """The ``attempted`` row through the shared helper, then the owner write; no committed row, no write (#22130)."""
     ctx = approval.context
@@ -171,7 +163,7 @@ async def _attempt(
     except BaseException:
         if claimed:
             ctx = approval.context
-            await _release_claim(validator, ctx["session_id"], ctx["owner"])
+            await release_owner_claim(validator, ctx["session_id"], ctx["owner"])
         raise
 
 

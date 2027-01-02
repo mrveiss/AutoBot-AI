@@ -430,15 +430,18 @@ def _judged_in_both(
     return judged(fact_id, json.dumps({**in_hash, **(row["metadata"] or {})}))
 
 
-async def delete_facts_still_judged(kb: Any, fact_ids: List[str], judged: Callable[[str, str], bool]) -> int:
-    """Delete, by the one delete, each fact that *judged* still picks; how many rows or facts went.
+async def delete_facts_still_judged(
+    kb: Any, fact_ids: List[str], judged: Callable[[str, str], bool]
+) -> tuple[int, List[str]]:
+    """Delete, by the one delete, each fact that *judged* still picks: how many went, and which are incomplete.
 
-    *judged* takes the metadata and may read files, so it runs off the event loop. A write stores its row before its
-    hash, so both are judged, and the row is read first: a fact replaced after that is kept.
+    An incomplete one lost its row while a later clean-up step failed. *judged* takes the metadata and may read
+    files, so it runs off the event loop. A write stores its row before its hash, so both are judged, and the row
+    is read first: a fact replaced after that is kept.
     """
     from knowledge import fact_store  # lazy, as in fact_projection.py
 
-    deleted = 0
+    deleted, incomplete = 0, []
     try:
         for fact_id in fact_ids:
             checked = await fact_store.load_fact(fact_id)
@@ -447,10 +450,31 @@ async def delete_facts_still_judged(kb: Any, fact_ids: List[str], judged: Callab
             if not raw or not await asyncio.to_thread(_judged_in_both, judged, fact_id, content, raw, checked):
                 continue
             result = await kb.delete_fact_if_unchanged(fact_id, checked, _skip_bm25_refresh=True)
-            row_went = checked is not None and result.get("message") == _CLEANUP_FAILED_AFTER_ROW
-            deleted += result.get("status") == "success" or row_went
+            deleted += result.get("status") == "success"
+            if checked is not None and result.get("message") == _CLEANUP_FAILED_AFTER_ROW:
+                incomplete.append(fact_id)
     finally:  # an error half way leaves the facts before it deleted
-        if deleted:
-            logger.info("Deleted %d of %d judged facts", deleted, len(fact_ids))
-            kb._schedule_bm25_refresh()
-    return deleted
+        _after_deleting(kb, deleted + len(incomplete), len(fact_ids))
+    return deleted, incomplete
+
+
+async def delete_listed_facts(kb: Any, fact_ids: List[str]) -> tuple[int, List[str]]:
+    """Delete each fact by the one delete: how many went, and the ids of those that did not, or not completely."""
+    deleted, not_deleted = 0, []
+    try:
+        for fact_id in fact_ids:
+            result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
+            if result.get("status") == "success":
+                deleted += 1
+            else:
+                not_deleted.append(fact_id)
+    finally:
+        _after_deleting(kb, deleted, len(fact_ids))
+    return deleted, not_deleted
+
+
+def _after_deleting(kb: Any, deleted: int, asked: int) -> None:
+    """Say how many of the *asked* facts went and refresh the keyword index, once."""
+    if deleted:
+        logger.info("Deleted %d of %d facts", deleted, asked)
+        kb._schedule_bm25_refresh()

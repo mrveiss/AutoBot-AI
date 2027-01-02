@@ -156,6 +156,7 @@ def kb_index(monkeypatch):
     monkeypatch.setattr("knowledge.fact_store.database_now", AsyncMock(return_value=planned_at))
     monkeypatch.setattr("knowledge.fact_store.count_facts_through", AsyncMock(return_value=3))
     monkeypatch.setattr("knowledge.fact_store.delete_facts_through", _delete)
+    monkeypatch.setattr("knowledge.embedding_switch.switch_status", AsyncMock(return_value={"state": "idle"}))
     return ceilings
 
 
@@ -527,6 +528,20 @@ async def test_a_proposal_made_before_rows_were_wiped_is_refused_with_nothing_de
     set_verified_decider(approval, uuid.uuid4())
 
     with pytest.raises(ValueError, match="ask for a new proposal"):
+        await action.execute_kb_wipe_action(approval, _session())
+
+    audit.assert_not_awaited()
+    assert kb_index == [] and set(fleet["knowledge"].data) == set(_knowledge_data())
+
+
+@pytest.mark.asyncio
+async def test_the_wipe_waits_for_a_running_model_switch(monkeypatch, fleet, chroma, kb_index):
+    audit = _wire(monkeypatch, fleet)
+    monkeypatch.setattr("knowledge.embedding_switch.switch_status", AsyncMock(return_value={"state": "building"}))
+    approval = _approval()
+    set_verified_decider(approval, uuid.uuid4())
+
+    with pytest.raises(ValueError, match="model switch is running"):
         await action.execute_kb_wipe_action(approval, _session())
 
     audit.assert_not_awaited()
