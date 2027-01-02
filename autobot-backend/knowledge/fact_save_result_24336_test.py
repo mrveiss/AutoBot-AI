@@ -22,6 +22,7 @@ from auth_middleware import check_admin_permission
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.tags import TagsMixin
+from knowledge.versioning import VersioningMixin
 from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
@@ -31,7 +32,7 @@ _BEHIND = "Saved; search has not been updated yet."
 _OWNER = {"user_id": "u1", "role": "user"}
 
 
-class _KB(TagsMixin, FactsMixin):
+class _KB(TagsMixin, VersioningMixin, FactsMixin):
     """The real writers and the real ``update_fact``; *saved* says whether the row takes the change."""
 
     def __init__(self, saved: bool = True) -> None:
@@ -101,7 +102,9 @@ async def test_a_saved_share_counts_and_says_search_is_behind() -> None:
     answer = await _KB().share_facts([_FACT], ["u2"], "u1", _OWNER)
 
     assert (answer["shared_count"], answer["errors"]) == (1, [])
-    assert answer["warnings"] == [{"fact_id": _FACT, "warning": _BEHIND}]
+    [warned] = answer["warnings"]
+    assert warned["fact_id"] == _FACT
+    assert warned["warning"].startswith("The change is saved, but search may still apply the previous access.")
 
 
 async def test_a_share_that_is_not_saved_is_an_error() -> None:
