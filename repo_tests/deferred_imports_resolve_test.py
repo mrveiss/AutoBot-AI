@@ -230,7 +230,7 @@ def test_every_first_party_optional_import_names_something_that_exists() -> None
     ids=["missing-module", "missing-name", "a-real-name", "third-party"],
 )
 def test_the_optional_import_detector(source: str, expected: list[str]) -> None:
-    assert [target for target, _line in _optional_offences(ast.parse(source))] == expected
+    assert [target for target, _line in _optional_offences(parse_cache.parse(source))] == expected
 
 
 def test_the_sweep_reached_the_function_bodies() -> None:

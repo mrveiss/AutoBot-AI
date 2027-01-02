@@ -242,4 +242,4 @@ ROOTS_ALLOWLIST: dict[str, str] = {
 }
 
 #: Frozen size of `ROOTS_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-ROOTS_CEILING = 64
+ROOTS_CEILING = 63

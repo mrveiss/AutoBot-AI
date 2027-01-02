@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_url_userinfo
+from autobot_shared.ssot_constants import ProtocolDefaults
 
 #: Lowest first; a destination's ``min_level`` drops everything before it.
 LOG_LEVELS = ("Debug", "Information", "Warning", "Error", "Fatal")
@@ -112,7 +113,7 @@ class SyslogProtocol(str, Enum):
     """Syslog transport protocol."""
 
     UDP = "udp"
-    TCP = "tcp"
+    TCP = ProtocolDefaults.TCP
     TCP_TLS = "tcp_tls"  # TCP with SSL/TLS
 
 
