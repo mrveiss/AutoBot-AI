@@ -220,9 +220,10 @@ class BaseAgent:
 - **Integration**: Central decision engine for all agents
 
 ### **Language Model Access (`autobot-backend/llm_shared/providers`, through `services/llm_service.py`)**
-- **One provider layer**: every agent and page asks through `LLMService`; no module builds its own vendor client
+- **One provider layer**: vendor clients are built in the provider package; the one exception, the image generation plugin, asks for a picture, which no shared provider makes
+- **Not every request passes `LLMService` yet**: the chat turn and some agents post to the Ollama server directly
 - **Questions about a screenshot** (`screen_ai_tasks.py`): the image travels in the same request, and each provider puts it into its own format
-- **Where an image may go**: a local model, or the one external provider the user selected; a model that cannot read images is refused with a clear message
+- **Where the provider layer may send an image**: a local model, or the one external provider the user selected; a model that cannot read images is refused with a clear message
 
 ## 🛡️ Security Architecture
 
