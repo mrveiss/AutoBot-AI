@@ -8,6 +8,7 @@ One pass over the index matches every declaration pattern, and one more counts t
 A usage is an indexed line that holds the name as a whole word. Each pattern runs on its own languages only.
 """
 
+import os
 import re
 from collections import defaultdict
 from typing import Any, List, Mapping
@@ -125,6 +126,13 @@ async def analyze_all_declarations(agent: Any, source_id: str, root: str) -> tup
             entry["usage_count"] = counts[name]
     results = {kind: _build_type_results(by_name, kind) for kind, by_name in stats.items()}
     return results, sorted({key.split(":")[0] for key in scan.capped}), scan.files.to_dict()
+
+
+def name_files_from(analysis_results: Mapping[str, List[dict]], project: str) -> None:
+    """Name each declaration's files relative to the project."""
+    for results in analysis_results.values():
+        for item in results:
+            item["files"] = sorted(os.path.relpath(path, project) for path in item["files"])
 
 
 def build_declarations_summary(

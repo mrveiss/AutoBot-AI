@@ -145,7 +145,10 @@ class DevelopmentSpeedupAgent:
     async def _cache_analysis_report(self, root_path: str, report: Dict[str, Any]) -> None:
         """Cache analysis report to Redis (Issue #398: extracted)."""
         cache_key = f"{self.analysis_cache_prefix}{hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()}"
-        await asyncio.to_thread(self.redis_client.setex, cache_key, self.cache_ttl, json.dumps(report))
+        try:
+            await asyncio.to_thread(self.redis_client.setex, cache_key, self.cache_ttl, json.dumps(report))
+        except Exception as exc:  # the analysis is finished; only its cached copy is lost
+            self.logger.warning("Analysis report not cached: %s", type(exc).__name__)
 
     async def _index_root(self, root_path: str) -> str:
         """Index ``root_path`` alone and return its scope; this tool has no code source (#20402).

@@ -13,6 +13,7 @@ current entry, so a re-index replaces them and a renamed or removed declaration 
 """
 
 import asyncio
+import glob
 import json
 import os
 from typing import Any, Awaitable, Dict, List, Mapping
@@ -47,8 +48,12 @@ def file_key(scope: str, path: str) -> str:
     return f"{scope}file:{path}"
 
 
-def file_key_pattern(scope: str) -> str:
-    return f"{scope}file:/*"
+def file_key_pattern(scope: str, root: str | None = None) -> str:
+    """Every file entry of the scope; with ``root``, only those under that folder."""
+    if root is None:
+        return f"{scope}file:/*"
+    folder = glob.escape(root.rstrip(os.sep).replace("\\", "\\\\"))  # a folder name is no pattern
+    return f"{scope}file:{folder}{os.sep}*"
 
 
 def language_key(scope: str, language: str) -> str:

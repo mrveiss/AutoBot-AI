@@ -57,9 +57,7 @@ class WorkerHttp:
         return await self._send("POST", url, json)
 
     async def _send(self, method: str, url: str, body) -> _Answer:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False)) as client:
             response = await client.request(method, url, json=body)
         self.calls.append((method, urlsplit(url).path, response.status_code))
         return _Answer(response)

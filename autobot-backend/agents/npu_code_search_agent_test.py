@@ -314,6 +314,11 @@ class _AsyncView:
     async def scard(self, key):
         return self.fake.scard(key)
 
+    async def delete(self, *keys):
+        for key in keys:
+            self.fake.delete(key)
+        return len(keys)
+
     async def mget(self, keys):
         return [self.fake.get(key) for key in keys]
 
@@ -415,6 +420,7 @@ async def test_concurrent_index_runs_of_one_source_walk_the_tree_once(tmp_path):
     """#20402: parallel REAL index_codebase calls of one source walk once; the rest see already_indexed."""
     agent = _make_agent()
     agent.redis_client = _FakeRedis()
+    agent.redis_async_client = _AsyncView(agent.redis_client)
     roots = _two_roots(tmp_path)
     walks = []
     real_walk = agent._index_tree
