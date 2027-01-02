@@ -169,7 +169,7 @@ def _parsed(answer: str, expected: type) -> Any:
 _REGION_SYSTEM = (
     "You are a web scraping assistant. Given a screenshot and a list of page regions,"
     " identify which regions are most relevant to the user's data extraction goal."
-    ' Return a JSON array of objects with "selector" and "label" fields.'
+    ' Return a JSON array of objects with "region" (its number) and "label" fields.'
     " Only include regions that are clearly relevant; return [] when none is."
     " Return valid JSON only — no markdown fences, no commentary."
 )
@@ -178,19 +178,28 @@ _REGION_PROMPT = """{goal_block}
 
 {regions_block}
 
-Each line of PAGE_REGIONS is a selector and the text it starts with.
-Return a JSON array like: [{{"selector": "...", "label": "..."}}]"""
+Each line of PAGE_REGIONS is the region's number, its selector and the text it starts with.
+Return a JSON array like: [{{"region": 1, "label": "..."}}]"""
 
 
-def _offered_regions(regions: List[Dict[str, Any]]) -> Dict[str, tuple[str, Dict[str, Any]]]:
-    """``{selector as the model sees it: (text preview, region)}`` for the regions that have a text to show."""
-    offered: Dict[str, tuple[str, Dict[str, Any]]] = {}
+def _offered_regions(regions: List[Dict[str, Any]]) -> List[tuple[str, Dict[str, Any]]]:
+    """``(line the model sees, region)`` for the regions that have a text to show; the line starts with its number.
+
+    The model names a region by that number: two selectors can look the same once they are shortened.
+    """
+    offered: List[tuple[str, Dict[str, Any]]] = []
     for region in [r for r in regions if r["text_preview"]][:_REGIONS_MAX]:
         selector = _screened(region["selector"], _SELECTOR_MAX)
         preview = _screened(region["text_preview"], _PREVIEW_MAX)
         if selector and preview:
-            offered.setdefault(selector, (preview, region))
+            offered.append((f"{len(offered) + 1}. {selector}: {preview}", region))
     return offered
+
+
+def _named_region(entry: Any) -> int:
+    """The region number one entry of the answer gives; 0, which no region has, when it gives none."""
+    number = str(entry.get("region")) if isinstance(entry, dict) else ""
+    return int(number) if number.isdecimal() else 0
 
 
 async def propose_page_regions(screenshot_b64: str, goal: str, regions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -201,17 +210,17 @@ async def propose_page_regions(screenshot_b64: str, goal: str, regions: List[Dic
     offered = _offered_regions(regions)
     if not offered:
         raise ModelAnswerError(_NO_REGIONS)
-    rows = [f"{selector}: {preview}" for selector, (preview, _region) in offered.items()]
+    rows = [line for line, _region in offered]
     prompt = _REGION_PROMPT.format(
         goal_block=_task_block("EXTRACTION_GOAL", goal.strip() or _REGION_GOAL_FALLBACK),
         regions_block=frame_untrusted_block("PAGE_REGIONS", list(_PAGE_FRAME_WARNING), rows),
     )
     named = _parsed(await _ask(_REGION_SYSTEM, prompt, screenshot_b64), list)
-    labels: Dict[str, str] = {}
-    for pair in named:
-        if isinstance(pair, dict):
-            labels.setdefault(str(pair.get("selector") or ""), str(pair.get("label") or ""))
-    chosen = [(offered[selector][1], label) for selector, label in labels.items() if selector in offered]
+    labels: Dict[int, str] = {}
+    for entry in named:
+        if 1 <= (number := _named_region(entry)) <= len(offered):
+            labels.setdefault(number, str(entry.get("label") or ""))
+    chosen = [(offered[number - 1][1], label) for number, label in labels.items()]
     if named and not chosen:
         logger.warning("The model named %d regions and none is on the page", len(named))
         raise ModelAnswerError(_UNREADABLE)

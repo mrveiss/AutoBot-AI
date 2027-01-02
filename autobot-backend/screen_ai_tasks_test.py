@@ -202,7 +202,7 @@ _REGIONS = [_TITLE, _PRICE, _region("div.empty", "")]
 
 @pytest.mark.asyncio
 async def test_the_regions_the_model_names_come_back_with_its_labels(ask) -> None:
-    answer = '```json\n[{"selector": "table > tr:nth-child(2) > td.price", "label": "Price"}, {"selector": "h1"}]\n```'
+    answer = '```json\n[{"region": 2, "label": "Price"}, {"region": "1"}]\n```'
     model = ask(_Model("ollama", answer))
 
     chosen = await tasks.propose_page_regions(_SCREENSHOT, "the price of the chair", _REGIONS)
@@ -210,8 +210,20 @@ async def test_the_regions_the_model_names_come_back_with_its_labels(ask) -> Non
     assert chosen == [{**_PRICE, "text_preview": "Price"}, _TITLE]
     prompt = _prompt_sent(model)
     assert "the price of the chair" in prompt and "div.empty" not in prompt
-    assert f"{_PRICE['selector']}: {_PRICE['text_preview']}" in prompt, "a price is not a shell command"
+    assert f"2. {_PRICE['selector']}: {_PRICE['text_preview']}" in prompt, "a price is not a shell command"
     assert image_count(model.sent[0].messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_regions_whose_shortened_selectors_are_equal_are_told_apart(ask) -> None:
+    path = "div.card > " * 40
+    first, second = _region(f"{path}h2", "Garden chair"), _region(f"{path}p", "Out of stock")
+    model = ask(_Model("ollama", '[{"region": 2, "label": "Stock"}]'))
+
+    chosen = await tasks.propose_page_regions(_SCREENSHOT, "the stock", [first, second])
+
+    assert chosen == [{**second, "text_preview": "Stock"}]
+    assert "1. div.card" in _prompt_sent(model) and "2. div.card" in _prompt_sent(model)
 
 
 @pytest.mark.asyncio
@@ -223,7 +235,15 @@ async def test_no_region_is_an_answer_only_when_the_model_gave_it(ask) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "answer",
-    ["Sorry, I cannot help with that.", '{"selector": "h1"}', '[{"selector": "#not-on-the-page"}]', '["h1"]', "  "],
+    [
+        "Sorry, I cannot help with that.",
+        '{"region": 1}',
+        '[{"region": 3}]',
+        '[{"region": 0}]',
+        '[{"selector": "h1"}]',
+        "[1]",
+        "  ",
+    ],
 )
 async def test_an_answer_that_names_no_region_of_the_page_is_an_error(ask, answer: str) -> None:
     ask(_Model("ollama", answer))
@@ -319,7 +339,7 @@ async def _propose(goal: str):
 @pytest.mark.asyncio
 async def test_the_page_gets_the_proposed_regions_and_the_goal_is_not_logged(ask, monkeypatch, caplog) -> None:
     _open_page(monkeypatch)
-    ask(_Model("ollama", '[{"selector": "h1", "label": "Name"}]'))
+    ask(_Model("ollama", '[{"region": 1, "label": "Name"}]'))
     goal = "the salary of the person on this page"
     with caplog.at_level(logging.DEBUG), caplog.at_level(logging.DEBUG, logger=playwright_api.logger.name):
         response = await _propose(goal)
