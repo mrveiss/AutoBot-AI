@@ -104,7 +104,7 @@ def _framed_body(prompt: str) -> str:
 
 async def _prompt_for(ask, goal: str) -> str:
     model = ask(_Model("ollama", '{"summary": "ok"}'))
-    await tasks.analyze_screen(_SCREENSHOT, goal)
+    await tasks.analyze_screenshot(_SCREENSHOT, goal)
     return _prompt_sent(model)
 
 
@@ -344,7 +344,7 @@ async def test_the_page_gets_the_reason_when_there_is_no_answer(ask, monkeypatch
 @pytest.mark.asyncio
 async def test_a_screen_analysis_is_the_models_answer_and_nothing_else(ask) -> None:
     ask(_Model("ollama", '{"summary": "A login page", "ui_elements": []}'))
-    assert await tasks.analyze_screen(_SCREENSHOT, _SAFE_GOAL) == {"summary": "A login page", "ui_elements": []}
+    assert await tasks.analyze_screenshot(_SCREENSHOT, _SAFE_GOAL) == {"summary": "A login page", "ui_elements": []}
 
 
 @pytest.mark.asyncio
@@ -366,10 +366,10 @@ async def test_a_command_becomes_an_intent_with_actions(ask) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("question", ["analyze_screen", "command_to_actions"])
+@pytest.mark.parametrize("question", ["analyze_screenshot", "command_to_actions"])
 async def test_an_unreadable_answer_is_an_error_not_a_made_up_result(ask, question: str) -> None:
     ask(_Model("ollama", "I would click the button."))
-    arguments = (_SCREENSHOT, _SAFE_GOAL) if question == "analyze_screen" else ("open the editor",)
+    arguments = (_SCREENSHOT, _SAFE_GOAL) if question == "analyze_screenshot" else ("open the editor",)
     with pytest.raises(ModelAnswerError, match="could not be read"):
         await getattr(tasks, question)(*arguments)
 

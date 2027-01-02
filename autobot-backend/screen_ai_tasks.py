@@ -288,7 +288,7 @@ _COMMAND_PROMPT = """
         """
 
 
-async def analyze_screen(screenshot_b64: str, analysis_goal: str) -> Dict[str, Any]:
+async def analyze_screenshot(screenshot_b64: str, analysis_goal: str) -> Dict[str, Any]:
     """A detailed reading of one screenshot: summary, elements, text, possible actions, automation, context."""
     prompt = _ANALYSIS_PROMPT.format(goal_block=_render_goal_block(analysis_goal))
     return _parsed(await _ask(_ANALYSIS_SYSTEM, prompt, screenshot_b64), dict)
