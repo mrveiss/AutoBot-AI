@@ -136,3 +136,23 @@ register_env_var(
         range=(256, None),  # a whole line prefix fits the first chunk
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_FORWARDING_QUEUE_SIZE",
+        type=int,
+        default=10000,
+        description="Most log lines held for one forwarding destination; past it new ones are dropped (#24415).",
+        component="logging",
+        range=(1, None),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_FORWARDING_SEND_TIMEOUT_S",
+        type=float,
+        default=10.0,
+        description="Seconds one log forwarding connect or send may take, and the wait for queued lines at stop.",
+        component="logging",
+        range=(0.1, None),
+    )
+)

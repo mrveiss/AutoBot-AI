@@ -8,7 +8,7 @@ Before this fix, the upload endpoint's ``if not content.strip()`` guard only
 caught a document whose flattened text was blank. A scan stamped with a page
 number, Bates number, or filename on every page has non-empty text — pure
 boilerplate — and reached the KB as an unsearchable document. These tests
-call ``_extract_file_content`` and ``_has_usable_content`` — the exact
+call ``extract_file_content`` and ``has_usable_content`` — the exact
 function the endpoint calls, not a reimplementation of its logic — directly
 rather than the full HTTP endpoint (no test client / auth harness existed for
 this route before this PR). Calling the real decision function is what makes
@@ -53,17 +53,17 @@ def _born_digital_pdf(text: str) -> bytes:
 
 def _upload_guard_usable(filename: str, file_content: bytes) -> bool:
     """Call the upload endpoint's real usability decision, not a copy of it."""
-    from api.knowledge import _extract_file_content, _has_usable_content
+    from knowledge.upload_content import extract_file_content, has_usable_content
 
-    content, extracted_doc = _extract_file_content(filename, file_content)
-    return _has_usable_content(content, extracted_doc)
+    content, extracted_doc = extract_file_content(filename, file_content)
+    return has_usable_content(content, extracted_doc)
 
 
 def test_stamped_scan_fails_the_upload_guard_despite_nonzero_text():
     """#13884 finding 1: `content.strip()` alone would have let this through."""
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
 
-    content, extracted_doc = _extract_file_content("scan.pdf", _stamped_scan_pdf())
+    content, extracted_doc = extract_file_content("scan.pdf", _stamped_scan_pdf())
 
     assert content.strip() != "", "the stamp text itself is non-empty"
     assert extracted_doc is not None
@@ -78,10 +78,10 @@ def test_born_digital_pdf_passes_the_upload_guard_unchanged():
 
 
 def test_no_text_detail_names_ocr_for_a_stamped_scan():
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
     from knowledge.upload_rejections import no_text_detail as _no_text_detail
 
-    _, extracted_doc = _extract_file_content("scan.pdf", _stamped_scan_pdf())
+    _, extracted_doc = extract_file_content("scan.pdf", _stamped_scan_pdf())
     detail = _no_text_detail(extracted_doc)
 
     assert "OCR" in detail

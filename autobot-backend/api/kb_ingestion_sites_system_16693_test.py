@@ -145,8 +145,8 @@ async def test_an_admin_file_upload_is_written_system():
     kb.add_document = AsyncMock(return_value={"status": "success", "fact_id": "f1"})
     with (
         patch.object(mod, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
-        patch.object(mod, "_extract_file_content", return_value=("hello world", None)),
-        patch.object(mod, "_has_usable_content", return_value=True),
+        patch.object(mod, "extract_file_content", return_value=("hello world", None)),
+        patch.object(mod, "has_usable_content", return_value=True),
         patch.object(mod, "get_auth_middleware", MagicMock()),
         patch.object(mod, "audit_record", MagicMock()),
     ):

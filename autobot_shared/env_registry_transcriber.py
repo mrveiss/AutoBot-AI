@@ -51,6 +51,31 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_PROGRESS_WRITE_SECONDS",
+        type=float,
+        default=1.0,
+        description="Shortest time between two writes of one transcription run's progress to Redis (#18746).",
+        component="voice",
+        range=(0.1, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_PROGRESS_TTL_SECONDS",
+        type=int,
+        default=86400,
+        description=(
+            "How long a transcription run's progress entry is kept after its last write. A single call over a "
+            "long recording writes nothing while it works, so keep this above the longest such call (#18746)."
+        ),
+        component="voice",
+        range=(60, 604800),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE",
         type=float,
         default=0.5,

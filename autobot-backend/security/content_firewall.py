@@ -430,35 +430,25 @@ def trim_framed(content: str, max_chars: int) -> str:
 
 
 async def _emit_firewall_event(verdict: FirewallVerdict, task_id: str | None) -> None:
-    """Publish a SYSTEM event to the trajectory stream (reuses existing plumbing)."""
-    from events.types import create_system_event
+    """Announce a detection on the run's own task channel (#24407). Without a task id it is only logged.
 
-    event = create_system_event(
-        event_name="firewall_detection",
-        details={
-            "source": verdict.source.value,
-            "risk": verdict.risk.value,
-            "action": verdict.action.value,
-            "detected_patterns": verdict.detected_patterns,
-            "task_id": task_id,
-            "approval_id": verdict.approval_id,
-        },
-        level="warning" if verdict.blocked or verdict.escalated else "info",
-    )
+    Never on ``global``, which every signed-in client reads. The event carries the rating, not the content
+    and not what matched in it.
+    """
+    if not task_id:
+        return
+    from events.bus import publish_event
 
-    # Publish to the unified event bus (fire-and-forget).
+    details = {
+        "source": verdict.source.value,
+        "risk": verdict.risk.value,
+        "action": verdict.action.value,
+        "task_id": task_id,
+    }
     try:
-        from events.bus import _bus_publish_event  # type: ignore[import]
-
-        await _bus_publish_event(
-            "global",
-            "firewall_detection",
-            event.to_dict(),
-        )
+        await publish_event(f"task:{task_id}", "firewall_detection", details)
     except Exception:
-        logger.debug("ContentFirewall: bus publish unavailable, event logged only")
-
-    logger.info("ContentFirewall: trajectory event recorded (task=%s)", task_id)
+        logger.warning("ContentFirewall: the detection was not announced (task=%s)", task_id, exc_info=True)
 
 
 # ---------------------------------------------------------------------------

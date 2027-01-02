@@ -14,8 +14,9 @@ from pathlib import Path
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
-from utils.chromadb_client import get_all_paginated
+from utils.io_executor import run_in_analytics_executor
 
+from ..run_marker import read_rows_as_seen
 from ..storage import get_code_collection
 
 logger = get_logger(__name__)
@@ -67,7 +68,21 @@ def _make_relative_path(path: str, project_root: str) -> str:
         return path
 
 
-def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
+def _duplicates_from_rows(rows) -> list:
+    """The stored rows as the fallback answer lists them."""
+    return [
+        {
+            "file1": metadata.get("file1", ""),
+            "file2": metadata.get("file2", ""),
+            "similarity": float(metadata.get("similarity", 0)),
+            "lines": int(metadata.get("lines", 0)),
+            "code_snippet": metadata.get("code_snippet", ""),
+        }
+        for metadata in rows
+    ]
+
+
+async def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
     """
     Get cached duplicates from ChromaDB as fallback.
 
@@ -81,25 +96,15 @@ def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
         Fallback result dict or None if unavailable
     """
     source_id = require_source_id(source_id, "duplicate fallback query")
-    code_collection = get_code_collection(source_id)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         return None
 
     try:
         where_filter = {"$and": [{"type": "duplicate"}, {"source_id": source_id}]}
-        results = get_all_paginated(code_collection, where=where_filter, include=["metadatas"])
+        results = await read_rows_as_seen(code_collection, where_filter)
 
-        all_duplicates = []
-        for metadata in results.get("metadatas", []):
-            all_duplicates.append(
-                {
-                    "file1": metadata.get("file1", ""),
-                    "file2": metadata.get("file2", ""),
-                    "similarity": float(metadata.get("similarity", 0)),
-                    "lines": int(metadata.get("lines", 0)),
-                    "code_snippet": metadata.get("code_snippet", ""),
-                }
-            )
+        all_duplicates = await run_in_analytics_executor(_duplicates_from_rows, results.get("metadatas", []))
 
         return {
             "status": "success",

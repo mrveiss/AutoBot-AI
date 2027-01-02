@@ -9,6 +9,7 @@ Issue #381: Extracted from chat_knowledge_service.py god class refactoring.
 Contains the main ChatKnowledgeService class that coordinates knowledge retrieval.
 """
 
+import asyncio
 import time
 from typing import Any, Dict, List, Tuple
 
@@ -717,8 +718,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         """
         Get statistics about knowledge retrieval service.
 
-        Returns:
-            Dictionary with service statistics
+        Returns: a dictionary with service statistics.
         """
         rag_stats = self.rag_service.get_stats()
 
@@ -734,7 +734,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
 
         if self.doc_searcher and self.doc_searcher._initialized:
             try:
-                doc_count = self.doc_searcher._collection.count()
+                doc_count = await asyncio.to_thread(self.doc_searcher._collection.count)
                 stats["documentation_chunks"] = doc_count
             except Exception:
                 stats["documentation_chunks"] = 0

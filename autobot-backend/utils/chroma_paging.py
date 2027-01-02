@@ -23,8 +23,9 @@ from typing import Any, AsyncIterator, Callable, Iterator, Mapping
 
 from autobot_shared.env_utils import env_int_clamped
 
-#: Rows per page for metadata/ids-only reads.
-METADATA_PAGE_SIZE = env_int_clamped("AUTOBOT_CHROMA_METADATA_PAGE_SIZE", 2000, min_v=1, max_v=100_000)
+#: Rows per page for metadata/ids-only reads. A page costs about the same whatever its size, because the store
+#: evaluates ``where`` again for each one (#24586).
+METADATA_PAGE_SIZE = env_int_clamped("AUTOBOT_CHROMA_METADATA_PAGE_SIZE", 5000, min_v=1, max_v=100_000)
 #: Rows per page for embedding reads: smaller, because a row carries a full vector.
 EMBEDDING_PAGE_SIZE = env_int_clamped("AUTOBOT_CHROMA_EMBEDDING_PAGE_SIZE", 1000, min_v=1, max_v=50_000)
 

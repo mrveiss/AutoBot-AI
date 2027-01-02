@@ -24,6 +24,7 @@
 
 import { ref, computed, readonly, toRef } from 'vue'
 import { useRoles, type Role, type RoleSyncResult } from './useRoles'
+import { noteSyncActions } from './syncActions'
 import { formatCommitHash } from '@/utils/commitHashUtils'
 import slmApiClient from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
@@ -496,10 +497,7 @@ export function useCodeSync() {
     loading.value = true
     error.value = null
 
-    const payload = {
-      restart: options.restart ?? true,
-      strategy: options.strategy ?? 'graceful',
-    }
+    const payload = { restart: options.restart ?? true, strategy: options.strategy ?? 'graceful' }
 
     try {
       // rawRequest (single-shot, raw status): the SLM Manager self-restart path
@@ -537,7 +535,7 @@ export function useCodeSync() {
         return { success: false, message: error.value, node_id: nodeId }
       }
 
-      const data = (await response.json()) as SyncResponse
+      const data = noteSyncActions((await response.json()) as SyncResponse) // #23756: failed optional steps
 
       // Set error if sync failed
       if (!data.success) {

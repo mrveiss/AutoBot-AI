@@ -4,10 +4,16 @@
 // Author: mrveiss
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { HttpError } from '@autobot/ui'
+import en from '@/i18n/locales/en.json'
 import { useAutoResearch } from '../useAutoResearch'
 
 const mockGet = vi.fn()
 const mockPost = vi.fn()
+const mockCall = vi.fn()
+
+/** The typed read of the pending autoresearch rows. */
+const PENDING_READ = ['get', '/api/approval-gates/pending', { query: { source: 'autoresearch' } }] as const
 
 // useAutoResearch was migrated from useApi → useApiClient (GH#7446).
 // Mock the canonical surface so the stale vi.mock('../useApi') doesn't survive.
@@ -15,6 +21,7 @@ vi.mock('@/plugins/api', () => ({
   useApiClient: () => ({
     get: mockGet,
     post: mockPost,
+    call: mockCall,
   }),
 }))
 
@@ -81,6 +88,7 @@ describe('useAutoResearch', () => {
     vi.clearAllMocks()
     mockGet.mockReset()
     mockPost.mockReset()
+    mockCall.mockReset()
     mockShowSubtleErrorNotification.mockReset()
   })
 
@@ -110,17 +118,65 @@ describe('useAutoResearch', () => {
     expect(stats.value!.total_experiments).toBe(10)
   })
 
-  it('approveExperiment sends correct request', async () => {
-    mockPost.mockResolvedValue({})
-    mockGet.mockResolvedValue({ approvals: [] })
+  it('reads the pending autoresearch rows of the approval record', async () => {
+    mockCall.mockResolvedValue([
+      {
+        id: 'ap-1',
+        risk_tier: 'medium',
+        context: { session_id: 's1', experiment_id: 'e1', details: { metrics: { improvement_pct: 6.8 } } },
+      },
+    ])
 
-    const { approveExperiment } = useAutoResearch()
-    await approveExperiment('s1', 'e1')
+    const { pendingApprovals, fetchPendingApprovals } = useAutoResearch()
+    await fetchPendingApprovals()
 
-    expect(mockPost).toHaveBeenCalledWith(
-      '/autoresearch/approvals/s1/e1',
-      { decision: 'approved' },
+    expect(mockCall).toHaveBeenCalledWith(...PENDING_READ)
+    expect(pendingApprovals.value).toEqual([
+      { id: 'ap-1', session_id: 's1', experiment_id: 'e1', risk_tier: 'medium', metrics: { improvement_pct: 6.8 } },
+    ])
+  })
+
+  it('drops an older read that ends after a newer one', async () => {
+    let endOlderRead: (rows: unknown[]) => void = () => {}
+    mockCall.mockReturnValueOnce(new Promise((resolve) => (endOlderRead = resolve))).mockResolvedValueOnce([])
+    const research = useAutoResearch()
+
+    const older = research.fetchPendingApprovals()
+    await research.fetchPendingApprovals()
+    endOlderRead([{ id: 'ap-1', context: { session_id: 's1', experiment_id: 'e1' } }])
+    await older
+
+    expect(research.pendingApprovals.value).toEqual([])
+  })
+
+  it.each(['approve', 'reject'] as const)('%s decides the record and reads the list again', async (verb) => {
+    mockCall.mockImplementation((method: string) => Promise.resolve(method === 'get' ? [] : {}))
+    const research = useAutoResearch()
+
+    await (verb === 'approve' ? research.approveExperiment : research.rejectExperiment)('ap-1')
+
+    const decision = { path: { approval_id: 'ap-1' }, body: {} }
+    expect(mockCall).toHaveBeenCalledWith('post', `/api/approval-gates/{approval_id}/${verb}`, decision)
+    expect(mockCall).toHaveBeenCalledWith(...PENDING_READ)
+  })
+
+  it.each([
+    [400, en.autoResearch.errors.decisionClosed],
+    [403, en.autoResearch.errors.decisionRefused],
+    [500, en.autoResearch.errors.decisionFailed],
+  ])('a decision answered %s says why, reads the list again and frees the card', async (status, message) => {
+    mockCall.mockImplementation((method: string) =>
+      method === 'get' ? Promise.resolve([]) : Promise.reject(new HttpError(status)),
     )
+    const research = useAutoResearch()
+
+    const decided = research.approveExperiment('ap-1')
+    expect(research.decidingApprovals.value.has('ap-1')).toBe(true)
+    await decided
+
+    expect(mockShowSubtleErrorNotification).toHaveBeenCalledExactlyOnceWith('AutoResearch', message, 'warning')
+    expect(mockCall).toHaveBeenCalledWith(...PENDING_READ)
+    expect(research.decidingApprovals.value.size).toBe(0)
   })
 
   it('fetchExperiments sets error ref and shows notification on failure', async () => {

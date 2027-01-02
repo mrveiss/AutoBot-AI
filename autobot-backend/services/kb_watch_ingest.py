@@ -18,14 +18,20 @@ line distinguished the fixed code from the broken code and ingestion still never
 landed a single file (#17022).
 """
 
+import asyncio
+import os
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_content
+from autobot_shared.security.safe_open import ContainmentError, open_under_root
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.source_copies import WATCH_SOURCE
+from knowledge.upload_content import extract_file_content, has_usable_content, validate_file_upload
 from knowledge.write_scope import internal_write_scope
+from security.protected_paths import is_protected_path
 
 if TYPE_CHECKING:  # WatchFolderConfig lives in the watcher, which imports this module.
     from services.kb_folder_watcher import WatchFolderConfig
@@ -36,12 +42,6 @@ logger = get_logger(__name__)
 # Base already holds under a returned id, which is a landed ingest and not an error:
 # re-reading a watched file must not be reported as a failure.
 STORED_STATUSES = ("success", "duplicate")
-
-
-#: How many documents one watched path may resolve to. A path should map to one
-#: document; a higher cap exists so a duplicate ingest is cleaned up rather than
-#: half-removed, and so the count is reportable when it is not 1.
-MAX_REMOVAL_MATCHES = 25
 
 
 def build_watch_metadata(folder_id: str, config: "WatchFolderConfig", file_path: Path) -> Dict[str, Any]:
@@ -61,6 +61,45 @@ def build_watch_metadata(folder_id: str, config: "WatchFolderConfig", file_path:
         "file_path": str(file_path),
         "collection": config.collection,
     }
+
+
+def _read_below(root: str, file_path: Path) -> bytes:
+    """The file's bytes, opened below the watched folder: a link that leads out of it is refused (#24407).
+
+    A file in a protected place (the data directory, ``.env*``, ``.git``) is refused wherever the watched
+    folder is: in it, above it or below it. The size and the name pass the upload gate before anything is read.
+    """
+    fd, parts = open_under_root(root, file_path.relative_to(root).parts)
+    with os.fdopen(fd, "rb") as handle:
+        if is_protected_path(Path(os.path.realpath(root), *parts)):
+            raise ContainmentError("the file is in a protected place")
+        validate_file_upload(file_path.name, os.fstat(handle.fileno()).st_size)
+        return handle.read()
+
+
+async def read_watched_text(root: str, file_path: Path) -> Tuple[str, Dict[str, Any]]:
+    """The text of one watched file as an upload would store it (extracted, sanitised, credentials masked),
+    and its page metadata.
+
+    The text is empty when the file holds none. A scan, which has pages but no text layer, is refused instead.
+    """
+    from knowledge.query_sanitizer import sanitize_document
+    from knowledge.upload_pages import clean_upload_text
+    from knowledge.upload_rejections import UploadRejectionCode, extract_within_deadline, no_text_rejection
+
+    raw = await asyncio.to_thread(_read_below, root, file_path)
+    content, extracted = await extract_within_deadline(extract_file_content, file_path.name, raw)
+    if not has_usable_content(content, extracted):
+        rejection = no_text_rejection(extracted)
+        if rejection.detail_code == UploadRejectionCode.NO_TEXT_LAYER:
+            raise rejection  # not empty: keep what was stored from the version that could be read
+        return "", {}
+    return await asyncio.to_thread(
+        clean_upload_text,
+        content,
+        extracted,
+        lambda text: redact_content(sanitize_document(text, source="watch_folder").sanitized_text),
+    )
 
 
 def watched_document_id(folder_id: str, file_path: Path) -> str:
@@ -200,6 +239,7 @@ async def ingest_watched_file(
     config: "WatchFolderConfig",
     file_path: Path,
     content: str,
+    pages: "Dict[str, Any] | None" = None,
 ) -> Dict[str, Any]:
     """Land one watched file's text in the Knowledge Base, returning its result dict."""
     from knowledge import get_knowledge_base
@@ -218,7 +258,7 @@ async def ingest_watched_file(
         }
 
     kb = await get_knowledge_base()
-    metadata = build_watch_metadata(folder_id, config, file_path)
+    metadata = {**build_watch_metadata(folder_id, config, file_path), **(pages or {})}
     # The store is keyed by id; the name is kept beside it so a human reading a stored
     # document still sees what the folder was configured with (#17533).
     metadata["collection_name"] = metadata["collection"]
@@ -240,15 +280,19 @@ def ingest_stored(result: Dict[str, Any]) -> bool:
     return result.get("status") in STORED_STATUSES
 
 
-async def _delete_one(kb: Any, fact_id: str) -> "str | None":
-    """Delete one fact; return None when it is gone, else a failure description (#20183).
+#: What :func:`_delete_one` answers for a fact whose row is no longer the one that was judged.
+_CHANGED = "changed"
 
-    ``delete_fact`` reports failure by ``status="error"`` rather than raising, and a failed
+
+async def _delete_one(kb: Any, fact_id: str, checked: Dict[str, Any]) -> "str | None":
+    """Delete one fact if its row is still *checked*: None when gone, ``_CHANGED`` when kept, else the failure.
+
+    ``delete_fact_if_unchanged`` reports failure by ``status="error"`` rather than raising, and a failed
     vector delete keeps the row (#21261) -- so only ``success`` or an already-absent fact
     counts as removed; anything else is logged and returned for the caller to report.
     """
     try:
-        result = await kb.delete_fact(fact_id)
+        result = await kb.delete_fact_if_unchanged(fact_id, checked)
     except Exception as exc:  # noqa: BLE001 - one failure must not strand the rest
         logger.error("watched-file removal: delete_fact raised for %s: %s", fact_id, exc)
         return f"{type(exc).__name__}: {exc}"
@@ -256,74 +300,72 @@ async def _delete_one(kb: Any, fact_id: str) -> "str | None":
     message = (result or {}).get("message")
     if status == "success" or message == FACT_NOT_FOUND:
         return None
+    if status == _CHANGED:
+        return _CHANGED
     logger.error("watched-file removal: delete_fact failed for %s: %s", fact_id, message or status)
     return f"delete_fact returned {status}: {message}"
 
 
-async def remove_watched_file(file_path: Path) -> Dict[str, Any]:
-    """Remove Knowledge Base documents previously ingested from *file_path* (#17546).
+async def _delete_document(kb: Any, parts: "list[Tuple[str, Dict[str, Any]]]") -> "Tuple[int, int, list[str]]":
+    """Delete one document's facts: ``(removed, kept, failures)``.
 
-    A watched file that is deleted or renamed leaves its document behind; nothing
-    read the watcher's `change_type` to notice. Documents are addressed by the
-    ``file_path`` metadata key that :func:`build_watch_metadata` already records,
-    rather than by a doc_id derived from the path -- a derived id would only address
-    documents ingested after this change, so the delete would silently do nothing for
-    exactly the backlog the feature exists for.
-
-    Returns a result dict whose ``status`` distinguishes THREE outcomes that an empty
-    list cannot:
-
-    ``removed``     the documents were found and deleted (``removed`` counts them)
-    ``not_found``   the search ran and matched nothing
-    ``error``       the search or a delete failed, so nothing is known
-
-    That split matters because ``search_by_metadata`` returns ``fact_ids: []`` on
-    both a clean miss and an internal failure, separating them only by ``status`` --
-    a caller reading the list alone would report "nothing to remove" for a failed
-    lookup.
-
-    KNOWN CEILING: ``search_by_metadata`` scans only the first 500 fact keys
-    (``knowledge/metadata.py``), so on a large Knowledge Base a document can exist
-    and not be found. That is why ``not_found`` is a reportable outcome here rather
-    than a quiet success -- the caller records it, so an unremovable document is
-    visible instead of being indistinguishable from a file that was never ingested.
+    A part that changed since it was judged keeps itself and every part not yet deleted.
     """
-    from knowledge import get_knowledge_base
-
-    kb = await get_knowledge_base()
-    # Unfiltered by design, classified NOT_USER_FACING in the #16654 allowlist
-    # (_WATCH_RECONCILE): this runs from a filesystem observer with no user in context, and
-    # scoping a reconciliation delete to one user's view would skip the rows that user cannot
-    # see -- leaving documents for deleted files that nothing could then remove.
-    found = await kb.search_by_metadata("file_path", str(file_path), limit=MAX_REMOVAL_MATCHES)
-    if found.get("status") != "success":
-        return {
-            "status": "error",
-            "message": f"metadata search failed: {found.get('message', 'no message')}",
-            "removed": 0,
-        }
-
-    fact_ids = found.get("fact_ids") or []
-    if not fact_ids:
-        return {
-            "status": "not_found",
-            "message": ("no knowledge-base document records this file_path (searched the first 500 fact keys)"),
-            "removed": 0,
-        }
-
-    removed = 0
-    failures = []
-    for fact_id in fact_ids:
-        failure = await _delete_one(kb, fact_id)
+    removed, failures = 0, []
+    for position, (fact_id, checked) in enumerate(parts):
+        failure = await _delete_one(kb, fact_id, checked)
+        if failure == _CHANGED:
+            return removed, len(parts) - position, failures
         if failure is None:
             removed += 1
         else:
             failures.append(f"{fact_id}: {failure}")
+    return removed, 0, failures
 
+
+async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]:
+    """Remove what the watch folder stored from *file_path* (#17546, #24407).
+
+    All of it, however many chunks, and only it: a document a person has taken over stays.
+
+    The result's ``status``:
+
+    ``removed``     the documents were deleted (``removed`` counts the facts)
+    ``partly_removed``  a part changed during the deletes: some of its document is gone, ``kept`` facts stay
+    ``not_found``   nothing is stored from this file
+    ``kept``        what is stored from it belongs to a person by now
+    ``error``       the lookup or a delete failed
+    """
+    from knowledge import get_knowledge_base
+
+    try:
+        kb = await get_knowledge_base()
+        documents, kept = await kb.watched_file_facts(folder_id, str(file_path))
+    except Exception as exc:  # noqa: BLE001 - reported to the caller, which records it
+        logger.error("watched-file removal: lookup failed for %s: %s", file_path.name, exc, exc_info=True)
+        return {"status": "error", "message": f"lookup failed: {type(exc).__name__}", "removed": 0}
+
+    removed = 0
+    failures = []
+    partly = False
+    for parts in documents:
+        gone, stayed, failed = await _delete_document(kb, parts)
+        removed, kept, failures = removed + gone, kept + stayed, failures + failed
+        partly = partly or bool(gone and stayed)
+
+    if partly:
+        logger.warning("%s was removed only in part: %d fact(s) removed, %d kept", file_path.name, removed, kept)
+    elif kept:
+        logger.info("%d fact(s) stored from %s are a person's or changed, and stay", kept, file_path.name)
     if failures:
+        total = sum(len(parts) for parts in documents)
         return {
             "status": "error",
-            "message": f"removed {removed} of {len(fact_ids)}; failed: {'; '.join(failures)}",
+            "message": f"removed {removed} of {total}; failed: {'; '.join(failures)}",
             "removed": removed,
         }
-    return {"status": "removed", "removed": removed}
+    if partly:
+        return {"status": "partly_removed", "removed": removed, "kept": kept}
+    if removed:
+        return {"status": "removed", "removed": removed}
+    return {"status": "kept" if kept else "not_found", "removed": 0}

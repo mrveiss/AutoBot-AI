@@ -7,6 +7,7 @@
  * Form state and request bodies for the Log Forwarding page (#18734).
  * The list returns api_key/password MASKED, so credentials are never prefilled
  * and an update carries one only when the user typed a new value.
+ * An update carries only the fields the user changed (#24415).
  */
 import type {
   LogForwardingDestination,
@@ -66,9 +67,15 @@ export function buildCreateBody(form: LogForwardingForm): LogForwardingDestinati
   }
 }
 
-/** A credential is sent only when newly typed; a masked value must never round-trip. */
-export function buildUpdateBody(form: LogForwardingForm): LogForwardingDestinationUpdate {
-  const body: LogForwardingDestinationUpdate = buildCommonFields(form)
+/**
+ * Only what differs from the destination as loaded: what is shown for a field need not be what is saved.
+ * An emptied field differs, and goes as null. A credential is sent only when newly typed; a masked value must
+ * never round-trip.
+ */
+export function buildUpdateBody(form: LogForwardingForm, loaded: LogForwardingDestination): LogForwardingDestinationUpdate {
+  const was: Record<string, unknown> = buildCommonFields(formFromDestination(loaded))
+  const changed = Object.entries(buildCommonFields(form)).filter(([field, value]) => value !== was[field])
+  const body = Object.fromEntries(changed) as LogForwardingDestinationUpdate
   // "Remove" wins: it sends an explicit null (the handler clears it) even if a value was typed
   // before ticking it; otherwise a typed value is sent; otherwise the field is omitted (#18797).
   if (form.clear_api_key) body.api_key = null
@@ -102,7 +109,7 @@ export function formFromDestination(dest: LogForwardingDestination): LogForwardi
     type: dest.type,
     enabled: dest.enabled,
     url: dest.url ?? '',
-    syslog_protocol: dest.syslog_protocol,
+    syslog_protocol: dest.syslog_protocol ?? '', // the saved one is not known: nothing is chosen
     file_path: dest.file_path ?? '',
     username: dest.username ?? '',
     index: dest.index ?? '',

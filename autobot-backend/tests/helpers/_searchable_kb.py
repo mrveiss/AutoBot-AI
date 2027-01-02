@@ -33,6 +33,7 @@ class SearchableKB(StoringFakeKB, DocumentsMixin, BulkOperationsMixin):
 
     async def _vectorize_fact_in_chromadb(self, fact_id, content, _metadata, *_args, **_kwargs):
         self.vector_store.texts.setdefault(fact_id, content)  # as ChromaDB's add: an id it has stays as it is
+        return True
 
     async def _find_duplicate(self, *_args, **_kwargs):
         return {"fact_id": next(iter(self.rows))} if self.rows else None  # something similar is always there

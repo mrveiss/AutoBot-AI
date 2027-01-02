@@ -61,9 +61,11 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
             "autobot-backend/llc/services/goal.py",
             "autobot-backend/llc/scheduler/heartbeat_scheduler.py",
             "autobot-backend/llc/scheduler/session_checkpointer.py",
+            "autobot-backend/llc/scheduler/run_resume.py",
         ),
         rebuilt_by="SessionCheckpointer re-adds due agents to the heartbeat sorted set from the "
         "run rows; the checkout keys are NX locks with a TTL and the H2A brief is a TTL cache. "
+        "A provider's wait is the run's retry_after, read again before a resume; its score only says when to look. "
         "GoalService.upsert re-embeds a goal row, so the collection is rebuildable from Postgres.",
     ),
     "company_os_model": Concept(

@@ -27,6 +27,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.fixtures.paged_collection import PagedCollection
+
 
 def _write_module(directory: Path, filename: str, body: str) -> None:
     (directory / filename).write_text(body, encoding="utf-8")
@@ -191,16 +193,10 @@ class TestDependencyModuleLoadIsolation:
     async def test_where_filter_includes_source_id(self):
         from api.codebase_analytics.endpoints import dependencies as deps
 
-        captured: dict = {}
+        collection = PagedCollection()
+        await deps._load_modules_from_chromadb(collection, {}, source_id="A")
 
-        def fake_get_all_paginated(collection, where=None, include=None):
-            captured["where"] = where
-            return {"metadatas": []}
-
-        with patch.object(deps, "get_all_paginated", side_effect=fake_get_all_paginated):
-            await deps._load_modules_from_chromadb(MagicMock(), {}, source_id="A")
-
-        assert captured["where"] == {"$and": [{"type": {"$in": ["function", "class"]}}, {"source_id": "A"}]}
+        assert collection.calls[0]["where"] == {"$and": [{"type": {"$in": ["function", "class"]}}, {"source_id": "A"}]}
 
     async def test_source_b_load_never_returns_source_a_modules(self):
         """Simulates real ChromaDB filtering to prove no cross-source bleed."""
@@ -211,15 +207,18 @@ class TestDependencyModuleLoadIsolation:
             {"type": "function", "file_path": "b/mod_b.py", "source_id": "B"},
         ]
 
-        def fake_get_all_paginated(collection, where=None, include=None):
+        def paged_get(limit, offset, where, include):
             wanted = where["$and"][1]["source_id"]
-            return {"metadatas": [m for m in all_metadatas if m["source_id"] == wanted]}
+            rows = [m for m in all_metadatas if m["source_id"] == wanted][offset : offset + limit]
+            return {"ids": [m["file_path"] for m in rows], "metadatas": rows}
+
+        collection = MagicMock()
+        collection.get.side_effect = paged_get
 
         modules_a: dict = {}
         modules_b: dict = {}
-        with patch.object(deps, "get_all_paginated", side_effect=fake_get_all_paginated):
-            await deps._load_modules_from_chromadb(MagicMock(), modules_a, source_id="A")
-            await deps._load_modules_from_chromadb(MagicMock(), modules_b, source_id="B")
+        await deps._load_modules_from_chromadb(collection, modules_a, source_id="A")
+        await deps._load_modules_from_chromadb(collection, modules_b, source_id="B")
 
         assert "a/mod_a.py" in modules_a
         assert "b/mod_b.py" not in modules_a

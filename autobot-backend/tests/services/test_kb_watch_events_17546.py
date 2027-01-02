@@ -22,9 +22,9 @@ its own.
 """
 
 import ast
+import functools
 import inspect
 import textwrap
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,6 +41,8 @@ CONFIG = SimpleNamespace(
     category="uploads",
     tags=[],
     collection="notes",
+    enabled=True,
+    watching_stopped=False,
 )
 
 
@@ -87,43 +89,14 @@ def test_a_modification_to_a_file_never_seen_before_is_dispatched():
     assert watcher.dispatched == [("f1", "/watched/pre-existing.txt", "modified")]
 
 
-def test_the_debounce_still_suppresses_a_rapid_second_edit():
-    """The gate is gone; the thing it plausibly protected against is not.
-
-    Asserted because removing a guard and removing the protection are different
-    changes, and only one of them was intended.
-    """
+def test_every_event_is_handed_over():
+    """The handler drops no repeat: it could be the file's last write (#24407). The service waits for quiet."""
     watcher, handler = _handler()
 
     handler.on_modified(_event("/watched/a.txt"))
-    handler.on_modified(_event("/watched/a.txt"))
-
-    assert len(watcher.dispatched) == 1
-
-
-def test_a_debounced_path_dispatches_again_once_the_window_passes(monkeypatch):
-    monkeypatch.setattr(kb_folder_events, "DEBOUNCE_SECONDS", 0.0)
-    watcher, handler = _handler()
-
-    handler.on_modified(_event("/watched/a.txt"))
-    time.sleep(0.01)
     handler.on_modified(_event("/watched/a.txt"))
 
     assert len(watcher.dispatched) == 2
-
-
-def test_a_failed_handoff_is_not_recorded_as_handled():
-    """#15636's rule, re-asserted because #17547 moved the code around it.
-
-    ``dispatch_change`` returning None means nothing was scheduled. Stamping the
-    debounce anyway would make the next edit look like a rapid repeat and drop it too.
-    """
-    watcher, handler = _handler(accept=False)
-
-    handler.on_modified(_event("/watched/a.txt"))
-    handler.on_modified(_event("/watched/a.txt"))
-
-    assert len(watcher.dispatched) == 2, "a rejected hand-off must not debounce the retry"
 
 
 # ---------------------------------------------------------------------------
@@ -192,19 +165,22 @@ def test_an_unsupported_extension_is_dropped_on_delete_too():
 
 
 class _KB:
-    """Only the two methods the removal path uses, with the real return shapes."""
+    """Only the two methods the removal path uses."""
 
-    def __init__(self, search_result, delete_raises=None):
-        self._search = search_result
+    def __init__(self, fact_ids, delete_raises=None, lookup_raises=None):
+        self._fact_ids = fact_ids
         self._delete_raises = delete_raises
+        self._lookup_raises = lookup_raises
         self.searched = []
         self.deleted = []
 
-    async def search_by_metadata(self, field_name, value, operator="eq", limit=50):
-        self.searched.append((field_name, value, limit))
-        return self._search
+    async def watched_file_facts(self, folder_id, file_path):
+        self.searched.append((folder_id, file_path))
+        if self._lookup_raises:
+            raise self._lookup_raises
+        return [[(fact_id, {}) for fact_id in self._fact_ids]] if self._fact_ids else [], 0
 
-    async def delete_fact(self, fact_id):
+    async def delete_fact_if_unchanged(self, fact_id, checked):
         if self._delete_raises:
             raise self._delete_raises
         self.deleted.append(fact_id)
@@ -219,7 +195,7 @@ def remove(monkeypatch):
         import knowledge
 
         monkeypatch.setattr(knowledge, "get_knowledge_base", lambda: _coro(kb), raising=False)
-        return kb_watch_ingest.remove_watched_file
+        return functools.partial(kb_watch_ingest.remove_watched_file, "f1")
 
     async def _coro(value):
         return value
@@ -229,13 +205,13 @@ def remove(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_removing_a_file_deletes_every_document_recording_that_path(remove):
-    kb = _KB({"status": "success", "fact_ids": ["a", "b"], "count": 2})
+    kb = _KB(["a", "b"])
     result = await remove(kb)(Path("/watched/gone.txt"))
 
     assert result["status"] == "removed"
     assert result["removed"] == 2
     assert kb.deleted == ["a", "b"]
-    assert kb.searched[0][0] == "file_path", "documents are addressed by the metadata the ingest records"
+    assert kb.searched == [("f1", str(Path("/watched/gone.txt")))], "looked up as the ingest stored it"
 
 
 @pytest.mark.asyncio
@@ -243,14 +219,14 @@ async def test_a_delete_returning_error_status_is_not_counted_as_removed(remove)
     """#20183: delete_fact fails closed (status=error, row kept); the watcher must report it."""
 
     class _FailingKB(_KB):
-        async def delete_fact(self, fact_id):
+        async def delete_fact_if_unchanged(self, fact_id, checked):
             if fact_id == "b":
                 return {"status": "error", "message": "vector delete failed"}
             if fact_id == "c":
                 return {"status": "error", "message": FACT_NOT_FOUND}
-            return await super().delete_fact(fact_id)
+            return await super().delete_fact_if_unchanged(fact_id, checked)
 
-    kb = _FailingKB({"status": "success", "fact_ids": ["a", "b", "c"], "count": 3})
+    kb = _FailingKB(["a", "b", "c"])
     result = await remove(kb)(Path("/watched/gone.txt"))
 
     assert result["status"] == "error"
@@ -260,7 +236,7 @@ async def test_a_delete_returning_error_status_is_not_counted_as_removed(remove)
 
 @pytest.mark.asyncio
 async def test_a_clean_miss_reports_not_found_rather_than_success(remove):
-    kb = _KB({"status": "success", "fact_ids": [], "count": 0})
+    kb = _KB([])
     result = await remove(kb)(Path("/watched/never-ingested.txt"))
 
     assert result["status"] == "not_found"
@@ -268,25 +244,19 @@ async def test_a_clean_miss_reports_not_found_rather_than_success(remove):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_search_is_an_error_not_a_clean_miss(remove):
-    """The one that matters most here.
-
-    ``search_by_metadata`` returns ``fact_ids: []`` for BOTH a genuine miss and an
-    internal failure, separating them only by ``status``. A caller reading the list
-    would report "nothing to remove" for a lookup that never ran — a failed
-    measurement wearing a real one's shape.
-    """
-    kb = _KB({"status": "error", "message": "Metadata operation failed", "fact_ids": []})
+async def test_a_failed_lookup_is_an_error_not_a_clean_miss(remove):
+    """A lookup that never ran must not read as "nothing to remove"."""
+    kb = _KB([], lookup_raises=RuntimeError("store down"))
     result = await remove(kb)(Path("/watched/gone.txt"))
 
     assert result["status"] == "error"
-    assert "Metadata operation failed" in result["message"]
+    assert "store down" in result["message"]
     assert kb.deleted == []
 
 
 @pytest.mark.asyncio
 async def test_a_delete_that_raises_reports_error_and_says_how_far_it_got(remove):
-    kb = _KB({"status": "success", "fact_ids": ["a"], "count": 1}, delete_raises=RuntimeError("redis down"))
+    kb = _KB(["a"], delete_raises=RuntimeError("redis down"))
     result = await remove(kb)(Path("/watched/gone.txt"))
 
     assert result["status"] == "error"
@@ -328,26 +298,23 @@ async def test_the_processor_routes_a_delete_to_removal_and_never_reads_the_file
 
 
 @pytest.mark.asyncio
-async def test_a_removal_that_cannot_find_the_document_is_recorded_not_swallowed(monkeypatch):
-    """`search_by_metadata` scans a bounded prefix of fact keys, so "no document
-    records this path" and "the document is past the scan" are the same empty list.
-    The second is a document nothing can now remove, and it must not look like a
-    file that was never ingested."""
-    from services import kb_watch_ingest
+async def test_a_removal_that_failed_is_recorded_not_swallowed(monkeypatch):
+    """A document that could not be removed must not look like a file that was never ingested."""
+    from services import kb_folder_watcher
     from services.kb_folder_watcher import KBFolderWatcherService
 
     service = KBFolderWatcherService.__new__(KBFolderWatcherService)
     service._stats = {"f1": {"files_ingested": 0, "errors": 0}}
 
-    async def _not_found(file_path):
-        return {"status": "not_found", "message": "searched the first 500 fact keys", "removed": 0}
+    async def _failed(folder_id, file_path):
+        return {"status": "error", "message": "lookup failed: store down", "removed": 0}
 
-    monkeypatch.setattr(kb_watch_ingest, "remove_watched_file", _not_found)
+    monkeypatch.setattr(kb_folder_watcher, "remove_watched_file", _failed)
 
     await service._remove_ingested_file("f1", Path("/watched/gone.txt"))
 
     assert service._stats["f1"]["errors"] == 1
-    assert "500" in service._stats["f1"]["last_error"]
+    assert "store down" in service._stats["f1"]["last_error"]
 
 
 # ---------------------------------------------------------------------------
@@ -393,21 +360,10 @@ def test_a_file_type_disabled_for_the_folder_says_so(caplog):
     assert "csv" in message
 
 
-def test_a_debounced_edit_says_it_was_coalesced_and_not_refused(caplog):
-    watcher, handler = _handler()
-    handler.on_modified(_event("/watched/notes.txt"))
-    with caplog.at_level("DEBUG", logger=kb_folder_events.__name__):
-        handler.on_modified(_event("/watched/notes.txt"))
-    assert len(watcher.dispatched) == 1
-    [record] = _drop_records(caplog)
-    assert "coalescing" in record.getMessage()
-    assert "debounce" in record.getMessage()
-
-
 def test_a_failed_handoff_is_a_warning_naming_the_file(caplog):
     """#15636's silent failure. This is the one drop that is not routine.
 
-    It is a `warning` where the other three are `debug`: the other three are the
+    It is a `warning` where the other two are `debug`: the other two are the
     handler deciding correctly, this one is work the user asked for going nowhere.
     """
     watcher, handler = _handler(accept=False)
@@ -445,7 +401,7 @@ def test_two_files_with_the_same_name_in_different_folders_are_told_apart(caplog
 
 
 def test_a_dispatched_event_is_not_reported_as_a_drop(caplog):
-    """The contrast pair for all four above: the success path logs no drop.
+    """The contrast pair for the drops above: the success path logs no drop.
 
     Without this, every assertion above is satisfied by a module that logs the
     same sentence unconditionally -- which would be `MEASUREMENT_DISCIPLINE.md`'s
@@ -537,8 +493,9 @@ def test_the_drop_site_check_requires_the_log_to_come_first(label: str, source: 
 def test_every_return_in_handle_change_logs_first():
     """The structural guard, so a future `return` added here cannot be silent.
 
-    The four tests above cover the four returns that exist today; this one fails
-    if a fifth is added without a reason beside it. A sweep over the source rather
+    The tests above cover the two returns that exist today (extension, file type)
+    and the failed hand-off; this one fails if a third return is added without a
+    reason beside it. A sweep over the source rather
     than over behaviour, deliberately -- the behaviour of a branch nobody thought
     to write a test for is exactly what is unreachable from a behavioural test.
     """
@@ -546,8 +503,8 @@ def test_every_return_in_handle_change_logs_first():
     [function] = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
 
     total, logged = _drop_sites(function)
-    assert total == 4, f"expected the 4 known drop sites, found {total}"
-    assert logged == 4, (
+    assert total == 2, f"expected the 2 known drop sites, found {total}"
+    assert logged == 2, (
         f"{total - logged} of the {total} early returns in `_handle_change` drop a watch-folder "
         "event without logging a reason first (#17547 AC3). A silent return is indistinguishable "
         "from watchdog never firing, which is the state this issue exists to end. A `logger` call "
