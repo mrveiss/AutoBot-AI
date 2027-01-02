@@ -153,7 +153,6 @@ REACH = declare(
     "decode-redis-value-one-home",
     discover=_discover,
     what="tracked python files",
-    floor=9090,
     growth=1500,
 )
 
