@@ -60,7 +60,7 @@ class ModuleGrowth:
         return None if self.start_kb is None or self.end_kb is None else self.end_kb - self.start_kb
 
 
-def module_of(nodeid: str) -> str:
+def module_of_nodeid(nodeid: str) -> str:
     """The test module of a node id: everything before the first ``::``."""
     return nodeid.split("::", 1)[0]
 
@@ -86,7 +86,7 @@ class GrowthTracker:
         return (None, None) if got is None else got
 
     def test_started(self, nodeid: str) -> None:
-        module = module_of(nodeid)
+        module = module_of_nodeid(nodeid)
         if self._open is not None and self._open.module != module:
             self.finish()
         if self._open is None:

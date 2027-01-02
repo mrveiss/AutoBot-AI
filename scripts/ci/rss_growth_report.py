@@ -22,7 +22,7 @@ from pathlib import Path
 TOP_DEFAULT = 20
 
 
-def load(directory: Path, skipped: list[str] | None = None) -> list[dict]:
+def load_growth_records(directory: Path, skipped: list[str] | None = None) -> list[dict]:
     """Every record of every worker file; none found or an unreadable file raises, never reads as an empty set.
 
     A line that does not parse (a write that was cut off) is left out and added to ``skipped``.
@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     skipped: list[str] = []
     try:
-        rows = load(args.directory, skipped)
+        rows = load_growth_records(args.directory, skipped)
     except FileNotFoundError as exc:
         # A scoped stack shard may run no test, and a measurement never decides the shard's verdict: say so, loudly.
         sys.stdout.write(f"No worker memory growth records for {args.label}: {exc}\n")

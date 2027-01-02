@@ -79,7 +79,7 @@ def _no_ceiling(reach: Any) -> str:
     return ""
 
 
-def evaluate(reach: Any, root: Path, base_population: Callable[[Any], int]) -> Headroom:
+def evaluate_reach(reach: Any, root: Path, base_population: Callable[[Any], int]) -> Headroom:
     """The headroom of one declaration on *root*. Never raises for a declaration it merely cannot read."""
     reason = _no_ceiling(reach)
     if reason:
@@ -99,7 +99,7 @@ def evaluate(reach: Any, root: Path, base_population: Callable[[Any], int]) -> H
 
 
 def evaluate_all(reaches: Iterable[Any], root: Path, base_population: Callable[[Any], int]) -> list[Headroom]:
-    return [evaluate(reach, root, base_population) for reach in reaches]
+    return [evaluate_reach(reach, root, base_population) for reach in reaches]
 
 
 def import_failure_rows(failures: dict[str, str]) -> list[Headroom]:
@@ -110,7 +110,7 @@ def import_failure_rows(failures: dict[str, str]) -> list[Headroom]:
     ]
 
 
-def failing(rows: Iterable[Headroom]) -> list[Headroom]:
+def breaching_rows(rows: Iterable[Headroom]) -> list[Headroom]:
     """What the landing run fails on: a ceiling this tree crosses. An inherited breach is reported, not failed."""
     return [row for row in rows if row.verdict is Verdict.WOULD_BREACH]
 

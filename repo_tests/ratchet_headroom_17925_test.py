@@ -24,10 +24,10 @@ from repo_tests._ratchet_headroom import (
     OK,
     WOULD_BREACH,
     Verdict,
+    breaching_rows,
     ceiling_of,
     classify,
-    evaluate,
-    failing,
+    evaluate_reach,
     import_failure_rows,
     render,
 )
@@ -60,22 +60,22 @@ def test_the_ceiling_is_floor_plus_skips_plus_growth() -> None:
 
 def test_one_under_exactly_at_and_one_over_the_ceiling_have_three_different_verdicts(tmp_path: Path) -> None:
     ceiling = ceiling_of(10, 2, 0)
-    under = evaluate(_declaration("synthetic-under", ceiling - 1), tmp_path, _no_base)
-    at = evaluate(_declaration("synthetic-at", ceiling), tmp_path, _no_base)
-    over = evaluate(_declaration("synthetic-over", ceiling + 1), tmp_path, lambda _r: ceiling)
+    under = evaluate_reach(_declaration("synthetic-under", ceiling - 1), tmp_path, _no_base)
+    at = evaluate_reach(_declaration("synthetic-at", ceiling), tmp_path, _no_base)
+    over = evaluate_reach(_declaration("synthetic-over", ceiling + 1), tmp_path, lambda _r: ceiling)
     assert (under.verdict.value, at.verdict.value, over.verdict.value) == (OK, AT_CEILING, WOULD_BREACH)
     assert (under.headroom, at.headroom, over.headroom) == (1, 0, -1), "headroom 0 is visible before -1"
-    assert failing([under, at, over]) == [over], "only the tree that crosses the line fails"
+    assert breaching_rows([under, at, over]) == [over], "only the tree that crosses the line fails"
 
 
 def test_a_breach_the_base_already_had_is_reported_not_blamed(tmp_path: Path) -> None:
-    row = evaluate(_declaration("synthetic-inherited", 13), tmp_path, lambda _r: 13)
+    row = evaluate_reach(_declaration("synthetic-inherited", 13), tmp_path, lambda _r: 13)
     assert row.verdict.value == ALREADY_BREACHING and row.base_count == 13 and row.headroom == -1
-    assert failing([row]) == []
+    assert breaching_rows([row]) == []
 
 
 def test_a_base_within_the_ceiling_makes_the_tip_the_cause(tmp_path: Path) -> None:
-    row = evaluate(_declaration("synthetic-caused", 13), tmp_path, lambda _r: 12)
+    row = evaluate_reach(_declaration("synthetic-caused", 13), tmp_path, lambda _r: 12)
     assert row.verdict.value == WOULD_BREACH and row.base_count == 12
 
 
@@ -83,16 +83,16 @@ def test_a_breach_whose_base_cannot_be_read_is_not_cleared(tmp_path: Path) -> No
     def unreadable(_reach: object) -> int:
         raise RuntimeError("no base")
 
-    row = evaluate(_declaration("synthetic-no-base", 13), tmp_path, unreadable)
+    row = evaluate_reach(_declaration("synthetic-no-base", 13), tmp_path, unreadable)
     assert row.verdict is Verdict.WOULD_BREACH and "base unreadable" in row.reason
-    assert failing([row]) == [row]
+    assert breaching_rows([row]) == [row]
 
 
 def test_declarations_with_no_absolute_ceiling_are_named_not_counted_clean(tmp_path: Path) -> None:
-    relative = evaluate(_declaration("synthetic-relative", 5, fraction=0.5), tmp_path, _no_base)
-    computed = evaluate(_declaration("synthetic-computed", 5, floor=0), tmp_path, _no_base)
+    relative = evaluate_reach(_declaration("synthetic-relative", 5, fraction=0.5), tmp_path, _no_base)
+    computed = evaluate_reach(_declaration("synthetic-computed", 5, floor=0), tmp_path, _no_base)
     assert relative.verdict.value == computed.verdict.value == NOT_EVALUATED
-    report = render([relative, computed, evaluate(_declaration("synthetic-at-2", 12), tmp_path, _no_base)])
+    report = render([relative, computed, evaluate_reach(_declaration("synthetic-at-2", 12), tmp_path, _no_base)])
     assert (
         "- `synthetic-relative`: relative" in report
         and "- `synthetic-computed`: floor computed from the base" in report
@@ -102,7 +102,7 @@ def test_declarations_with_no_absolute_ceiling_are_named_not_counted_clean(tmp_p
 
 
 def test_a_pin_the_base_can_bound_has_no_ceiling(tmp_path: Path) -> None:
-    row = evaluate(_declaration("synthetic-lower-limit", 500, growth=2), tmp_path, _no_base)
+    row = evaluate_reach(_declaration("synthetic-lower-limit", 500, growth=2), tmp_path, _no_base)
     assert row.verdict.value == NOT_EVALUATED and "#23800" in row.reason
 
 
@@ -111,7 +111,7 @@ def test_a_sweep_that_cannot_run_is_not_evaluated_not_clean(tmp_path: Path) -> N
         raise AssertionError("sweep broke")
 
     reach = Reach(name="synthetic-broken", discover=broken, pinned_floor=10, what="items")
-    row = evaluate(reach, tmp_path, _no_base)
+    row = evaluate_reach(reach, tmp_path, _no_base)
     assert row.verdict.value == NOT_EVALUATED and "sweep failed" in row.reason
 
 
@@ -135,7 +135,9 @@ def test_every_absolute_ratchet_has_headroom_on_the_tree_that_lands() -> None:
     import_failures = import_every_guard()
     declared = [r for r in REGISTRY.values() if not r.name.startswith("self-check::") and r.module]
     assert len(declared) >= 100, f"the population (registered declarations) reads as empty: {len(declared)}"
-    rows = [evaluate(reach, repo_root(), base_population) for reach in declared] + import_failure_rows(import_failures)
+    rows = [evaluate_reach(reach, repo_root(), base_population) for reach in declared] + import_failure_rows(
+        import_failures
+    )
     assert any(r.verdict is not Verdict.NOT_EVALUATED for r in rows), "no absolute declaration was evaluated"
     report = render(rows)
     print(report)
@@ -143,7 +145,7 @@ def test_every_absolute_ratchet_has_headroom_on_the_tree_that_lands() -> None:
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(report)
-    crossed = failing(rows)
+    crossed = breaching_rows(rows)
     if not staleness_enforced():  # a stack tip, train head or merge group enforces; elsewhere the report is the product
         return
     assert not crossed, "this tree crosses an absolute ratchet ceiling the base was within:\n" + "\n".join(

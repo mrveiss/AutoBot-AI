@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 from repo_tests._paths import repo_root
-from repo_tests.worker_rss_growth import GrowthTracker, module_of
+from repo_tests.worker_rss_growth import GrowthTracker, module_of_nodeid
 
 _ROOT = repo_root()
 sys.path.insert(0, str(_ROOT / "scripts" / "ci"))
@@ -52,7 +52,7 @@ def test_finish_with_no_test_started_records_nothing() -> None:
 
 
 def test_module_of_takes_everything_before_the_first_separator() -> None:
-    assert module_of("pkg/a_test.py::Cls::test_x[1::2]") == "pkg/a_test.py"
+    assert module_of_nodeid("pkg/a_test.py::Cls::test_x[1::2]") == "pkg/a_test.py"
 
 
 def test_the_written_records_are_what_the_report_reads_biggest_grower_first(tmp_path: Path) -> None:
@@ -62,7 +62,7 @@ def test_the_written_records_are_what_the_report_reads_biggest_grower_first(tmp_
     low.finish()
     high.test_started("big_test.py::t")
     high.finish()
-    text = report.render(report.load(tmp_path), top=1, label="shard 3")
+    text = report.render(report.load_growth_records(tmp_path), top=1, label="shard 3")
     assert "| 1 | big_test.py | gw1 |" in text and "small_test.py" not in text
     assert "highest worker peak" in text and "shard 3" in text
 
@@ -71,7 +71,9 @@ def test_a_closed_module_is_on_disk_before_the_session_ends(tmp_path: Path) -> N
     tracker = _tracker((0, 0), (100, 100), (100, 100), directory=tmp_path)
     tracker.test_started("a_test.py::t")
     tracker.test_started("b_test.py::t")
-    assert [r["module"] for r in report.load(tmp_path)] == ["a_test.py"], "a worker killed here keeps this line"
+    assert [r["module"] for r in report.load_growth_records(tmp_path)] == [
+        "a_test.py"
+    ], "a worker killed here keeps this line"
 
 
 def test_the_report_names_unmeasured_records_instead_of_ranking_them(tmp_path: Path) -> None:
@@ -90,13 +92,13 @@ def test_the_report_names_unmeasured_records_instead_of_ranking_them(tmp_path: P
         + "\n",
         encoding="utf-8",
     )
-    text = report.render(report.load(tmp_path), top=20, label="x")
+    text = report.render(report.load_growth_records(tmp_path), top=20, label="x")
     assert "0 module records measured, 1 with an unreadable meter" in text and "| 1 |" not in text
 
 
 def test_an_empty_directory_is_named_as_unrecorded_never_as_an_empty_ranking(tmp_path: Path, capsys) -> None:
     with pytest.raises(FileNotFoundError):
-        report.load(tmp_path)
+        report.load_growth_records(tmp_path)
     assert report.main([str(tmp_path)]) == 0
     out = capsys.readouterr()
     assert "No worker memory growth records" in out.out and "::warning title=rss growth report::" in out.err
