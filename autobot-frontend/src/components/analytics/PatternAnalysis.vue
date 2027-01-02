@@ -1,13 +1,26 @@
 <template>
   <div class="pattern-analysis-section analytics-section">
-    <h3>
-      <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
-      <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
-      <button @click="runAnalysis" :disabled="analyzing || !rootPath" class="section-action-btn">
-        <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
-        {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
-      </button>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="puzzle-piece"
+      :title="$t('analytics.patterns.title')"
+      :count="totalPatterns > 0 ? `(${$t('analytics.patterns.patternsCount', { count: totalPatterns })})` : ''"
+      :loading="loading"
+      :export-reason="hasResults ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="loadCachedData"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          variant="primary"
+          class="section-scan-btn"
+          icon="search"
+          :label="analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns')"
+          :loading="analyzing"
+          :reason="rootPath ? '' : $t('analytics.codebase.sectionHeader.needsSourcePath')"
+          @click="runAnalysis"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
     <!-- Progress Bar (shown above results while analyzing) -->
     <div v-if="analyzing" class="loading-state">
@@ -26,10 +39,10 @@
     <div v-if="!analyzing && wasInterrupted" class="interrupted-state">
       <Icon name="info-circle" />
       {{ $t('analytics.patterns.interrupted') }}
-      <button @click="runAnalysis" :disabled="!rootPath" class="rerun-btn">
+      <BaseButton variant="primary" size="sm" :disabled="!rootPath" @click="runAnalysis">
         <Icon name="redo" /> {{ $t('analytics.patterns.rerunAnalysis') }}
-      </button>
-      <button @click="reset" class="dismiss-btn">
+      </BaseButton>
+      <button @click="dismissError" class="dismiss-btn">
         <Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}
       </button>
     </div>
@@ -42,9 +55,8 @@
     >
       <template #icon><Icon name="exclamation-triangle" /></template>
       <template #actions>
-        <button @click="reset" class="retry-btn">
-          <Icon name="redo" /> {{ $t('analytics.patterns.reset') }}
-        </button>
+        <button @click="retryFailed" class="retry-btn"><Icon name="redo" /> {{ $t('analytics.codebase.actions.retry') }}</button>
+        <button @click="dismissError" class="dismiss-btn"><Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}</button>
       </template>
     </EmptyState>
 
@@ -257,12 +269,16 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import { EmptyState, useShowMore } from '@autobot/ui'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
+import type { PatternResults } from '@/composables/analytics/sectionExportData'
+import { BaseButton, EmptyState, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { watch, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { usePatternAnalysis, type PatternAnalysisReport, type CodeLocation } from '@/composables/usePatternAnalysis'
+import { type PatternAnalysisReport, type CodeLocation } from '@/composables/usePatternAnalysis'
+import { useRetryablePatternAnalysis } from '@/composables/analytics/useRetryablePatternAnalysis'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()
@@ -275,6 +291,8 @@ const props = defineProps<{ rootPath: string; autoLoad?: boolean; withSourceId: 
 const emit = defineEmits<{
   (e: 'analysis-complete', report: PatternAnalysisReport): void
   (e: 'error', message: string): void
+  (e: 'results', results: PatternResults | null): void
+  (e: 'export', format: 'md' | 'json'): void
 }>()
 
 // Use composable
@@ -304,8 +322,8 @@ const {
   getStorageStats,
   clearStorage: clearStorageApi,
   reset,
-  loadCachedData
-} = usePatternAnalysis((url: string) => props.withSourceId(url))
+  loadCachedData, retryable, retryFailed, dismissError
+} = useRetryablePatternAnalysis((url: string) => props.withSourceId(url))
 
 // #12741: a capped list is expandable; the notice below it is the control.
 const PAGE_SIZE = 20
@@ -321,7 +339,7 @@ const sectionsLoaded = reactive({
 })
 
 // Run full analysis
-const runAnalysis = async () => {
+const runAnalysis = retryable(async () => {
   if (!props.rootPath) return
 
   const success = await analyzePatterns(undefined, {
@@ -334,7 +352,7 @@ const runAnalysis = async () => {
   if (success && analysisReport.value) {
     emit('analysis-complete', analysisReport.value)
   }
-}
+})
 
 // Clear storage handler
 const clearStorage = async () => {
@@ -417,6 +435,15 @@ watch(() => isSectionExpanded('refactoring'), async (expanded) => {
   }
 })
 
+// The page exports what this panel holds (#24514).
+watch(
+  [analysisReport, duplicatePatterns, regexOpportunities, complexityHotspots, refactoringSuggestions],
+  ([report, duplicates, regex, complexity, refactoring]) => {
+    emit('results', hasResults.value ? { report, duplicates, regex, complexity, refactoring } : null)
+  },
+  { immediate: true },
+)
+
 // Auto-load on mount - use fast cached loading (Issue #208)
 onMounted(async () => {
   if (props.autoLoad) {
@@ -439,7 +466,7 @@ watch(() => props.rootPath, async (newPath) => {
 
 // Expose methods for parent component access (Issue #208)
 defineExpose({
-  runAnalysis,
+  runAnalysis, loadCachedData,
   getSummary,
   getDuplicates,
   getRegexOpportunities,
@@ -467,49 +494,6 @@ defineExpose({
   margin-bottom: var(--spacing-4);
 }
 
-.pattern-analysis-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  margin: 0 0 var(--spacing-4) 0;
-  font-size: var(--text-lg);
-  color: var(--text-primary);
-}
-
-.pattern-analysis-section h3 .icon {
-  color: var(--color-purple);
-}
-
-.total-count {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  font-weight: var(--font-normal);
-}
-
-.section-action-btn {
-  margin-left: auto;
-  padding: var(--spacing-1-5) var(--spacing-3);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  transition: background var(--duration-200) var(--ease-in-out);
-}
-
-.section-action-btn:hover:not(:disabled) {
-  background: var(--color-purple-dark);
-}
-
-.section-action-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
 .loading-state {
   padding: var(--spacing-5);
   text-align: center;
@@ -533,7 +517,7 @@ defineExpose({
 
 .mini-progress-bar {
   height: 100%;
-  background: var(--color-purple);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-in-out);
 }
 
@@ -550,26 +534,8 @@ defineExpose({
   flex-wrap: wrap;
 }
 
-.rerun-btn {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-}
-
-.rerun-btn:hover:not(:disabled) {
-  background: var(--color-purple-dark);
-}
-
-.rerun-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.interrupted-state [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 .dismiss-btn {
@@ -646,11 +612,11 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
-.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--alert-text); }
-.severity-badge.severity-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.severity-badge.severity-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
-.severity-badge.severity-low { background: var(--color-success-bg); color: var(--ok-fg); }
-.severity-badge.severity-info { background: var(--color-info-bg); color: var(--info-fg); }
+.severity-badge.severity-critical { background: var(--bad-bg); color: var(--bad-fg); }
+.severity-badge.severity-high { background: var(--warn-bg); color: var(--warn-fg); }
+.severity-badge.severity-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.severity-badge.severity-low { background: var(--ok-bg); color: var(--ok-fg); }
+.severity-badge.severity-info { background: var(--info-bg); color: var(--info-fg); }
 
 /* Accordion */
 .accordion-group {
@@ -717,8 +683,8 @@ defineExpose({
 
 .pattern-badge {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
 }
@@ -823,7 +789,7 @@ defineExpose({
 
 .metric-good { color: var(--ok-fg); }
 .metric-moderate { color: var(--warn-fg); }
-.metric-warning { color: var(--chart-orange); }
+.metric-warning { color: var(--warn-fg); }
 .metric-critical { color: var(--alert-text); }
 
 /* Refactoring Items */
@@ -853,10 +819,10 @@ defineExpose({
   font-size: var(--text-xs);
 }
 
-.effort-low { background: var(--color-success-bg); color: var(--ok-fg); }
-.effort-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
-.effort-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.effort-very-high { background: var(--color-error-bg); color: var(--alert-text); }
+.effort-low { background: var(--ok-bg); color: var(--ok-fg); }
+.effort-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.effort-high { background: var(--warn-bg); color: var(--warn-fg); }
+.effort-very-high { background: var(--bad-bg); color: var(--bad-fg); }
 
 .refactoring-description {
   font-size: var(--text-sm);
@@ -873,7 +839,7 @@ defineExpose({
 
 .benefit-tag {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-success-bg);
+  background: var(--ok-bg);
   color: var(--ok-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);

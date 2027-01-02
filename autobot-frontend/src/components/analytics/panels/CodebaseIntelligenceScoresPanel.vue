@@ -6,42 +6,41 @@
 <!-- Issue #3073: Wired HealthScoreGauge, health/quality scores, suggestions, and analysis history -->
 <template>
   <div class="code-intelligence-scores-section analytics-section">
-    <h3>
-      <Icon name="shield-alt" /> {{ $t('analytics.codebase.intelligence.scoresTitle') }}
-      <button
-        @click="emit('refresh-all')"
-        :disabled="securityLoading || performanceLoading || redisLoading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="securityLoading || performanceLoading || redisLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading || performanceLoading || redisLoading" />
-      </button>
-      <SectionExportButtons v-if="hasResults" @export="(fmt) => emit('export', fmt)" />
-    </h3>
+    <AnalyticsSectionHeader
+      icon="shield-alt"
+      :title="$t('analytics.codebase.intelligence.scoresTitle')"
+      :loading="securityLoading || performanceLoading || redisLoading || !!healthLoading || !!qualityLoading"
+      :export-reason="hasResults ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="scanReason"
+      @refresh="emit('refresh-all')"
+      @export="(fmt) => emit('export', fmt)"
+    />
 
     <div class="scores-grid">
       <!-- Security Score Card -->
       <div class="score-card security-card">
-        <div class="score-header">
-          <Icon name="shield-alt" />
-          <span>{{ $t('analytics.codebase.intelligence.security') }}</span>
-          <button
-            @click="emit('refresh-security')"
-            :disabled="securityLoading"
-            class="card-refresh-btn"
-            :title="$t('analytics.codebase.intelligence.refreshSecurity')"
-          >
-            <Icon :name="securityLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading" />
-          </button>
-        </div>
-        <div v-if="securityLoading" class="score-loading">
-          <Icon name="spinner" class="animate-spin" />
-        </div>
-        <div v-else-if="securityError" class="score-error">
-          <Icon name="exclamation-triangle" />
-          <span>{{ securityError }}</span>
-        </div>
-        <div v-else-if="securityScore" class="score-content">
+        <AnalyticsSectionHeader
+          icon="shield-alt"
+          :level="4"
+          :title="$t('analytics.codebase.intelligence.security')"
+          :loading="securityLoading"
+          :refresh-reason="scanReason"
+          :exportable="false"
+          @refresh="emit('refresh-security')"
+        >
+          <template #actions>
+            <SectionButton
+              class="section-scan-btn"
+              icon="search"
+              :label="$t('analytics.codebase.sectionHeader.newScan')"
+              :reason="scanReason"
+              :disabled="securityLoading"
+              @click="emit('scan-security')"
+            />
+          </template>
+        </AnalyticsSectionHeader>
+        <SectionStatus v-if="securityLoading || securityError" :loading="securityLoading" :error="securityError" :has-content="!!securityScore" @retry="securityScanFailed ? emit('scan-security') : emit('refresh-security')" />
+        <div v-if="securityScore" class="score-content">
           <HealthScoreGauge
             :score="securityScore.security_score"
             :grade="securityScore.grade"
@@ -72,33 +71,24 @@
             }}
           </button>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!securityLoading && !securityError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
 
       <!-- Performance Score Card -->
       <div class="score-card performance-card">
-        <div class="score-header">
-          <Icon name="tachometer-alt" />
-          <span>{{ $t('analytics.codebase.intelligence.performanceLabel') }}</span>
-          <button
-            @click="emit('refresh-performance')"
-            :disabled="performanceLoading"
-            class="card-refresh-btn"
-            :title="$t('analytics.codebase.intelligence.refreshPerformance')"
-          >
-            <Icon :name="performanceLoading ? 'spinner' : 'sync-alt'" :spin="performanceLoading" />
-          </button>
-        </div>
-        <div v-if="performanceLoading" class="score-loading">
-          <Icon name="spinner" class="animate-spin" />
-        </div>
-        <div v-else-if="performanceError" class="score-error">
-          <Icon name="exclamation-triangle" />
-          <span>{{ performanceError }}</span>
-        </div>
-        <div v-else-if="performanceScore" class="score-content">
+        <AnalyticsSectionHeader
+          icon="tachometer-alt"
+          :level="4"
+          :title="$t('analytics.codebase.intelligence.performanceLabel')"
+          :loading="performanceLoading"
+          :exportable="false"
+          :refresh-reason="scanReason"
+          @refresh="emit('refresh-performance')"
+        />
+        <SectionStatus v-if="performanceLoading || performanceError" :loading="performanceLoading" :error="performanceError" :has-content="!!performanceScore" @retry="emit('refresh-performance')" />
+        <div v-if="performanceScore" class="score-content">
           <HealthScoreGauge
             :score="performanceScore.performance_score"
             :grade="performanceScore.grade"
@@ -126,33 +116,24 @@
             }}
           </button>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!performanceLoading && !performanceError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
 
       <!-- Redis Health Score Card -->
       <div class="score-card redis-card">
-        <div class="score-header">
-          <Icon name="database" />
-          <span>{{ $t('analytics.codebase.intelligence.redisUsage') }}</span>
-          <button
-            @click="emit('refresh-redis')"
-            :disabled="redisLoading"
-            class="card-refresh-btn"
-            :title="$t('analytics.codebase.intelligence.refreshRedis')"
-          >
-            <Icon :name="redisLoading ? 'spinner' : 'sync-alt'" :spin="redisLoading" />
-          </button>
-        </div>
-        <div v-if="redisLoading" class="score-loading">
-          <Icon name="spinner" class="animate-spin" />
-        </div>
-        <div v-else-if="redisError" class="score-error">
-          <Icon name="exclamation-triangle" />
-          <span>{{ redisError }}</span>
-        </div>
-        <div v-else-if="redisHealth" class="score-content">
+        <AnalyticsSectionHeader
+          icon="database"
+          :level="4"
+          :title="$t('analytics.codebase.intelligence.redisUsage')"
+          :loading="redisLoading"
+          :exportable="false"
+          :refresh-reason="scanReason"
+          @refresh="emit('refresh-redis')"
+        />
+        <SectionStatus v-if="redisLoading || redisError" :loading="redisLoading" :error="redisError" :has-content="!!redisHealth" @retry="emit('refresh-redis')" />
+        <div v-if="redisHealth" class="score-content">
           <HealthScoreGauge
             :score="redisHealth.redis_health_score"
             :grade="redisHealth.grade"
@@ -180,24 +161,23 @@
             }}
           </button>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!redisLoading && !redisError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
 
       <!-- Health Score Card (#3073) -->
       <div class="score-card health-card">
-        <div class="score-header">
-          <Icon name="heartbeat" />
-          <span>{{ $t('analytics.codebase.intelligence.healthScore') }}</span>
-          <button
-            @click="emit('load-health-score')"
-            class="card-refresh-btn"
-            :title="$t('analytics.codebase.intelligence.refreshHealthScore')"
-          >
-            <Icon name="sync-alt" />
-          </button>
-        </div>
+        <AnalyticsSectionHeader
+          icon="heartbeat"
+          :level="4"
+          :title="$t('analytics.codebase.intelligence.healthScore')"
+          :loading="!!healthLoading"
+          :exportable="false"
+          :refresh-reason="scanReason"
+          @refresh="emit('load-health-score')"
+        />
+        <SectionStatus v-if="healthLoading || healthError" :loading="healthLoading" :error="healthError" :has-content="!!healthScore" @retry="emit('load-health-score')" />
         <div v-if="healthScore" class="score-content">
           <HealthScoreGauge
             :score="healthScore.health_score"
@@ -219,24 +199,23 @@
             </span>
           </div>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!healthLoading && !healthError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
 
       <!-- Quality Score Card (#3073) -->
       <div class="score-card quality-card">
-        <div class="score-header">
-          <Icon name="star" />
-          <span>{{ $t('analytics.codebase.intelligence.qualityScore') }}</span>
-          <button
-            @click="emit('load-quality-score')"
-            class="card-refresh-btn"
-            :title="$t('analytics.codebase.intelligence.refreshQualityScore')"
-          >
-            <Icon name="sync-alt" />
-          </button>
-        </div>
+        <AnalyticsSectionHeader
+          icon="star"
+          :level="4"
+          :title="$t('analytics.codebase.intelligence.qualityScore')"
+          :loading="!!qualityLoading"
+          :exportable="false"
+          :refresh-reason="scanReason"
+          @refresh="emit('load-quality-score')"
+        />
+        <SectionStatus v-if="qualityLoading || qualityError" :loading="qualityLoading" :error="qualityError" :has-content="!!qualityScore" @retry="emit('load-quality-score')" />
         <div v-if="qualityScore" class="score-content">
           <HealthScoreGauge
             :score="qualityScore.overall_score"
@@ -305,7 +284,7 @@
             {{ qualityScore.trend }}
           </div>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!qualityLoading && !qualityError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
@@ -320,11 +299,15 @@
         </h4>
         <span class="findings-count">{{ $t('analytics.codebase.intelligence.findingsCount', { count: securityFindings?.length ?? 0 }, securityFindings?.length ?? 0) }}</span>
       </div>
-      <div v-if="securityFindingsLoading" class="findings-loading">
+      <p v-if="fileScopes?.security" class="file-scope" role="status">
+        {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS.security), file: fileScopes.security }) }}
+      </p>
+      <div v-if="securityFindingsLoading && !securityFindings?.length" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
         {{ $t('analytics.codebase.intelligence.loadingSecurityFindings') }}
       </div>
-      <div v-else-if="!securityFindings?.length" class="findings-empty">
+      <SectionStatus v-else :error="securityFindingsError" :has-content="!!securityFindings?.length" @retry="emit('load-security-findings')">
+        <div v-if="!securityFindings?.length" class="findings-empty">
         <Icon name="check-circle" />
         {{ $t('analytics.codebase.intelligence.noSecurityVulnerabilities') }}
       </div>
@@ -341,6 +324,7 @@
           :owasp-category="finding.owasp_category"
         />
       </div>
+      </SectionStatus>
     </div>
 
     <!-- Expandable Performance Findings Panel -->
@@ -352,11 +336,15 @@
         </h4>
         <span class="findings-count">{{ $t('analytics.codebase.intelligence.issuesCount', { count: performanceFindings?.length ?? 0 }, performanceFindings?.length ?? 0) }}</span>
       </div>
-      <div v-if="performanceFindingsLoading" class="findings-loading">
+      <p v-if="fileScopes?.performance" class="file-scope" role="status">
+        {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS.performance), file: fileScopes.performance }) }}
+      </p>
+      <div v-if="performanceFindingsLoading && !performanceFindings?.length" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
         {{ $t('analytics.codebase.intelligence.loadingPerformanceIssues') }}
       </div>
-      <div v-else-if="!performanceFindings?.length" class="findings-empty">
+      <SectionStatus v-else :error="performanceFindingsError" :has-content="!!performanceFindings?.length" @retry="emit('load-performance-findings')">
+        <div v-if="!performanceFindings?.length" class="findings-empty">
         <Icon name="check-circle" />
         {{ $t('analytics.codebase.intelligence.noPerformanceIssues') }}
       </div>
@@ -372,6 +360,7 @@
           :recommendation="finding.recommendation"
         />
       </div>
+      </SectionStatus>
     </div>
 
     <!-- Expandable Redis Optimizations Panel -->
@@ -383,11 +372,15 @@
         </h4>
         <span class="findings-count">{{ $t('analytics.codebase.intelligence.suggestionsCount', { count: redisOptimizations?.length ?? 0 }, redisOptimizations?.length ?? 0) }}</span>
       </div>
-      <div v-if="redisOptimizationsLoading" class="findings-loading">
+      <p v-if="fileScopes?.redis" class="file-scope" role="status">
+        {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS.redis), file: fileScopes.redis }) }}
+      </p>
+      <div v-if="redisOptimizationsLoading && !redisOptimizations?.length" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
         {{ $t('analytics.codebase.intelligence.loadingRedisOptimizations') }}
       </div>
-      <div v-else-if="!redisOptimizations?.length" class="findings-empty">
+      <SectionStatus v-else :error="redisOptimizationsError" :has-content="!!redisOptimizations?.length" @retry="emit('load-redis-optimizations')">
+        <div v-if="!redisOptimizations?.length" class="findings-empty">
         <Icon name="check-circle" />
         {{ $t('analytics.codebase.intelligence.noRedisOptimizations') }}
       </div>
@@ -403,6 +396,7 @@
           :recommendation="opt.suggestion"
         />
       </div>
+      </SectionStatus>
     </div>
 
     <CodeSuggestionsList :suggestions="suggestions" />
@@ -419,9 +413,11 @@
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import { computed, ref } from 'vue'
-import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import CodeSuggestionsList from './CodeSuggestionsList.vue'
-import type { StoredAnalyses } from '@/composables/analytics/resultExports'
+import { FINDINGS_LIST_LABELS as LIST_LABELS, type FindingsList, type StoredAnalyses } from '@/composables/analytics/resultExports'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
 import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
@@ -459,11 +455,25 @@ const props = defineProps<{
   healthScore: CodeHealthScore | null
   qualityScore: QualityScore | null
   suggestions: CodeSuggestion[]
+  healthLoading?: boolean
+  healthError?: string
+  qualityLoading?: boolean
+  qualityError?: string
+  securityFindingsError?: string
+  performanceFindingsError?: string
+  redisOptimizationsError?: string
+  /** Why a new security scan cannot start (no source); empty when it can. */
+  scanReason?: string
+  /** The shown security failure is a scan's, so its Retry scans. */
+  securityScanFailed?: boolean
+  /** The lists that hold one scanned file's findings, and that file. */
+  fileScopes?: Partial<Record<FindingsList, string>>
 }>()
 
 const emit = defineEmits<{
   'refresh-all': []
   'refresh-security': []
+  'scan-security': []
   'refresh-performance': []
   'refresh-redis': []
   'load-security-findings': []
@@ -522,6 +532,7 @@ function getHealthGrade(score: number): string {
 
 </script>
 
+<style scoped src="@/components/analytics/styles/file-scope.css"></style>
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
@@ -532,20 +543,6 @@ function getHealthGrade(score: number): string {
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.code-intelligence-scores-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-5);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.code-intelligence-scores-section h3 > .icon {
-  color: var(--chart-blue);
-}
 
 /* Score Cards Grid */
 .scores-grid {
@@ -565,65 +562,6 @@ function getHealthGrade(score: number): string {
 .score-card:hover {
   background: var(--bg-tertiary);
 }
-
-.score-card .score-header {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.1em;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.score-card .score-header .card-refresh-btn {
-  margin-left: auto;
-  padding: var(--spacing-1) var(--spacing-2);
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-default);
-  color: var(--text-primary);
-  cursor: pointer;
-  font-size: 0.8em;
-  transition: all var(--duration-200) var(--ease-out);
-}
-
-.score-card .score-header .card-refresh-btn:hover:not(:disabled) {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.score-card .score-header .card-refresh-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.score-card.security-card .score-header > .icon { color: var(--alert-text); }
-.score-card.performance-card .score-header > .icon { color: var(--warn-fg); }
-.score-card.redis-card .score-header > .icon { color: var(--chart-green); }
-.score-card.health-card .score-header > .icon { color: var(--alert-text); }
-.score-card.quality-card .score-header > .icon { color: var(--chart-indigo); }
-
-.score-card .score-loading {
-  display: flex;
-  justify-content: center;
-  padding: var(--spacing-8);
-  color: var(--info-fg);
-  font-size: 1.5em;
-}
-
-.score-card .score-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-3);
-  background: var(--bad-bg);
-  border-radius: var(--radius-lg);
-  color: var(--bad-fg);
-  font-size: 0.85em;
-}
-
-.score-card .score-error .icon { color: inherit; }
 
 .score-card .score-content {
   display: flex;
@@ -762,7 +700,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.analysis-history-section :deep(h4 .icon) { color: var(--chart-blue); }
+.analysis-history-section :deep(h4 .icon) { color: var(--info-fg); }
 
 .analysis-history-section :deep(.history-list) {
   display: flex;
@@ -920,7 +858,7 @@ function getHealthGrade(score: number): string {
 }
 
 .findings-empty .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
   width: 1.2em; height: 1.2em;
 }
 

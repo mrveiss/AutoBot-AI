@@ -1,29 +1,16 @@
 <template>
   <div class="hardcodes-section analytics-section plain-section">
-    <h3>
-      <Icon name="bolt" /> {{ $t('analytics.hardcodes.title') }}
-      <span v-if="hardcodes && hardcodes.length > 0" class="total-count">
-        ({{ hardcodes.length.toLocaleString() }} {{ $t('analytics.hardcodes.values') }})
-      </span>
-      <div v-if="hardcodes && hardcodes.length > 0" class="section-export-buttons">
-        <button @click="emit('export', 'md')" class="export-btn" :title="$t('analytics.codebase.actions.exportMarkdown')">
-          <Icon name="file-alt" /> MD
-        </button>
-        <button @click="emit('export', 'json')" class="export-btn" :title="$t('analytics.codebase.actions.exportJson')">
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
-    <div v-if="loading" class="section-loading">
-      <Icon name="spinner" :spin="true" />
-      <span>{{ $t('analytics.codebase.actions.loading') }}</span>
-    </div>
-    <EmptyState
-      v-else-if="error"
-      icon="exclamation-triangle"
-      :message="$t('analytics.codebase.sectionLoadFailed', { error })"
+    <AnalyticsSectionHeader
+      icon="bolt"
+      :title="$t('analytics.hardcodes.title')"
+      :count="hardcodes?.length ? `(${hardcodes.length.toLocaleString()} ${$t('analytics.hardcodes.values')})` : ''"
+      :loading="loading"
+      :export-reason="hardcodes?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
     />
-    <div v-else-if="hardcodes && hardcodes.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!hardcodes?.length" @retry="emit('refresh')" />
+    <div v-if="hardcodes && hardcodes.length > 0" class="section-content">
       <!-- Summary Cards -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -103,10 +90,9 @@
       </div>
     </div>
     <EmptyState
-      v-else-if="!loading"
+      v-else-if="!loading && !error"
       icon="check-circle"
       :message="$t('analytics.hardcodes.emptyMessage')"
-      variant="success"
     />
   </div>
 </template>
@@ -127,9 +113,10 @@ import { useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
-import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 
@@ -151,6 +138,7 @@ const PAGE_SIZE = 20
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.hardcodes)
 const emit = defineEmits<{
   export: [format: 'md' | 'json']
+  refresh: []
 }>()
 
 const groupExpansion = useExpansion<string>()
@@ -185,10 +173,6 @@ const formatSeverityGroup = (severity: string): string => {
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
-
-.section-loading i {
-  color: var(--warn-fg);
-}
 
 .severity-badge {
   text-transform: capitalize;

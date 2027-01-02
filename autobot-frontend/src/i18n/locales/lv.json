@@ -935,7 +935,6 @@
         "title": "Sistēmas pārskats",
         "live": "Tiešraidē",
         "static": "Statisks",
-        "apiRequestsPerMin": "API pieprasījumi/min",
         "avgResponseTime": "Vidējais reakcijas laiks",
         "activeConnections": "Aktīvie savienojumi",
         "systemHealth": "Sistēmas veselība",
@@ -943,9 +942,6 @@
       },
       "communication": {
         "title": "Komunikācijas modeļi",
-        "websocketConnections": "WebSocket savienojumi",
-        "apiCallFrequency": "API zvanu biežums",
-        "dataTransferRate": "Datu pārsūtīšanas ātrums",
         "noData": "Nav pieejami saziņas dati.",
         "uniqueEndpoints": "Unikālie galapunkti"
       },
@@ -961,7 +957,6 @@
         "efficiency": "Efektivitāte",
         "memoryUsage": "Atmiņas lietojums",
         "cpuUsage": "CPU lietojums",
-        "loadTime": "Ielādes laiks",
         "noData": "Nav pieejami dati par veiktspēju."
       },
       "stats": {

@@ -5,50 +5,20 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Code Ownership section (#248) -->
 <template>
   <div class="ownership-section analytics-section">
-    <h3>
-      <Icon name="users-cog" /> {{ $t('analytics.codebase.ownership.title') }}
-      <span v-if="analysis" class="total-count">
-        ({{ $t('analytics.codebase.shared.contributors', { count: analysis.summary.total_contributors }, analysis.summary.total_contributors) }})
-      </span>
-      <button
-        @click="emit('refresh')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
-      </button>
-      <div class="section-export-buttons" v-if="analysis">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportJson')"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="users-cog"
+      :title="$t('analytics.codebase.ownership.title')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.contributors', { count: analysis.summary.total_contributors }, analysis.summary.total_contributors)})` : ''"
+      :loading="loading"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="blockedReason"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    />
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" class="animate-spin" />
-      {{ $t('analytics.codebase.ownership.analyzing') }}
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="analysis?.status === 'success'" @retry="emit('refresh')" />
 
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
-
-    <div v-else-if="analysis && analysis.status === 'success'">
+    <div v-if="analysis && analysis.status === 'success'">
       <!-- View Mode Tabs -->
       <div class="ownership-tabs">
         <button
@@ -339,7 +309,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="users-cog"
       :message="$t('analytics.codebase.ownership.noData')"
     />
@@ -352,6 +322,8 @@ import { ref } from 'vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 interface OwnershipContributor {
   name: string
@@ -434,6 +406,8 @@ const props = defineProps<{
   analysis: OwnershipAnalysisResult | null
   loading: boolean
   error: string | null
+  /** Why it cannot be read (no checkout path); empty when it can. */
+  blockedReason?: string
 }>()
 
 // #12741: rows the server returns per list at most (endpoints/ownership.py); `summary` has the real counts.
@@ -461,20 +435,6 @@ function formatFactorName(factor: string): string {
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.ownership-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.ownership-section h3 .icon {
-  color: var(--chart-purple-light);
-}
 
 /* Ownership Tabs */
 .ownership-tabs {

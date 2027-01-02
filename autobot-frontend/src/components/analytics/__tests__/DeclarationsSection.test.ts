@@ -83,18 +83,16 @@ describe('DeclarationsSection (#5369)', () => {
       expect(w.find('.section-content').exists()).toBe(false)
     })
 
-    it('renders spinner when loading=true', () => {
+    it('renders the loading state when loading with no declarations', () => {
       const w = mountSection([], true)
-      expect(w.find('.section-loading').exists()).toBe(true)
-      expect(w.find('.empty-state').exists()).toBe(false)
-      // Icon.vue renders an SVG with `icon-spin` (no FontAwesome classes)
-      expect(w.find('.icon-spin').exists()).toBe(true)
+      expect(w.find('[data-testid="section-loading"]').exists()).toBe(true)
+      expect(w.find('.section-content').exists()).toBe(false)
     })
 
-    it('renders spinner (not empty-state) with declarations when loading=true', () => {
+    it('keeps the declarations on screen while they load again', () => {
       const w = mountSection([makeDecl()], true)
-      expect(w.find('.section-loading').exists()).toBe(true)
-      expect(w.find('.section-content').exists()).toBe(false)
+      expect(w.find('.section-content').exists()).toBe(true)
+      expect(w.find('[data-testid="section-loading"]').exists()).toBe(false)
     })
 
     it('renders summary cards + accordion when populated', () => {

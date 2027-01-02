@@ -1,29 +1,16 @@
 <template>
   <div class="declarations-section analytics-section plain-section">
-    <h3>
-      <Icon name="code" /> {{ $t('analytics.declarations.title') }}
-      <span v-if="declarations && declarations.length > 0" class="total-count">
-        ({{ declarations.length.toLocaleString() }} {{ $t('analytics.declarations.total') }})
-      </span>
-      <div v-if="declarations && declarations.length > 0" class="section-export-buttons">
-        <button @click="emit('export', 'md')" class="export-btn" :title="$t('analytics.codebase.actions.exportMarkdown')">
-          <Icon name="file-alt" /> MD
-        </button>
-        <button @click="emit('export', 'json')" class="export-btn" :title="$t('analytics.codebase.actions.exportJson')">
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
-    <div v-if="loading" class="section-loading">
-      <Icon name="spinner" :spin="true" />
-      <span>{{ $t('analytics.codebase.actions.loading') }}</span>
-    </div>
-    <EmptyState
-      v-else-if="error"
-      icon="exclamation-triangle"
-      :message="$t('analytics.codebase.sectionLoadFailed', { error })"
+    <AnalyticsSectionHeader
+      icon="code"
+      :title="$t('analytics.declarations.title')"
+      :count="declarations?.length ? `(${declarations.length.toLocaleString()} ${$t('analytics.declarations.total')})` : ''"
+      :loading="loading"
+      :export-reason="declarations?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
     />
-    <div v-else-if="declarations && declarations.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!declarations?.length" @retry="emit('refresh')" />
+    <div v-if="declarations && declarations.length > 0" class="section-content">
       <!-- Type Summary Cards -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -83,7 +70,7 @@
       </div>
     </div>
     <EmptyState
-      v-else-if="!loading"
+      v-else-if="!loading && !error"
       icon="code"
       :message="$t('analytics.declarations.emptyMessage')"
     />
@@ -110,7 +97,8 @@ import TruncationNotice from './TruncationNotice.vue'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import Icon from '@/components/ui/Icon.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 const { t } = useI18n()
 
@@ -137,6 +125,7 @@ const PAGE_SIZE = 30
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.declarations)
 const emit = defineEmits<{
   export: [format: 'md' | 'json']
+  refresh: []
 }>()
 
 const typeExpansion = useExpansion<string>()
@@ -175,10 +164,6 @@ const formatDeclarationType = (type: string): string => {
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
-
-.section-loading i {
-  color: var(--info-fg);
-}
 
 .export-badge {
   padding: var(--spacing-0-5) var(--spacing-2);

@@ -82,8 +82,8 @@ const scoreArc = computed(() => {
   const scoreAngle = (props.score / 100) * 180
   const start = polarToCartesian(0)
   const end = polarToCartesian(scoreAngle)
-  const largeArc = scoreAngle > 90 ? 1 : 0
-  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`
+  // never the large arc: the whole gauge is half a circle
+  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 0 1 ${end.x} ${end.y}`
 })
 </script>
 
