@@ -185,7 +185,8 @@ async def test_transcriber_store(monkeypatch, tmp_path, staged, unused, code):
     (old / action.TRANSCRIBER_DB_NAME).touch()
     monkeypatch.setattr(action, "store_location_overridden", lambda: False)
     monkeypatch.setattr(action, "transcriber_data_dir", lambda: new)
-    monkeypatch.setattr(action.config.path, "resolve", lambda _sub: old)
+    config = SimpleNamespace(path=SimpleNamespace(resolve=lambda _sub: old))
+    monkeypatch.setattr(action, "config", config)  # the settings model takes no attribute
     monkeypatch.setattr(action, "is_staged", lambda _new: staged)
     monkeypatch.setattr(action, "destination_is_unused", lambda _new: unused)
     request = _approval(old=str(old.resolve()), new=str(new))

@@ -85,7 +85,8 @@ async def test_the_transcriber_store_names_the_one_reason_that_applies(monkeypat
     new = tmp_path / "new"
     monkeypatch.setattr(action, "store_location_overridden", lambda: False)
     monkeypatch.setattr(action, "transcriber_data_dir", lambda: new)
-    monkeypatch.setattr(action.config.path, "resolve", lambda _sub: tmp_path / "old")
+    config = SimpleNamespace(path=SimpleNamespace(resolve=lambda _sub: tmp_path / "old"))
+    monkeypatch.setattr(action, "config", config)  # the settings model takes no attribute
     request = _approval(action=action.ACTION)
     assert await facts.blocked_reason(request, None) == "no_old_store"
     (tmp_path / "old").mkdir()
