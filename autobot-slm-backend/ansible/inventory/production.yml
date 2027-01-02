@@ -76,7 +76,7 @@ all:
           vm_resources:
             ram_mb: 4096     # Test config - dynamic memory
             cpu_cores: 2
-            disk_gb: 50      # LVM expansion target
+            disk_gb: 50      # root volume grows up to this (GiB), never shrinks
           services:
             - nginx
             - nodejs
@@ -127,7 +127,7 @@ all:
           vm_resources:
             ram_mb: 8192     # Test config - dynamic memory
             cpu_cores: 4
-            disk_gb: 50      # LVM expansion target
+            disk_gb: 50      # root volume grows up to this (GiB), never shrinks
           services:
             - npu-worker
             - openvino
@@ -166,7 +166,7 @@ all:
           vm_resources:
             ram_mb: 8192     # Test config - dynamic memory
             cpu_cores: 2
-            disk_gb: 50      # LVM expansion target
+            disk_gb: 50      # root volume grows up to this (GiB), never shrinks
           services:
             - redis-stack
             - model-storage
@@ -188,7 +188,7 @@ all:
           vm_resources:
             ram_mb: 16384    # Test config - dynamic memory
             cpu_cores: 6
-            disk_gb: 50      # LVM expansion target
+            disk_gb: 50      # root volume grows up to this (GiB), never shrinks
           services:
             - ai-stack
             - chromadb
@@ -215,7 +215,7 @@ all:
           vm_resources:
             ram_mb: 4096     # Test config - dynamic memory
             cpu_cores: 2
-            disk_gb: 50      # LVM expansion target
+            disk_gb: 50      # root volume grows up to this (GiB), never shrinks
           # (#2989) .25 is a headless Playwright worker, not a VNC host.
           # The VNC desktop is on the llm node (vnc role, vnc_nodes).
           node_roles:

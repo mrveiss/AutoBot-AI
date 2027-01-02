@@ -252,6 +252,8 @@ def test_memory_is_read_from_proc_without_the_hardware_fact_subset():
 
     assert read["ansible.builtin.slurp"] == {"src": "/proc/meminfo"}
     assert read["failed_when"] is False, "the caller's assert, not the module, must report an unreadable size"
+    assert read["register"] == "_host_meminfo"
+    assert read["register"] in _memory_tasks()[1]["ansible.builtin.set_fact"]["host_memtotal_mb"]
     assert not any("ansible.builtin.setup" in task or "when" in task for task in _memory_tasks())
     for path in (_ROLE_DIR / "tasks" / "memory_limits.yml", _HOST_MEMORY):
         tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -286,20 +288,98 @@ def test_no_reader_here_depends_on_a_hardware_fact(relative):
     assert not [line for line in lines if not line.lstrip().startswith("#") and _HARDWARE_FACT.search(line)]
 
 
-def test_the_disk_playbook_stops_with_a_message_when_the_size_cannot_be_read():
+def _disk_tasks() -> dict[str, dict]:
+    """Every task of the disk playbook by name, blocks included."""
     (play,) = yaml.safe_load((_ANSIBLE_DIR / "playbooks" / "setup-vm-names-and-lvm.yml").read_text(encoding="utf-8"))
-    read, stop = play["tasks"][:2]
+    pending, found = list(play["tasks"]), {}
+    while pending:
+        task = pending.pop()
+        pending.extend(task.get("block", []))
+        found[task["name"]] = task
+    return found
 
-    assert read["ansible.builtin.command"]["cmd"].startswith("df ")
-    assert read["check_mode"] is False and read["failed_when"] is False
-    assert "Cannot read the size of the root filesystem" in stop["ansible.builtin.assert"]["fail_msg"]
+
+def test_the_disk_playbook_stops_with_a_message_when_a_size_cannot_be_read():
+    tasks = _disk_tasks()
+    for name in ("Read the size of the root volume", "Read the free space of the volume group"):
+        assert tasks[name]["check_mode"] is False and tasks[name]["failed_when"] is False
+    for name in (
+        "Stop when the size asked for or the volume size cannot be read",
+        "Stop when the free space cannot be read",
+    ):
+        assert "Cannot" in tasks[name]["assert"]["fail_msg"]
 
 
-def test_the_playbook_that_renders_the_unit_outside_the_role_reads_memory_first():
+def test_the_disk_playbook_changes_nothing_when_no_size_is_given():
+    tasks = _disk_tasks()
+    grow = tasks["Grow the root volume to the size asked for, never beyond it and never smaller"]
+
+    assert grow["when"] == "vm_resources.disk_gb is defined"
+    assert tasks["Say that no disk size is given, so the root volume is left as it is"]["when"] == (
+        "vm_resources.disk_gb is not defined"
+    )
+    assert not any("100%FREE" in str(task) for task in tasks.values())
+
+
+@pytest.mark.parametrize(
+    ("volume", "free", "target", "expected"),
+    [
+        (24, 200, 50, 50),  # to the size asked for, not to all free space
+        (24, 10, 50, 34),  # less free space than asked for
+        (50, 100, 50, 50),  # already that large
+        (80, 100, 50, 80),  # larger: never shrunk
+    ],
+)
+def test_the_disk_playbook_grows_to_the_size_asked_for_and_never_shrinks(volume, free, target, expected):
+    """Evaluates the playbook's own conditions and size expression."""
+    tasks, env = _disk_tasks(), jinja2.Environment()
+    gib = 1024**3
+    sizes = {"lv_bytes": volume * gib, "target_bytes": target * gib}
+    result = sizes["lv_bytes"]
+    if env.compile_expression(tasks["Grow the smaller root volume"]["when"])(**sizes):
+        expression = tasks["Take the size asked for, or all there is when that is less"]["set_fact"]["grown_bytes"]
+        grown = int(env.from_string(expression).render(root_vg_free={"stdout": f"  {free * gib}"}, **sizes))
+        if env.compile_expression(tasks["Extend the root volume and its filesystem"]["when"])(
+            grown_bytes=grown, **sizes
+        ):
+            result = grown
+
+    assert result == expected * gib
+
+
+@pytest.mark.parametrize(
+    ("output", "changed"),
+    [
+        ("The filesystem on /dev/vg/lv is now 8912896 (4k) blocks long.", True),
+        ("data blocks changed from 6291456 to 8912896", True),
+        ("", False),  # nothing to do
+    ],
+)
+def test_the_filesystem_fills_its_volume_whatever_size_the_volume_is(output, changed):
+    """A run that extended the volume and failed on the filesystem left the rest unused for good.
+
+    That volume may still be short of its target, with no free space left: so the resize takes no condition.
+    """
+    tasks = _disk_tasks()
+    grow = tasks["Grow the root volume to the size asked for, never beyond it and never smaller"]
+    task = tasks["Let the filesystem fill the root volume"]
+    names = [t["name"] for t in grow["block"]]
+    says_changed = jinja2.Environment().compile_expression(task["changed_when"])
+
+    assert task["command"]["argv"][:2] == ["fsadm", "resize"] and "when" not in task
+    assert names.index("Grow the smaller root volume") < names.index(task["name"])
+    assert bool(says_changed(root_fs_fill={"stdout": output})) is changed
+
+
+def test_the_playbook_that_renders_the_unit_outside_the_role_checks_memory_first():
     (play,) = yaml.safe_load((_ANSIBLE_DIR / "playbooks" / "deploy-backend-env.yml").read_text(encoding="utf-8"))
     tasks = play["tasks"]
-    read = next(i for i, t in enumerate(tasks) if "host_memory_mb.yml" in str(t.get("ansible.builtin.include_tasks")))
+    included = [str(t.get("ansible.builtin.include_tasks")) for t in tasks]
+    check = included.index("../roles/backend/tasks/memory_limits.yml")
     render = next(i for i, t in enumerate(tasks) if _TEMPLATE in str(t.get("ansible.builtin.template")))
 
-    assert read < render
-    assert any("host_memtotal_mb" in str(t.get("ansible.builtin.assert")) for t in tasks[read + 1 : render])
+    assert check < render
+    # A tag on any of these could skip the check while the render still runs.
+    guard = yaml.safe_load((_ROLE_DIR / "tasks" / "memory_limits.yml").read_text(encoding="utf-8"))
+    assert not [t for t in [*guard, tasks[check], tasks[render]] if "tags" in t]
+    assert guard[0]["ansible.builtin.import_tasks"].endswith("host_memory_mb.yml")
