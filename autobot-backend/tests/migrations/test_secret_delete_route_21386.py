@@ -75,6 +75,7 @@ async def route(maker, coordinator, monkeypatch):  # noqa: ANN001
     authority = _DelegatingAuthority(coordinator)
     monkeypatch.setattr(secrets_module, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(secrets_module, "audit_secret_op", audit)
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", audit)
     monkeypatch.setattr(secrets_module, "audit_record", MagicMock())
     monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: legacy)
     monkeypatch.setattr(

@@ -51,7 +51,8 @@ async def _reply(
     yield message
 
     try:
-        await ChatHistoryManager().add_message(
+        chat_history = ChatHistoryManager()
+        await chat_history.add_message(
             sender="assistant", text=result.content, message_type="slash_command", session_id=session_id
         )
     except Exception as persist_error:

@@ -161,7 +161,7 @@ def test_an_unreadable_store_is_not_an_empty_list(store, client) -> None:
 
 def test_an_unknown_id_is_not_a_host(store, client) -> None:
     assert _lock_status(client, SECRET_ID).status_code == 404
-    with patch("api.infrastructure.audit_secret_op", new=AsyncMock()) as audit:
+    with patch("api.secrets_delete_outcome.audit_secret_op", new=AsyncMock()) as audit:
         assert client.delete(f"/api/infrastructure/hosts/{SECRET_ID}").status_code == 404
     audit.assert_not_awaited()
 
@@ -173,7 +173,7 @@ def _delete_recorded(client, module: str, path: str):
     with (
         patch("api.secrets.check_rate_limit", new=AsyncMock()),
         patch(f"{module}.get_auth_middleware", return_value=auth),
-        patch(f"{module}.audit_secret_op", new=AsyncMock()) as audit,
+        patch("api.secrets_delete_outcome.audit_secret_op", new=AsyncMock()) as audit,
         patch(f"{module}.audit_record", new=MagicMock()) as record,
     ):
         response = client.delete(path)
@@ -197,7 +197,7 @@ def test_deleting_a_host_writes_the_record_a_secret_delete_writes(store, client)
 def test_a_host_is_not_deleted_when_the_attempt_cannot_be_recorded(store, client) -> None:
     from services.audit.outcome import attempt_unrecorded
 
-    with patch("api.infrastructure.audit_secret_op", new=AsyncMock(side_effect=attempt_unrecorded())):
+    with patch("api.secrets_delete_outcome.audit_secret_op", new=AsyncMock(side_effect=attempt_unrecorded())):
         response = client.delete(f"/api/infrastructure/hosts/{store.general}")
 
     assert response.status_code == 503
@@ -206,7 +206,7 @@ def test_a_host_is_not_deleted_when_the_attempt_cannot_be_recorded(store, client
 
 def test_a_chat_scoped_host_is_deleted_from_its_own_chat_only(store, client) -> None:
     path = f"/api/infrastructure/hosts/{store.chat_host}"
-    with patch("api.infrastructure.audit_secret_op", new=AsyncMock()):
+    with patch("api.secrets_delete_outcome.audit_secret_op", new=AsyncMock()):
         assert client.delete(path, params={"chat_id": "chat-b"}).status_code == 404
         assert client.delete(path, params={"chat_id": "chat-a"}).status_code == 200
     assert _listed(client, "chat-a") == {store.general}

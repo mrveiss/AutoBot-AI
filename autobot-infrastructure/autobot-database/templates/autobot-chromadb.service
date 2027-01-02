@@ -1,5 +1,5 @@
 # AutoBot ChromaDB - Systemd Service Unit
-# Deploys to: 172.16.168.23 (DB Stack VM)
+# Deploys to: the database node
 # Runs ChromaDB vector database for embeddings
 #
 # Installation:

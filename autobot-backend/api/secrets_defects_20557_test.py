@@ -133,6 +133,7 @@ def real_audit(client_and_vault, monkeypatch):  # noqa: F811
     vault = _VaultWithDependents([])
     monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: vault)
     monkeypatch.setattr(secrets_module, "audit_secret_op", secrets_audit.audit_secret_op)
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", secrets_audit.audit_secret_op)
     monkeypatch.setattr(secrets_audit, "_actor", AsyncMock(return_value="admin"))
     return client, vault
 
@@ -178,6 +179,7 @@ def test_the_record_is_written_before_the_delete(real_audit, monkeypatch) -> Non
 def _trail(monkeypatch) -> AsyncMock:
     ops = AsyncMock()
     monkeypatch.setattr(secrets_module, "audit_secret_op", ops)
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", ops)
     return ops
 
 

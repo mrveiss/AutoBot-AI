@@ -1006,7 +1006,6 @@ async def delete_secret(
         secret_id,
         http_request,
         delete_from_stores,
-        audit=audit_secret_op,
         record=audit_record,
         auth=get_auth_middleware,
     )

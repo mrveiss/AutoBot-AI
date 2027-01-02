@@ -72,7 +72,7 @@ def client(real_auth_middleware, monkeypatch):
     middleware = SimpleNamespace(get_user_from_request=lambda _request: identity.user)
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
     monkeypatch.setattr(secrets_api.get_secrets_manager(), "list_secrets", lambda *a, **k: [_ENTRY])
-    monkeypatch.setattr(infrastructure_api, "audit_secret_op", AsyncMock())
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", AsyncMock())
 
     app = _app()
     app.dependency_overrides[infrastructure_api.check_admin_permission] = real_auth_middleware.check_admin_permission
