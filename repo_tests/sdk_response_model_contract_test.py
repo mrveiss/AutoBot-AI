@@ -70,6 +70,7 @@ from api.schemas_chat import (
 )
 from api.schemas_chat_memory import MemoryCleanupResult
 from api.schemas_chat_rows import ChatSessionSummary, SessionListData, SessionMessage, SessionMessagesData
+from knowledge.schemas.documents import DocIndexRunStatus
 from knowledge.schemas.entries import KnowledgeEntriesResponse
 from knowledge.schemas.entries import KnowledgeEntry as BackendKnowledgeEntry
 from knowledge.schemas.ingestion import AddTextResponse
@@ -124,6 +125,7 @@ CONTRACT: tuple[Pair, ...] = (
     ),
     Pair(sdk.SessionDeleteMemoryCleanup, MemoryCleanupResult, "DELETE /chat/sessions/{id}.memory_cleanup"),
     Pair(sdk.KnowledgeStats, KnowledgeStatsResponse, "GET /knowledge_base/stats"),
+    Pair(sdk.KnowledgeIndexRunStatus, DocIndexRunStatus, "GET /knowledge_base/stats.doc_index_run"),
     Pair(sdk.KnowledgeAddResult, AddTextResponse, "POST /knowledge_base/add_text"),
     Pair(sdk.KnowledgeSearchResult, KnowledgeSearchResponse, "POST /knowledge_base/search"),
     Pair(sdk.KnowledgeEntries, KnowledgeEntriesResponse, "GET /knowledge_base/entries"),
