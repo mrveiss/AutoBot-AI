@@ -201,6 +201,15 @@ export interface KnowledgeEntry {
   metadata?: Record<string, unknown> | null;
 }
 
+/** `doc_index_run` of {@link KnowledgeStats}: the documentation index run of this backend start. */
+export interface KnowledgeIndexRunStatus {
+  attempts?: number | null;
+  running?: boolean | null;
+  complete?: boolean | null;
+  ended_at?: string | null;
+  another_attempt_follows?: boolean | null;
+}
+
 /** `GET /knowledge_base/stats`. Not a `DataResponse` envelope. */
 export interface KnowledgeStats {
   status?: string | null;
@@ -222,6 +231,7 @@ export interface KnowledgeStats {
   warnings_count?: number | null;
   /** Administrators only. */
   quarantined_count?: number | null;
+  doc_index_run?: KnowledgeIndexRunStatus | null;
 }
 
 /** `POST /knowledge_base/add_text`. Not a `DataResponse` envelope. */

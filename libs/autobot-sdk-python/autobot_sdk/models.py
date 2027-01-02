@@ -359,6 +359,18 @@ class KnowledgeEntries(BaseModel):
     error: str | None = None
 
 
+class KnowledgeIndexRunStatus(BaseModel):
+    """``KnowledgeStats.doc_index_run``; mirrors the backend's ``DocIndexRunStatus`` (#24613)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    attempts: int | None = None
+    running: bool | None = None
+    complete: bool | None = None
+    ended_at: str | None = None
+    another_attempt_follows: bool | None = None
+
+
 class KnowledgeStats(BaseModel):
     """``GET /knowledge_base/stats``; mirrors ``KnowledgeStatsResponse``.
 
@@ -388,6 +400,7 @@ class KnowledgeStats(BaseModel):
     warnings_count: int | None = None
     #: Administrators only.
     quarantined_count: int | None = None
+    doc_index_run: KnowledgeIndexRunStatus | None = None
 
 
 class KnowledgeAddResult(BaseModel):
