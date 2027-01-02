@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from api.codebase_analytics.api_endpoint_scanner import FrontendAPICallScanner
+from api.codebase_analytics.frontend_call_parser import parse_frontend_calls
 from autobot_shared.paths import git_repo_root
 
 #: Each case is (relative path, the JSDoc/comment lines that must go, the real
@@ -65,37 +66,19 @@ def _scan_production(rel: str) -> dict[int, str]:
     return {call.line_number: call.path for call in scanner._scan_file(root / rel)}
 
 
-def _scan_prefix_era(rel: str) -> dict[int, str]:
-    """`{line: path}` as the pre-fix scanner saw it -- a deliberate reconstruction.
+def _scan_unblanked(rel: str) -> dict[int, str]:
+    """`{line: path}` as the scanner saw it before comments were blanked.
 
-    Kept separate from the production path and named as a reconstruction, because it
-    cannot be taken from `_scan_file` any more: that now blanks unconditionally. It
-    reproduces what the old prefix test did for every shape not starting with a
-    marker, which is all three false positives.
+    A deliberate reconstruction: it cannot be taken from `_scan_file`, which
+    always blanks. It is the production parser on the source as written.
     """
-    root = _repo_root()
-    scanner = FrontendAPICallScanner(root)
-    source = (root / rel).read_text(encoding="utf-8")
-
-    found: dict[int, str] = {}
-    for i, line in enumerate(source.splitlines(), 1):
-        for pattern in _patterns():
-            for match in pattern.finditer(line):
-                call = scanner._parse_api_call(match, line, i, rel)
-                if call:
-                    found[i] = call.path
-    return found
-
-
-def _patterns():
-    from api.codebase_analytics import api_endpoint_scanner as mod
-
-    return mod._API_CALL_PATTERNS
+    source = (_repo_root() / rel).read_text(encoding="utf-8")
+    return {call.line_number: call.path for call in parse_frontend_calls(source, rel)}
 
 
 @pytest.mark.parametrize(("rel", "doc_lines", "real_lines"), _CASES)
 def test_documentation_is_silenced_and_real_calls_survive(rel: str, doc_lines: list, real_lines: list) -> None:
-    before = _scan_prefix_era(rel)
+    before = _scan_unblanked(rel)
     after = _scan_production(rel)
 
     for line in doc_lines:
@@ -126,5 +109,5 @@ def test_the_comparison_is_not_vacuous() -> None:
 
     `MEASUREMENT_DISCIPLINE.md`: an empty result must not read as a clean one.
     """
-    total_before = sum(len(_scan_prefix_era(rel)) for rel, _, _ in _CASES)
+    total_before = sum(len(_scan_unblanked(rel)) for rel, _, _ in _CASES)
     assert total_before >= 4, f"only {total_before} pre-fix findings -- the fixtures no longer carry the shapes"
