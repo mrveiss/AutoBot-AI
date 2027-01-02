@@ -10,6 +10,7 @@ Includes advanced codebase analytics for usage statistics and reusability detect
 """
 
 import asyncio
+import os
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,8 +22,8 @@ from agents.npu_code_search_agent import (
     search_codebase,
 )
 from agents.npu_code_search_scan import REGEX_NOT_OFFERED, index_failed
-from api.code_search_declarations import analyze_all_declarations, build_declarations_summary
-from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response
+from api.code_search_declarations import analyze_all_declarations, build_declarations_summary, name_files_from
+from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response, under_folder
 from api.code_search_examples import SEARCH_EXAMPLES_DATA
 from api.code_search_refactor import REFACTOR_SUGGESTIONS, build_refactor_response
 from api.codebase_analytics.endpoints.shared import authorize_source_access, bind_root_to_source
@@ -88,7 +89,7 @@ _get_code_search_agent = lazy_singleton(get_npu_code_search)
 
 def _index_response(result: dict) -> JSONResponse:
     """Map an index run's result to its HTTP response."""
-    if result["status"] == "success":
+    if result["status"] == "success" and not index_failed(result):
         content = {
             "message": "Codebase indexed successfully",
             "indexed_files": result["indexed_files"],
@@ -105,7 +106,7 @@ def _index_response(result: dict) -> JSONResponse:
             "note": "Use force_reindex=true to re-index",
         }
         return JSONResponse(status_code=200, content=content)
-    content = {"error": "Indexing failed", "details": result.get("error", "Unknown error")}
+    content = {"error": "Indexing failed", "details": result.get("error", "No file could be indexed")}
     return JSONResponse(status_code=500, content=content)
 
 
@@ -332,7 +333,7 @@ async def get_search_examples():
 # Advanced Codebase Analytics Endpoints
 
 
-def _build_similar_block_entry(result) -> dict:
+def _build_similar_block_entry(result, project: str) -> dict:
     """
     Build a single similar block entry from a search result.
 
@@ -341,12 +342,13 @@ def _build_similar_block_entry(result) -> dict:
 
     Args:
         result: Search result with file_path, line_number, content, etc.
+        project: The source's root; the entry names the file relative to it
 
     Returns:
         Dict with formatted block entry for duplicate detection
     """
     return {
-        "file_path": result.file_path,
+        "file_path": os.path.relpath(os.path.join(project, result.file_path), project),
         "line_number": result.line_number,
         "content": (result.content[:200] + "..." if len(result.content) > 200 else result.content),
         "confidence": result.confidence,
@@ -369,7 +371,12 @@ _DUPLICATE_DETECTION_PATTERNS = (
 )
 
 
-async def _search_pattern_for_duplicates(pattern: str, source_id: str) -> dict | None:
+#: The search covers the whole source, so more is read than listed: the folder is picked out afterwards.
+_DUPLICATE_MATCHES_READ = 200
+_DUPLICATE_MATCHES_LISTED = 20
+
+
+async def _search_pattern_for_duplicates(pattern: str, source_id: str, folder: str, project: str) -> dict | None:
     """
     Search for duplicates matching a pattern.
 
@@ -377,16 +384,21 @@ async def _search_pattern_for_duplicates(pattern: str, source_id: str) -> dict |
 
     Args:
         pattern: Pattern to search for
+        folder: Only matches under it count
+        project: The source's root
 
     Returns:
         Duplicate candidate dict if multiple similar blocks found, None otherwise
     """
-    results = await search_codebase(query=pattern, search_type="semantic", max_results=20, source_id=source_id)
+    found = await search_codebase(
+        query=pattern, search_type="semantic", max_results=_DUPLICATE_MATCHES_READ, source_id=source_id
+    )
+    results = under_folder(found, folder, project)[:_DUPLICATE_MATCHES_LISTED]
 
     if len(results) <= 1:
         return None
 
-    similar_blocks = [_build_similar_block_entry(result) for result in results]
+    similar_blocks = [_build_similar_block_entry(result, project) for result in results]
 
     if len(similar_blocks) > 1:
         return build_duplicate_candidate(pattern, similar_blocks)
@@ -410,6 +422,7 @@ async def analyze_declarations(request: CodeAnalyticsRequest, user=Depends(get_c
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
     root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
+    project = await bind_root_to_source(request.source_id, None)  # the answer names files relative to it
     try:
         logger.info("Starting declaration analysis for: %s", request.root_path)
 
@@ -419,6 +432,7 @@ async def analyze_declarations(request: CodeAnalyticsRequest, user=Depends(get_c
 
         agent = _get_code_search_agent()
         analysis_results, capped, files = await analyze_all_declarations(agent, request.source_id, root)
+        name_files_from(analysis_results, project)
 
         return JSONResponse(
             status_code=200,
@@ -446,6 +460,7 @@ async def find_code_duplicates(request: CodeAnalyticsRequest, user=Depends(get_c
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
     root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
+    project = await bind_root_to_source(request.source_id, None)  # the answer names files relative to it
     try:
         logger.info("Starting duplicate detection for: %s", request.root_path)
 
@@ -456,7 +471,7 @@ async def find_code_duplicates(request: CodeAnalyticsRequest, user=Depends(get_c
         # Search patterns for duplicates (Issue #665: uses helper)
         duplicate_candidates = []
         for pattern in _DUPLICATE_DETECTION_PATTERNS:
-            candidate = await _search_pattern_for_duplicates(pattern, request.source_id)
+            candidate = await _search_pattern_for_duplicates(pattern, request.source_id, root, project)
             if candidate:
                 duplicate_candidates.append(candidate)
 

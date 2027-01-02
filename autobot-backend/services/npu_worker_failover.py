@@ -52,13 +52,13 @@ async def move_tasks_of_worker(redis: Any, tasks_key: str, queue_name: str, work
 
 
 async def _move_running_task(redis: Any, tasks_key: str, task_id: str, queue_name: str, max_retries: int) -> int:
-    """Move one task from running back to pending, or to failed once its retries are used up (#1769); 1 if moved."""
+    """Move one task from running back to pending, or to failed when it cannot run again (#1769); 1 if moved."""
     tasks_hash = f"{queue_name}:tasks"
     raw = await redis.hget(tasks_hash, task_id)
     task_data = json.loads(raw) if raw else {}
     metadata = task_data.get("metadata") or {}
     retry_count = metadata.get("retry_count", 0) + 1
-    retried = retry_count <= max_retries
+    retried = bool(raw) and retry_count <= max_retries  # with no stored entry there is nothing to run again
     updated = ""
     if retried:
         metadata["retry_count"] = retry_count
@@ -70,6 +70,8 @@ async def _move_running_task(redis: Any, tasks_key: str, task_id: str, queue_nam
         return 0  # another process moved it
     if retried:
         logger.info("Failover: re-queued task %s (retry %d/%d)", task_id, retry_count, max_retries)
+    elif not raw:
+        logger.warning("Failover: task %s has no stored entry, moved to failed", task_id)
     else:
         logger.warning("Failover: task %s exceeded max_retries (%d), moved to failed", task_id, max_retries)
     return 1
