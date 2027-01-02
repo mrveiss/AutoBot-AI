@@ -60,18 +60,12 @@ from fastapi.testclient import TestClient
 
 import api.filesystem_mcp as fs_mcp
 import api.filesystem_mcp_io as fs_io
-import api.secrets as secrets_api
 from security import protected_paths
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 # Header/key pair the auth gate accepts, mirroring the trusted
 # internal-service key mechanism of check_admin_permission (Issue #1145).
 _TEST_INTERNAL_KEY = "test-internal-api-key-filesystem-mcp-exclusions"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
 
 
 @pytest.fixture

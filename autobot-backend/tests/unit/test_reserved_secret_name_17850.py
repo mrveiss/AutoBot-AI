@@ -12,7 +12,6 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
-import api.secrets as secrets_api
 from api import envelope_secrets
 from api.secrets_delete_outcome import CREATE_REFUSALS, checked_secret_name, error_for
 from autobot_shared.secrets_vault import VaultKind, VaultRef
@@ -20,16 +19,11 @@ from services import secrets_coordinator
 from services.credential_write import CONNECTOR_NAME_PREFIX, connector_secret_name
 from services.secret_names import ReservedSecretNameError, is_reserved_secret_name
 from services.secrets_coordinator import SecretsCoordinator
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _NAME = connector_secret_name("c1")
 _USER = uuid.uuid4()
 _TYPE = "api_key"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
 
 
 @pytest.mark.parametrize(

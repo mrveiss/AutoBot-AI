@@ -42,14 +42,8 @@ from typing import Any
 
 import pytest
 
-import api.secrets as secrets_api
 from autobot_shared.fake_credentials import openai_api_key
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 
 class _BrokenStore(RuntimeError):

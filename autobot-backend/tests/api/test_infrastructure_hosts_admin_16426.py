@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 
 import api.infrastructure as infrastructure_api
 import api.secrets as secrets_api
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _ADMIN_USER = {"username": "admin", "role": "admin"}
 _NON_ADMIN_USER = {"username": "viewer", "role": "user"}
@@ -49,12 +50,6 @@ _ROUTES: Dict[str, Tuple[str, str]] = {
     "get": ("GET", "/api/infrastructure/hosts"),
     "delete": ("DELETE", "/api/infrastructure/hosts/host-1"),
 }
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
 
 
 def _app() -> FastAPI:

@@ -3,7 +3,7 @@ type: fix
 scope: llc
 issue: 14834
 ---
-Exporting a company works again. The export asked the database for a column that does not exist, so it failed as a whole.
+The company export no longer fails on a database column that does not exist. It asked for one, so the export failed as a whole.
 
 A paused or terminated agent arrives paused or terminated, and resuming an imported paused agent works. A terminated or inactive agent arrives with its heartbeat off.
 

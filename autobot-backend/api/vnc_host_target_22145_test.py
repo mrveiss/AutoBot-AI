@@ -16,7 +16,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-import api.secrets as secrets_api
 from api import infrastructure as infra
 from api.infrastructure_host_rules import missing_host_fields, refuse_incomplete_host
 from api.schemas_system import MouseClickRequest
@@ -25,6 +24,7 @@ from api.vnc_host_target import DESKTOP_VM_HOST_ID, VncTarget, resolve_host_id, 
 from api.vnc_manager import vnc_mouse_click, vnc_screenshot
 from api.vnc_rfb_client import VncFrame, VncRfbSession, frame_to_png
 from services.slm_vnc_registry import DesktopVmEndpoint
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 SECRETS_HOST = {
     "id": "h-secret",
@@ -36,12 +36,6 @@ SECRETS_HOST = {
     "capabilities": ["ssh", "vnc"],
 }
 FLEET_NODE_ID = "fleet-node-7"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
 
 
 @pytest.fixture

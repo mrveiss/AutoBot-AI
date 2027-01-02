@@ -12,13 +12,7 @@ The FE (useSecretsInfraApi.deleteInfraHost) DELETEs
 import pytest
 
 import api.infrastructure as infra
-import api.secrets as secrets_api
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 
 @pytest.fixture

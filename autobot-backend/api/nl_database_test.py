@@ -32,17 +32,12 @@ from fastapi import HTTPException
 
 import api.secrets as secrets_api
 from api.nl_database import DB_ENTRY_REFUSED_CODE, _resolve_db_url
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 from testkit.isolated_child import isolated_child_env
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BACKEND_DIR = _REPO_ROOT / "autobot-backend"
 _FAKE_DB_URL = "postgresql://localhost/nl_database_test_db"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_secrets_manager():
-    yield
-    secrets_api.get_secrets_manager.reset()
 
 
 def test_module_imports_in_a_realistic_subprocess(tmp_path):
