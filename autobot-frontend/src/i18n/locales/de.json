@@ -821,6 +821,12 @@
       "label": "Mikrofonton bereinigen",
       "hint": "Echounterdrückung, Rauschunterdrückung und automatische Verstärkung, damit die Stimme des Assistenten aus Ihren Lautsprechern nicht als Ihre erkannt wird. Bei Headset oder Studiomikrofon ausschalten."
     },
+    "tryOut": {
+      "label": "Text zum Ausprobieren",
+      "button": "Diese Stimme ausprobieren",
+      "running": "Wird erzeugt…",
+      "failed": "Die Stimme konnte nicht ausprobiert werden. Versuchen Sie es erneut."
+    },
     "consent": {
       "title": "Einwilligung der sprechenden Person",
       "self": "Das ist meine eigene Stimme",

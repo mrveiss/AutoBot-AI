@@ -835,6 +835,12 @@
       "label": "Limpiar el audio del micrófono",
       "hint": "Cancelación de eco, supresión de ruido y ganancia automática, para que la voz del asistente en tus altavoces no se oiga como la tuya. Desactívalo con auriculares o un micrófono de estudio."
     },
+    "tryOut": {
+      "label": "Texto de prueba",
+      "button": "Probar esta voz",
+      "running": "Generando…",
+      "failed": "No se pudo probar la voz. Inténtalo de nuevo."
+    },
     "consent": {
       "title": "Consentimiento de la persona que habla",
       "self": "Es mi propia voz",

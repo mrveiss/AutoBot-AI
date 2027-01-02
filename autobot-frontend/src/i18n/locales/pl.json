@@ -832,6 +832,12 @@
       "label": "Oczyszczanie dźwięku z mikrofonu",
       "hint": "Usuwanie echa, tłumienie szumów i automatyczne wzmocnienie, aby głos asystenta z głośników nie był słyszany jako Twój. Wyłącz przy zestawie słuchawkowym lub mikrofonie studyjnym."
     },
+    "tryOut": {
+      "label": "Tekst do wypróbowania",
+      "button": "Wypróbuj ten głos",
+      "running": "Generowanie…",
+      "failed": "Nie udało się wypróbować głosu. Spróbuj ponownie."
+    },
     "consent": {
       "title": "Zgoda osoby mówiącej",
       "self": "To mój własny głos",

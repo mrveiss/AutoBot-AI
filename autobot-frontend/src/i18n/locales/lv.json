@@ -838,6 +838,12 @@
       "label": "Attīrīt mikrofona skaņu",
       "hint": "Atbalss slāpēšana, trokšņu slāpēšana un automātiska pastiprināšana, lai asistenta balss no jūsu skaļruņiem netiktu uztverta kā jūsējā. Izslēdziet, ja lietojat austiņas vai studijas mikrofonu."
     },
+    "tryOut": {
+      "label": "Teksts izmēģināšanai",
+      "button": "Izmēģināt šo balsi",
+      "running": "Notiek ģenerēšana…",
+      "failed": "Balsi neizdevās izmēģināt. Mēģiniet vēlreiz."
+    },
     "consent": {
       "title": "Runātāja piekrišana",
       "self": "Šī ir mana balss",
