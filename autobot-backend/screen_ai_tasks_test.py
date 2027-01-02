@@ -23,6 +23,7 @@ from autobot_shared.message_content import image_count
 from llm_shared.allowed_providers import only_allowed
 from llm_shared.base_provider import BaseProvider
 from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.optimization.rate_limiter import RateLimitError
 from screen_ai_tasks import _GOAL_FALLBACK, ModelAnswerError, _render_goal_block
 from services.chat_budget_gate import CHAT_BUDGET_ERROR_CODE, I18N_DETAIL_KEYS
 from services.llm_fallback_chain import SELECTED_MODEL_UNAVAILABLE
@@ -307,6 +308,16 @@ async def test_a_providers_own_error_text_is_not_shown(ask) -> None:
     with pytest.raises(ModelAnswerError) as raised:
         await tasks.propose_page_regions(_SCREENSHOT, "the price", _REGIONS)
     assert "internal address" not in raised.value.message
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_retries_that_run_out_are_no_usable_answer(monkeypatch) -> None:
+    exhausted = RateLimitError("Rate limit exceeded for p after 3 attempts", provider="p")
+    monkeypatch.setattr(tasks, "get_llm_service", lambda: MagicMock(chat=AsyncMock(side_effect=exhausted)))
+    monkeypatch.setattr(tasks, "chosen_llm_provider", lambda: "ollama")
+    with pytest.raises(ModelAnswerError) as raised:
+        await tasks.propose_page_regions(_SCREENSHOT, "the price", _REGIONS)
+    assert "Rate limit" not in raised.value.message
 
 
 @pytest.mark.asyncio

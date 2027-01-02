@@ -51,7 +51,7 @@ from .models import WorkflowSession
 from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
-from .stream_failure import incomplete_interpretation, lines_until_break, ollama_error_of
+from .stream_failure import incomplete_interpretation, interpretation_frames, lines_until_break, ollama_error_of
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
@@ -858,7 +858,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
 
         http_client = get_http_client()
         think = await self._interpretation_think(selected_model, ollama_endpoint, session_id)
-        full_response, last, thinking_chars = "", {}, 0
+        full_response, last, thinking_chars, frame = "", {}, 0, interpretation_frames()
         try:
             async with await http_client.post(
                 ollama_generate_url(ollama_endpoint),
@@ -879,7 +879,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                     except json.JSONDecodeError:
                         continue
                     if ollama_error_of(data):  # #24603
-                        for closing in incomplete_interpretation(data, full_response):
+                        for closing in incomplete_interpretation(data, full_response, frame):
                             yield closing
                         break
                     last, thinking_chars = data, thinking_chars + len(data.get("thinking") or "")
@@ -888,11 +888,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
                         await _emit_during_llm_streaming(chunk, session_id, {"endpoint": shown_url(ollama_endpoint)})
                         full_response += chunk
-                        yield WorkflowMessage(
-                            type="stream",
-                            content=chunk,
-                            metadata={"message_type": "command_interpretation", "streaming": True},
-                        )
+                        yield frame(chunk)
 
                     if data.get("done"):
                         break

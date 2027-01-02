@@ -10,7 +10,7 @@ Each protocol gets its own error event with one fixed sentence; the exception te
 from __future__ import annotations
 
 import json
-from typing import Any, AsyncIterator, Awaitable, List
+from typing import Any, AsyncIterator, Awaitable, Dict, List
 
 from api.schemas_code import ChatCompletionChunk, OAIDeltaMessage, OAIStreamChoice
 from autobot_shared.logging_manager import get_logger
@@ -26,6 +26,11 @@ ANTHROPIC_ERROR_EVENT = f"event: error\ndata: {json.dumps(_ANTHROPIC_ERROR)}\n\n
 
 #: Finish reasons of ours that the OpenAI schema does not have.
 _OPENAI_FINISH_REASONS = {INCOMPLETE_FINISH_REASON: "length", UNKNOWN_FINISH_REASON: "stop"}
+
+
+def failed_usage_fields(failures: List[Exception]) -> Dict[str, Any]:
+    """What the usage record of a streamed answer also says when the model broke it off; else nothing (#24603)."""
+    return {"success": False, "error_message": BROKEN_ANSWER_MESSAGE} if failures else {}
 
 
 def openai_finish_reason(finish_reason: str | None) -> str:

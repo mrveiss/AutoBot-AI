@@ -14,6 +14,7 @@ non-empty content chunk as its third element.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 
 import pytest
 
@@ -193,10 +194,12 @@ class TestAnAnswerThatStoppedEarly:
         assert finish == {**error, "done_reason": "incomplete"}
 
         texts: list = []
-        with pytest.raises((RuntimeError, ConnectionResetError)):
-            async for text in iter_llm_stream(response(), max_chunks=max_chunks):
+        sink: dict = {}
+        with pytest.raises((RuntimeError, ConnectionResetError)) if error else nullcontext():
+            async for text in iter_llm_stream(response(), max_chunks=max_chunks, usage_sink=sink):
                 texts.append(text)
         assert texts == ["ok"]
+        assert error or sink == {"done_reason": "incomplete"}
 
     async def test_a_connection_that_drops_before_any_text_leaves_no_answer(self):
         content, completed, _ = await process_llm_stream(_DroppedResponse([]))

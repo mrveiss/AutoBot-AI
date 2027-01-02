@@ -513,8 +513,8 @@ async def iter_llm_stream(
     Same processor, same chunk loop, same caps as ``process_llm_stream`` (``max_chunks`` counts content chunks,
     ``max_total_chunks`` all of them). ``usage_sink`` is filled from the final chunk, its token counts and its
     ``done_reason``, when the stream ends or is closed early. Raises ``RuntimeError`` when the stream is cut before
-    any answer text, so no empty reply is taken for an answer, and after the yielded text whenever the answer
-    broke off, whatever broke it (#24603).
+    any answer text, so no empty reply is taken for an answer, and after the yielded text when the provider or the
+    connection broke the answer off. A cut by our own limit raises nothing: ``done_reason`` says incomplete (#24603).
     """
     processor = StreamProcessorFactory.create_processor(provider, max_chunks)
     state = _LoopState()
@@ -529,10 +529,21 @@ async def iter_llm_stream(
             usage_sink.update(processor.usage or {})
             if processor.done_reason:
                 usage_sink["done_reason"] = processor.done_reason
-    if not _determine_stream_completion(state.signal):
-        logger.warning("%s stream did not complete properly (signal=%s)", provider, state.signal)
-        said = PARTIAL_ANSWER_ERROR if state.content_chunks else NO_ANSWER_CONTENT
-        raise RuntimeError(f"{said}: {_why_incomplete(processor, state.signal)}")
+    _end_incremental_stream(processor, state, usage_sink)
+
+
+def _end_incremental_stream(processor: StreamProcessor, state: _LoopState, usage_sink: Dict[str, Any] | None) -> None:
+    """Raise for a stream that broke off; text cut by our own limit is only marked incomplete (#24603)."""
+    if _determine_stream_completion(state.signal):
+        return
+    logger.warning("%s stream did not complete properly (signal=%s)", processor.provider, state.signal)
+    stopped = _stopped_early(processor, state.signal)
+    if state.content_chunks and "error" not in stopped:
+        if usage_sink is not None:
+            usage_sink.update(stopped)
+        return
+    said = PARTIAL_ANSWER_ERROR if state.content_chunks else NO_ANSWER_CONTENT
+    raise RuntimeError(f"{said}: {_why_incomplete(processor, state.signal)}")
 
 
 async def process_stream_with_cancellation(

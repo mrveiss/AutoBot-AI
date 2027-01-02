@@ -121,6 +121,8 @@ async def test_an_interpretation_that_breaks_off_is_closed_as_incomplete_without
 
     assert [c.content for c in chunks] == ["It lists", ""]
     assert chunks[-1].metadata["finish_reason"] == "incomplete"
+    assert len({(c.id, c.metadata["message_id"]) for c in chunks}) == 1  # the mark reaches the shown reply
+    assert [(c.metadata["content_mode"], c.metadata["seq"]) for c in chunks] == [("delta", 1), ("delta", 2)]
 
 
 @pytest.mark.asyncio

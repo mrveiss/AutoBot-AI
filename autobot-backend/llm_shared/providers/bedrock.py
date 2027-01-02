@@ -59,6 +59,13 @@ def _nova_block(part: Any) -> Dict[str, Any]:
     return {"image": {"format": media_type.split("/")[1], "source": {"bytes": data}}}
 
 
+def _close_body_of(invocation: asyncio.Future) -> None:
+    """Close the body a streaming call returned, in a thread: closing waits for a read that is under way."""
+    if not invocation.cancelled() and invocation.exception() is None:
+        if close := getattr(invocation.result().get("body"), "close", None):
+            invocation.get_loop().run_in_executor(None, close)
+
+
 class BedrockProvider(BaseProvider):
     """
     AWS Bedrock provider implementation.
@@ -512,15 +519,10 @@ class BedrockProvider(BaseProvider):
         return ""
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
-        """
-        Stream a chat completion from Bedrock, yielding text chunks.
-
-        Uses ``invoke_model_with_response_stream`` for streaming support.
-        Only Claude and Nova models support streaming on Bedrock.
-        """
+        """Yield text chunks of ``invoke_model_with_response_stream``; only Claude and Nova models stream."""
         self._total_requests += 1
         model_name = request.model_name or self._get_setting("default_model", hosted_default_model("bedrock"))
-        model_id, body = model_name, None
+        model_id, invocation = model_name, None
 
         try:
             model_id = await self._resolve_model_id(model_name)
@@ -528,16 +530,16 @@ class BedrockProvider(BaseProvider):
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
-            response = await asyncio.to_thread(
-                client.invoke_model_with_response_stream,
-                modelId=model_id,
-                body=json.dumps(request_body),
-                contentType="application/json",
-                accept="application/json",
+            invocation = asyncio.create_task(
+                asyncio.to_thread(
+                    client.invoke_model_with_response_stream,
+                    modelId=model_id,
+                    body=json.dumps(request_body),
+                    contentType="application/json",
+                    accept="application/json",
+                )
             )
-
-            body = response.get("body")
-            events = iter(body or ())
+            events = iter((await asyncio.shield(invocation)).get("body") or ())  # shield: a late body is closed too
             while (event := await asyncio.to_thread(next, events, None)) is not None:  # each event is a blocking read
                 chunk = event.get("chunk")
                 if chunk and (text := self._stream_chunk_text(family_id, json.loads(chunk["bytes"].decode()))):
@@ -547,14 +549,12 @@ class BedrockProvider(BaseProvider):
             self._total_errors += 1
             safe = redact_provider_error(exc)
             logger.error("Bedrock stream_completion error for model %s: %s", model_id, safe)
-            # `from None`, not `from exc`: chaining preserves the original as
-            # __cause__, so any traceback printed downstream re-exposes the raw
-            # message this redaction exists to suppress. The redacted text keeps
-            # the error class, service and region, which is the diagnostic value.
+            # `from None`, not `from exc`: a chained __cause__ would print the raw message this redaction
+            # suppresses. The redacted text keeps the error class, service and region.
             raise RuntimeError(safe) from None
-        finally:  # also when the reader is gone; in a thread, because closing waits for a read that is under way
-            if close := getattr(body, "close", None):
-                asyncio.get_running_loop().run_in_executor(None, close)
+        finally:  # also when the reader is gone, or left before the response came
+            if invocation:
+                invocation.add_done_callback(_close_body_of)
 
     async def is_available(self) -> bool:
         """Return True if Bedrock credentials are configured and the service is reachable."""

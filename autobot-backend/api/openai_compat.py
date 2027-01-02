@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from api.compat_stream import (
     OPENAI_ERROR_LINE,
     delta_chunk_sse,
+    failed_usage_fields,
     openai_finish_reason,
     record_quietly,
     streamed_finish_reason,
@@ -353,6 +354,7 @@ async def _stream_generator(
             output_tokens=completion_tokens,
             endpoint="/v1/chat/completions",
             metadata=dict(ESTIMATED_TOKENS),
+            **failed_usage_fields(failures),
         )
 
     if failures and completion_text_parts:  # before the error, on which clients hang up; no text is no spend

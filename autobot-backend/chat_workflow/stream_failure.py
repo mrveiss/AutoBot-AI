@@ -12,13 +12,16 @@ continuation and marks the stored reply.
 
 from __future__ import annotations
 
+import itertools
 import json
+import uuid
 from types import SimpleNamespace
-from typing import Any, AsyncIterable, AsyncIterator, Iterable
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Iterable
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
+from chat_workflow.delta_stream import CONTENT_MODE_DELTA
 from chat_workflow.stream_identity import stamp_lightweight
 from chat_workflow.tool_call_args import visible_answer
 from llm_shared.models import INCOMPLETE_FINISH_REASON
@@ -115,10 +118,24 @@ def stamp_reply_flags(entry: dict | None, iter_messages: Iterable[WorkflowMessag
         entry["metadata"] = {**(entry.get("metadata") or {}), "finish_reason": INCOMPLETE_FINISH_REASON}
 
 
-def incomplete_interpretation(chunk: dict, shown: str) -> list[WorkflowMessage]:
+def interpretation_frames() -> Callable[..., WorkflowMessage]:
+    """The maker of one interpretation's frames: one message id, ``delta`` frames in ``seq`` order (#24603).
+
+    So the client builds one reply from them, and the closing frame that marks it incomplete reaches that reply.
+    """
+    message_id, seq = str(uuid.uuid4()), itertools.count(1)
+
+    def frame(content: str, **extra: Any) -> WorkflowMessage:
+        meta = {"message_type": "command_interpretation", "streaming": True, "message_id": message_id}
+        meta.update(content_mode=CONTENT_MODE_DELTA, seq=next(seq), **extra)
+        return WorkflowMessage(type="stream", content=content, id=message_id, metadata=meta)
+
+    return frame
+
+
+def incomplete_interpretation(chunk: dict, shown: str, frame: Callable[..., WorkflowMessage]) -> list[WorkflowMessage]:
     """Log an interpretation stream's error; after some text, also the closing chunk that marks it incomplete."""
     logger.warning("The interpretation stream reported an error: %s", ollama_error_of(chunk))
     if not shown:
         return []
-    meta = {"message_type": "command_interpretation", "streaming": True, "finish_reason": INCOMPLETE_FINISH_REASON}
-    return [WorkflowMessage(type="stream", content="", metadata=meta)]
+    return [frame("", finish_reason=INCOMPLETE_FINISH_REASON)]

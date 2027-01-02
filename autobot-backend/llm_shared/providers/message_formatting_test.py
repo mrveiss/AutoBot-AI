@@ -249,3 +249,25 @@ async def test_a_bedrock_stream_is_closed_when_its_reader_is_gone(monkeypatch) -
     await stream.aclose()
 
     assert await asyncio.to_thread(sdk.closed.wait, 5), "the connection stays open after the reader is gone"
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_stream_that_arrives_after_cancellation_is_closed(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+    called, release = threading.Event(), threading.Event()
+    answer = sdk.invoke_model_with_response_stream
+
+    def held(**call: Any) -> Dict[str, Any]:
+        called.set()
+        release.wait(5)
+        return answer(**call)
+
+    sdk.invoke_model_with_response_stream = held
+    reader = asyncio.create_task(anext(provider.stream_completion(request)))
+    assert await asyncio.to_thread(called.wait, 5)
+    reader.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reader  # the cancellation does not wait for the SDK
+    release.set()
+
+    assert await asyncio.to_thread(sdk.closed.wait, 5), "the late response stays open"

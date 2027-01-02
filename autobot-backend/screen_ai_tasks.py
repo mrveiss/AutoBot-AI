@@ -22,6 +22,7 @@ from autobot_shared.message_content import image_part
 from autobot_shared.prompt_rules import frame_untrusted_block, sanitize_injected
 from constants.threshold_constants import CategoryDefaults
 from llm_shared.json_utils import extract_json_object
+from llm_shared.optimization.rate_limiter import RateLimitError
 from llm_shared.provider_egress import IMAGE_REFUSED_KEY
 from llm_shared.types import LLMType
 from security.prompt_injection_detector import TextMode, get_prompt_injection_detector
@@ -144,6 +145,9 @@ async def _ask(system_message: str, prompt: str, screenshot_b64: str | None = No
     except ProviderNotAllowed as exc:
         logger.warning("Screen question refused: %s", exc)
         raise ModelAnswerError(SELECTED_MODEL_UNAVAILABLE) from exc
+    except RateLimitError as exc:  # the retries ran out
+        logger.warning("Screen question gave up after rate limiting")
+        raise ModelAnswerError(_NO_ANSWER) from exc
     raise_if_budget_refusal(response)
     if response.error:  # the service logged it; only a refused image explains itself to the user
         raise ModelAnswerError(response.error if response.metadata.get(IMAGE_REFUSED_KEY) else _NO_ANSWER)

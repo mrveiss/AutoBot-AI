@@ -25,7 +25,13 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from api.compat_stream import ANTHROPIC_ERROR_EVENT, record_quietly, streamed_finish_reason, text_until_failure
+from api.compat_stream import (
+    ANTHROPIC_ERROR_EVENT,
+    failed_usage_fields,
+    record_quietly,
+    streamed_finish_reason,
+    text_until_failure,
+)
 from api.openai_compat import (
     _AUTO_MODEL_NAMES,
     _enforce_virtual_key,
@@ -161,6 +167,7 @@ async def _record_streamed_usage(
     prompt_tokens: int,
     completion_tokens: int,
     cost_usd: float,
+    outcome: Dict[str, Any],
 ) -> None:
     """Record the spend and the usage of one streamed answer (helper for _stream_generator_anthropic)."""
     if api_key_record is not None:
@@ -177,6 +184,7 @@ async def _record_streamed_usage(
         output_tokens=completion_tokens,
         endpoint="/v1/messages",
         metadata=dict(ESTIMATED_TOKENS),
+        **outcome,
     )
 
 
@@ -250,7 +258,10 @@ async def _stream_generator_anthropic(
     cost_usd = tracker.calculate_cost(model_name, prompt_tokens, completion_tokens)
 
     async def record() -> None:
-        await _record_streamed_usage(provider, model_name, api_key_record, prompt_tokens, completion_tokens, cost_usd)
+        outcome = failed_usage_fields(failures)
+        await _record_streamed_usage(
+            provider, model_name, api_key_record, prompt_tokens, completion_tokens, cost_usd, outcome
+        )
 
     if failures:
         if completion_text_parts:  # before the error, on which clients hang up; no text is no spend

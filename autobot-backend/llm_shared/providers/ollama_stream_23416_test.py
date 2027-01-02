@@ -126,11 +126,10 @@ async def test_thinking_chunks_do_not_spend_the_content_cap_and_a_cut_with_no_an
 async def test_a_content_cap_ends_the_stream_after_the_text_already_yielded():
     lines = [_line(message={"content": str(i)}) for i in range(5)]
     executor = _executor(_Wire(lines), max_chunks=2)
-    texts: list[str] = []
-    with pytest.raises(RuntimeError, match="incomplete.*size limit"):  # #24603: a cut answer is never a finished one
-        async for text in executor.stream_text(_request(), "m"):
-            texts.append(text)
-    assert texts == ["0", "1"]
+    request = _request()
+
+    assert await _drain(executor.stream_text(request, "m")) == ["0", "1"]
+    assert request.usage_sink["done_reason"] == "incomplete"  # #24603: our own limit marks it and is no error
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,7 @@ import pytest
 
 from api import anthropic_compat, openai_compat
 from api.compat_stream import BROKEN_ANSWER_MESSAGE, openai_finish_reason
+from utils.async_stream_processor import iter_llm_stream
 
 _GENERATORS = {
     "openai": (openai_compat, openai_compat._stream_generator),
@@ -46,6 +47,8 @@ async def test_the_openai_stream_ends_in_an_error_line_and_done_without_a_stop_c
     assert '"finish_reason":"stop"' not in "".join(lines) and "secret" not in "".join(lines)
     usage.assert_awaited_once()
     assert usage.await_args.kwargs["output_tokens"] > 0
+    assert usage.await_args.kwargs["success"] is False
+    assert usage.await_args.kwargs["error_message"] == BROKEN_ANSWER_MESSAGE
 
 
 @pytest.mark.asyncio
@@ -57,6 +60,8 @@ async def test_the_anthropic_stream_ends_in_an_error_event_without_message_stop(
     assert events[-1].startswith("event: error\n") and BROKEN_ANSWER_MESSAGE in events[-1]
     assert "message_stop" not in "".join(events) and "secret" not in "".join(events)
     usage.assert_awaited_once()
+    assert usage.await_args.kwargs["success"] is False
+    assert usage.await_args.kwargs["error_message"] == BROKEN_ANSWER_MESSAGE
 
 
 @pytest.mark.asyncio
@@ -83,6 +88,31 @@ async def test_an_answer_cut_by_its_token_limit_says_so_at_the_end_of_the_stream
     lines = [line async for line in generator(provider, SimpleNamespace(usage_sink={}), "id-1", "m")]
 
     assert f'"{told}"' in "".join(lines)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("protocol", "told"), [("openai", "length"), ("anthropic", "max_tokens")])
+async def test_an_answer_cut_by_our_own_limit_ends_as_cut_and_not_as_an_error(monkeypatch, protocol, told):
+    module, generator = _GENERATORS[protocol]
+    usage = AsyncMock()
+    monkeypatch.setattr(module, "record_token_usage", usage)
+    monkeypatch.setattr(module, "get_cost_tracker", lambda: MagicMock(calculate_cost=MagicMock(return_value=0.0)))
+    lines = [json.dumps({"message": {"content": text}}).encode() for text in ("a", "b")]
+
+    async def content():
+        for line in lines:
+            yield line
+
+    async def stream_completion(request):
+        response = SimpleNamespace(content=content())
+        async for text in iter_llm_stream(response, max_chunks=1, usage_sink=request.usage_sink):
+            yield text
+
+    provider = SimpleNamespace(provider_name="p", stream_completion=stream_completion)
+    sent = "".join([line async for line in generator(provider, SimpleNamespace(usage_sink={}), "id-1", "m")])
+
+    assert f'"{told}"' in sent and BROKEN_ANSWER_MESSAGE not in sent
+    assert "success" not in usage.await_args.kwargs
 
 
 def test_our_own_finish_reasons_are_mapped_into_each_protocols_set():
