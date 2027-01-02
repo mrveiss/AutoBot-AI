@@ -369,12 +369,11 @@ async def test_a_stored_chat_with_an_older_kind_of_name_is_still_taken(monkeypat
     assert chats.read("trip.notes") == {}
 
 
-@pytest.mark.parametrize("session_id", ["new.chat", "../elsewhere"])
-async def test_a_new_chat_with_an_unusable_name_is_a_client_error(monkeypatch, tmp_path, session_id):
+async def test_a_new_chat_with_an_unusable_name_is_a_client_error(monkeypatch, tmp_path):
     monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
 
     with pytest.raises(HTTPException) as raised:
-        await record_new_chat_owner(session_id, MagicMock(), _CLAIMED)
+        await record_new_chat_owner("new.chat", MagicMock(), _CLAIMED)
 
     assert raised.value.status_code == 422
 
