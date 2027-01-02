@@ -3,7 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// #22216, #24103: the organizations tab reads, makes, changes, turns off and deletes organizations through their routes.
+// #22216, #24103, #24094: the organizations tab reads, makes, changes, turns off and on, and deletes organizations through their routes.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
@@ -159,6 +159,44 @@ describe('OrganizationsPanel.vue', () => {
     expect(confirm).toHaveBeenCalledWith({ title: L.deactivateTitle, message: named(L.deactivateConfirm) })
     expect(sent('post')).toEqual([['post', `${ONE}/deactivate`, { path: { org_id: 'o-1' } }]])
     expect(reads()).toHaveLength(2)
+  })
+
+  it('offers to activate only one that is off, asks first, and shows the list as it is after it', async () => {
+    await open()
+    expect(wrapper.findAll('button').some((b) => b.attributes('aria-label') === named(L.activateNamed))).toBe(false)
+    answers[`get ${ROOT}`] = () => ({ organizations: [ACME, { ...OFF, is_active: true }], total: 2, limit: 20, offset: 0 })
+    await press(named(L.activateNamed, 'Old'))
+    expect(confirm).toHaveBeenCalledWith({ title: L.activateTitle, message: named(L.activateConfirm, 'Old') })
+    expect(sent('post')).toEqual([['post', `${ONE}/activate`, { path: { org_id: 'o-2' } }]])
+    expect(wrapper.get('[data-testid="organization-done"]').text()).toBe(named(L.activated, 'Old'))
+    expect(wrapper.get('tbody').text()).not.toContain(en.adminUsers.statusInactive)
+    expect(button(named(L.deactivateNamed, 'Old')).exists()).toBe(true)
+  })
+
+  it('activates nothing when the confirmation is declined', async () => {
+    confirm.mockResolvedValue(false)
+    await open()
+    await press(named(L.activateNamed, 'Old'))
+    expect(sent('post')).toEqual([])
+  })
+
+  it('repeats the activation, not another change, when it was not finished', async () => {
+    answers[`post ${ONE}/activate`] = () => { throw new HttpError(503, 'Service Unavailable', { detail: 'Repeat the request' }) }
+    await open()
+    await press(named(L.activateNamed, 'Old'))
+
+    answers[`post ${ONE}/activate`] = () => undefined
+    await press(en.common.retry)
+    expect(sent('post').map(([, path]) => path)).toEqual([`${ONE}/activate`, `${ONE}/activate`])
+    expect(wrapper.find('[data-testid="organization-unfinished"]').exists()).toBe(false)
+  })
+
+  it('says before deactivating that it can be activated again, and that sign-ins stay ended', async () => {
+    await open()
+    await press(named(L.deactivateNamed))
+    const message = confirm.mock.calls.at(-1)?.[0].message as string
+    expect(message).toContain('You can activate it again on this page when inactive organizations are shown.')
+    expect(message).toContain('The sign-ins that are ended now stay ended.')
   })
 
   it('sends nothing when the confirmation is declined', async () => {

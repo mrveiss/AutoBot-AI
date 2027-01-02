@@ -3,7 +3,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Author: mrveiss -->
 <!--
-  OrganizationsPanel (#22216): the organizations, their use, and what a platform admin can change about them.
+  OrganizationsPanel (#22216, #24094): the organizations, their use, and what a platform admin can change about them.
   Delete is the normal one only (#24103): the server may refuse it, and the panel shows what it says.
 -->
 <template>
@@ -93,16 +93,26 @@
             variant="secondary"
             :disabled="changes.busy"
             :aria-label="t(`${NS}.deactivateNamed`, { name: row.name })"
-            @click="askToDeactivate(row as Organization)"
+            @click="ask(row as Organization, 'deactivate')"
           >
             {{ t('adminUsers.titleDeactivate') }}
+          </BaseButton>
+          <BaseButton
+            v-else
+            size="sm"
+            variant="secondary"
+            :disabled="changes.busy"
+            :aria-label="t(`${NS}.activateNamed`, { name: row.name })"
+            @click="ask(row as Organization, 'activate')"
+          >
+            {{ t('adminUsers.titleActivate') }}
           </BaseButton>
           <BaseButton
             size="sm"
             variant="error"
             :disabled="changes.busy"
             :aria-label="t(`${NS}.deleteNamed`, { name: row.name })"
-            @click="askToDelete(row as Organization)"
+            @click="ask(row as Organization, 'delete')"
           >
             {{ t('common.delete') }}
           </BaseButton>
@@ -139,6 +149,7 @@ import {
   useOrganizationsAdmin,
   userLimit,
   type Organization,
+  type OrganizationChange,
   type OrganizationChanges,
   type OrganizationStats,
   type UnfinishedChange,
@@ -220,19 +231,14 @@ function saved(): void {
   void refresh()
 }
 
-async function askToDeactivate(organization: Organization): Promise<void> {
-  const message = t(`${NS}.deactivateConfirm`, { name: organization.name })
-  if (await confirm({ title: t(`${NS}.deactivateTitle`), message })) await props.changes.apply(organization, 'deactivate')
-}
-
-async function askToDelete(organization: Organization): Promise<void> {
-  const message = t(`${NS}.deleteConfirm`, { name: organization.name })
-  if (await confirm({ title: t(`${NS}.deleteTitle`), message })) await props.changes.apply(organization, 'delete')
+async function ask(organization: Organization, change: OrganizationChange): Promise<void> {
+  const message = t(`${NS}.${change}Confirm`, { name: organization.name })
+  if (await confirm({ title: t(`${NS}.${change}Title`), message })) await props.changes.apply(organization, change)
 }
 
 /** A repeat asks the same question as the first time. */
 function repeat({ organization, change }: UnfinishedChange): Promise<void> {
-  return change === 'delete' ? askToDelete(organization) : askToDeactivate(organization)
+  return ask(organization, change)
 }
 
 // The list is read again after every answer, a failure too, because the change may have been stored.

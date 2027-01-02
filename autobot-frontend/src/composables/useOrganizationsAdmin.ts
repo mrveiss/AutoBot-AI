@@ -52,11 +52,14 @@ export const organizationsApi = {
     apiClient.call('patch', '/api/user-management/organizations/{org_id}', { path: { org_id: id }, body: toBody(values) }),
   deactivate: (id: string) =>
     apiClient.call('post', '/api/user-management/organizations/{org_id}/deactivate', { path: { org_id: id } }),
+  activate: (id: string) =>
+    apiClient.call('post', '/api/user-management/organizations/{org_id}/activate', { path: { org_id: id } }),
   /** The normal delete only: `hard_delete` is never sent. */
   remove: (id: string) => apiClient.call('delete', '/api/user-management/organizations/{org_id}', { path: { org_id: id } }),
 }
 
 const CHANGES = {
+  activate: { send: organizationsApi.activate, done: 'activated', failed: 'activateFailed', unknown: 'activateUnknown' },
   deactivate: { send: organizationsApi.deactivate, done: 'deactivated', failed: 'deactivateFailed', unknown: 'deactivateUnknown' },
   delete: { send: organizationsApi.remove, done: 'deleted', failed: 'deleteFailed', unknown: 'deleteUnknown' },
 } as const
@@ -76,7 +79,7 @@ function isFinalRefusal(err: unknown): boolean {
 }
 
 /**
- * Deactivating and deleting, and what came of it. The view holds it, not the panel: a tab that is not shown is
+ * Activating, deactivating and deleting, and what came of it. The view holds it, not the panel: a tab that is not shown is
  * unmounted, and an answer or an offer to repeat must outlive that.
  */
 export function useOrganizationChanges() {
