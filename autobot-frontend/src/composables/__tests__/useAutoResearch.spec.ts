@@ -3,8 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { HttpError } from '@autobot/ui'
+import { loadLocaleMessages } from '@/i18n'
 import en from '@/i18n/locales/en.json'
 import { useAutoResearch } from '../useAutoResearch'
 
@@ -84,6 +85,10 @@ vi.mock('@/utils/errorExtract', async () => {
 })
 
 describe('useAutoResearch', () => {
+  beforeAll(async () => {
+    await loadLocaleMessages('en')
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mockGet.mockReset()
