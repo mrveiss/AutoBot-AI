@@ -390,12 +390,7 @@ _HERE_DECLARED_SCOPES = {
     "backoff-formula-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "doubled-api-prefix-scan": ("autobot-backend/api", "autobot-slm-backend/api"),
     "script-module-name-scan": ("autobot-infrastructure/shared/scripts",),
-    "provider-tool-schema-scan": (
-        "autobot-backend/llm_shared",
-        "autobot-backend/api/llm.py",
-        "autobot-backend/chat_workflow/manager.py",
-        "autobot-backend/modern_ai_integration.py",
-    ),
+    "provider-tool-schema-scan": ("autobot-backend", "autobot_shared", "plugins", "libs"),
     "redis-direct-constructor-scan": (
         "autobot-backend",
         "autobot-slm-backend",

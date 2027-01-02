@@ -9,6 +9,7 @@
    refuses the call once it has the payload, so the assertions are about the request that would be sent.
 3. Everything around it: an image counts as one fixed token cost, is never cached, and never appears in a trace or in
    a response's stored metadata.
+4. The helpers that read message content, whatever its shape.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock
 import anthropic
 import pytest
 
+from autobot_shared import message_content as mc
 from autobot_shared.message_content import IMAGE_TOKEN_ESTIMATE, image_part
 from autobot_shared.ssot_constants import MISTRAL_NEMO
 from autobot_shared.ssot_hosted_models import HUGGINGFACE_LLAMA32_3B_INSTRUCT, hosted_default_model
@@ -408,3 +410,64 @@ async def test_the_outbound_payload_optimizer_leaves_parts_alone() -> None:
     manager = MagicMock(_optimize_payload_if_enabled=AsyncMock(return_value="short"))
     sent = await ClaudeAPIBatchManager._optimize_messages_if_enabled(manager, _messages(_PARTS))
     assert [message["content"] for message in sent] == ["short", _PARTS]
+
+
+# --- 4. reading message content --------------------------------------------------------------------------------------
+
+_READ_PARTS = [{"type": "text", "text": "what is this?"}, mc.image_part(_LARGE_B64)]
+_READ_MESSAGES = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": _READ_PARTS}]
+
+
+def test_the_canonical_part_is_an_embedded_image_and_reads_back() -> None:
+    part = mc.image_part(_LARGE_B64, "image/jpeg")
+    assert part["type"] == "image_url"
+    assert part["image_url"]["url"] == f"data:image/jpeg;base64,{_LARGE_B64}"
+    assert mc.image_data(part) == ("image/jpeg", _LARGE_B64)
+
+
+def test_an_anthropic_image_block_reads_the_same_way() -> None:
+    block = {"type": "image", "source": {"type": "base64", "media_type": "image/webp", "data": _LARGE_B64}}
+    assert mc.is_image_part(block)
+    assert mc.image_data(block) == ("image/webp", _LARGE_B64)
+
+
+@pytest.mark.parametrize("url", ["https://pictures.example.test/a.png", "data:text/plain;base64,aGk=", ""])
+def test_an_image_that_is_not_embedded_is_refused(url: str) -> None:
+    with pytest.raises(ValueError, match="embedded"):
+        mc.image_data({"type": "image_url", "image_url": {"url": url}})
+
+
+@pytest.mark.parametrize(
+    ("content", "text"),
+    [
+        ("plain ", "plain "),
+        (_READ_PARTS, "what is this?"),
+        (None, ""),
+        (False, ""),
+        ([{"type": "text", "text": None}], ""),
+    ],
+)
+def test_content_text_reads_every_shape_of_content(content, text: str) -> None:
+    assert mc.content_text(content) == text
+
+
+def test_an_image_counts_as_the_same_cost_whatever_its_size() -> None:
+    small, large = (mc.content_chars([mc.image_part(data)]) for data in ("aGk=", _LARGE_B64))
+    assert small == large == mc.IMAGE_TOKEN_ESTIMATE * 4
+    assert mc.content_chars("four") == 4
+
+
+def test_images_are_counted_as_parts_and_in_a_messages_own_list() -> None:
+    assert mc.image_count(_READ_MESSAGES) == 1
+    assert mc.image_count([{"role": "user", "content": "look", "images": [_LARGE_B64, _LARGE_B64]}]) == 2
+    assert mc.image_count([{"role": "user", "content": "no image"}]) == 0
+    assert mc.image_tokens(_READ_MESSAGES) == mc.IMAGE_TOKEN_ESTIMATE
+
+
+def test_messages_without_images_keep_everything_else_and_leave_the_original_alone() -> None:
+    kept = mc.messages_without_images([*_READ_MESSAGES, {"role": "user", "content": "b", "images": [_LARGE_B64]}])
+    assert _LARGE_B64 not in repr(kept)
+    assert kept[0] == _READ_MESSAGES[0]
+    assert kept[1]["content"] == [_READ_PARTS[0], {"type": "text", "text": mc.IMAGE_OMITTED}]
+    assert kept[2] == {"role": "user", "content": "b"}
+    assert mc.image_count(_READ_MESSAGES) == 1
