@@ -25,9 +25,9 @@ from llm_shared.base_provider import BaseProvider
 from llm_shared.models import LLMRequest, LLMResponse
 from screen_ai_tasks import _GOAL_FALLBACK, ModelAnswerError, _render_goal_block
 from services.chat_budget_gate import CHAT_BUDGET_ERROR_CODE, I18N_DETAIL_KEYS
+from services.llm_fallback_chain import SELECTED_MODEL_UNAVAILABLE
 from testkit.provider_switch_fakes import empty_cache
 from testkit.real_llm_service import load_real_llm_service
-from transcriber.ai.context import SELECTED_MODEL_UNAVAILABLE
 
 _BEGIN = "<<<BEGIN_ANALYSIS_GOAL>>>"
 _END = "<<<END_ANALYSIS_GOAL>>>"

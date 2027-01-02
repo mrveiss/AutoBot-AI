@@ -19,14 +19,17 @@ from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CategoryDefaults
 from llm_shared.run_credentials import llm_principal_scope
 from services.chat_budget_gate import ChatBudgetExceeded
-from services.llm_fallback_chain import ProviderNotAllowed, only_external
+from services.llm_fallback_chain import (
+    SELECTED_MODEL_UNAVAILABLE,
+    ProviderNotAllowed,
+    chosen_llm_provider,
+    only_external,
+)
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
 from transcriber.ai.context import (
-    SELECTED_MODEL_UNAVAILABLE,
     analyse_parts,
     build_context,
-    chosen_llm_provider,
     fingerprint,
     main_language,
     split_into_parts,

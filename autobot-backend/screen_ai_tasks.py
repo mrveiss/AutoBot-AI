@@ -26,9 +26,13 @@ from llm_shared.provider_egress import IMAGE_REFUSED_KEY
 from llm_shared.types import LLMType
 from security.prompt_injection_detector import TextMode, get_prompt_injection_detector
 from services.chat_budget_gate import raise_if_budget_refusal
-from services.llm_fallback_chain import ProviderNotAllowed, only_external
+from services.llm_fallback_chain import (
+    SELECTED_MODEL_UNAVAILABLE,
+    ProviderNotAllowed,
+    chosen_llm_provider,
+    only_external,
+)
 from services.llm_service import get_llm_service
-from transcriber.ai.context import SELECTED_MODEL_UNAVAILABLE, chosen_llm_provider
 
 logger = get_logger(__name__)
 

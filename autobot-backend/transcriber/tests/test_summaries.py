@@ -18,9 +18,14 @@ from fastapi import HTTPException
 from api import transcripts
 from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
 from llm_shared.allowed_providers import only_allowed
-from services.llm_fallback_chain import ProviderNotAllowed, only_external, resolve_attempt_provider
+from services.llm_fallback_chain import (
+    SELECTED_MODEL_UNAVAILABLE,
+    ProviderNotAllowed,
+    only_external,
+    resolve_attempt_provider,
+)
 from transcriber import database
-from transcriber.ai.context import SELECTED_MODEL_UNAVAILABLE, Transcript, fingerprint, main_language
+from transcriber.ai.context import Transcript, fingerprint, main_language
 from transcriber.database import Database
 from transcriber.export.segments import build_segment_list
 from transcriber.models import AiAskRequest, TranscriberExportRequest
