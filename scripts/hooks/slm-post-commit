@@ -12,7 +12,8 @@
 # merge conflict markers even though the committed content is correct.
 # This hook detects and restores those files from HEAD.
 
-GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# git runs a hook from the top of the working tree (githooks(5)); no git call a GIT_DIR could redirect.
+GIT_ROOT="$PWD"
 
 # ---------------------------------------------------------------------------
 # 1. Auto-heal stash-pop conflict markers (Issue #2416)

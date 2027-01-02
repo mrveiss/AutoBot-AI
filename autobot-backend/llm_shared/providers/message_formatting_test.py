@@ -13,12 +13,16 @@ fails here.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMSettings, ToolDefinition
 from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.anthropic_format import split_system_and_chat
@@ -171,6 +175,12 @@ def test_mistral_payload(messages, tools) -> None:
     assert params.get("tool_choice") == (choice if tools else None)
 
 
+def _as_ollama_takes_them(messages: list) -> list:
+    """``/api/chat`` takes text content with the images beside it; every other message goes out unchanged."""
+    with_image = {"role": "user", "content": "what is this?", "images": ["iVBORw0="]}
+    return [with_image if msg.get("content") is _IMAGE else msg for msg in messages]
+
+
 @pytest.mark.parametrize(("messages", "tools"), _PARAMS)
 def test_ollama_payload(messages, tools) -> None:
     tools, choice = tools
@@ -178,6 +188,105 @@ def test_ollama_payload(messages, tools) -> None:
     manager.should_use_streaming.return_value = False
     provider = OllamaRequestExecutor(settings=LLMSettings(_env_file=None), streaming_manager=manager)
     data = provider.build_request_data(_request(messages, tools, choice), "llama3.1:8b", use_streaming=False)
-    assert _j(data["messages"]) == _j(messages)
+    assert _j(data["messages"]) == _j(_as_ollama_takes_them(messages))
     assert _j(data.get("tools")) == _j(_legacy_openai_tools(tools) if tools else None)
     assert data.get("tool_choice") == (choice if tools else None)
+
+
+# --- Bedrock's SDK blocks: no call of it runs on the event loop --------------------------------------------------------
+
+
+class _BedrockSdk:
+    """A Bedrock client that notes the thread of every blocking step and whether its stream was closed."""
+
+    def __init__(self) -> None:
+        self.threads: list[int] = []
+        self.closed = threading.Event()
+
+    def _noted(self, value: Any) -> Any:
+        self.threads.append(threading.get_ident())
+        return value
+
+    def _events(self):
+        for text in ("a", "b"):
+            delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}
+            yield self._noted({"chunk": {"bytes": json.dumps(delta).encode()}})
+
+    def invoke_model(self, **_call: Any) -> Dict[str, Any]:
+        answer = json.dumps({"content": [{"type": "text", "text": "ok"}]}).encode()
+        return self._noted({"body": SimpleNamespace(read=lambda: self._noted(answer))})
+
+    def invoke_model_with_response_stream(self, **_call: Any) -> Dict[str, Any]:
+        body = MagicMock(close=self.closed.set)
+        body.__iter__.side_effect = self._events
+        return self._noted({"body": body})
+
+
+def _bedrock(monkeypatch) -> tuple[BedrockProvider, _BedrockSdk, LLMRequest]:
+    provider, sdk = BedrockProvider(settings={}), _BedrockSdk()
+    monkeypatch.setattr(provider, "_ensure_runtime_client", lambda *a, **k: sdk)
+    messages = [{"role": "user", "content": "hi"}]
+    return provider, sdk, LLMRequest(messages=messages, model_name=hosted_default_model("bedrock"))
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_call_never_blocks_the_event_loop(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+
+    response = await provider._chat_completion_impl(request)
+    chunks = [text async for text in provider.stream_completion(request)]
+
+    assert (response.content, chunks) == ("ok", ["a", "b"])
+    assert len(sdk.threads) == 5 and threading.get_ident() not in sdk.threads
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_stream_is_closed_when_its_reader_is_gone(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+
+    stream = provider.stream_completion(request)
+    assert await anext(stream) == "a" and not sdk.closed.is_set()
+    await stream.aclose()
+
+    assert await asyncio.to_thread(sdk.closed.wait, 5), "the connection stays open after the reader is gone"
+
+
+async def _leave_during_the_call(provider, sdk, request, answer) -> None:
+    """Cancel the reader while the SDK call is under way, then let the call end with *answer*."""
+    called, release = threading.Event(), threading.Event()
+
+    def held(**call: Any) -> Dict[str, Any]:
+        called.set()
+        release.wait(5)
+        return answer(**call)
+
+    sdk.invoke_model_with_response_stream = held
+    reader = asyncio.create_task(anext(provider.stream_completion(request)))
+    assert await asyncio.to_thread(called.wait, 5)
+    reader.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reader  # the cancellation does not wait for the SDK
+    release.set()
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_stream_that_arrives_after_cancellation_is_closed(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+
+    await _leave_during_the_call(provider, sdk, request, sdk.invoke_model_with_response_stream)
+
+    assert await asyncio.to_thread(sdk.closed.wait, 5), "the late response stays open"
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_call_that_fails_after_cancellation_is_not_reported_by_the_loop(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+    reported: List[Dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: reported.append(context))
+
+    await _leave_during_the_call(provider, sdk, request, MagicMock(side_effect=RuntimeError("late failure")))
+    others = asyncio.all_tasks() - {asyncio.current_task()}
+    assert others, "the SDK call is no longer under way"
+    await asyncio.wait(others, timeout=5)
+
+    assert reported == []

@@ -23,7 +23,7 @@ recur silently.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -187,3 +187,18 @@ async def test_thinking_off_sends_no_thinking_and_keeps_the_effort(make_llm_resp
     )
 
     assert llm_service.chat.await_args.kwargs["metadata"] == {"api_kwargs": {"reasoning_effort": "high"}}
+
+
+@pytest.mark.asyncio
+async def test_generate_ai_response_keeps_the_text_of_an_answer_that_stopped_early(make_llm_response: Any) -> None:
+    """#24603: /chat answers with the text received and the incomplete mark, not with the error alone."""
+    from api.chat import _generate_ai_response
+
+    response = make_llm_response(content="Hel", error="model runner stopped")
+    response.finish_reason = "incomplete"
+    service = MagicMock(chat=AsyncMock(return_value=response))
+
+    ai_response, llm_response = await _generate_ai_response(service, [], "s1", "r1")
+
+    assert (ai_response["content"], ai_response["metadata"]["finish_reason"]) == ("Hel", "incomplete")
+    assert llm_response is response

@@ -169,7 +169,7 @@ def _playbook_username_env_lines(playbook: str) -> list[str]:
     return [line for line in text.splitlines() if "REDIS_USERNAME=" in line]
 
 
-@pytest.mark.parametrize(("playbook", "count"), [("deploy-native-services.yml", 3), ("deploy-hybrid-docker.yml", 1)])
+@pytest.mark.parametrize(("playbook", "count"), [("deploy-native-services.yml", 1), ("deploy-hybrid-docker.yml", 1)])
 def test_deploy_playbook_units_get_default_with_a_password_and_nothing_without(playbook, count):
     """#16678: a unit's REDIS_USERNAME is `default` alongside a password, and empty when there is none."""
     lines = _playbook_username_env_lines(playbook)

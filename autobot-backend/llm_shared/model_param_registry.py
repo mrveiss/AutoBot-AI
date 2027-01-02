@@ -327,8 +327,8 @@ def get_prompt_prefix(model: str) -> str | None:
 
 def apply_prompt_prefix(
     model: str,
-    messages: List[Dict[str, str]],
-) -> List[Dict[str, str]]:
+    messages: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
     """
     Prepend the per-model ``prompt_prefix`` to the first user message.
 
@@ -341,7 +341,9 @@ def apply_prompt_prefix(
         return messages
     for msg in messages:
         if msg.get("role") == "user":
-            msg["content"] = prefix + "\n" + msg["content"]
+            content = msg["content"]
+            text_part = {"type": "text", "text": prefix}
+            msg["content"] = [text_part, *content] if isinstance(content, list) else prefix + "\n" + content
             logger.debug(
                 "Prepended prompt_prefix for model %r (%d chars)",
                 model,

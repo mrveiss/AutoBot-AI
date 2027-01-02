@@ -526,7 +526,7 @@ async def _generate_ai_response(
         )
         if (refusal := budget_refusal_reply(response)) is not None:  # the user sees why (#16845)
             return refusal, None
-        if response.error:
+        if response.error and not (response.content and "finish_reason" in reply_metadata_of(response)):  # #24603
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
             return {"content": user_error_text(response.error), "role": CategoryDefaults.ROLE_ASSISTANT}, None
         metadata = reply_metadata_of(response)

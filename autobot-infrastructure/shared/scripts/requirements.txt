@@ -24,9 +24,9 @@ langchain-redis>=0.2.0
 # from one that measured everything (#14876).
 pytest-json-report>=1.5.0
 
-# comprehensive_log_aggregator.py and logging/log_forwarder.py collect container
-# logs through the Docker SDK; both guard-import it and drop container log
-# sources entirely when it is absent (#14872).
+# comprehensive_log_aggregator.py collects container logs through the Docker
+# SDK; it guard-imports it and drops container log sources entirely when it is
+# absent (#14872).
 docker
 
 # monitor_services.py serves the service-monitor dashboard through Flask and

@@ -202,7 +202,7 @@ class AgentLoopConfig:
     include_system_events: bool = False  # Include SYSTEM events in analysis
 
     # Parallel execution
-    enable_parallel_tools: bool = True  # Use parallel tool executor
+    enable_parallel_tools: bool = False  # off until chosen; read-only batches only (#24407)
     max_parallel_tools: int = BatchConfig.DEFAULT_CONCURRENCY  # 10 - Max concurrent tool calls
 
     # Recovery settings

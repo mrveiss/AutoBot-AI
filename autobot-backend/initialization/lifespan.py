@@ -872,36 +872,18 @@ async def _auto_index_documentation():
 
 async def _init_log_forwarding():
     """
-    Initialize log forwarding service if auto-start is enabled (NON-CRITICAL).
+    Start this worker's log forwarding supervisor (NON-CRITICAL).
 
-    Issue #553: Auto-starts log forwarding on backend startup if configured
-    via the GUI settings.
+    Issue #553: after a start of the service it forwards if auto-start is on
+    in the GUI settings; #24415: and it takes over from a worker that died.
     """
-    logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
+    logger.info("✅ [ 86%] Log Forwarding: Starting the supervisor...")
     try:
-        from api.log_forwarding import get_forwarder
+        from initialization.log_forwarding_autostart import start_configured_forwarder
 
-        forwarder = await get_forwarder()
-
-        if forwarder.auto_start and forwarder.destinations:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled, starting service...")
-            success = forwarder.start()
-            if success:
-                logger.info(
-                    "✅ [ 86%%] Log Forwarding: Started with %d destination(s)",
-                    len(forwarder.destinations),
-                )
-            else:
-                logger.warning("⚠️ [ 86%] Log Forwarding: Failed to start (non-critical)")
-        elif forwarder.auto_start:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled but no destinations configured")
-        else:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start disabled, skipping")
-
-    except ImportError as import_error:
-        logger.debug("Log forwarding not available: %s", import_error)
+        await start_configured_forwarder()
     except Exception as log_fwd_error:
-        logger.warning("Log forwarding initialization failed: %s", log_fwd_error)
+        logger.error("Log forwarding initialization failed: %s", log_fwd_error, exc_info=True)
 
 
 async def _init_llc_outbound_sync(app: FastAPI) -> None:

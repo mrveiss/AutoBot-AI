@@ -123,11 +123,11 @@ def test_real_pdf_offsets_resolve_to_the_right_pages():
 
 def test_upload_metadata_offsets_index_the_stored_content():
     """The end-to-end invariant: metadata offsets must match what was stored."""
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
     from knowledge.upload_pages import page_provenance_metadata as _page_provenance_metadata
 
     raw = _pdf(["alpha page", "beta page"])
-    stored_content, extracted = _extract_file_content("doc.pdf", raw)
+    stored_content, extracted = extract_file_content("doc.pdf", raw)
     metadata = _page_provenance_metadata(extracted)
 
     assert metadata["page_count"] == 2
@@ -139,9 +139,9 @@ def test_upload_metadata_offsets_index_the_stored_content():
 
 
 def test_stored_upload_content_has_no_page_markers():
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
 
-    stored_content, _extracted = _extract_file_content("doc.pdf", _pdf(["body one", "body two"]))
+    stored_content, _extracted = extract_file_content("doc.pdf", _pdf(["body one", "body two"]))
     assert "## Page" not in stored_content
     assert "body one" in stored_content
 

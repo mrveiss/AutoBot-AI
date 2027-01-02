@@ -21,6 +21,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     literal_prompt_list,
     render_prompt_sentinels,
+    reply_items,
 )
 from knowledge.pipeline.models.causal_edge import CausalEdge, EffectType
 from knowledge.pipeline.models.chunk import ProcessedChunk
@@ -335,6 +336,7 @@ class CausalRelationshipExtractor(BaseCognifier):
         return await batched_chunk_extract(
             chunks,
             llm=self.llm,
+            item_field="source_name",
             batch_prompt_template=CAUSAL_EXTRACTION_BATCH_PROMPT,
             llm_type=LLMType.EXTRACTION,
             max_chunk_chars=config.cognifier_batch_max_chunk_chars,
@@ -366,11 +368,10 @@ class CausalRelationshipExtractor(BaseCognifier):
             # #10645: parse strictly so malformed JSON surfaces as an error
             # rather than being silently coerced; a bad response for one chunk
             # must not crash the whole document pipeline, so log + skip it.
-            parsed = extract_json_object(response.content)
+            raw_edges = reply_items(extract_json_object(response.content), "source_name")
         except Exception as e:
             logger.error("Causal extraction failed for chunk (skipping): %s", e)
             return []
-        raw_edges = parsed if isinstance(parsed, list) else []
         return self._convert_to_causal_edges(raw_edges, chunk, context.document_id)
 
     def _convert_to_causal_edges(

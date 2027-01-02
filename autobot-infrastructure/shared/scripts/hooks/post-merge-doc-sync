@@ -28,7 +28,8 @@ source "$SCRIPT_DIR/lib/_common.sh" || {
     exit 1
 }
 
-PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+# git runs a hook from the top of the working tree (githooks(5)); no git call a GIT_DIR could redirect.
+PROJECT_ROOT="$PWD"
 
 # Gate 1: this checkout's current branch must be main. Not sufficient alone
 # (see Gate 2) -- a worktree or manual local branch can carry that name

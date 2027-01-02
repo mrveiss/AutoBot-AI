@@ -52,7 +52,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests.declared_distributions import SKIP_PARTS, declared_distributions
 
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import tracked_shell_scripts
 
 _REPO_ROOT = repo_root()
 
@@ -98,13 +98,13 @@ _STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
 
 def _tracked_shell_scripts() -> list[Path]:
-    """Every tracked ``*.sh``, from git rather than a walk.
+    """Every tracked shell script, with or without a suffix, from git rather than a walk.
 
     ``git ls-files`` and not ``rglob``: a walk picks up the ~160 agent worktrees
     under ``.worktrees/``, whose requirements files belong to other branches and
     whose scripts are not this branch's problem.
     """
-    return [_REPO_ROOT / line for line in tracked_paths(_REPO_ROOT, "*.sh")]
+    return [_REPO_ROOT / rel for rel in tracked_shell_scripts(_REPO_ROOT)]
 
 
 _DECLARED, _REQUIREMENTS_FILES = declared_distributions(_REPO_ROOT)

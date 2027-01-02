@@ -157,6 +157,13 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
         ("approvals", "uq_approvals_pending_env_secret_copy_removal"),  # pragma: allowlist secret
         ("approvals", "uq_approvals_pending_field_seal_reseal"),
     ),
+    "20270101_144": (
+        ("approvals", "uq_approvals_pending_mcp_tokens_rekey"),
+        ("approvals", "uq_approvals_pending_connector_vault_import"),
+        ("approvals", "uq_approvals_pending_slm_secret_vault_migrate"),  # pragma: allowlist secret
+        ("approvals", "uq_approvals_pending_slm_secret_remote_copy_remove"),  # pragma: allowlist secret
+        ("approvals", "uq_approvals_pending_slm_sso_config_reseal"),
+    ),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
         ("secrets", "ix_secrets_owner_scope"),

@@ -66,6 +66,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 __all__: list[str] = []
 
@@ -219,9 +220,8 @@ def _sources(root: Path) -> list[Path]:
         raise FileNotFoundError(f"{root} does not exist -- repoint ROOTS instead of letting the sweep shrink")
     return sorted(
         path
-        for path in root.rglob("*")
-        if path.is_file()
-        and path.suffix in _SOURCE_SUFFIXES
+        for path in tracked_paths_under(root)
+        if path.suffix in _SOURCE_SUFFIXES
         and not path.name.endswith(_SKIPPED_SUFFIXES)
         and not _SKIPPED_DIRS.intersection(path.relative_to(root).parts)
     )
