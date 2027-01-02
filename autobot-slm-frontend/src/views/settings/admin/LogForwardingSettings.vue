@@ -164,7 +164,7 @@ async function saveDestination(): Promise<void> {
   error.value = null
   try {
     if (editingDestination.value) {
-      await api.updateLogForwardingDestination(editingDestination.value.name, buildUpdateBody(formData))
+      await api.updateLogForwardingDestination(editingDestination.value.name, buildUpdateBody(formData, editingDestination.value))
     } else {
       await api.createLogForwardingDestination(buildCreateBody(formData))
     }
