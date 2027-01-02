@@ -39,6 +39,7 @@ from api.schemas_log_forwarding import (
 )
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_utils import user_facing_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.log_forwarding import store
@@ -91,7 +92,7 @@ def _usable(build: Callable[[], DestinationConfig]) -> DestinationConfig:
     try:
         made = build()
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=exc.args[0])
+        raise HTTPException(status_code=400, detail=user_facing_detail(exc))
     if refusal := destination_refusal(made):
         raise HTTPException(status_code=400, detail=refusal)
     return made

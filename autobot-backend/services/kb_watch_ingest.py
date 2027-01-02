@@ -343,7 +343,7 @@ async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]
         documents, kept = await kb.watched_file_facts(folder_id, str(file_path))
     except Exception as exc:  # noqa: BLE001 - reported to the caller, which records it
         logger.error("watched-file removal: lookup failed for %s: %s", file_path.name, exc, exc_info=True)
-        return {"status": "error", "message": f"lookup failed: {type(exc).__name__}: {exc}", "removed": 0}
+        return {"status": "error", "message": f"lookup failed: {type(exc).__name__}", "removed": 0}
 
     removed = 0
     failures = []
