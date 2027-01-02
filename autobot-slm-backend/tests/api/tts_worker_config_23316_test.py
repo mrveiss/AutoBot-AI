@@ -16,6 +16,7 @@ import sys
 import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -228,6 +229,30 @@ def test_the_longest_wait_for_the_health_route_fits_the_apply_request():
     assert "_tts_health_deadline" in wait["until"], "bounded by time: a try with no answer takes its whole timeout"
     # The page and its proxy give the request 300 s; a minute is left for the rest of the Apply.
     assert retries * delay + delay + wait["ansible.builtin.uri"]["timeout"] <= 240
+
+
+@pytest.mark.parametrize(
+    ("bound_to", "asked"),
+    [
+        ("0.0.0.0", "slm_loopback_ipv4"),  # nosec B104  # a value to read, nothing is bound
+        ("::", "slm_loopback_ipv6"),
+        ("2001:db8::7", None),
+        ("speech.example", None),
+    ],
+)
+def test_the_health_route_is_asked_where_the_worker_listens(bound_to, asked):
+    jinja2 = pytest.importorskip("jinja2")
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)  # nosec B701  # an address, not a page
+    inventory = yaml.safe_load((_BACKEND / "ansible/inventory/group_vars/all.yml").read_text(encoding="utf-8"))
+    values = {"tts_host": bound_to, "tts_port": 1, **{k: v for k, v in inventory.items() if "loopback" in k}}
+    defaults = yaml.safe_load((_ROLE / "defaults/main.yml").read_text(encoding="utf-8"))
+    host = env.from_string(defaults["tts_health_host"]).render(**values)
+    wait = _tasks(_ROLE / "tasks/verify_running.yml")["TTS Worker | Wait for the health route to answer (#23316)"]
+
+    url = urlsplit(env.from_string(wait["ansible.builtin.uri"]["url"]).render(tts_health_host=host, **values))
+
+    assert url.hostname == (inventory[asked] if asked else bound_to)
+    assert (url.port, url.path) == (1, "/health")
 
 
 def test_the_read_of_the_error_log_is_not_printed():

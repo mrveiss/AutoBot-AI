@@ -24,7 +24,7 @@
 # not load, and then refuses every synthesis: the answer is read below.
 - name: "TTS Worker | Wait for the health route to answer (#23316)"
   ansible.builtin.uri:
-    url: "http://{{ tts_health_host }}:{{ tts_port }}/health"
+    url: "http://{{ '[' ~ tts_health_host ~ ']' if ':' in tts_health_host else tts_health_host }}:{{ tts_port }}/health"
     status_code: 200
     timeout: 10
     use_proxy: false

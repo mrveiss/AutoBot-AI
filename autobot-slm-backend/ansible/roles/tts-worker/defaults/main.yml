@@ -96,7 +96,8 @@ tts_redis_password: ""
 # (36 x 5 = 180), a try every delay; the last try may add one delay and its 10 s timeout, so 195 s at the most. The
 # SLM page and its proxy give the Apply request 300 s. Then: how many lines of the error log a failure shows, and
 # whether an answer without a speech model is a failure (tasks/main.yml says no where the download could not be made).
-tts_health_host: "{{ '127.0.0.1' if tts_host == '0.0.0.0' else tts_host }}"
+tts_health_host: >-
+  {{ slm_loopback_ipv4 if tts_host == '0.0.0.0' else slm_loopback_ipv6 if tts_host == '::' else tts_host }}
 tts_health_retries: "{{ lookup('env', 'AUTOBOT_TTS_HEALTH_RETRIES') | default(36, true) }}"
 tts_health_delay: "{{ lookup('env', 'AUTOBOT_TTS_HEALTH_DELAY') | default(5, true) }}"
 tts_failure_log_lines: 10
