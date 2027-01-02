@@ -54,6 +54,7 @@ class CachedResponse:
     tokens_used: int | None = None
     processing_time: float = 0.0
     metadata: Dict[str, Any] = None
+    finish_reason: str | None = None  # None: an entry stored without one, so unknown (#24603)
 
     def __post_init__(self):
         if self.metadata is None:
@@ -200,6 +201,7 @@ class LLMResponseCache:
             tokens_used=data.get("tokens_used"),
             processing_time=data.get("processing_time", 0.0),
             metadata=data.get("metadata", {}),
+            finish_reason=data.get("finish_reason"),
         )
 
     async def _check_l2_cache(self, cache_key: str) -> CachedResponse | None:
@@ -327,6 +329,7 @@ class LLMResponseCache:
                     "tokens_used": response.tokens_used,
                     "processing_time": response.processing_time,
                     "metadata": essential_metadata,
+                    "finish_reason": response.finish_reason,
                 }
 
                 await redis_client.set(cache_key, json.dumps(data), ex=self._redis_ttl)

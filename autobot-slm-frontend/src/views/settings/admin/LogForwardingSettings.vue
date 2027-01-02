@@ -101,15 +101,15 @@ async function fetchDestinations(): Promise<void> {
 async function toggleService(): Promise<void> {
   if (!statusLoaded.value) return
   toggling.value = true
-  error.value = null
+  error.value = success.value = null
 
   try {
-    if (status.running) {
-      await api.stopLogForwarding()
-    } else {
-      await api.startLogForwarding()
-    }
+    const starting = !status.running
+    const answer = starting ? await api.startLogForwarding() : await api.stopLogForwarding()
     await fetchStatus()
+    // A 200 answer can say that nothing changed (no destination, or a stop not saved): show it (#24415).
+    if (status.running !== starting && answer?.message) error.value = answer.message
+    else if (!starting && answer?.message) { success.value = answer.message; setTimeout(() => { success.value = null }, 3000) }
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.logForwardingSettings.toggleFailed')
   } finally {
@@ -164,7 +164,7 @@ async function saveDestination(): Promise<void> {
   error.value = null
   try {
     if (editingDestination.value) {
-      await api.updateLogForwardingDestination(editingDestination.value.name, buildUpdateBody(formData))
+      await api.updateLogForwardingDestination(editingDestination.value.name, buildUpdateBody(formData, editingDestination.value))
     } else {
       await api.createLogForwardingDestination(buildCreateBody(formData))
     }

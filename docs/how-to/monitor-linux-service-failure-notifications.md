@@ -87,6 +87,7 @@ import json
 import logging
 
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ async def monitor_service_for_failure(
     await pubsub.psubscribe(f"autobot:services:{service_name}:state_change")
     logger.info("Subscribed to state-change events for service: %s", service_name)
 
-    async for message in pubsub.listen():
+    async for message in subscription_messages(pubsub):
         if message["type"] != "pmessage":
             continue
 
@@ -197,6 +198,7 @@ import json
 import logging
 
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +219,7 @@ async def monitor_all_services() -> None:
     await pubsub.psubscribe("autobot:services:*:state_change")
     logger.info("Monitoring all fleet services for state changes")
 
-    async for message in pubsub.listen():
+    async for message in subscription_messages(pubsub):
         if message["type"] != "pmessage":
             continue
 

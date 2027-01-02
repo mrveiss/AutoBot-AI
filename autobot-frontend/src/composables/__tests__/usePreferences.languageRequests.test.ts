@@ -13,29 +13,42 @@ import { flushPromises } from '@vue/test-utils'
 import { failLoad, finishLoad, loads, resetLoads } from './heldLocaleFiles'
 import { COLD_IMPORT_MS, htmlAttr, restoreBrowserLanguages, setBrowserLanguages, visit } from './preferencesVisit'
 
-const apiPut = vi.fn()
+const apiPatch = vi.fn()
 
 vi.mock('@/i18n/localeFiles', () => import('./heldLocaleFiles'))
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: () => Promise.resolve({ data: { id: 'profile' } }),
-    put: (...args: unknown[]) => apiPut(...args),
-    patch: () => Promise.resolve({}),
+    call: (method: string, path: string, args?: { body?: unknown }) =>
+      method === 'get'
+        ? Promise.resolve({ success: true, data: { user_id: 'ann', preferences: { ui_language: null } } })
+        : apiPatch(path, args?.body),
+    patch: (...args: unknown[]) => apiPatch(...args),
   },
 }))
 vi.mock('../useThemeRegistry', () => ({ fetchInstalledThemes: () => Promise.resolve([]) }))
 
 const storedKey = () => localStorage.getItem('autobot-language')
 const savedPreferences = () => JSON.parse(localStorage.getItem('autobot-preferences') ?? '{}')
-const toldProfile = () => apiPut.mock.calls.map((call) => (call[1] as { language_code: string }).language_code)
+const toldAccount = () =>
+  apiPatch.mock.calls
+    .map((call) => call[1] as Record<string, unknown>)
+    .filter((body) => 'ui_language' in body)
+    .map((body) => body.ui_language)
 
-/** The language held by the composable, the page, both stores and the profile. */
+/** A page load with somebody signed in, so that a choice has an account to go to. */
+async function signedInVisit() {
+  const page = await visit()
+  await page.prefs.loadLanguageFromAccount('ann')
+  return page
+}
+
+/** The language held by the composable, the page, both stores and the account. */
 function expectChoice(code: string, language: string): void {
   expect(language).toBe(code)
   expect(htmlAttr('lang')).toBe(code)
   expect(storedKey()).toBe(code)
   expect(savedPreferences().language).toBe(code)
-  expect(toldProfile()).toEqual([code])
+  expect(toldAccount()).toEqual([code])
 }
 
 beforeAll(async () => {
@@ -45,7 +58,8 @@ beforeAll(async () => {
 beforeEach(() => {
   localStorage.clear()
   resetLoads()
-  apiPut.mockResolvedValue({})
+  apiPatch.mockReset()
+  apiPatch.mockResolvedValue({})
   setBrowserLanguages('en')
 })
 
@@ -53,7 +67,7 @@ afterAll(restoreBrowserLanguages)
 
 describe('overlapping requests', () => {
   it('a reset made while a chosen language loads stays the last word', async () => {
-    const { prefs } = await visit()
+    const { prefs } = await signedInVisit()
     loads.held.add('de')
     const choice = prefs.setLanguage('de')
     prefs.resetPreferences()
@@ -65,14 +79,14 @@ describe('overlapping requests', () => {
     expect(htmlAttr('lang')).toBe('en')
     expect(storedKey()).toBeNull()
     expect(savedPreferences()).not.toHaveProperty('language')
-    expect(toldProfile()).toEqual([])
+    expect(toldAccount()).toEqual([null]) // the reset itself, never the overtaken choice
   })
 
   it.each([
     ['the newer loads first', ['fr', 'de']],
     ['the older loads first', ['de', 'fr']],
   ])('the newer of two choices wins when %s', async (_name, order) => {
-    const { prefs } = await visit()
+    const { prefs } = await signedInVisit()
     loads.held.add('de').add('fr')
     const older = prefs.setLanguage('de')
     const newer = prefs.setLanguage('fr')
@@ -87,7 +101,7 @@ describe('overlapping requests', () => {
   })
 
   it('an overtaken choice whose file fails is not an error', async () => {
-    const { prefs } = await visit()
+    const { prefs } = await signedInVisit()
     loads.held.add('de')
     const older = prefs.setLanguage('de')
     await prefs.setLanguage('fr')
@@ -113,9 +127,30 @@ describe('overlapping requests', () => {
   })
 })
 
+describe('another person signing in while a file loads', () => {
+  it('leaves the stored language, its owner and both accounts to them', async () => {
+    const { prefs } = await signedInVisit()
+    loads.held.add('de')
+    const choice = prefs.setLanguage('de')
+    // The other tab, signing bob in, writes the shared storage.
+    localStorage.setItem('autobot-language-owner', 'bob')
+    localStorage.setItem('autobot-language', 'lv')
+    localStorage.setItem('autobot-preferences', JSON.stringify({ language: 'lv' }))
+    finishLoad('de')
+    await expect(choice).resolves.toBe(true)
+    await flushPromises()
+
+    expect(htmlAttr('lang')).toBe('de')
+    expect(storedKey()).toBe('lv')
+    expect(savedPreferences().language).toBe('lv')
+    expect(localStorage.getItem('autobot-language-owner')).toBe('bob')
+    expect(toldAccount()).toEqual([])
+  })
+})
+
 describe('a file that cannot be loaded', () => {
-  it('is neither shown, stored nor sent to the profile, and is tried again later', async () => {
-    const { i18n, prefs } = await visit()
+  it('is neither shown, stored nor sent to the account, and is tried again later', async () => {
+    const { i18n, prefs } = await signedInVisit()
     loads.broken.add('de')
     await expect(prefs.setLanguage('de')).rejects.toThrow()
     await flushPromises()
@@ -124,7 +159,7 @@ describe('a file that cannot be loaded', () => {
     expect(i18n.activeLocale()).toBe('en')
     expect(storedKey()).toBeNull()
     expect(savedPreferences()).not.toHaveProperty('language')
-    expect(toldProfile()).toEqual([])
+    expect(toldAccount()).toEqual([])
 
     loads.broken.delete('de')
     await expect(prefs.setLanguage('de')).resolves.toBe(true)

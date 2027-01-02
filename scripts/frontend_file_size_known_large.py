@@ -146,7 +146,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/index.ts": 952,
     "autobot-slm-frontend/src/components/AddNodeModal.vue": 1066,  # #14777 batch 2: 1111 -> 1067
     "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 932,
-    "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1821,  # #19217 factory in; #12363 formatter out
+    "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1735,  # #19217 in; #12363 formatter out; #21661: -> 1735
     "autobot-slm-frontend/src/composables/useCodeSync.ts": 1073,
     "autobot-slm-frontend/src/composables/useOrchestrationManagement.ts": 691,
     "autobot-slm-frontend/src/composables/useSlmApi.ts": 1393,
@@ -154,7 +154,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/types/slm.ts": 829,
     "autobot-slm-frontend/src/views/AgentsView.vue": 709,
     "autobot-slm-frontend/src/views/CodeSyncView.vue": 1918,  # #18819: 2080 -> 2069; #20201: poll loop extracted
-    "autobot-slm-frontend/src/views/DeploymentsView.vue": 1611,  # #18819 + #14777: 1703 -> 1623; #20003: -> 1614
+    "autobot-slm-frontend/src/views/DeploymentsView.vue": 1602,  # #18819 + #14777: 1703 -> 1623; #21629: -> 1602
     "autobot-slm-frontend/src/views/FleetOverview.vue": 703,  # #14780: 786 -> 708
     "autobot-slm-frontend/src/views/MaintenanceView.vue": 782,  # #14777 batch 2: 817 -> 794; #20003: -> 790
     "autobot-slm-frontend/src/views/OrchestrationView.vue": 2182,

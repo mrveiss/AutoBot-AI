@@ -201,7 +201,6 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/gen_frontend_types.py::_BOOTSTRAP_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/generate_service_keys.py::PROJECT_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/hooks/function_length_checker.py::sys.path.insert#1": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/logging/log_forwarder.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/migrations/migrate_category_indexes.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/migrations/migrate_sessions_608.py::_REPO_ROOT": _BOOT_ROOT,
@@ -243,4 +242,4 @@ ROOTS_ALLOWLIST: dict[str, str] = {
 }
 
 #: Frozen size of `ROOTS_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-ROOTS_CEILING = 64
+ROOTS_CEILING = 63

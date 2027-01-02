@@ -44,7 +44,8 @@ async def ingest_markdown(
         title:    Optional page title for metadata enrichment.
 
     Returns:
-        True when at least one chunk was successfully stored, False otherwise
+        True when at least one chunk was stored and neither the model nor the store
+        refused a piece for another reason than its length; False otherwise
         (also when the content firewall refused the text).
 
     The function is intentionally fire-and-continue: any ChromaDB errors are

@@ -22,6 +22,7 @@ from fastapi import Request
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.audit import record_audit_write_failure_safely
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
 from autobot_shared.ssot_constants import TTL_5_MINUTES
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.grant_scope import grants_in_scope
@@ -85,42 +86,49 @@ _permission_cache: dict[str, tuple[Set[str], float]] = {}
 CACHE_TTL_SECONDS = TTL_5_MINUTES
 
 _listener_task: asyncio.Task | None = None
+_RESUBSCRIBE_DELAY_SECONDS = 5
 
 
 async def _run_invalidation_listener() -> None:
-    """Subscribe to the RBAC invalidation channel and clear L1 on each message."""
+    """Follow the RBAC invalidation channel; subscribe again, after a pause, when the subscription ends or fails."""
     while True:
         try:
             redis = await get_async_redis_client()
-            if redis is None:
-                await asyncio.sleep(5)
-                continue
-            pubsub = redis.pubsub()
-            await pubsub.subscribe(_PUBSUB_CHANNEL)
-            logger.info("RBAC cache: subscribed to %s", _PUBSUB_CHANNEL)
-            async for message in pubsub.listen():
-                if message["type"] != "message":
-                    continue
-                try:
-                    data = json.loads(message["data"])
-                    user_id_str = data.get("user_id")
-                    if user_id_str:
-                        _permission_cache.pop(user_id_str, None)
-                    else:
-                        _permission_cache.clear()
-                except Exception:
-                    logger.exception("RBAC invalidation listener: error processing message")
+            if redis is not None:
+                await _follow_invalidations(redis)
         except asyncio.CancelledError:
             return
         except Exception:
-            logger.exception("RBAC invalidation listener: reconnecting in 5s")
-            try:
-                await pubsub.unsubscribe(_PUBSUB_CHANNEL)
-                # redis 8.1.0 HAS aclose() (runtime-verified); the stub omits it.
-                await pubsub.aclose()  # type: ignore[attr-defined]
-            except Exception:
-                pass
-            await asyncio.sleep(5)
+            logger.exception("RBAC invalidation listener: reconnecting in %ds", _RESUBSCRIBE_DELAY_SECONDS)
+        await asyncio.sleep(_RESUBSCRIBE_DELAY_SECONDS)
+
+
+async def _follow_invalidations(redis: Any) -> None:
+    """Apply what arrives on one subscription until it ends."""
+    pubsub = redis.pubsub()
+    try:
+        await pubsub.subscribe(_PUBSUB_CHANNEL)
+        logger.info("RBAC cache: subscribed to %s", _PUBSUB_CHANNEL)
+        async for message in subscription_messages(pubsub):
+            _apply_invalidation(message)
+    finally:
+        await close_subscription(pubsub, "RBAC cache")
+
+
+def _apply_invalidation(message: dict) -> None:
+    """Drop what *message* names; a new or renewed subscription starts from an empty L1 cache."""
+    if message["type"] == "subscribe":
+        _permission_cache.clear()
+    if message["type"] != "message":
+        return
+    try:
+        user_id_str = json.loads(message["data"]).get("user_id")
+        if user_id_str:
+            _permission_cache.pop(user_id_str, None)
+        else:
+            _permission_cache.clear()
+    except Exception:
+        logger.exception("RBAC invalidation listener: error processing message")
 
 
 async def _ensure_listener_started() -> None:

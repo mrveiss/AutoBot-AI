@@ -26,6 +26,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -57,7 +58,7 @@ def _test_files(root: Path = REPO) -> list[Path]:
     """
     out: list[Path] = []
     for pattern in ("*_test.py", "test_*.py"):
-        for path in root.rglob(pattern):
+        for path in tracked_paths_under(root, pattern):
             if ".worktrees" not in path.relative_to(root).parts:
                 out.append(path)
     return out

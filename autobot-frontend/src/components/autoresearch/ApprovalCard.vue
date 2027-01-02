@@ -2,49 +2,42 @@
 <!-- Copyright (c) 2025 mrveiss -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
-
-interface ApprovalDetails {
-  sessionId: string
-  experimentId: string
-  topic?: string
-  iteration?: number
-  metrics?: {
-    baseline_val_bpb?: number
-    result_val_bpb?: number
-    improvement?: number
-    improvement_pct?: number
-  }
-}
+import type { ApprovalMetrics } from '@/composables/useAutoResearch'
+import type { RiskTier } from '@/types/riskTier'
 
 const props = defineProps<{
-  approval: ApprovalDetails
+  approval: {
+    /** The id of the approval record. */
+    id: string
+    riskTier?: RiskTier
+    metrics?: ApprovalMetrics
+  }
+  /** A decision on this request is on its way. */
+  deciding?: boolean
 }>()
 
 const emit = defineEmits<{
-  approve: [sessionId: string, experimentId: string]
-  reject: [sessionId: string, experimentId: string]
+  approve: [approvalId: string]
+  reject: [approvalId: string]
 }>()
 
 const { t } = useI18n()
-const deciding = ref(false)
 
 async function handleApprove() {
-  deciding.value = true
-  emit('approve', props.approval.sessionId, props.approval.experimentId)
+  emit('approve', props.approval.id)
 }
 
 async function handleReject() {
-  deciding.value = true
-  emit('reject', props.approval.sessionId, props.approval.experimentId)
+  emit('reject', props.approval.id)
 }
 </script>
 
 <template>
   <ApprovalEnvelope
     :title="t('research.approval.title')"
+    :risk="approval.riskTier"
     :deciding="deciding"
     @approve="handleApprove"
     @reject="handleReject"

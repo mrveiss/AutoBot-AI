@@ -41,6 +41,14 @@ class TestExtractClaims:
         assert claims[0].source_url == "https://example.com/eiffel"
         assert claims[0].source_doc_id == "doc-1"
 
+    async def test_entries_that_are_no_objects_are_dropped(self):
+        """#17274: one stray entry does not lose the claims beside it."""
+        llm = _mock_llm('{"claims": [{"content": "The Eiffel Tower was completed in 1889."}, "a text"]}')
+
+        claims = await extract_claims(llm, _SOURCE_TEXT, "https://example.com/eiffel", "doc-1", 8000)
+
+        assert len(claims) == 1
+
     async def test_unsupported_claim_is_dropped(self):
         """A claim with no wording overlap with the source is rejected (anti-hallucination)."""
         llm = _mock_llm('{"claims": [{"content": "Bananas grow best in tropical climates.", "confidence": 0.9}]}')

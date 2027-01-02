@@ -58,6 +58,15 @@
   notify: restart npu-worker
   when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
 
+# The account reaches a GPU or NPU only through these groups; a node may lack them (#24343).
+- name: "NPU Worker | Read the groups of this node"
+  ansible.builtin.getent:
+    database: group
+
+- name: "NPU Worker | Pick the device groups this node has"
+  ansible.builtin.set_fact:
+    npu_device_groups: "{{ ['render', 'video'] | select('in', ansible_facts.getent_group | default({})) | list }}"
+
 - name: Deploy NPU worker systemd service
   ansible.builtin.template:
     src: autobot-npu-worker.service.j2

@@ -13,6 +13,8 @@ import {
 import { webSocketTestUtil } from '../../test/mocks/websocket-mock'
 import { ServiceURLs } from '@/constants/network'
 import { useChatStore } from '@/stores/useChatStore'
+import apiClient from '@/utils/ApiClient'
+import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 // #14613/#14842: this file's per-test budget, and only this file's.
 //
@@ -46,15 +48,11 @@ vi.mock('@/services/BatchApiService', () => ({
 // Mock ApiClient with all domain methods used by components
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: vi.fn().mockResolvedValue({}),
-    post: vi.fn().mockResolvedValue({}),
-    put: vi.fn().mockResolvedValue({}),
-    delete: vi.fn().mockResolvedValue({}),
-    getChatList: vi.fn().mockResolvedValue([]),
-    getChatMessages: vi.fn().mockResolvedValue({ messages: [] }),
+    get: vi.fn().mockResolvedValue({}), post: vi.fn().mockResolvedValue({}),
+    put: vi.fn().mockResolvedValue({}), delete: vi.fn().mockResolvedValue({}),
+    getChatList: vi.fn().mockResolvedValue([]), getChatMessages: vi.fn().mockResolvedValue({ messages: [] }),
     getSystemHealth: vi.fn().mockResolvedValue({ status: 'healthy' }),
-    getSettings: vi.fn().mockResolvedValue({}),
-    checkHealth: vi.fn().mockResolvedValue(true),
+    getSettings: vi.fn().mockResolvedValue({}), checkHealth: vi.fn().mockResolvedValue(true),
     sendMessage: vi.fn().mockResolvedValue({}),
   },
   ApiClient: vi.fn(),
@@ -63,13 +61,10 @@ vi.mock('@/utils/ApiClient', () => ({
 // Mock ChatRepository to prevent real HTTP calls
 vi.mock('@/models/repositories', () => {
   const mockChatRepo = {
-    getChatList: vi.fn().mockResolvedValue([]),
-    getSessions: vi.fn().mockResolvedValue([]),
+    getChatList: vi.fn().mockResolvedValue([]), getSessions: vi.fn().mockResolvedValue([]),
     getSession: vi.fn().mockResolvedValue({ id: 'test', messages: [] }),
-    sendMessage: vi.fn().mockResolvedValue({}),
-    deleteSession: vi.fn().mockResolvedValue({}),
-    get: vi.fn().mockResolvedValue({ data: {} }),
-    post: vi.fn().mockResolvedValue({ data: {} }),
+    sendMessage: vi.fn().mockResolvedValue({}), deleteSession: vi.fn().mockResolvedValue({}),
+    get: vi.fn().mockResolvedValue({ data: {} }), post: vi.fn().mockResolvedValue({ data: {} }),
   }
   return {
     chatRepository: mockChatRepo,
@@ -77,13 +72,10 @@ vi.mock('@/models/repositories', () => {
     knowledgeRepository: { search: vi.fn() },
     systemRepository: { getHealth: vi.fn() },
     ChatRepository: vi.fn(() => mockChatRepo),
-    ApiRepository: vi.fn(),
-    KnowledgeRepository: vi.fn(),
-    SystemRepository: vi.fn(),
+    ApiRepository: vi.fn(), KnowledgeRepository: vi.fn(), SystemRepository: vi.fn(),
     RepositoryFactory: {
       createChatRepository: vi.fn(() => mockChatRepo),
-      createKnowledgeRepository: vi.fn(),
-      createSystemRepository: vi.fn(),
+      createKnowledgeRepository: vi.fn(), createSystemRepository: vi.fn(),
     },
   }
 })
@@ -116,12 +108,8 @@ const mockController = {
 }
 vi.mock('@/models/controllers', () => ({
   useChatController: () => mockController,
-  useKnowledgeController: () => ({
-    loadStats: vi.fn(),
-    search: vi.fn(),
-  }),
-  ChatController: vi.fn(),
-  KnowledgeController: vi.fn(),
+  useKnowledgeController: () => ({ loadStats: vi.fn(), search: vi.fn() }),
+  ChatController: vi.fn(), KnowledgeController: vi.fn(),
 }))
 
 // Mock fetchWithAuth to prevent real network requests
@@ -138,6 +126,7 @@ vi.mock('@/config/AppConfig.js', () => ({
     wsUrl: 'ws://localhost:8001/ws',
     get: vi.fn().mockReturnValue('http://localhost:8001'),
     validateConnection: vi.fn().mockResolvedValue(true),
+    getApiUrl: async (path: string) => path,
   },
 }))
 
@@ -159,60 +148,30 @@ vi.mock('@/composables/useBackoffPoller', () => ({
 
 vi.mock('@/composables/useVoiceOutput', () => ({
   useVoiceOutput: () => ({
-    voiceOutputEnabled: { value: false },
-    isSpeaking: { value: false },
-    toggleVoiceOutput: vi.fn(),
-    speak: vi.fn(),
-    speakStreaming: vi.fn(),
-    flushStreaming: vi.fn(),
-    unlockAudio: vi.fn(),
-    playAudioChunk: vi.fn(),
-    stopSpeaking: vi.fn(),
+    voiceOutputEnabled: { value: false }, isSpeaking: { value: false }, toggleVoiceOutput: vi.fn(),
+    speak: vi.fn(), speakStreaming: vi.fn(), prepareSpeech: vi.fn(), flushStreaming: vi.fn(),
+    unlockAudio: vi.fn(), playAudioChunk: vi.fn(), stopSpeaking: vi.fn(),
   }),
 }))
 
 vi.mock('@/composables/useVoiceConversation', () => ({
   useVoiceConversation: () => ({
-    state: { value: 'idle' },
-    mode: { value: 'push-to-talk' },
-    currentTranscript: { value: '' },
-    currentLanguage: { value: 'en' },
-    bubbles: { value: [] },
-    isActive: { value: false },
-    errorMessage: { value: null }, transcriptionNotices: { value: [] },
-    wsConnected: { value: false },
-    audioLevel: { value: 0 },
-    silenceThreshold: { value: 0.01 },
-    micAccessAvailable: { value: false },
-    isListening: { value: false },
-    isProcessing: { value: false },
-    stateLabel: { value: '' },
-    activate: vi.fn(),
-    deactivate: vi.fn(),
-    startListening: vi.fn(),
-    stopListening: vi.fn(),
-    toggleListening: vi.fn(),
-    setMode: vi.fn(),
-    cleanup: vi.fn(),
+    state: { value: 'idle' }, mode: { value: 'push-to-talk' }, currentTranscript: { value: '' },
+    currentLanguage: { value: 'en' }, bubbles: { value: [] }, isActive: { value: false },
+    errorMessage: { value: null }, transcriptionNotices: { value: [] }, wsConnected: { value: false },
+    audioLevel: { value: 0 }, silenceThreshold: { value: 0.01 }, micAccessAvailable: { value: false },
+    isListening: { value: false }, isProcessing: { value: false }, stateLabel: { value: '' },
+    activate: vi.fn(), deactivate: vi.fn(), startListening: vi.fn(), stopListening: vi.fn(),
+    toggleListening: vi.fn(), setMode: vi.fn(), cleanup: vi.fn(),
   }),
 }))
 
 vi.mock('@/composables/useOverseerAgent', () => ({
   useOverseerAgent: () => ({
-    isConnected: { value: false },
-    isProcessing: { value: false },
-    currentPlan: { value: null },
-    steps: { value: [] },
-    currentStep: { value: null },
-    currentStepData: { value: null },
-    status: { value: 'idle' },
-    error: { value: null },
-    progressPercentage: { value: 0 },
-    connect: vi.fn(),
-    disconnect: vi.fn(),
-    submitQuery: vi.fn(() => true),
-    cancel: vi.fn(),
-    getStatus: vi.fn(),
+    isConnected: { value: false }, isProcessing: { value: false }, currentPlan: { value: null },
+    steps: { value: [] }, currentStep: { value: null }, currentStepData: { value: null },
+    status: { value: 'idle' }, error: { value: null }, progressPercentage: { value: 0 }, connect: vi.fn(),
+    disconnect: vi.fn(), submitQuery: vi.fn(() => true), cancel: vi.fn(), getStatus: vi.fn(),
   }),
 }))
 
@@ -656,6 +615,47 @@ describe('ChatInterface', () => {
 
       // Verify the component renders without errors
       expect(container).toBeInTheDocument()
+    })
+  })
+
+  describe('Command comment (#16805)', () => {
+    const stubs = {
+      ChatTabContent: {
+        emits: ['tool-call-detected'],
+        template: `<i @click="$emit('tool-call-detected', { command: 'ls', terminal_session_id: 'term-1' })">ask</i>`,
+      },
+      CommandPermissionDialog: {
+        emits: ['commented'],
+        template: `<i @click="$emit('commented', { command: 'ls', comment: 'use find' })">comment</i>`,
+      },
+    }
+
+    /** What the page sent, in order, for a comment on a waiting command whose denial is answered with *status*. */
+    async function comment(status: string) {
+      const sent: string[] = []
+      const record = (url: unknown) => { if (/approve$|chat\/direct$/.test(String(url))) sent.push(String(url)) }
+      vi.mocked(fetchWithAuth).mockImplementation(async (url) => {
+        record(url)
+        return new Response(JSON.stringify({ status }), { status: 200 })
+      })
+      vi.mocked(apiClient.post).mockImplementation(async (url: string) => { record(url) })
+      renderComponent(ChatInterface, { pinia: true, router: true, global: { stubs } })
+      await fireEvent.click(await screen.findByText('ask'))
+      await fireEvent.click(await screen.findByText('comment'))
+      await waitFor(() => expect(sent[0]).toContain('/agent-terminal/sessions/term-1/approve'))
+      return sent
+    }
+
+    it('denies the command before it sends the comment, which would otherwise wait behind the reply', async () => {
+      const sent = await comment('denied')
+      await waitFor(() => expect(sent[1]).toContain('/chat/direct'))
+    })
+
+    it('sends no comment and keeps the dialog while the command still waits, because its denial was refused', async () => {
+      const sent = await comment('error')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(sent).toHaveLength(1)
+      expect(screen.getByText('comment')).toBeTruthy() // the dialog, with what was typed
     })
   })
 

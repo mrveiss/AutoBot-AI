@@ -125,3 +125,16 @@ def note_prompt_eval(chunk: Dict[str, Any], model_name: str | None) -> bool:
             "[#22016] Prompt reached the window (%d of %d tokens): %s may have lost input", used, window, model_name
         )
     return at_window
+
+
+def image_fits_budget(prompt: str, model_name: str, image_token_estimate: int) -> bool:
+    """True when the prompt plus the fixed per-image token cost fits the model's history budget.
+
+    Uses ContextWindowManager's token estimate so a screenshot never silently
+    blows the model's max-history-token budget.
+    """
+    from context_window_manager import ContextWindowManager
+
+    mgr = ContextWindowManager()
+    prompt_tokens = mgr.estimate_tokens(prompt)
+    return (prompt_tokens + image_token_estimate) <= mgr.get_max_history_tokens(model_name)

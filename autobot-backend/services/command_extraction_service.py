@@ -400,14 +400,6 @@ async def store_commands_in_knowledge_base(
     Returns:
         Number of new commands added (currently always 0)
     """
-    try:
-        from services.knowledge_base import get_knowledge_base_service
-
-        get_knowledge_base_service()  # noqa: F841 - Verify import works
-    except ImportError:
-        logger.warning("Knowledge base service not available")
-        return 0
-
     # Infrastructure services removed - now managed by SLM server (#729)
     logger.warning("store_commands_in_knowledge_base temporarily disabled - " "infrastructure services removed (#729)")
     return 0
@@ -474,5 +466,6 @@ async def search_commands(
         return results
 
     except ImportError:
-        logger.warning("Knowledge base service not available")
+        # Not an empty result: the module this asks for was never written, and nothing stores commands (#24407).
+        logger.error("Command search is not available: there is no knowledge base service for it", exc_info=True)
         return []
