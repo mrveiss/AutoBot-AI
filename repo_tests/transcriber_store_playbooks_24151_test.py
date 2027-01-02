@@ -304,7 +304,7 @@ def test_the_run_says_what_keeps_old_backups_from_being_pruned(tmp_path: Path) -
     os.utime(node_backups / "web-2", (_OLD, _OLD))
     message = _retention().prune_node_backups(node_backups, "web", 30, 2)
     assert "NOT PRUNED: 2 backup(s)" in message and "web-2 failed in: redis save" in message
-    (node_backups / "web-2" / "BACKUP.COMPLETE").write_text("x", encoding="utf-8")
+    (node_backups / "web-2" / "BACKUP.INCOMPLETE").rename(node_backups / "web-2" / "BACKUP.COMPLETE")
     assert "NOT PRUNED" not in _retention().prune_node_backups(node_backups, "web", 30, 2)
 
 
@@ -377,9 +377,9 @@ def test_a_backend_that_cannot_be_asked_is_not_a_host_without_one() -> None:
 
 
 def test_each_run_asks_the_node_for_its_time() -> None:
-    order = names("backup-node-data.yml")
-    assert order[0] == "Take the time of this run"
-    asked = tasks("backup-node-data.yml")[order[0]]
+    play = yaml.safe_load(ansible_file_text("backup-node-data.yml"))[0]
+    asked = play["tasks"][0]
+    assert asked["name"] == "Take the time of this run" and "pre_tasks" not in play and "roles" not in play
     assert asked["register"] == "backup_clock" and asked["check_mode"] is False
     variables = yaml.safe_load(ansible_file_text("backup-node-data.yml"))[0]["vars"]
     assert "backup_clock" in variables["backup_timestamp"]

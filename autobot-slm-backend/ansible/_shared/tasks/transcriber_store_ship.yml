@@ -12,6 +12,7 @@
   ansible.builtin.tempfile:
     state: directory
     prefix: autobot-transcriber-tool-
+  become: true
   register: transcriber_tool
 
 - name: "Transcriber store | Send the tool"
@@ -19,6 +20,7 @@
     src: "{{ playbook_dir }}/_shared/files/{{ item }}"
     dest: "{{ transcriber_tool.path }}/{{ item }}"
     mode: '0600'
+  become: true
   loop:
     - node_backup_folders.py
     - transcriber_store_common.py

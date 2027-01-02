@@ -22,6 +22,7 @@
   loop:
     - "{{ transcriber_backend_dir }}/venv/bin/python"
     - "{{ transcriber_backend_dir }}/transcriber/upload_security.py"
+  become: true
   register: transcriber_code
 
 # A host whose backend is or was set up, but cannot be asked, must not pass for "no transcriber here".
@@ -34,6 +35,7 @@
     - "{{ transcriber_backend_dir }}/data/transcriber"
     - "{{ transcriber_default_data_dir }}/transcriber"
     - /etc/systemd/system/autobot-backend.service
+  become: true
   register: transcriber_traces
   when: transcriber_code.results | rejectattr('stat.exists') | list | length > 0
 

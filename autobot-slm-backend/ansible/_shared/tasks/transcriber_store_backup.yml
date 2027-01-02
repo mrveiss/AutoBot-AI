@@ -12,6 +12,7 @@
 ---
 
 - name: "Transcriber store | Back up the database and recordings"
+  become: true
   block:
     - name: "Transcriber store | Find it"
       ansible.builtin.include_tasks: transcriber_store_locate.yml
