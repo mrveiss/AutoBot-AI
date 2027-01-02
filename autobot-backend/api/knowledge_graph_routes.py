@@ -386,7 +386,7 @@ async def drill_down_summary(
     summary_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    """Navigate from summary to children; only summaries of facts the caller may read (#16665)."""
+    """Navigate from a summary to its finer ones; the answer follows the entry rules (#16665)."""
     reader = caller_reader(current_user)  # 401 before the try below swallows it
     try:
         from knowledge import get_knowledge_base

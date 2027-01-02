@@ -47,7 +47,7 @@ async def test_unreadable_summaries_raise():
 
 
 @pytest.mark.asyncio
-async def test_drill_down_keeps_only_children_of_readable_facts():
+async def test_drill_down_answer_follows_the_entry_rules():
     mine = {"id": "c1", "content": "mine", "metadata": {"document_id": "mine"}}
     other = {"id": "c2", "content": "other", "metadata": {"document_id": "other"}}
     parent = {"id": "p", "content": "parent", "metadata": {"document_id": "mine"}}
