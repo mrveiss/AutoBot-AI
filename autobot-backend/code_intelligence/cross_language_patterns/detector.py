@@ -48,6 +48,7 @@ from .models import (
     ValidationDuplication,
 )
 from .pattern_scan import CrossLanguageScan, CrossLanguageScanResult
+from .run_limits import FileScanTimedOut, RunLimitsMixin
 
 logger = get_logger(__name__)
 
@@ -69,15 +70,7 @@ EMBEDDING_BATCH_CONCURRENCY = 10  # Max concurrent embedding requests
 EMBEDDING_BATCH_SIZE = 50  # Process embeddings in batches of this size
 
 
-#: Share of the run limit kept free after the semantic step, to put the result together.
-_CLOSING_SHARE = 0.05
-
-
-class FileScanTimedOut(TimeoutError):
-    """The file scan reached the caller's time limit: there is no result to keep."""
-
-
-class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
+class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin, RunLimitsMixin):
     """
     Detects patterns across multiple programming languages.
 
@@ -145,10 +138,6 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         self._cache_misses = 0
         self._embeddings_generated = 0
         self._failures: Dict[str, None] = {}  # failed ChromaDB and embedding steps, each listed once
-
-    def _note_failure(self, what: str, error: Exception | None = None) -> None:
-        """List a failed step for ``analysis.incomplete``: fixed words and the error's type, never its text."""
-        self._failures[f"{what}: {type(error).__name__}" if error else what] = None
 
     async def _get_chromadb_collection(self):
         """Get or create ChromaDB collection for patterns."""
@@ -982,11 +971,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         python_patterns: list,
         all_ts_patterns: list,
     ) -> None:
-        """
-        Find all pattern mismatches and populate analysis object.
-
-        Issue #620.
-        """
+        """Find all pattern mismatches and populate analysis object (Issue #620)."""
         analysis.dto_mismatches = await self._find_dto_mismatches(python_patterns, all_ts_patterns)
         analysis.validation_duplications = await self._find_validation_duplications(python_patterns, all_ts_patterns)
         analysis.api_contract_mismatches = await self._find_api_contract_mismatches(python_patterns, all_ts_patterns)
@@ -995,22 +980,6 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
             analysis.pattern_matches = await self._semantic_matches_in_time(python_patterns, all_ts_patterns)
         else:
             self._note_failure("Semantic comparison not run")
-
-    def _semantic_time_left(self) -> float | None:
-        """The semantic step's limit, or what is left of the run before its closing share when that is less."""
-        if self._run_ends is None or self.scan_limit_s is None:
-            return self.semantic_limit_s
-        left = max(0.0, self._run_ends - time.time() - self.scan_limit_s * _CLOSING_SHARE)
-        return left if self.semantic_limit_s is None else min(left, self.semantic_limit_s)
-
-    async def _semantic_matches_in_time(self, python_patterns: list, ts_patterns: list) -> List[CrossLangMatch]:
-        """The semantic step under its own limit, so that a slow one does not lose the other findings (#22612)."""
-        try:
-            step = self._find_semantic_matches(python_patterns, ts_patterns)
-            return await asyncio.wait_for(step, timeout=self._semantic_time_left())
-        except (asyncio.TimeoutError, TimeoutError):
-            self._note_failure("Semantic comparison did not finish in its time limit")
-            return []
 
     async def _run_pattern_detection(self, analysis: CrossLanguageAnalysis) -> tuple[list, list]:
         """
