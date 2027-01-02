@@ -18,7 +18,7 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     build_entity_map,
-    parse_llm_json_response,
+    parse_or_fallback,
     reply_items,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
@@ -26,6 +26,7 @@ from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.relationship import Relationship, RelationType
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
@@ -316,7 +317,7 @@ class RelationshipExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Relationship extraction"):
             return []
-        raw_rels = reply_items(parse_llm_json_response(response.content, strict=True), "source")
+        raw_rels = reply_items(extract_json_object(response.content), "source")
         return self._convert_to_relationships(raw_rels, chunk, entity_map)
 
     def _parse_llm_response(self, content: str) -> list:
@@ -329,7 +330,7 @@ class RelationshipExtractor(BaseCognifier):
         Returns:
             Parsed list of relationship dicts, empty when the text does not parse
         """
-        return reply_items(parse_llm_json_response(content), "source")
+        return reply_items(parse_or_fallback(content, []), "source")
 
     def _format_entity_list(self, entities: List[Entity], chunk: ProcessedChunk) -> str:
         """Format entity list for prompt (chunk-relevant only)."""

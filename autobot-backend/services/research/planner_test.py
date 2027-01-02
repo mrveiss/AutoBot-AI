@@ -42,11 +42,10 @@ class TestDecomposeQuestion:
         result = await decompose_question(llm, "original?")
         assert result == [SubQuestion(text="original?", expected_value=1.0)]
 
-    async def test_a_reply_of_another_shape_falls_back_to_original_question(self):
-        """#17274: readable JSON that is no object, or whose entries are no objects."""
-        for content in ('[{"text": "a?"}]', '{"sub_questions": ["a?"]}'):
-            result = await decompose_question(_llm_returning(content), "original?")
-            assert result == [SubQuestion(text="original?", expected_value=1.0)]
+    async def test_entries_that_are_no_objects_fall_back_to_original_question(self):
+        """#17274: readable JSON whose list holds no question objects."""
+        result = await decompose_question(_llm_returning('{"sub_questions": ["a?"]}'), "original?")
+        assert result == [SubQuestion(text="original?", expected_value=1.0)]
 
     async def test_llm_error_falls_back_to_original_question(self):
         llm = _llm_returning("", error="timeout")

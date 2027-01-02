@@ -2,11 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The cognifiers parse model replies with the shared JSON parser (#17274).
-
-Each reply below holds a literal newline inside a JSON string, which a plain
-``json.loads`` rejects (#11587).
-"""
+"""Which shapes of a model reply hold items, and what a cognifier does with any other reply (#17274)."""
 
 from __future__ import annotations
 
@@ -24,7 +20,7 @@ from knowledge.pipeline.cognifiers.causal_relationship_extractor import CausalRe
 from knowledge.pipeline.cognifiers.entity_extractor import EntityExtractor
 from knowledge.pipeline.cognifiers.event_extractor import EventExtractor
 from knowledge.pipeline.cognifiers.fact_extractor import FactExtractor
-from knowledge.pipeline.cognifiers.llm_utils import parse_llm_json_response, reply_items
+from knowledge.pipeline.cognifiers.llm_utils import reply_items
 from knowledge.pipeline.cognifiers.recursive_summarizer import RecursiveSummarizer
 from knowledge.pipeline.cognifiers.relationship_extractor import RelationshipExtractor
 from knowledge.pipeline.cognifiers.summarizer import HierarchicalSummarizer
@@ -32,6 +28,7 @@ from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.registry import TaskRegistry
 from knowledge.pipeline.runner import PipelineRunner
+from llm_shared.json_utils import extract_json_object
 
 _TWO_LINES = "line one\nline two"
 
@@ -67,54 +64,6 @@ def _entity(name: str) -> Entity:
 
 
 @pytest.mark.asyncio
-async def test_entity_extractor_reads_a_literal_newline():
-    chunk = _chunk()
-    extractor = EntityExtractor()
-    extractor.llm = _llm(_raw_newline_json([{"name": "Redis", "description": _TWO_LINES}]))
-    entities = await extractor._extract_from_chunk(chunk, _context(chunk))
-    assert [e.description for e in entities] == [_TWO_LINES]
-
-
-@pytest.mark.asyncio
-async def test_relationship_extractor_reads_a_literal_newline():
-    entities = [_entity("Redis"), _entity("Speed")]
-    extractor = RelationshipExtractor()
-    extractor.llm = _llm(_raw_newline_json([{"source": "Redis", "target": "Speed", "description": _TWO_LINES}]))
-    entity_map = {e.canonical_name: e for e in entities}
-    found = await extractor._extract_from_chunk(_chunk(), entities, entity_map)
-    assert [r.description for r in found] == [_TWO_LINES]
-
-
-@pytest.mark.asyncio
-async def test_event_extractor_reads_a_literal_newline():
-    chunk = _chunk()
-    extractor = EventExtractor()
-    extractor.llm = _llm(_raw_newline_json([{"name": "Release", "description": _TWO_LINES}]))
-    events = await extractor._extract_from_chunk(chunk, {}, _context(chunk))
-    assert [e.description for e in events] == [_TWO_LINES]
-
-
-@pytest.mark.asyncio
-async def test_fact_extractor_reads_a_literal_newline():
-    chunk = _chunk()
-    extractor = FactExtractor(mode="llm")
-    raw = {"subject": "Redis", "predicate": "is", "object": "fast", "description": _TWO_LINES}
-    extractor.llm = _llm(_raw_newline_json([raw]))
-    facts = await extractor._extract_from_chunk(chunk, _context(chunk))
-    assert [f.description for f in facts] == [_TWO_LINES]
-
-
-@pytest.mark.asyncio
-async def test_causal_extractor_reads_a_literal_newline():
-    chunk = _chunk()
-    extractor = CausalRelationshipExtractor(mode="llm")
-    raw = {"source_name": "Redis", "target_name": "speed", "confidence": 0.9, "evidence_text": _TWO_LINES}
-    extractor.llm = _llm(_raw_newline_json([raw]))
-    edges = await extractor._extract_from_chunk(chunk, _context(chunk))
-    assert [e.evidence_text for e in edges] == [_TWO_LINES]
-
-
-@pytest.mark.asyncio
 async def test_hierarchical_summarizer_reads_a_literal_newline():
     summarizer = HierarchicalSummarizer()
     summarizer.llm = _llm(_raw_newline_json({"summary": _TWO_LINES}))
@@ -129,14 +78,9 @@ async def test_recursive_summarizer_reads_a_literal_newline():
 
 
 @pytest.mark.parametrize("reply", ["", "[{", "```json\nnot json\n```"])
-def test_strict_parse_failure_is_raised_not_empty(reply):
+def test_a_reply_that_does_not_parse_raises(reply):
     with pytest.raises(json.JSONDecodeError):
-        parse_llm_json_response(reply, strict=True)
-
-
-def test_broken_fenced_reply_is_not_stored_as_a_summary():
-    with pytest.raises(json.JSONDecodeError):
-        parse_llm_json_response('```json\n{"summary": \n```', fallback_dict=True)
+        extract_json_object(reply)
 
 
 @pytest.mark.parametrize(

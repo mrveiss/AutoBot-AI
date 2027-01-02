@@ -27,6 +27,7 @@ export interface NPUWorkerDetails {
     status: NPUWorker['status']
     current_load: number
     last_heartbeat: string | null
+    error_message?: string | null
   }
 }
 
@@ -45,6 +46,8 @@ export interface NPUWorker {
   ip_address: string
   status: 'online' | 'offline' | 'busy' | 'error' | 'unknown' | 'degraded'
   capabilities: string[]
+  /** What the server says about the state: why the worker is marked, or why it was not probed. */
+  message?: string
   /** Active tasks as a percentage of the worker's max_concurrent_tasks. */
   current_load: number
   last_heartbeat: string
@@ -60,6 +63,7 @@ export function toNPUWorker(details: NPUWorkerDetails): NPUWorker {
     ip_address: urlHost(config.url),
     status: status.status,
     capabilities: [],
+    message: status.error_message ?? '',
     current_load: Math.min(100, Math.round((status.current_load / capacity) * 100)),
     last_heartbeat: status.last_heartbeat ?? '',
     definition: config,

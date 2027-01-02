@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 #: Short JSON escapes for the most common raw control characters (#11587).
 _CONTROL_ESCAPES = {"\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
+#: A code fence tagged ``json``; an unclosed one runs to the end of the reply.
+_JSON_FENCE_RE = re.compile(r"```[ \t]*json\b(.*?)(?:```|\Z)", re.DOTALL | re.IGNORECASE)
+
 #: Trailing comma immediately before a closing brace/bracket (#11688).
 _TRAILING_COMMA_RE = re.compile(r",\s*(?=[}\]])")
 
@@ -117,52 +120,56 @@ def _parse_with_repairs(text: str) -> Any:
         return json.loads(repair_json_syntax(requoted))
 
 
-def _candidates(text: str) -> list[str]:
-    """Return the texts to try, in order: the ```json blocks, or the other blocks when there are none.
+def _fenced_block(text: str) -> str:
+    """The content of the ``json``-tagged fence, else of the first fence (#17274)."""
+    tagged = _JSON_FENCE_RE.search(text)
+    if tagged:
+        return tagged.group(1).strip()
+    block = text.split("```", 2)[1].strip()
+    # The tag may stand on the line below the fence.
+    return block[4:].strip() if block.lower().startswith("json") else block
 
-    A reply that starts as an object or array is tried whole first, and its
-    fences count as wrappers only when the first one is outside a string.
+
+def _candidates(text: str) -> list[str]:
+    """The texts to try, in order (#17274).
+
+    A reply that starts as an object or array is tried whole first. When its first
+    fence stands inside a string, that fence is text and no block is taken from it.
     """
     if "```" not in text:
         return [text]
-    tagged, others = [], []
-    for block in text.split("```")[1::2]:
-        if block.lstrip().lower().startswith("json"):
-            tagged.append(block.lstrip()[4:].strip())
-        else:
-            others.append(block.strip())
     if not text.lstrip().startswith(("{", "[")):
-        return tagged or others
+        return [_fenced_block(text)]
     before_fence = text[: text.index("```")]
     if len(_UNESCAPED_QUOTE_RE.findall(before_fence)) % 2:
         return [text]
-    return [text] + (tagged or others)
+    return [text, _fenced_block(text)]
 
 
 def extract_json_object(raw_text: str) -> Any:
-    """Parse a JSON value from an LLM response, tolerating markdown code fences (#10672).
-
-    A top-level array goes through the same tiers and comes back as a list
-    (#17274), so a caller that needs one shape checks the type.
+    """Parse a JSON object from an LLM response, tolerating markdown code fences (#10672).
 
     structured_output=True makes supporting providers emit valid JSON; providers
-    that ignore it may still wrap it in a ```json fence. Each candidate from
-    ``_candidates`` goes through these tiers and the first that parses wins:
+    that ignore it may still wrap the object in a ```json fence, so strip that
+    before parsing. Repair tiers, each gated by a real parse attempt:
 
     1. Direct ``json.loads``.
-    2. Raw control characters inside string literals escaped (#11587), and the
-       invalid ``\\'`` escape replaced.
-    3. Common syntax repair -- trailing commas, bare keys, then single-quoted
-       strings rewritten for python-repr style objects (#11688).
+    2. Markdown fence strip (#10672); a ``json``-tagged fence wins over an earlier untagged one,
+       and a fence inside a string value is not a wrapper (#17274).
+    3. Raw control characters inside string literals escaped (#11587).
+    4. Common syntax repair — trailing commas, bare keys, then, as a last resort,
+       single-quoted strings rewritten for python-repr style objects (#11688).
+
+    A prompt that asks for a JSON array gets a list back through the same tiers (#17274).
 
     Args:
         raw_text: Raw LLM response content, possibly wrapped in markdown fences.
 
     Returns:
-        The parsed JSON value: a dict for an object, a list for an array.
+        Parsed JSON: a dict for an object, a list for an array.
 
     Raises:
-        json.JSONDecodeError: If no candidate can be parsed as JSON.
+        json.JSONDecodeError: If the text cannot be parsed as JSON.
     """
     try:
         return json.loads(raw_text)

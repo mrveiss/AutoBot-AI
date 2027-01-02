@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from api import knowledge_collaboration as collab
 from api.schemas_knowledge import ShareKnowledgeRequest
 from knowledge.fact_delete import FACT_NOT_FOUND
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 OWNER = {"user_id": "alice", "role": "user"}
 OTHER = {"user_id": "carol", "role": "user"}

@@ -67,9 +67,11 @@ def _parse_synthesis_payload(raw_content: str) -> Dict[str, Any]:
     try:
         payload = extract_json_object(raw_content)
     except json.JSONDecodeError:
-        logger.warning("synthesize_answer: LLM response was not valid JSON")
+        payload = None
+    if not isinstance(payload, dict):
+        logger.warning("synthesize_answer: LLM response was not a JSON object")
         return {}
-    return payload if isinstance(payload, dict) else {}
+    return payload
 
 
 def _sanitize_answer_and_collect_citations(

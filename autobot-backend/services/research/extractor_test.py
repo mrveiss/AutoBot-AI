@@ -41,9 +41,9 @@ class TestExtractClaims:
         assert claims[0].source_url == "https://example.com/eiffel"
         assert claims[0].source_doc_id == "doc-1"
 
-    async def test_a_bare_list_of_claims_is_read_and_other_entries_are_dropped(self):
-        """#17274: a model may answer with the list itself."""
-        llm = _mock_llm('[{"content": "The Eiffel Tower was completed in 1889."}, "a text"]')
+    async def test_entries_that_are_no_objects_are_dropped(self):
+        """#17274: one stray entry does not lose the claims beside it."""
+        llm = _mock_llm('{"claims": [{"content": "The Eiffel Tower was completed in 1889."}, "a text"]}')
 
         claims = await extract_claims(llm, _SOURCE_TEXT, "https://example.com/eiffel", "doc-1", 8000)
 

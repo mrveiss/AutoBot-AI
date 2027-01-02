@@ -19,7 +19,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     build_entity_map,
     literal_prompt_list,
-    parse_llm_json_response,
+    parse_or_fallback,
     render_prompt_sentinels,
     reply_items,
 )
@@ -28,6 +28,7 @@ from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.event import EventType, TemporalEvent, TemporalType
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
@@ -175,7 +176,7 @@ class EventExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Event extraction"):
             return []
-        raw_events = reply_items(parse_llm_json_response(response.content, strict=True), "name")
+        raw_events = reply_items(extract_json_object(response.content), "name")
         return self._convert_to_events(raw_events, chunk, entity_map, context)
 
     def _parse_llm_response(self, content: str) -> list:
@@ -188,7 +189,7 @@ class EventExtractor(BaseCognifier):
         Returns:
             Parsed list of event dicts, empty when the text does not parse
         """
-        return reply_items(parse_llm_json_response(content), "name")
+        return reply_items(parse_or_fallback(content, []), "name")
 
     def _convert_to_events(
         self,

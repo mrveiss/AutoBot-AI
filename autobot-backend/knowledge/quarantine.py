@@ -47,6 +47,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.serving import (
+    SERVING_MARK_FIELDS,
     SERVING_TRUST_WHERE,
     SUPERSEDED_WHERE,
     _fact_field,
@@ -76,7 +77,10 @@ EXPORT_AUDIT_ACTOR = "system:export"
 
 # Module-level constant (not a function): the filter is a static dict, cheap
 # to import and share; no per-call construction needed.
-_NOT_QUARANTINED_WHERE: dict = {"collection": {"$ne": config.research_quarantine_collection}}
+COLLECTION_FIELD = "collection"
+#: Every metadata field whose value can keep a fact out of answers, the quarantine's included.
+STATE_MARK_FIELDS = (COLLECTION_FIELD, *SERVING_MARK_FIELDS)
+_NOT_QUARANTINED_WHERE: dict = {COLLECTION_FIELD: {"$ne": config.research_quarantine_collection}}
 
 RESEARCH_QUARANTINE_FILTER: dict = {"$and": [_NOT_QUARANTINED_WHERE, SERVING_TRUST_WHERE, SUPERSEDED_WHERE]}
 
@@ -102,7 +106,7 @@ def with_quarantine(caller_where: dict | None = None) -> dict:
 
 def is_quarantined(fact_like: Any) -> bool:
     """Whether *fact_like* (any fact shape ``knowledge.serving`` reads) is a research-quarantined fact."""
-    return _fact_field(fact_like, "collection") == config.research_quarantine_collection
+    return _fact_field(fact_like, COLLECTION_FIELD) == config.research_quarantine_collection
 
 
 def not_quarantined(fact_like: Any) -> bool:

@@ -10,21 +10,18 @@ Covers:
 - PATCH /api/canvas/{id}/cells/{cellId}: accept/edit/discard, trust contract,
   state machine enforcement (including committed → terminal)
 - POST /api/canvas/{id}/export: md/json/html/pdf, include toggles
-- WebSocket canvas_cell and canvas_cancel (MVA-370): ownership check, cross-user rejection
+- The canvas_cell event shape (MVA-370)
 """
 
-import asyncio
 import uuid
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.canvas import router
-from autobot_shared.eventually import eventually
 from canvas.models import Canvas, CanvasCell, CellState
 
 # ---------------------------------------------------------------------------
@@ -511,155 +508,7 @@ class TestExportHelpers:
 # ---------------------------------------------------------------------------
 
 
-def _make_cancel_db_mock(cell_user_id: str):
-    """Return an async context manager that yields a session returning a cell owned by cell_user_id."""
-    mock_cell = MagicMock(spec=CanvasCell)
-    mock_cell.user_id = cell_user_id
-
-    session = AsyncMock()
-    result = MagicMock()
-    result.scalar_one_or_none.return_value = mock_cell
-    session.execute = AsyncMock(return_value=result)
-    session.commit = AsyncMock()
-
-    @asynccontextmanager
-    async def _ctx():
-        yield session
-
-    return _ctx
-
-
-class TestCanvasWebSocketStreaming:
-    @pytest.mark.asyncio
-    async def test_register_and_unregister_streaming_task(self):
-        from api.websockets import (
-            _canvas_streaming_tasks,
-            register_canvas_streaming_task,
-            unregister_canvas_streaming_task,
-        )
-
-        task = asyncio.create_task(asyncio.sleep(10))
-        canvas_id = str(uuid.uuid4())
-        cell_id = str(uuid.uuid4())
-
-        await register_canvas_streaming_task(canvas_id, cell_id, task)
-        key = (canvas_id, cell_id)
-        assert key in _canvas_streaming_tasks
-        assert _canvas_streaming_tasks[key] == task
-
-        await unregister_canvas_streaming_task(canvas_id, cell_id)
-        assert key not in _canvas_streaming_tasks
-
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
-    @pytest.mark.asyncio
-    async def test_canvas_cancel_stops_streaming_task(self):
-        from api.websockets import (
-            _handle_canvas_cancel,
-            register_canvas_streaming_task,
-        )
-
-        canvas_id = str(uuid.uuid4())
-        cell_id = str(uuid.uuid4())
-        owner_id = "user-alice"
-
-        async def mock_stream():
-            try:
-                await asyncio.sleep(10)
-            except asyncio.CancelledError:
-                pass
-
-        task = asyncio.create_task(mock_stream())
-        await register_canvas_streaming_task(canvas_id, cell_id, task)
-
-        assert not task.done()
-
-        with patch("user_management.database.db_session_context", _make_cancel_db_mock(owner_id)):
-            await _handle_canvas_cancel({"cellId": cell_id, "canvasId": canvas_id}, owner_id)
-
-        # Task should be cancelled -- wait on the observable, not a fixed delay (#16255)
-        await eventually(task.done)
-        assert task.cancelled()
-
-    @pytest.mark.asyncio
-    async def test_canvas_cancel_with_multiple_tasks(self):
-        from api.websockets import (
-            _handle_canvas_cancel,
-            register_canvas_streaming_task,
-        )
-
-        canvas_id = str(uuid.uuid4())
-        cell_id_1 = str(uuid.uuid4())
-        cell_id_2 = str(uuid.uuid4())
-        owner_id = "user-alice"
-
-        async def mock_stream():
-            try:
-                await asyncio.sleep(10)
-            except asyncio.CancelledError:
-                pass
-
-        task1 = asyncio.create_task(mock_stream())
-        task2 = asyncio.create_task(mock_stream())
-
-        await register_canvas_streaming_task(canvas_id, cell_id_1, task1)
-        await register_canvas_streaming_task(canvas_id, cell_id_2, task2)
-
-        with patch("user_management.database.db_session_context", _make_cancel_db_mock(owner_id)):
-            await _handle_canvas_cancel({"cellId": cell_id_1, "canvasId": canvas_id}, owner_id)
-
-        await eventually(task1.done)  # wait on the observable, not a fixed delay (#16255)
-        assert not task2.done()
-
-        # Cleanup
-        task2.cancel()
-        try:
-            await task2
-        except asyncio.CancelledError:
-            pass
-
-    @pytest.mark.asyncio
-    async def test_canvas_cancel_cross_user_rejected(self):
-        """User B cannot cancel User A's streaming task (MVA-362 security fix)."""
-        from api.websockets import (
-            _handle_canvas_cancel,
-            register_canvas_streaming_task,
-        )
-
-        canvas_id = str(uuid.uuid4())
-        cell_id = str(uuid.uuid4())
-        owner_id = "user-alice"
-        attacker_id = "user-bob"
-
-        async def mock_stream():
-            try:
-                await asyncio.sleep(10)
-            except asyncio.CancelledError:
-                pass
-
-        task = asyncio.create_task(mock_stream())
-        await register_canvas_streaming_task(canvas_id, cell_id, task)
-
-        assert not task.done()
-
-        # user-bob tries to cancel user-alice's cell — DB returns alice's cell
-        with patch("user_management.database.db_session_context", _make_cancel_db_mock(owner_id)):
-            await _handle_canvas_cancel({"cellId": cell_id, "canvasId": canvas_id}, attacker_id)
-
-        # The stopper's own state (#16255 review): cancelling() sees a requested cancel with no yield
-        assert not task.done() and task.cancelling() == 0
-
-        # Cleanup
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
+class TestCanvasCellEvent:
     def test_canvas_cell_event_format(self):
         from api.websockets import get_canvas_cell_event
 

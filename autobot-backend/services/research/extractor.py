@@ -68,9 +68,11 @@ def _parse_claims_payload(raw_content: str) -> List[Dict[str, Any]]:
     try:
         payload = extract_json_object(raw_content)
     except json.JSONDecodeError:
-        logger.warning("extract_claims: LLM response was not valid JSON; skipping page")
+        payload = None
+    if not isinstance(payload, dict):
+        logger.warning("extract_claims: LLM response was not a JSON object; skipping page")
         return []
-    claims = payload.get("claims", []) if isinstance(payload, dict) else payload
+    claims = payload.get("claims", [])
     return [claim for claim in claims if isinstance(claim, dict)] if isinstance(claims, list) else []
 
 

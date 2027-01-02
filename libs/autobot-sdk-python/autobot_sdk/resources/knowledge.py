@@ -46,7 +46,9 @@ class KnowledgeResource:
         raw = await self._c.post("/knowledge_base/add_text", body)
         return KnowledgeAddResult.model_validate(raw)
 
-    async def search(self, query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> KnowledgeSearchResult:
+    async def search(
+        self, query: str, limit: int = DEFAULT_SEARCH_LIMIT, category: str | None = None
+    ) -> KnowledgeSearchResult:
         """Search the knowledge base.
 
         The route takes its arguments in a JSON body, and names the result cap
@@ -58,9 +60,11 @@ class KnowledgeResource:
         ``limit`` the caller asked for -- the #15119 shape, in a body rather
         than a query string (#15057).
 
-        It has no category filter -- use :meth:`get_entries`, whose route does.
+        ``category`` restricts the results to one category; leaving it out searches all.
         """
         body: dict[str, Any] = {"query": query, "limit": limit}
+        if category:
+            body["category"] = category
         raw = await self._c.post("/knowledge_base/search", body)
         return KnowledgeSearchResult.model_validate(raw)
 

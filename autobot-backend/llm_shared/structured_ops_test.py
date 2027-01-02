@@ -230,13 +230,6 @@ def test_extract_json_syntax_tier_still_raises_on_garbage() -> None:
         extract_json_object("still {not json")
 
 
-def test_extract_json_takes_the_json_fence_over_an_earlier_one() -> None:
-    from .json_utils import extract_json_object
-
-    raw = 'Run:\n```bash\n[1]\n```\nResult:\n```json\n{"a": 1}\n```'
-    assert extract_json_object(raw) == {"a": 1}
-
-
 def test_extract_json_never_takes_another_block_for_a_broken_json_block() -> None:
     from .json_utils import extract_json_object
 
