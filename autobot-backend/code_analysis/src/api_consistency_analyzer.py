@@ -84,11 +84,11 @@ class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
         self.framework_patterns = {
             "fastapi": [
                 (
-                    r'@app\.(get|post|put|delete|patch)\s*\([\'"]([^\'"]+)[\'"]',
+                    r'@app\.(get|post|put|delete|patch)\s*\([\'"]([^\'"]*)[\'"]',
                     "FastAPI route",
                 ),
                 (
-                    r'@router\.(get|post|put|delete|patch)\s*\([\'"]([^\'"]+)[\'"]',
+                    r'@router\.(get|post|put|delete|patch)\s*\([\'"]([^\'"]*)[\'"]',
                     "FastAPI router",
                 ),
             ],

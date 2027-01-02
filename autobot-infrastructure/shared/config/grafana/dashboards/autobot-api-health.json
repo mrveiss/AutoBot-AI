@@ -68,7 +68,7 @@
       },
       "targets": [
         {
-          "expr": "autobot_service_status{service=\"backend-api\"}",
+          "expr": "up{job=\"autobot-backend\"}",
           "refId": "A"
         }
       ],
@@ -279,12 +279,12 @@
       },
       "targets": [
         {
-          "expr": "rate(autobot_service_response_time_seconds_sum{service=\"backend-api\"}[5m]) / rate(autobot_service_response_time_seconds_count{service=\"backend-api\"}[5m])",
-          "legendFormat": "{{endpoint}}",
+          "expr": "rate(autobot_service_response_time_seconds_sum[5m]) / rate(autobot_service_response_time_seconds_count[5m])",
+          "legendFormat": "{{service_name}}",
           "refId": "A"
         }
       ],
-      "title": "API Endpoint Response Times",
+      "title": "Service Response Times",
       "type": "timeseries"
     },
     {
@@ -340,12 +340,12 @@
       },
       "targets": [
         {
-          "expr": "rate(autobot_service_response_time_seconds_count{service=\"backend-api\"}[5m])",
-          "legendFormat": "{{endpoint}}",
+          "expr": "rate(autobot_service_response_time_seconds_count[5m])",
+          "legendFormat": "{{service_name}}",
           "refId": "A"
         }
       ],
-      "title": "Request Rate by Endpoint",
+      "title": "Health Check Rate by Service",
       "type": "timeseries"
     },
     {
@@ -651,7 +651,7 @@
       "targets": [
         {
           "expr": "autobot_circuit_breaker_state",
-          "legendFormat": "{{service}}",
+          "legendFormat": "{{database}}",
           "refId": "A"
         }
       ],

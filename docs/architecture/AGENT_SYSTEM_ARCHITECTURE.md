@@ -219,13 +219,11 @@ class BaseAgent:
   - Automatic approval routing based on confidence levels
 - **Integration**: Central decision engine for all agents
 
-### **Modern AI Model Integration (`src/modern_ai_integration.py`)**
-- **Supported Providers**: OpenAI GPT-4V, Anthropic Claude-3, Google Gemini
-- **Capabilities**:
-  - Intelligent model selection based on task requirements
-  - Cost optimization through usage tracking
-  - Rate limiting and quota management
-  - Automatic fallback to local models for privacy
+### **Language Model Access (`autobot-backend/llm_shared/providers`, through `services/llm_service.py`)**
+- **One provider layer**: vendor clients are built in the provider package, with two exceptions: the image generation plugin, which asks for a picture that no shared provider makes, and the LlamaIndex models in `autobot-backend/knowledge/rotating_llama_models.py`, which subclass the vendor integrations so that a rotated provider key reaches them
+- **Not every request passes `LLMService` yet**: the chat turn and some agents post to the Ollama server directly
+- **Questions about a screenshot** (`screen_ai_tasks.py`): the image travels in the same request, and each provider puts it into its own format
+- **Where the provider layer may send an image**: a local model, or the one external provider the user selected; a model that cannot read images is refused with a clear message
 
 ## 🛡️ Security Architecture
 
