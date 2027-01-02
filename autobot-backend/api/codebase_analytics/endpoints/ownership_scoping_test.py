@@ -246,6 +246,15 @@ class TestEscapeDiscriminator:
     def test_a_path_that_never_was_inside_does_not_climb_out(self, path, escapes):
         assert shared._escapes_root(path, "/project") is escapes
 
+    def test_where_a_path_points_counts_as_well_as_its_text(self, tmp_path):
+        root, elsewhere = tmp_path / "root", tmp_path / "elsewhere" / "deep"
+        root.mkdir()
+        elsewhere.mkdir(parents=True)
+        (root / "link").symlink_to(elsewhere)
+
+        assert shared._escapes_root(str(root / "link" / ".." / "file"), str(root)) is True
+        assert shared._escapes_root(str(root / "pkg" / ".." / "file"), str(root)) is False
+
 
 async def _none_cache(*_args, **_kwargs):
     return None

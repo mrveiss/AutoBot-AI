@@ -69,20 +69,25 @@ __all__ = [
 def _escapes_root(path: str, scan_root: str) -> bool:
     """True only when ``path`` is inside ``scan_root`` at some point and its ``..`` lead OUT of it (#13602).
 
-    A relative path starts at the root. Read from the text, with no file system
-    call, so it is safe on the event loop; links are not followed.
+    Judged by its text and by where it points; a path that cannot be resolved counts
+    as one. A relative path starts at the root. Reads the file system: not for the event loop.
     """
+    requested = Path(scan_root, path)
+    try:
+        points_out = not requested.resolve().is_relative_to(Path(scan_root).resolve())
+    except (OSError, ValueError):
+        return True
     root = Path(os.path.normpath(scan_root)).parts
     at: list[str] = []
     entered = inside = False
-    for part in Path(scan_root, path).parts:
+    for part in requested.parts:
         if part != "..":
             at.append(part)
         elif len(at) > 1:
             at.pop()
         inside = tuple(at[: len(root)]) == root
         entered = entered or inside
-    return entered and not inside
+    return entered and (not inside or (points_out and ".." in requested.parts))
 
 
 def refused_scan_path_message(path: str, scan_root: str) -> str:
