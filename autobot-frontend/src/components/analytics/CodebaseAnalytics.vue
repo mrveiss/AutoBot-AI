@@ -155,7 +155,7 @@
         :redis-findings="codeIntelRedisFindings"
         :findings-loading="codeIntelFindingsLoading"
         :analysis-loading="codeIntelLoading"
-        :total-findings="codeIntelTotalFindings" :exportable="!!codeFindingsExport"
+        :total-findings="codeIntelTotalFindings" :exportable="!!codeFindingsExport" :rereading="rereadingFindings" @reread="rereadFindings"
         @run-analysis="runCodeIntelligenceAnalysis" @retry="retryCodeIntelligence" :file-scopes="codeIntelFileScopes" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @scan-file="handleFileScan" :file-scanning="fileScanRunning"
         :error="securityFindingsError || performanceFindingsError || redisOptimizationsError || fileScanError || ''"
@@ -450,6 +450,7 @@ import { openProjectPage } from '@/composables/analytics/openProjectPage'
 import { clearDuplicateResults } from '@/composables/analytics/duplicatePayload'
 import CodebaseProjectHeader from '@/components/analytics/CodebaseProjectHeader.vue'
 import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalysis'
+import { useCodebaseLastResults } from '@/composables/analytics/useCodebaseLastResults'
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
 import { createLogger } from '@/utils/debugUtils'
@@ -592,6 +593,16 @@ const {
 // =============================================
 // Composable 3: Code Intel Analysis (#2230)
 // =============================================
+const codeIntel = useCodeIntelAnalysis({
+  rootPath,
+  sourceIdParam,
+  sourceIdQuery,
+  withSourceId,
+  analyzing,
+  t,
+  showToast,
+  notify,
+})
 const {
   codeIntelLoading,
   codeIntelSecurityFindings,
@@ -672,16 +683,8 @@ const {
   canRunSourceScan, canRunBugPrediction, canRunEnvironmentAnalysis, canRunOwnershipAnalysis,
   codeIntelHealthScoreLoading, codeIntelHealthScoreError, codeIntelQualityScoreLoading, codeIntelQualityScoreError, securityFindingsError, performanceFindingsError, redisOptimizationsError, fileScanError, fileScanRunning, retryCodeIntelligence, codeIntelFileScopes,
   codeSmellsRunFindings, codeSmellsRunError, codeSmellsReport, codeHealthScoreError,
-} = useCodeIntelAnalysis({
-  rootPath,
-  sourceIdParam,
-  sourceIdQuery,
-  withSourceId,
-  analyzing,
-  t,
-  showToast,
-  notify,
-})
+} = codeIntel
+const { loadLastResults, rereadFindings, rereadingFindings } = useCodebaseLastResults({ sourceId: () => sourceIdQuery.value.source_id ?? '', intel: codeIntel, callGraph: { data: callGraphData, summary: callGraphSummary, orphaned: callGraphOrphaned, loading: callGraphLoading } })
 
 // =============================================
 // Composable 4: Dashboard Loaders (pre-existing)
@@ -704,7 +707,7 @@ const {
   withSourceId,
   additionalRefreshCallbacks: () => [
     getCodebaseStats, getProblemsReport, loadDeclarations, loadSmellProblems, loadCachedDuplicates, loadHardcodes, loadChartData,
-    loadCachedDependencies, loadCachedImportTree, loadCachedBugPrediction, loadCachedSecurityScore, loadStoredCrossLanguage, async () => patternAnalysisRef.value?.loadCachedData(),
+    loadCachedDependencies, loadCachedImportTree, loadCachedBugPrediction, loadCachedSecurityScore, loadStoredCrossLanguage, loadLastResults, async () => patternAnalysisRef.value?.loadCachedData(),
   ].map(async (load) => { await load() }), liveReads: () => [getCodebaseStats()],
 })
 

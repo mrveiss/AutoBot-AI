@@ -119,7 +119,7 @@ const emit = defineEmits<{
   <!-- Dependency Analysis Section -->
   <div class="dependency-section">
     <AnalyticsSectionHeader
-      icon="project-diagram"
+      icon="project-diagram" result-of="dependencies"
       :title="$t('analytics.codebase.dependencies.title')"
       :loading="dependencyLoading || dependencyRefreshing"
       :export-reason="dependencyData ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
@@ -250,7 +250,7 @@ const emit = defineEmits<{
   <!-- Import Tree Section -->
   <div class="import-tree-section">
     <AnalyticsSectionHeader
-      icon="sitemap"
+      icon="sitemap" result-of="importTree"
       :title="$t('analytics.codebase.importTree.title')"
       :loading="importTreeLoading || importTreeRefreshing"
       :export-reason="importTreeData?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
@@ -311,7 +311,7 @@ const emit = defineEmits<{
   <!-- Function Call Graph Section -->
   <div class="call-graph-section">
     <AnalyticsSectionHeader
-      icon="project-diagram"
+      icon="project-diagram" result-of="call_graph"
       :title="$t('analytics.codebase.callGraph.title')"
       :loading="callGraphLoading"
       :export-reason="callGraphData?.nodes?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"

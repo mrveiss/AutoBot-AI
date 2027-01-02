@@ -98,7 +98,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/analytics/useAnalyticsDataFetchers.ts": 666,
     "autobot-frontend/src/composables/useKeyboard.ts": 650,
     "autobot-frontend/src/composables/useKnowledgeVectorization.ts": 676,
-    "autobot-frontend/src/composables/usePatternAnalysis.ts": 829,
+    "autobot-frontend/src/composables/usePatternAnalysis.ts": 828,
     "autobot-frontend/src/composables/useTimeout.ts": 749,
     "autobot-frontend/src/composables/useVoiceConversation.ts": 936,
     "autobot-frontend/src/composables/useVoiceOutput.ts": 1089,

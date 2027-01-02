@@ -16,6 +16,7 @@
       </component>
       <slot name="badge" />
       <span v-if="state" class="analytics-section-header__state" role="status">{{ state }}</span>
+      <span v-if="resultText" class="analytics-section-header__state" role="status" data-testid="result-time">{{ resultText }}</span>
     </div>
     <div class="analytics-section-header__actions">
       <slot name="actions" />
@@ -31,14 +32,21 @@
       <SectionExportButtons v-if="exportable" :reason="exportReason" @export="(fmt) => emit('export', fmt)" />
     </div>
   </div>
+  <SectionStatus v-if="runNote" :error="runNote" has-content verbatim :retryable="false" />
 </template>
 
 <script setup lang="ts">
+import { computed, inject } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { createDateFormatter } from '@/utils/formatHelpers'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import { RESULT_TIMES_KEY, type LatestRun, type ResultKey, type ResultTime } from '@/composables/analytics/resultTimes'
+import { injectStaleResults, type StaleResultKind } from '@/composables/analytics/useStaleResults'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import SectionButton from '@/components/analytics/SectionButton.vue'
 import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     icon: IconName
     title: string
@@ -52,11 +60,46 @@ withDefaults(
     refreshReason?: string
     exportable?: boolean
     exportReason?: string
+    /** The stored result(s) this section shows; their time is said beside the title (#20491). */
+    resultOf?: ResultKey | ResultKey[]
+    /** The same, for a section that knows the time itself. */
+    completedAt?: string
+    stale?: boolean
+    latestRun?: LatestRun
   }>(),
-  { level: 3, count: '', state: '', refreshable: true, loading: false, refreshReason: '', exportable: true, exportReason: '' },
+  { level: 3, count: '', state: '', refreshable: true, loading: false, refreshReason: '', exportable: true, exportReason: '', resultOf: undefined, completedAt: undefined, stale: false, latestRun: undefined },
 )
 
 const emit = defineEmits<{ refresh: []; export: [format: 'md' | 'json'] }>()
+
+const { t } = useI18n()
+const timeOf = inject(RESULT_TIMES_KEY, null)
+const staleResults = injectStaleResults()
+const formatTime = createDateFormatter({ intl: { dateStyle: 'medium', timeStyle: 'short' } })
+
+const times = computed(() =>
+  [props.resultOf ?? []]
+    .flat()
+    .map((key) => timeOf?.(key) ?? staleResults?.times[key as StaleResultKind])
+    .filter((time): time is ResultTime => !!time),
+)
+
+// A section with several results names the oldest.
+const resultText = computed(() => {
+  const completedAt = props.completedAt ?? times.value.map((time) => time.completedAt).filter(Boolean).sort()[0]
+  const parts: string[] = []
+  if (completedAt) parts.push(t('analytics.codebase.lastResult.resultOf', { time: formatTime(completedAt) }))
+  if (props.stale || times.value.some((time) => time.stale)) parts.push(t('analytics.codebase.lastResult.stale'))
+  if (times.value.some((time) => time.tooLarge)) parts.push(t('analytics.codebase.lastResult.tooLarge'))
+  if (times.value.some((time) => time.error)) parts.push(t('analytics.codebase.lastResult.unreadable'))
+  return parts.join(' · ')
+})
+
+const runNote = computed(() => {
+  const run = props.latestRun ?? times.value.find((time) => time.latestRun)?.latestRun
+  if (!run) return ''
+  return t(run === 'running' ? 'analytics.codebase.lastResult.newerRunning' : 'analytics.codebase.lastResult.latestFailed')
+})
 </script>
 
 <style scoped src="@/components/analytics/styles/section-header.css"></style>

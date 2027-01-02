@@ -36,7 +36,7 @@ describe('DuplicatesSection scan states (#17983)', () => {
   it('"no duplicates" read from a cached result older than the last sync carries the stale notice (#17982)', () => {
     const cached = (stale: boolean) => {
       const flags = reactive({ duplicates: stale, dependencies: false, importTree: false })
-      const handle: StaleResultsHandle = { flags, markFromCached: () => {}, clear: () => {} }
+      const handle: StaleResultsHandle = { flags, times: {}, markFromCached: () => {}, clear: () => {} }
       return mount(DuplicatesSection, {
         props: { duplicates: [], scanState: 'done' },
         global: { plugins: [i18n], provide: { [STALE_RESULTS_KEY as symbol]: handle } },

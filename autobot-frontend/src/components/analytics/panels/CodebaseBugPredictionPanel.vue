@@ -6,7 +6,7 @@
 <template>
   <div class="bug-prediction-section analytics-section">
     <AnalyticsSectionHeader
-      icon="bug"
+      icon="bug" :completed-at="analysis?.completedAt" :stale="analysis?.stale"
       :title="$t('analytics.codebase.bugPrediction.title')"
       :count="analysis ? `(${$t('analytics.codebase.shared.filesNeedAttention', { count: atRiskCount }, atRiskCount)})` : ''"
       :loading="loading"

@@ -12,7 +12,7 @@
     <div v-if="error && !loading" class="section-status-compact" role="alert" data-testid="section-failed">
       <Icon name="exclamation-triangle" />
       <span>{{ message }}</span>
-      <BaseButton variant="link" size="sm" data-testid="section-retry" @click="emit('retry')">
+      <BaseButton v-if="retryable" variant="link" size="sm" data-testid="section-retry" @click="emit('retry')">
         {{ $t('analytics.codebase.actions.retry') }}
       </BaseButton>
     </div>
@@ -45,8 +45,10 @@ const props = withDefaults(
     hasContent?: boolean
     /** `error` is already a full sentence, for example how a run ended: show it as it is. */
     verbatim?: boolean
+    /** Off for a note beside a result that has nothing to retry. */
+    retryable?: boolean
   }>(),
-  { loading: false, error: '', hasContent: false, verbatim: false },
+  { loading: false, error: '', hasContent: false, verbatim: false, retryable: true },
 )
 const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()

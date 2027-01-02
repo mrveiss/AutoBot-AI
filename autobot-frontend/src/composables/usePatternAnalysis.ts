@@ -11,6 +11,7 @@
 
 import { ref, computed, onUnmounted } from 'vue'
 import { usePollingJob } from '@/composables/usePollingJob'
+import { taskWaitOptions } from '@/composables/taskWait'
 import { useExpansion } from '@/composables/useExpansion'
 import appConfig from '@/config/AppConfig.js'
 import { getConfig, getApiBase } from '@/config/ssot-config'
@@ -375,7 +376,6 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   const pollTaskStatus = (
     taskId: string,
   ): Promise<'completed' | 'failed' | 'orphaned' | 'error'> => {
-    const POLL_INTERVAL_MS = 2000
     const MAX_CONSECUTIVE_ERRORS = 5
 
     // Track consecutive errors inside the fetcher closure (resets on success)
@@ -492,8 +492,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
           }
         },
         {
-          intervalMs: POLL_INTERVAL_MS,
-          maxAttempts: 600, // 20 minutes max — terminal status settles much earlier
+          ...taskWaitOptions((message) => { error.value = message; analyzing.value = false; settle('error') }),
           isComplete: (r) => r.done,
           onDone: (r) => settle(r.outcome as 'completed' | 'failed' | 'orphaned' | 'error'),
         }

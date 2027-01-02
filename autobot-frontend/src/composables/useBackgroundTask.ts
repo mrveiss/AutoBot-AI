@@ -22,11 +22,11 @@ import apiClient from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
+import { taskWaitOptions } from '@/composables/taskWait'
 import { CLEAR_STUCK_FORBIDDEN_MESSAGE, isClearStuckForbidden } from '@/composables/usePatternClearStuck'
 
 const logger = createLogger('useBackgroundTask')
 
-const POLL_INTERVAL_MS = 2000
 const MAX_CONSECUTIVE_ERRORS = 5
 
 export interface TaskStatus {
@@ -288,8 +288,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
           }
         },
         {
-          intervalMs: POLL_INTERVAL_MS,
-          maxAttempts: 600, // 20 minutes max — terminal status settles much earlier
+          ...taskWaitOptions((message) => { error.value = message; running.value = false; settle('error') }),
           isComplete: (r) => r.done,
           onDone: (r) => settle(r.outcome as 'completed' | 'failed' | 'orphaned' | 'error'),
         }

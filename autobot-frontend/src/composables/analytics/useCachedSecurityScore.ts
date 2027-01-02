@@ -40,6 +40,8 @@ export function pickCachedSecurityScore(r: CachedSecurityScoreRaw): SecurityScor
     owasp_breakdown: r.owasp_breakdown ?? {},
     ran_at: r.completed_at,
     source_id: r.source_id,
+    stale: r.stale,
+    latest_run: r.latest_run,
   }
 }
 

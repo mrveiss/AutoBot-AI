@@ -6,10 +6,10 @@
 <template>
   <div class="code-intelligence-section analytics-section">
     <AnalyticsSectionHeader
-      icon="brain"
+      icon="brain" :result-of="['security_findings', 'performance_findings', 'redis_findings']"
       :title="$t('analytics.codebase.intelligence.title')"
       :count="totalFindings > 0 ? `(${totalFindings.toLocaleString()} ${$t('analytics.codebase.sectionHeader.findings')})` : ''"
-      :refreshable="false"
+      :loading="rereading" :refresh-reason="scanReason" @refresh="emit('reread')"
       :export-reason="hasFindings || exportable ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
       @export="(fmt) => emit('export', fmt)"
     >
@@ -129,6 +129,8 @@ interface Props {
   /** The last run failed: not the same as "not run yet". */
   error?: string
   fileScanning?: boolean
+  /** The stored findings are being read again. */
+  rereading?: boolean
   /** Why a run over the source cannot start (no source); empty when it can. */
   scanReason?: string
   /** The lists that hold one scanned file's findings, and that file. */
@@ -140,6 +142,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   'run-analysis': []
   retry: []
+  reread: []
   export: [format: 'md' | 'json']
   'scan-file': [filePath: string, scanTypes: { security: boolean; performance: boolean; redis: boolean }]
 }>()

@@ -6,7 +6,7 @@
 <template>
   <div class="config-duplicates-section analytics-section">
     <AnalyticsSectionHeader
-      icon="clone"
+      icon="clone" result-of="config_duplicates"
       :title="$t('analytics.codebase.duplicates.configTitle')"
       :count="analysis ? `(${$t('analytics.codebase.shared.duplicates', { count: analysis.duplicates_found }, analysis.duplicates_found)})` : ''"
       :loading="loading"

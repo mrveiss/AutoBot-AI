@@ -61,4 +61,19 @@ describe('AnalyticsSectionHeader', () => {
     expect(w.get('.section-refresh-btn').attributes('aria-disabled')).toBeUndefined()
     expect(w.get('.export-btn').attributes('aria-describedby')).toBeUndefined()
   })
+
+  it('says when the result was made, and that the source was synced after it (#20491)', () => {
+    const text = mountIt({ completedAt: '2027-01-02T13:05:00Z', stale: true }).find('[data-testid="result-time"]').text()
+
+    expect(text).toContain('Result of ')
+    expect(text).toContain('The source was synced after it.')
+  })
+
+  it('says nothing about a time it does not have, and names a newer run (#20491)', () => {
+    const w = mountIt({ latestRun: 'running' })
+
+    expect(w.find('[data-testid="result-time"]').exists()).toBe(false)
+    expect(w.text()).toContain('A newer run is going.')
+    expect(w.find('[data-testid="section-retry"]').exists()).toBe(false)
+  })
 })

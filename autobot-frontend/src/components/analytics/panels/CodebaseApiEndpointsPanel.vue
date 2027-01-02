@@ -6,7 +6,7 @@
 <template>
   <div class="api-endpoints-section analytics-section">
     <AnalyticsSectionHeader
-      icon="plug"
+      icon="plug" result-of="api_endpoints"
       :title="$t('analytics.codebase.apiCoverage.title')"
       :count="analysis ? `(${$t('analytics.codebase.shared.coveragePercent', { percent: analysis.coverage_percentage?.toFixed(1) || 0 })})` : ''"
       :loading="loading"

@@ -167,9 +167,7 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     )
   }
 
-  // "Refresh All": every section that has a stored read. These have none yet (#20491 adds them): the code
-  // intelligence findings, the performance, Redis, health and quality scores, the call graph, change impact,
-  // config duplicates, API endpoint coverage, environment and ownership.
+  // "Refresh All": the overview cards, and every stored read the page hands in (#20491).
   const refreshAllMetrics = async () => {
     await Promise.all([
       loadSystemOverview(),

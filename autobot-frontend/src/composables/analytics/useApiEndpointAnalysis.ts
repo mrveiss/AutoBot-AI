@@ -25,6 +25,9 @@ interface EndpointAnalysisRaw {
   analysis?: ApiEndpointAnalysisResult
 }
 
+/** The result inside an answer of the route; the stored answer has the same shape (#20491). */
+export const toApiEndpointAnalysis = (r: EndpointAnalysisRaw) => (r.status === 'success' && r.analysis ? r.analysis : null)
+
 export function useApiEndpointAnalysis(deps: UseCodeIntelAnalysisDeps) {
   const { withSourceId, t, notify } = deps
 
@@ -36,8 +39,7 @@ export function useApiEndpointAnalysis(deps: UseCodeIntelAnalysisDeps) {
       path: '/api/analytics/codebase/endpoint-analysis',
       scopeToSource: true,
       requireSource: true,
-      pickData: (r) =>
-        r.status === 'success' && r.analysis ? r.analysis : null,
+      pickData: toApiEndpointAnalysis,
     },
     { withSourceId },
   )

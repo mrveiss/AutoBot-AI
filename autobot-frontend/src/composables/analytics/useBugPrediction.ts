@@ -48,6 +48,8 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
         partial: r.partial === true,
         high_risk_count: (r.high_risk_count as number) || 0,
         files: (r.files as BugPredictionFile[]) || [],
+        completedAt: r.completed_at as string | undefined,
+        stale: r.stale === true ? true : undefined,
       }
     },
   )

@@ -20,7 +20,7 @@
       <!-- Security Score Card -->
       <div class="score-card security-card">
         <AnalyticsSectionHeader
-          icon="shield-alt"
+          icon="shield-alt" :completed-at="securityScore?.ran_at" :stale="securityScore?.stale" :latest-run="securityScore?.latest_run"
           :level="4"
           :title="$t('analytics.codebase.intelligence.security')"
           :loading="securityLoading"
@@ -79,7 +79,7 @@
       <!-- Performance Score Card -->
       <div class="score-card performance-card">
         <AnalyticsSectionHeader
-          icon="tachometer-alt"
+          icon="tachometer-alt" result-of="performance_score"
           :level="4"
           :title="$t('analytics.codebase.intelligence.performanceLabel')"
           :loading="performanceLoading"
@@ -124,7 +124,7 @@
       <!-- Redis Health Score Card -->
       <div class="score-card redis-card">
         <AnalyticsSectionHeader
-          icon="database"
+          icon="database" result-of="redis_health_score"
           :level="4"
           :title="$t('analytics.codebase.intelligence.redisUsage')"
           :loading="redisLoading"
@@ -169,7 +169,7 @@
       <!-- Health Score Card (#3073) -->
       <div class="score-card health-card">
         <AnalyticsSectionHeader
-          icon="heartbeat"
+          icon="heartbeat" result-of="health_score"
           :level="4"
           :title="$t('analytics.codebase.intelligence.healthScore')"
           :loading="!!healthLoading"

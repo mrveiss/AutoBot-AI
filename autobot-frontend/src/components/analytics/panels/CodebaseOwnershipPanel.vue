@@ -6,7 +6,7 @@
 <template>
   <div class="ownership-section analytics-section">
     <AnalyticsSectionHeader
-      icon="users-cog"
+      icon="users-cog" result-of="ownership"
       :title="$t('analytics.codebase.ownership.title')"
       :count="analysis ? `(${$t('analytics.codebase.shared.contributors', { count: analysis.summary.total_contributors }, analysis.summary.total_contributors)})` : ''"
       :loading="loading"

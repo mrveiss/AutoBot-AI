@@ -1,7 +1,7 @@
 <template>
   <div class="duplicates-section analytics-section plain-section">
     <AnalyticsSectionHeader
-      icon="copy"
+      icon="copy" result-of="duplicates"
       :title="$t('analytics.duplicates.title')"
       :count="duplicates?.length ? `(${totalCount.toLocaleString()} ${$t('analytics.duplicates.clusters')})` : ''"
       :loading="loading"

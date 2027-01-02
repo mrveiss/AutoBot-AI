@@ -6,7 +6,7 @@
 <template>
   <div class="environment-analysis-section analytics-section">
     <AnalyticsSectionHeader
-      icon="leaf"
+      icon="leaf" result-of="environment"
       :title="$t('analytics.codebase.environment.title')"
       :count="analysis ? `(${$t('analytics.codebase.shared.hardcodedValues', { count: analysis.total_hardcoded_values }, analysis.total_hardcoded_values)})` : ''"
       :loading="loading"

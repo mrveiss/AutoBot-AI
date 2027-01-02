@@ -44,6 +44,28 @@ interface EnvAnalysisRaw {
   }
 }
 
+/** The result inside an answer of the route; the stored answer has the same shape (#20491). */
+export function toEnvironmentAnalysis(raw: EnvAnalysisRaw): EnvironmentAnalysisResult | null {
+  if (raw.status === 'no_data') {
+    logger.debug('No environment analysis data - run indexing first')
+    return null
+  }
+  // #17629: a failed or timed-out analysis is an error to show, not "no data".
+  if (raw.status === 'error' || raw.status === 'partial') {
+    throw new Error(raw.message || `Environment analysis ${raw.status}`)
+  }
+  if (raw.status !== 'success') return null
+  return {
+    total_hardcoded_values: raw.total_hardcoded_values ?? 0,
+    high_priority_count: raw.high_priority_count ?? 0,
+    recommendations_count: raw.recommendations_count ?? 0,
+    categories: raw.categories ?? {},
+    analysis_time_seconds: raw.analysis_time_seconds ?? 0,
+    hardcoded_values: (raw.hardcoded_values ?? []) as EnvironmentAnalysisResult['hardcoded_values'],
+    recommendations: (raw.recommendations ?? []) as EnvironmentAnalysisResult['recommendations'],
+  }
+}
+
 export function useEnvironmentAnalysis(
   deps: UseCodeIntelAnalysisDeps,
 ) {
@@ -74,28 +96,7 @@ export function useEnvironmentAnalysis(
       path: '/api/analytics/codebase/env-analysis',
       scopeToSource: true,
       requireSource: true,
-      pickData: (raw) => {
-        if (raw.status === 'no_data') {
-          logger.debug(
-            'No environment analysis data - run indexing first',
-          )
-          return null
-        }
-        // #17629: a failed or timed-out analysis is an error to show, not "no data".
-        if (raw.status === 'error' || raw.status === 'partial') {
-          throw new Error(raw.message || `Environment analysis ${raw.status}`)
-        }
-        if (raw.status !== 'success') return null
-        return {
-          total_hardcoded_values: raw.total_hardcoded_values ?? 0,
-          high_priority_count: raw.high_priority_count ?? 0,
-          recommendations_count: raw.recommendations_count ?? 0,
-          categories: raw.categories ?? {},
-          analysis_time_seconds: raw.analysis_time_seconds ?? 0,
-          hardcoded_values: (raw.hardcoded_values ?? []) as EnvironmentAnalysisResult['hardcoded_values'],
-          recommendations: (raw.recommendations ?? []) as EnvironmentAnalysisResult['recommendations'],
-        }
-      },
+      pickData: toEnvironmentAnalysis,
       // #17629: a refusal names its reason in the body (503: the analyzer is not available).
       onResponse: async (response) => {
         const body = (await response.json().catch(() => null)) as EnvAnalysisRaw | null
