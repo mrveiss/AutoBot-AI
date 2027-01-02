@@ -65,7 +65,7 @@ def test_the_system_status_reports_the_metrics_it_graded_and_a_duration_for_upti
     assert response.status_code == 200
     assert (status["status"], status["resource_alerts"]) == ("healthy", [])
     assert status["uptime_seconds"] == pytest.approx(status["timestamp"] - _BOOT)
-    assert status["streaming_capabilities"] == {"vnc": True, "max_sessions": 4}
+    assert status["streaming_capabilities"] == {"vnc": True, "max_sessions": 4, "novnc_available": True}
     assert body["resource_usage"] == {
         "cpu_percent": 11.0,
         "memory_percent": 22.0,
