@@ -51,9 +51,7 @@ async def cancel_background_init_task(app: FastAPI, report: "_ShutdownReport") -
 
 
 async def shutdown_code_analysis_pool(report: "_ShutdownReport") -> None:
-    """Stop the duplicate scan (#14102); tear down the code-analysis process pool and its children (#12866)."""
-    scan = _stopped("api.codebase_analytics.endpoints.duplicates", "stop_duplicate_scan")
-    await report.run("Duplicate scan stop", scan)
+    """Tear down the code-analysis process pool and its children (#12866)."""
     # #12866: the code-analysis process pool holds spawned children. They are not
     # daemons, so leaving them behind keeps the unit in "deactivating" until
     # systemd's timeout expires and SIGKILLs it. Torn down here, before the
@@ -150,10 +148,10 @@ async def stop_connector_and_skill_schedulers(app: FastAPI, report: "_ShutdownRe
 
 
 async def drain_source_delete_cleanups(report: "_ShutdownReport") -> None:
-    """Let deleted code sources' cleanups finish while their stores are still up (#23514)."""
-    from api.codebase_analytics.source_service import drain_source_cleanups
+    """Codebase Analytics stops its scan and lets deleted sources' cleanups finish, stores still up (#14102, #23514)."""
+    from api.codebase_analytics.background_work import stop_background_work
 
-    await report.run("Source delete cleanup drain", drain_source_cleanups())
+    await report.run("Codebase analytics background work stop", stop_background_work())
 
 
 async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> None:

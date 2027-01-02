@@ -30,6 +30,7 @@ import pytest
 
 import api.codebase_analytics.endpoints.duplicates as dup_mod
 import api.codebase_analytics.endpoints.report as report_mod
+from api.codebase_analytics import background_work
 from api.codebase_analytics.endpoints.scan_responses import response_for
 from initialization import lifespan_shutdown
 
@@ -301,9 +302,9 @@ class TestServerShutdownStopsTheScan:
         assert await asyncio.to_thread(_WaitsForItsToken.started.wait, 10)
 
         report = _Report()
-        await lifespan_shutdown.shutdown_code_analysis_pool(report)
+        await lifespan_shutdown.drain_source_delete_cleanups(report)
 
-        assert "Duplicate scan stop" in report.labels
+        assert report.labels == ["Codebase analytics background work stop"]
         assert _WaitsForItsToken.tokens[0].is_set()
         # A stopped scan's partial return is never handed on as a result.
         with pytest.raises(dup_mod.ScanStopped) as stopped:
@@ -311,11 +312,28 @@ class TestServerShutdownStopsTheScan:
         assert response_for(stopped.value)["storage_type"] == "stopped"
 
     @pytest.mark.asyncio
+    async def test_the_source_cleanups_are_awaited_when_the_scan_stop_fails(self, monkeypatch):
+        drained = []
+
+        def _fail():
+            raise RuntimeError("no token")
+
+        async def _drain():
+            drained.append(True)
+
+        monkeypatch.setattr(background_work, "stop_duplicate_scan", _fail)
+        monkeypatch.setattr(background_work, "drain_source_cleanups", _drain)
+
+        with pytest.raises(RuntimeError):
+            await background_work.stop_background_work()
+        assert drained == [True]
+
+    @pytest.mark.asyncio
     async def test_the_token_of_a_finished_scan_is_left_alone(self, monkeypatch, tmp_path):
         monkeypatch.setattr(dup_mod, "DuplicateCodeDetector", _FinishesAtOnce)
         assert await dup_mod._run_standard_analysis(str(tmp_path), 0.5) == "whole result"
 
-        await dup_mod.stop_duplicate_scan()
+        dup_mod.stop_duplicate_scan()
 
         assert not _FinishesAtOnce.tokens[0].is_set()
         assert await dup_mod._run_standard_analysis(str(tmp_path), 0.5) == "whole result"

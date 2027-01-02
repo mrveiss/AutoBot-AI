@@ -151,7 +151,7 @@ def _abandon_scan(lock: threading.Lock, future, cancel_token, reason: str) -> No
     future.add_done_callback(lambda _f: lock.release())
 
 
-async def stop_duplicate_scan() -> None:
+def stop_duplicate_scan() -> None:
     """Tell the scan in flight to stop: a step of server shutdown (#14102).
 
     The lock is held exactly while ``_duplicate_scan_cancel`` belongs to a scan
