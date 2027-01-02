@@ -38,6 +38,11 @@ _CASES = {
         "await fetchWithAuth('/api/a', {\n  signal,\n})\nawait fetch('/api/b')\n",
         [(1, "GET", "/api/a"), (4, "GET", "/api/b")],
     ),
+    "outside-the-api-only-a-named-verb-counts": (
+        "await fetch('/health', { method: 'GET' })\nawait fetch('/health')\nawait fetch('/health', { headers })\n"
+        "await fetch('/health', init)\nawait fetch('/health', { method: 'POST' })\n",
+        [(1, "GET", "/health"), (5, "POST", "/health")],
+    ),
     "another-caller-with-a-method-option": (
         "await request('/api/a', {\n  method: 'post',\n})\n",
         [(1, "POST", "/api/a")],

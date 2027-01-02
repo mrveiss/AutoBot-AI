@@ -172,10 +172,11 @@ def _named_calls(source: _SourceFile) -> tuple[List[FrontendAPICallItem], set[in
         if head.group(1):
             method = head.group(1).upper()
         else:
+            is_api = path.startswith("/api/")
             # After a wrapper's own arguments, the options are not where this reads.
-            method = None if literal["wrapper"] else _options_method(content, literal.end(), "GET")
-            # A fetch of something outside /api/ counts only when it names its verb.
-            if not path.startswith("/api/") and method in (None, "GET"):
+            method = None if literal["wrapper"] else _options_method(content, literal.end(), "GET" if is_api else None)
+            # A fetch of something outside /api/ has no default verb, and counts only when it names one.
+            if method is None and not is_api:
                 continue
         consumed.add(literal.start("path") - 1)
         calls.append(source.item(method or "UNKNOWN", path, head.start(), literal.end(), "${" in path))
