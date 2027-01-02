@@ -174,8 +174,8 @@ class SkillStateSync:
                 if flag is not None:
                     self._before_record.setdefault(name, skill.enabled)
                     wanted[name] = (skill, bool(json.loads(flag)))
-                elif name in self._before_record:  # the record was removed: back to what it was without one
-                    wanted[name] = (skill, self._before_record.pop(name))
+                elif self._before_record.pop(name, None) is False:
+                    wanted[name] = (skill, False)  # the record was removed; a lost one switches nothing on
             except Exception as exc:  # noqa: BLE001 -- one bad record must not stop the others
                 logger.warning("Stored state of skill %s not applied: %s", name, type(exc).__name__)
         self._apply_enabled(wanted)

@@ -229,6 +229,19 @@ async def test_a_flag_that_was_removed_no_longer_holds_on_another_worker(store):
 
 
 @pytest.mark.asyncio
+async def test_a_lost_disable_switches_nothing_on(store):
+    worker = _worker()
+    worker._registry.enable_skill("alpha")
+    store.data["skills:enabled:alpha"] = "false"
+    await worker.refresh_state()
+
+    del store.data["skills:enabled:alpha"]
+    await worker.refresh_state()
+
+    assert not _enabled(worker, "alpha")
+
+
+@pytest.mark.asyncio
 async def test_undoing_several_skills_leaves_all_of_them_off(store):
     """Enabling the second reads the first one's new flag; the undo of both must still hold afterwards."""
     manager = _worker(("alpha", []), ("beta", []))
