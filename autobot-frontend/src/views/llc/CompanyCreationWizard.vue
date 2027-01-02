@@ -339,7 +339,7 @@ const budgetDollars = computed({
   },
 })
 
-const templateVariables = ref<Record<string, string>>({})
+const templateVariables = ref<Record<string, string>>(Object.create(null)) // keyed by variable name
 const { loading, error, createCompany } = useCompanyCreation(companyConfig, selectedTemplate, templateVariables)
 
 const canProceed = computed(() => {
