@@ -3,56 +3,47 @@
     <AnalyticsSectionHeader
       icon="code"
       :title="$t('analytics.declarations.title')"
-      :count="declarations?.length ? `(${declarations.length.toLocaleString()} ${$t('analytics.declarations.total')})` : ''"
+      :count="total ? `(${total.toLocaleString()} ${$t('analytics.declarations.total')})` : ''"
+      :state="pages.exporting.value ? $t('analytics.declarations.exporting') : ''"
       :loading="loading"
-      :export-reason="declarations?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :export-reason="exportReason"
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
     />
-    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!declarations?.length" @retry="emit('refresh')" />
-    <div v-if="declarations && declarations.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="total > 0" @retry="pages.retry()" />
+    <div v-if="total > 0" class="section-content">
       <!-- Type Summary Cards -->
       <div class="summary-cards">
         <div class="summary-card total">
-          <div class="summary-value">{{ declarations.length.toLocaleString() }}</div>
+          <div class="summary-value">{{ total.toLocaleString() }}</div>
           <div class="summary-label">{{ $t('analytics.declarations.total') }}</div>
         </div>
-        <div
-          v-for="(typeData, type) in declarationsByType"
-          :key="type"
-          class="summary-card"
-        >
-          <div class="summary-value">{{ typeData.declarations.length.toLocaleString() }}</div>
-          <div class="summary-label">{{ formatDeclarationType(String(type)) }}</div>
+        <div v-for="type in types" :key="type" class="summary-card">
+          <div class="summary-value">{{ pages.countOf(type).toLocaleString() }}</div>
+          <div class="summary-label">{{ formatDeclarationType(type) }}</div>
         </div>
       </div>
 
       <!-- Grouped by Type (Accordion) -->
       <div class="accordion-groups">
-        <div
-          v-for="(typeData, type) in declarationsByType"
-          :key="type"
-          class="accordion-group"
-        >
-          <div
-            class="accordion-header"
-            @click="toggleDeclarationType(String(type))"
-          >
+        <div v-for="type in types" :key="type" class="accordion-group">
+          <div class="accordion-header" @click="pages.toggle(type)">
             <div class="header-info">
-              <i :class="isExpandedType(type) ? 'fas fa-chevron-down' : 'fas fa-chevron-right'"></i>
-              <span class="header-name">{{ formatDeclarationType(String(type)) }}</span>
-              <span class="header-count">({{ typeData.declarations.length.toLocaleString() }})</span>
+              <i :class="pages.groups[type].open ? 'fas fa-chevron-down' : 'fas fa-chevron-right'"></i>
+              <span class="header-name">{{ formatDeclarationType(type) }}</span>
+              <span class="header-count">({{ pages.countOf(type).toLocaleString() }})</span>
             </div>
             <div class="header-badges">
-              <span v-if="typeData.exportedCount > 0" class="export-badge">
-                {{ typeData.exportedCount }} {{ $t('analytics.declarations.exported') }}
+              <span v-if="exportedCount(type) > 0" class="export-badge">
+                {{ exportedCount(type) }} {{ $t('analytics.declarations.exported') }}
               </span>
             </div>
           </div>
           <transition name="accordion">
-            <div v-if="isExpandedType(type)" class="accordion-items">
+            <div v-if="pages.groups[type].open" class="accordion-items">
+              <SectionStatus v-if="pages.groups[type].loading && !pages.groups[type].rows.length" loading />
               <div
-                v-for="(declaration, index) in visible(type, typeData.declarations)"
+                v-for="(declaration, index) in visible(type)"
                 :key="index"
                 class="list-item"
                 :class="{ 'item-exported': declaration.is_exported }"
@@ -63,7 +54,11 @@
                 </div>
                 <div class="item-location">{{ declaration.file_path }}:{{ declaration.line_number }}</div>
               </div>
-              <TruncationNotice :shown="shown(type, typeData.declarations.length)" :total="typeData.declarations.length" :step="30" @show-more="showMore(type)" />
+              <TruncationNotice
+                v-if="pages.groups[type].rows.length"
+                :shown="visible(type).length" :total="pages.countOf(type)" :step="DECLARATION_PAGE"
+                @show-more="pages.showMore(type)"
+              />
             </div>
           </transition>
         </div>
@@ -91,27 +86,25 @@
  * Issue #704: Migrated to design tokens
  */
 
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
-import { useGroupingMemo } from '@/composables/useComputedMemo'
-import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import { toDeclarationPanelRows } from '@/composables/analytics/declarationPanelRows'
+import {
+  DECLARATION_PAGE,
+  DECLARATION_TYPES,
+  type DeclarationPages,
+  type DeclarationType,
+} from '@/composables/analytics/useDeclarationPages'
 
 const { t } = useI18n()
 
-interface Declaration {
-  name: string
-  file_path: string
-  line_number: number
-  is_exported: boolean
-  declaration_type?: string
-}
-
 interface Props {
-  declarations: Declaration[]
+  /** The paged declarations of the chosen source; this component only shows them. */
+  pages: DeclarationPages
   /** #5368: render a spinner during the scan instead of empty-state. */
   loading?: boolean
   /** A failed load is not "no declarations found" -- show it as a failure. */
@@ -119,38 +112,28 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-
-// #12741: a capped list is expandable; the notice below it is the control.
-const PAGE_SIZE = 30
-const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.declarations)
 const emit = defineEmits<{
   export: [format: 'md' | 'json']
   refresh: []
 }>()
 
-const typeExpansion = useExpansion<string>()
-const isExpandedType = typeExpansion.isExpanded
+const total = computed(() => props.pages.totals.value?.total || 0)
+const types = computed(() => DECLARATION_TYPES.filter((type) => props.pages.countOf(type) > 0))
+const exportReason = computed(() => {
+  if (props.pages.exporting.value) return t('analytics.declarations.exporting')
+  return total.value ? '' : t('analytics.codebase.sectionHeader.nothingToExport')
+})
 
-// Issue #4036: Memoized type grouping with export counts
-const declarationsByType = useGroupingMemo(
-  () => {
-    const groups: Record<string, { declarations: Declaration[], exportedCount: number }> = Object.create(null)
-    props.declarations.forEach(d => {
-      const type = d.declaration_type || 'unknown'
-      if (!groups[type]) {
-        groups[type] = { declarations: [], exportedCount: 0 }
-      }
-      groups[type].declarations.push(d)
-      if (d.is_exported) groups[type].exportedCount++
-    })
-    return groups
-  },
-  () => [props.declarations],
-  { ttl: 120000 } // 2 minutes TTL for type grouping
-)
+const visible = (type: DeclarationType) => {
+  const group = props.pages.groups[type]
+  return toDeclarationPanelRows(group.rows.slice(0, group.shown))
+}
 
-const toggleDeclarationType = (type: string) => {
-  typeExpansion.toggle(type)
+// A count over a part of a type is not the type's count, so it is said only for a whole one.
+const exportedCount = (type: DeclarationType): number => {
+  const group = props.pages.groups[type]
+  const whole = group.loaded && group.nextOffset === null
+  return whole ? group.rows.filter((row) => row.is_exported).length : 0
 }
 
 const formatDeclarationType = (type: string): string => {

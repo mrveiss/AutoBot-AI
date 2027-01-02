@@ -145,11 +145,12 @@ const MARKER: Record<SectionType, string> = {
 
 const SECTIONS = Object.keys(DATA) as SectionType[]
 
-function makeExport() {
+function makeExport(overrides: Partial<Record<SectionType, Ref<unknown>>> = {}) {
   const notify = vi.fn()
   const sectionData = Object.fromEntries(
     SECTIONS.map((s) => [s, ref(DATA[s]) as Ref<unknown>]),
   ) as Record<SectionType, Ref<unknown>>
+  Object.assign(sectionData, overrides)
   const api = useCodebaseExport({
     sectionData,
     exportingReport: ref(false),
@@ -171,6 +172,16 @@ describe('section export carries the displayed data (#20492)', () => {
     expect(notify).not.toHaveBeenCalledWith('analytics.codebase.notify.noDataAvailable', 'warning')
     expect(saved).toHaveBeenCalledTimes(1)
     expect(JSON.parse(saved.mock.calls[0][0] as string)).toEqual(DATA[section])
+  })
+
+  it('a paged section is read in full, and a failed read writes nothing (#24627)', async () => {
+    const { exportSection, notify } = makeExport({
+      declarations: ref({ exporting: ref(false), readAll: async () => { throw new Error('page 2 failed') } }),
+    })
+    await exportSection('declarations', 'md')
+
+    expect(saved).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.sectionExportFailed', 'error')
   })
 
   // Pre-fix, per section: declarations (printed `undefined` for file), api-endpoints
@@ -220,7 +231,7 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     'problems': { prop: 'problems', source: 'problemsReport' },
     'code-smells': { prop: 'smells', source: 'smellsForPanel' },
     'duplicates': { prop: 'duplicates', source: 'duplicateAnalysis' },
-    'declarations': { prop: 'declarations', source: 'declarationsForPanel' },
+    'declarations': { prop: 'pages', source: 'declarationPages' },
     'hardcodes': { prop: 'hardcodes', source: 'hardcodeAnalysis' },
     'api-endpoints': { prop: 'analysis', source: 'apiEndpointAnalysis' },
     'cross-language': { prop: 'analysis', source: 'crossLanguageAnalysis' },
@@ -269,7 +280,7 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     expect(bindingOf(tagOf(call), prop)).toEqual([source])
     // the export reads that source, or (for a derived one) a value built from it
     const reads = exportedFrom.get(section)
-    const DERIVED = ['smellsExport', 'declarationAnalysis', 'codeFindingsExport', 'intelligenceScoresExport', 'impactRun',
+    const DERIVED = ['smellsExport', 'codeFindingsExport', 'intelligenceScoresExport', 'impactRun',
       'importTreeExport', 'callGraphExport', 'patternExport']
     if (reads !== source) expect(DERIVED).toContain(reads)
   })

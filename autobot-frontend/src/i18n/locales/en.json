@@ -1868,6 +1868,7 @@
         "unknownSectionType": "Unknown section type",
         "noDataAvailable": "No data available for {section}. Load the section first.",
         "sectionExported": "{section} exported as {format}",
+        "sectionExportFailed": "{section} could not be exported: {error}",
         "cacheCleared": "Cache cleared: {count} entries removed",
         "cacheClearFailed": "Cache clear failed: {error}"
       },
@@ -2762,6 +2763,10 @@
       "total": "Total",
       "exported": "Exported",
       "emptyMessage": "No declarations found",
+      "exporting": "Reading the whole list…",
+      "exportChanged": "The declarations changed while they were read. Nothing was written; export again.",
+      "exportSourceChanged": "Another source was chosen while the list was read. Nothing was written.",
+      "exportUnavailable": "The declarations could not be read in full. Nothing was written.",
       "types": {
         "function": "Function",
         "class": "Class",

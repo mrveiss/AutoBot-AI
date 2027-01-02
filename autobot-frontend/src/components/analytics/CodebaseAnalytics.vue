@@ -180,7 +180,7 @@
 
       <!-- Function Declarations (#1469, #184) -->
       <DeclarationsSection
-        :declarations="declarationsForPanel" :error="declarationsError" :loading="loadingProgress.declarations || refreshing.declarations"
+        :pages="declarationPages" :error="declarationsError" :loading="loadingProgress.declarations || refreshing.declarations"
         @refresh="reread('declarations', loadDeclarations)"
         @export="(fmt: string) => exportSection('declarations', fmt as 'md' | 'json')"
       />
@@ -536,7 +536,7 @@ const {
   problemsReport,
   duplicateAnalysis,
   duplicateScanState,
-  declarationAnalysis,
+  declarationPages,
   hardcodeAnalysis,
   runState, unifiedReport,
   problemsError, declarationsError, hardcodesError,
@@ -563,7 +563,6 @@ const {
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
-  declarationsForPanel,
   loadChartData,
   loadUnifiedReport,
   loadCallGraphData,
@@ -737,7 +736,7 @@ const {
   t,
   problemsReport,
   codebaseStats,
-  declarationAnalysis,
+  declarationPages,
   duplicateAnalysis,
   hardcodeAnalysis,
   chartData,
@@ -765,7 +764,7 @@ const {
   progressPercent,
   codebaseStats,
   problemsReport,
-  declarationAnalysis,
+  declarationPages,
   duplicateAnalysis,
   stopJobPolling,
   withSourceId,
@@ -778,7 +777,7 @@ const {
 // =============================================
 const { exportReport, exportSection, handleExportSection, impactRun, patternResults } = useSectionExports({
   selectedSource, exportingReport, progressStatus, reportStatus, withSourceId, notify, t,
-  bugPredictionAnalysis, smellsExport, problemsReport, duplicateAnalysis, declarationAnalysis, apiEndpointAnalysis,
+  bugPredictionAnalysis, smellsExport, problemsReport, duplicateAnalysis, declarationPages, apiEndpointAnalysis,
   crossLanguageAnalysis, configDuplicatesAnalysis, intelligenceScoresExport, codeFindingsExport, dependencyData,
   environmentAnalysis, codebaseStats, ownershipAnalysis, hardcodeAnalysis, systemOverview, communicationPatterns, codeQuality, performanceMetrics, chartData, unifiedReport, importTreeData, callGraphData, callGraphSummary,
   callGraphOrphaned,
@@ -834,7 +833,7 @@ const clearCache = () =>
   clearCache_composable(withSourceId, () => {
     codebaseStats.value = null
     problemsReport.value = []
-    declarationAnalysis.value = []; clearDuplicateResults(duplicateAnalysis)
+    declarationPages.reset(); clearDuplicateResults(duplicateAnalysis)
     hardcodeAnalysis.value = []
     chartData.value = null; resetSmells()
     progressStatus.value = t('analytics.codebase.status.cacheCleared')

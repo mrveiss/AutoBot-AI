@@ -22,6 +22,15 @@ export { generateSectionMarkdown }
 /** Download content as a file: the kit's one save path (#20770). */
 const _downloadFile = saveTextFile
 
+/** A list held in part, which is read in full when it is exported (#24627). */
+interface PagedSource {
+  readAll: () => Promise<unknown>
+  exporting: Ref<boolean>
+}
+
+const isPaged = (source: unknown): source is PagedSource =>
+  !!source && typeof source === 'object' && 'readAll' in source
+
 /**
  * Composable providing codebase export functionality.
  * @param deps - Reactive state and utilities from the parent component
@@ -156,6 +165,19 @@ export function useCodebaseExport(deps: {
     return endpoint.data.value
   }
 
+  /** The whole list of a paged section; `undefined` when nothing is to be written. */
+  const _readAll = async (section: SectionType, source: PagedSource): Promise<unknown> => {
+    if (source.exporting.value) return undefined
+    try {
+      return await source.readAll()
+    } catch (e) {
+      logger.error(`Export of ${section} stopped:`, e)
+      const error = e instanceof Error ? e.message : String(e)
+      deps.notify(deps.t('analytics.codebase.notify.sectionExportFailed', { section, error }), 'error')
+      return undefined
+    }
+  }
+
   /**
    * Export individual section data as MD or JSON. Issue #609.
    */
@@ -171,6 +193,10 @@ export function useCodebaseExport(deps: {
       data = await _fetchEnvironmentExportData(deps.sectionData[section]?.value)
     } else {
       data = deps.sectionData[section]?.value
+      if (isPaged(data)) {
+        data = await _readAll(section, data)
+        if (data === undefined) return
+      }
     }
 
     const scoped = data as { source_id?: string; run?: { source_id?: string } } | null | undefined

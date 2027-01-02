@@ -7,7 +7,7 @@
  * What each section of Codebase Analytics exports (#24509, #24514): the one map from a section to the value
  * its panel renders, handed to `useCodebaseExport`.
  */
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, shallowRef, type Ref } from 'vue'
 import { useCodebaseExport, type SectionType } from './useCodebaseExport'
 import {
   buildCallGraphExport,
@@ -17,12 +17,13 @@ import {
   type PatternResults,
 } from './sectionExportData'
 import type { ImpactRun } from './resultExports'
+import type { DeclarationPages } from './useDeclarationPages'
 
 type ExportDeps = Omit<Parameters<typeof useCodebaseExport>[0], 'sectionData' | 'sourceName'>
 
 /** The refs the sections render, under the names the page holds them by. */
 type SectionSource =
-  | 'bugPredictionAnalysis' | 'smellsExport' | 'problemsReport' | 'duplicateAnalysis' | 'declarationAnalysis'
+  | 'bugPredictionAnalysis' | 'smellsExport' | 'problemsReport' | 'duplicateAnalysis'
   | 'apiEndpointAnalysis' | 'crossLanguageAnalysis' | 'configDuplicatesAnalysis' | 'intelligenceScoresExport'
   | 'codeFindingsExport' | 'dependencyData' | 'environmentAnalysis' | 'codebaseStats' | 'ownershipAnalysis'
   | 'hardcodeAnalysis' | 'systemOverview' | 'communicationPatterns' | 'codeQuality' | 'performanceMetrics'
@@ -31,7 +32,11 @@ type SectionSource =
 
 export type SectionExportSources = Record<SectionSource, Ref<unknown>>
 
-type Deps = ExportDeps & SectionExportSources & { selectedSource: Ref<{ id: string; name: string } | null | undefined> }
+type Deps = ExportDeps & SectionExportSources & {
+  selectedSource: Ref<{ id: string; name: string } | null | undefined>
+  /** Read in full when it is exported (#24627). */
+  declarationPages: DeclarationPages
+}
 
 /** The sections whose file is built from more than the one value they render (#24514). */
 function builtExports(deps: Deps, patternResults: Ref<PatternResults | null>) {
@@ -58,18 +63,19 @@ function sectionData(
   impactRun: Ref<ImpactRun | null>,
 ): Record<SectionType, Ref<unknown>> {
   const {
-    bugPredictionAnalysis, smellsExport, problemsReport, duplicateAnalysis, declarationAnalysis,
+    bugPredictionAnalysis, smellsExport, problemsReport, duplicateAnalysis,
     apiEndpointAnalysis, crossLanguageAnalysis, configDuplicatesAnalysis, intelligenceScoresExport,
     codeFindingsExport, dependencyData, environmentAnalysis, codebaseStats, ownershipAnalysis,
     hardcodeAnalysis, systemOverview, communicationPatterns, codeQuality, performanceMetrics,
   } = deps
   const { problemAnalyticsExport, importTreeExport, callGraphExport, patternExport } = built
+  const declarationPages = shallowRef(deps.declarationPages)
   return {
     'bug-prediction': bugPredictionAnalysis as Ref<unknown>,
     'code-smells': smellsExport as Ref<unknown>,
     'problems': problemsReport as Ref<unknown>,
     'duplicates': duplicateAnalysis as Ref<unknown>,
-    'declarations': declarationAnalysis as Ref<unknown>,
+    'declarations': declarationPages as Ref<unknown>,
     'api-endpoints': apiEndpointAnalysis as Ref<unknown>,
     'cross-language': crossLanguageAnalysis as Ref<unknown>,
     'config-duplicates': configDuplicatesAnalysis as Ref<unknown>,
