@@ -12,10 +12,9 @@
  */
 
 import { onScopeDispose, getCurrentScope } from 'vue'
+import { backoffDelay } from '@autobot/ui'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { usePollingJob } from '@/composables/usePollingJob'
-
-const CROSS_LANGUAGE_PATH = '/api/analytics/codebase/cross-language'
 
 const POLL_INTERVAL_MS = 2000
 /** How long the status may stay unreadable (a restart, a network gap) before following ends. */
@@ -73,7 +72,7 @@ function unreadBackoff() {
       const now = Date.now()
       if (misses === 0) since = now
       if (now - since >= MAX_UNREAD_MS) return 'lost'
-      nextReadAt = now + Math.min(POLL_INTERVAL_MS * 2 ** misses, MAX_RETRY_WAIT_MS)
+      nextReadAt = now + backoffDelay(misses, { base: POLL_INTERVAL_MS, max: MAX_RETRY_WAIT_MS })
       misses += 1
       return null
     },
@@ -105,7 +104,7 @@ export function useCrossLanguageScan(withSourceId: (url: string) => string) {
   const waited = waitedTask()
 
   const readStatus = async (taskId: string): Promise<CrossLanguageScanOutcome | null> => {
-    if (withSourceId(CROSS_LANGUAGE_PATH) !== scope) return 'stopped'
+    if (withSourceId('') !== scope) return 'stopped'
     if (backoff.waiting()) return null
     const status = await readTaskStatus(taskId, withSourceId)
     if (status === null) return backoff.miss()
@@ -125,7 +124,7 @@ export function useCrossLanguageScan(withSourceId: (url: string) => string) {
     const running = waited.doneOf(taskId)
     if (running) return running
     waited.finish('stopped')
-    scope = withSourceId(CROSS_LANGUAGE_PATH)
+    scope = withSourceId('')
     backoff.reset()
     const done = waited.begin(taskId)
     poller.start(taskId)
