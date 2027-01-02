@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING
 import aiohttp
 
 from autobot_shared import node_proxy
-from autobot_shared.http_egress_guard import assert_egress_policy
+from autobot_shared.http_client import get_http_client
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import (
     APPROVAL_QUERY,
@@ -60,19 +61,24 @@ async def _delete_in_slm(node_id: str, approval_id: str) -> bool | None:
     if not node_proxy.internal_api_key():
         raise RuntimeError("the internal service key is not configured")
     url = f"{slm_direct_url()}{delete_path(node_id)}"
-    await assert_egress_policy(url)  # #17576
     timeout = aiohttp.ClientTimeout(total=node_proxy.node_timeout())
-    async with aiohttp.ClientSession(headers=node_proxy.internal_headers()) as http:
-        async with http.delete(
-            url, params={APPROVAL_QUERY: approval_id}, timeout=timeout, allow_redirects=False
-        ) as response:
-            if response.status == 404:
-                if await _detail(response) != NODE_NOT_FOUND_DETAIL:
-                    raise RuntimeError("the SLM route was not found: the call reached the wrong place")
-                return None
-            if response.status != 200:
-                raise RuntimeError(f"the SLM answered HTTP {response.status}")
-            return bool((await response.json()).get("deleted"))
+    async with get_http_client().tracked_request(
+        "DELETE",
+        url,
+        params={APPROVAL_QUERY: approval_id},
+        headers=node_proxy.internal_headers(),  # this request only: the pooled session is shared
+        timeout=timeout,
+        allow_redirects=False,
+        guard_egress=EGRESS_POLICY,  # #17576
+        suppress_error_log=True,  # the caller audits the failure and raises
+    ) as response:
+        if response.status == 404:
+            if await _detail(response) != NODE_NOT_FOUND_DETAIL:
+                raise RuntimeError("the SLM route was not found: the call reached the wrong place")
+            return None
+        if response.status != 200:
+            raise RuntimeError(f"the SLM answered HTTP {response.status}")
+        return bool((await response.json()).get("deleted"))
 
 
 async def _audit(approval: "Approval", result: str, **details: object) -> bool:

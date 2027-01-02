@@ -79,6 +79,7 @@ class ShardStreamDispatcher:
         # and skills/sync/mcp_transport.py's SSETransport — pooling it would
         # not change per-call behaviour but replacing the client's private
         # session model is a judgment call, not a mechanical per-site swap.
+        # raw-session: held across calls for the whole async-with, token stream included
         self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self._timeout))
         logger.debug("ShardStreamDispatcher: session opened")
         return self

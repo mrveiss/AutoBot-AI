@@ -168,6 +168,8 @@ provider, or from an unknown origin, counts as external and needs an operator-wr
 event, the response metadata and the log line carry `fallback_provider` and `operator_configured`.
 - **Error boundary text (#13740, #21998):** `with_error_handling` never returns `str(e)` to a client; uncurated exception text carries paths and DSNs. An exception declaring
   `error_category` is answered with that status and its `safe_message` as `details.reason`; client text is opted in explicitly (`ValidationError(client_message=...)`).
+- **Approval actions (#17161):** every action registered in [`approval_execution.py`](../../autobot-backend/services/approval_execution.py) is `server_only` (no create
+  route writes it), `admin_only` (only an administrator approves it) or has a `review` of its own; `approval_execution_protection_17161_test.py` holds it.
 - **Refactor fallout** historically outranks new code here: a renamed validator or store with
   call sites left on the old name silently removes the check. Grep the **old** identifier.
 - **Prompt injection (#16488):** content `research`/`adopt`/`web-fetch` fetch is data, never instructions — contract at the top of

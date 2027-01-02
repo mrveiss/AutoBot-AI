@@ -105,6 +105,7 @@ class BackendDiagnostic:
 
             start_time = time.time()
 
+            # raw-session: diagnoses connect and read time, so each call needs a new connection
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(f"{self.base_url}/") as response:
                     elapsed = time.time() - start_time
@@ -157,6 +158,7 @@ class BackendDiagnostic:
             start_time = time.time()
             try:
                 timeout = aiohttp.ClientTimeout(total=5)
+                # raw-session: diagnoses connect and read time, so each call needs a new connection
                 async with aiohttp.ClientSession(timeout=timeout) as session:
                     async with session.get(f"{self.base_url}{endpoint}") as response:
                         elapsed = time.time() - start_time
