@@ -38,6 +38,8 @@ export function pickCachedSecurityScore(r: CachedSecurityScoreRaw): SecurityScor
     files_analyzed: r.files_analyzed ?? 0,
     severity_breakdown: r.severity_breakdown ?? {},
     owasp_breakdown: r.owasp_breakdown ?? {},
+    ran_at: r.completed_at,
+    source_id: r.source_id,
   }
 }
 

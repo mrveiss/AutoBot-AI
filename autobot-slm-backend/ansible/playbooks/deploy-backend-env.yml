@@ -137,13 +137,9 @@
         PIP_NO_BINARY: ":none:"
         PIP_USE_DEPRECATED: "legacy-resolver"
 
-    - name: Read host memory for the unit's limits (#24498)
-      ansible.builtin.include_tasks: ../_shared/tasks/host_memory_mb.yml
-
-    - name: Stop when host memory cannot be read, or the unit renders no limits (#24498)
-      ansible.builtin.assert:
-        that: (host_memtotal_mb | default(0) | int) > 0
-        fail_msg: Cannot detect host memory (no MemTotal could be read from /proc/meminfo)
+    # #24542: the backend role's own read and checks, so this playbook refuses the same limits.
+    - name: Resolve host memory and check the limits before rendering the unit (#24498, #24542)
+      ansible.builtin.include_tasks: ../roles/backend/tasks/memory_limits.yml
 
     - name: Deploy backend systemd service
       ansible.builtin.template:

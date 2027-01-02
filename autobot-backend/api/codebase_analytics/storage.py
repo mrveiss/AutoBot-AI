@@ -59,7 +59,7 @@ def get_code_collection(source_id: str):
         chroma_client = get_default_client(db_path=str(chroma_path), allow_reset=False, anonymized_telemetry=False)
 
         code_collection = open_code_collection_sync(chroma_client, source_id)
-        logger.info("ChromaDB code collection ready (%s items)", code_collection.count())
+        logger.debug("ChromaDB code collection ready (%s items)", code_collection.count())
         return code_collection
 
     except Exception as e:
@@ -85,7 +85,7 @@ async def get_code_collection_async(source_id: str):
 
         # Get count asynchronously
         count = await async_collection.count()
-        logger.info("ChromaDB code collection ready (%s items)", count)
+        logger.debug("ChromaDB code collection ready (%s items)", count)
         return async_collection
 
     except Exception as e:

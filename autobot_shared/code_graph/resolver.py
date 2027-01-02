@@ -33,6 +33,8 @@ Provenance (#13482 Q2 — three tiers, no confidence score):
 from dataclasses import dataclass
 from typing import Collection
 
+from autobot_shared.code_graph.id_index import SuffixIndexedIds
+
 # Standard library modules (used by multiple endpoints/callers).
 STDLIB_MODULES = {
     "os",
@@ -340,14 +342,20 @@ def resolve_callee_by_suffix(callee_name: str, known_ids: Collection[str]) -> tu
     confirm which module a name came from (code_indexer's tree-sitter
     extraction does not parse imports yet).
 
+    A :class:`SuffixIndexedIds` answers from its index; any other collection is read id by id.
+
     Returns ``(resolved_id, candidate_count)``:
       - 0 candidates: ``(None, 0)`` — nothing matches.
       - 1 candidate:  ``(that_id, 1)`` — resolved.
       - 2+ candidates: ``(None, count)`` — ambiguous, caller must not guess.
     """
-    matches = [nid for nid in known_ids if nid.rsplit(".", 1)[-1] == callee_name]
+    matches: Collection[str]
+    if isinstance(known_ids, SuffixIndexedIds):
+        matches = known_ids.named(callee_name)
+    else:
+        matches = [nid for nid in known_ids if nid.rsplit(".", 1)[-1] == callee_name]
     if len(matches) == 1:
-        return matches[0], 1
+        return next(iter(matches)), 1
     return None, len(matches)
 
 
