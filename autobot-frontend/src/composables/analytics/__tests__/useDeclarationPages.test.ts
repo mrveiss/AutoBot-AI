@@ -4,14 +4,18 @@
 // Author: mrveiss
 
 /** Issues #20491 and #24627: declarations are read by pages, and counted by the source's totals. */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
+import { loadLocaleMessages } from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { useDeclarationPages } from '../useDeclarationPages'
 
 vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
 
 const call = vi.mocked(apiClient.call) as unknown as ReturnType<typeof vi.fn>
+
+// A sentence comes from the app's own instance, which starts with no texts.
+beforeAll(() => loadLocaleMessages('en'))
 
 interface Query {
   source_id: string

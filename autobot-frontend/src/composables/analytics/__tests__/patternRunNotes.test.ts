@@ -4,7 +4,8 @@
 // Author: mrveiss
 
 /** Issue #24636: a pattern analysis says which steps were left out, and why a run ended. */
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { loadLocaleMessages } from '@/i18n'
 import { failedRunMessage, skippedStepSentences, type SkippedStep } from '../patternRunNotes'
 import { buildPatternExport } from '../sectionExportData'
 import { generateSectionMarkdown } from '../sectionMarkdown'
@@ -17,6 +18,9 @@ const step = (name: string, reason: string, extra: Partial<SkippedStep> = {}): S
   ...extra,
 })
 const UNKNOWN = 'One step of the analysis was left out.'
+
+// A sentence comes from the app's own instance, which starts with no texts.
+beforeAll(() => loadLocaleMessages('en'))
 
 describe('skippedStepSentences', () => {
   it.each([

@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 /** Issue #20491: a pattern analysis that outlives the page's wait ends with an error that says so. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, effectScope } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
@@ -12,12 +12,16 @@ vi.mock('@/utils/ApiClient', () => ({ default: { get: vi.fn(), call: vi.fn() } }
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getServiceUrl: vi.fn(async () => 'http://backend.test') } }))
 
+import { loadLocaleMessages } from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { TASK_PICKUP_MAX_MS, TASK_WAIT_MAX_MS } from '@/composables/taskWait'
 import { usePatternAnalysis } from '@/composables/usePatternAnalysis'
 
 const answer = (body: unknown) => new Response(JSON.stringify(body))
+
+// A sentence comes from the app's own instance, which starts with no texts.
+beforeAll(() => loadLocaleMessages('en'))
 
 describe('usePatternAnalysis at the end of the wait (#20491)', () => {
   beforeEach(() => {

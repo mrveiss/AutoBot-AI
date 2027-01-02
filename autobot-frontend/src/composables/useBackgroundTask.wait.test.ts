@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 /** Issue #20491: a run that outlives the page's wait ends with an error that says so. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, effectScope, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 
@@ -14,6 +14,7 @@ vi.mock('@/config/AppConfig.js', () => ({
   default: { getServiceUrl: vi.fn(async () => 'http://backend.test'), getApiUrl: vi.fn(async () => 'http://backend.test/api') },
 }))
 
+import { loadLocaleMessages } from '@/i18n'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { TASK_PICKUP_MAX_MS, TASK_WAIT_MAX_MS } from '@/composables/taskWait'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
@@ -25,6 +26,9 @@ const answers = (status: string) =>
   mockedFetch.mockImplementation(async () => new Response(JSON.stringify({ task_id: 't1', status, progress: 10, result: {} })))
 
 const startTask = () => effectScope().run(() => useBackgroundTask('/api/analytics/example'))!
+
+// A sentence comes from the app's own instance, which starts with no texts.
+beforeAll(() => loadLocaleMessages('en'))
 
 describe('useBackgroundTask at the end of the wait (#20491)', () => {
   beforeEach(() => {
