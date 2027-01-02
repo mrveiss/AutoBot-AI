@@ -156,7 +156,7 @@ readonly KEPT_PACKAGES=(
     "libasound2*" "libatk*" libcups2 libdbus-1-3 libdrm2 libgbm1 libnspr4 libnss3 libxcomposite1
     libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
     # media, speech and numeric libraries -- general purpose
-    espeak-ng espeak-ng-data ffmpeg libsndfile1 tesseract-ocr
+    espeak-ng espeak-ng-data ffmpeg flac libsndfile1 tesseract-ocr
     # hardware drivers and vendor runtimes -- removing them can break the GPU or NPU for everything
     intel-driver-compiler-npu intel-opencl-icd level-zero "openvino-*"
     # clients of the shared services, and third-party CLIs from their own apt sources
