@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from api import workflow_secrets as routes
 from autobot_shared.time_utils import now_utc
+from services import workflow_secret_row
 from services.secrets_service import SecretsService
 from services.workflow_automation.models import ActiveWorkflow
 from services.workflow_secret_row import ACTION_REPLACED
@@ -167,24 +168,59 @@ def test_a_deleted_secret_can_be_stored_again(service) -> None:
     assert service.get_secret_value(_NAME, _ALICE, _WORKFLOW) == _NEW
 
 
-@pytest.mark.parametrize("kind", ["no-row", "deleted"])
-def test_two_stores_at_once_end_with_one_row_and_one_refusal(store, service, kind) -> None:
+@pytest.fixture
+def first_held(monkeypatch) -> Event:
+    """The first store is held after it has read the rows, until the second has read them too or half a second passed.
+
+    The event is set once the first store has read. With the write lock the second cannot read before the first ends.
+    """
+    real_read, first_has_read, second_has_read = workflow_secret_row._rows_of_name, Event(), Event()
+
+    def _read(cursor, new):
+        rows = real_read(cursor, new)
+        if first_has_read.is_set():
+            second_has_read.set()
+        else:
+            first_has_read.set()
+            second_has_read.wait(timeout=0.5)
+        return rows
+
+    monkeypatch.setattr(workflow_secret_row, "_rows_of_name", _read)
+    return first_has_read
+
+
+@pytest.mark.parametrize(
+    ("kind", "workflow_id"), [("no-row", _WORKFLOW), ("deleted", _WORKFLOW), ("no-row", None)], ids=str
+)
+def test_two_stores_at_once_end_with_one_row_and_one_refusal(store, service, first_held, kind, workflow_id) -> None:
     if kind != "no-row":
         _row(store, kind, _ALICE)
-    start = Barrier(2, timeout=10)
 
     def _store(value: str) -> str:
-        start.wait()
         try:
-            service.create_secret(_NAME, value, _ALICE, workflow_id=_WORKFLOW, workflow_owner_id=_ALICE)
+            service.create_secret(_NAME, value, _ALICE, workflow_id=workflow_id, workflow_owner_id=_ALICE)
         except ValueError:
             return "refused"
         return value
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        ended = list(pool.map(_store, ["first", "second"]))
+        first = pool.submit(_store, "first")
+        assert first_held.wait(timeout=10)
+        second = pool.submit(_store, "second")
+        ended = [first.result(timeout=30), second.result(timeout=30)]
 
-    assert ended.count("refused") == 1
-    stored = next(end for end in ended if end != "refused")
+    assert ended == ["first", "refused"]
     assert len(_rows(store)) == 1
-    assert service.get_secret_value(_NAME, _ALICE, _WORKFLOW) == stored
+    assert service.get_secret_value(_NAME, _ALICE, _WORKFLOW) == "first"
+
+
+def test_only_the_recorded_owners_row_is_used_or_changed(store, service, monkeypatch) -> None:
+    secret_id = _row(store, "live", _BOB)
+    looked_up = {"id": secret_id, "name": _NAME, "chat_id": _WORKFLOW, "created_by": _ALICE}
+    with monkeypatch.context() as patched:
+        patched.setattr(service, "_mine", lambda *_args, **_kwargs: [looked_up])
+        assert service.get_secret_value(_NAME, _ALICE, _WORKFLOW) is None
+        assert service.update_secret(_NAME, _NEW, _ALICE) is False
+        assert service.delete_secret(_NAME, _ALICE) is False
+    assert _rows(store) == [(secret_id, _BOB, 1, None)]
+    assert service.get_secret_value(_NAME, _BOB, _WORKFLOW) == _OLD

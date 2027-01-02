@@ -180,20 +180,45 @@ def _store_row(store, value: str, owner: str, **columns) -> str:
     return store.create_secret(_NAME, "api_key", value, scope=WORKFLOW_SCOPE, created_by=owner, **columns)["id"]
 
 
-def test_a_delete_removes_and_records_every_row_of_the_callers_name(store) -> None:
+def test_a_delete_removes_and_records_every_row_of_the_one_workflow(store) -> None:
     past = (now_utc() - timedelta(minutes=1)).isoformat()
     mine = [
         _store_row(store, "one", _ALICE),
         _store_row(store, "two", _ALICE),
-        _store_row(store, "old", _ALICE, chat_id="wf-1", expires_at=past),
+        _store_row(store, "old", _ALICE, expires_at=past),
     ]
-    theirs = _store_row(store, "value-b", _BOB)
+    kept = {_store_row(store, "value-b", _BOB), _store_row(store, "old", _ALICE, chat_id="wf-1", expires_at=past)}
 
     assert WorkflowSecretService(secrets_service=store).delete_secret(_NAME, _ALICE) is True
 
-    assert [row["id"] for row in store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)] == [theirs]
+    assert {row["id"] for row in store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)} == kept
     for secret_id in mine:
         assert "deactivated" in [entry["action"] for entry in store.get_audit_log(secret_id)]
+
+
+def test_a_delete_of_a_name_that_only_has_expired_entries_needs_the_workflow_when_they_differ(store) -> None:
+    past = (now_utc() - timedelta(minutes=1)).isoformat()
+    _first, second = (_store_row(store, "old", _ALICE, chat_id=w, expires_at=past) for w in ("wf-1", "wf-2"))
+    service = WorkflowSecretService(secrets_service=store)
+
+    with pytest.raises(SecretNameAmbiguous):
+        service.delete_secret(_NAME, _ALICE)
+    assert service.delete_secret(_NAME, _ALICE, "wf-1") is True
+    assert [row["id"] for row in store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)] == [second]
+    assert service.delete_secret(_NAME, _ALICE) is True
+    assert store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True) == []
+
+
+def test_a_run_and_an_update_take_the_oldest_of_two_entries_for_one_workflow(store) -> None:
+    oldest, newest = _store_row(store, "oldest", _ALICE), _store_row(store, "newest", _ALICE)
+    service = WorkflowSecretService(secrets_service=store)
+
+    assert service.get_secret_value(_NAME, _ALICE) == "oldest"
+    assert service.update_secret(_NAME, "changed", _ALICE) is True
+    values = {
+        secret_id: store.get_secret(secret_id=secret_id, include_value=True)["value"] for secret_id in (oldest, newest)
+    }
+    assert values == {oldest: "changed", newest: "newest"}
 
 
 def test_an_expired_row_does_not_hide_a_live_one(store) -> None:

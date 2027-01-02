@@ -23,7 +23,7 @@ from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.singleton_factory import lazy_singleton
 from services.secrets_audit_store import REASON_NOT_FOUND
 from services.secrets_service import SecretsService, get_secrets_service
-from services.workflow_secret_row import NewSecret, replace_unusable_row
+from services.workflow_secret_row import NewSecret, claim_name
 
 logger = get_logger(__name__)
 
@@ -165,13 +165,8 @@ class WorkflowSecretService:
         Issue #2153.
         """
         chat_id = self._build_chat_id(workflow_id)
-        self._refuse_second_name(name, owner_id, chat_id)
-        result = None
-        if chat_id:  # only a row tied to one workflow can hold the name
-            encrypted = self._svc.cipher.encrypt(value.encode()).decode()
-            new = NewSecret(name, WORKFLOW_SCOPE, chat_id, secret_type, encrypted, owner_id, description)
-            result = replace_unusable_row(self._svc.db_path, new, workflow_owner_id)
-        result = result or self._svc.create_secret(
+        new = NewSecret(name, WORKFLOW_SCOPE, chat_id, secret_type, owner_id, description)
+        result = self._svc.create_secret(
             name=name,
             secret_type=secret_type,
             value=value,
@@ -179,6 +174,7 @@ class WorkflowSecretService:
             chat_id=chat_id,
             description=description,
             created_by=owner_id,
+            claim=lambda cursor, encrypted: claim_name(cursor, new, encrypted, workflow_owner_id),
         )
         logger.info(
             "Workflow secret created: owner=%s workflow=%s",
@@ -219,14 +215,13 @@ class WorkflowSecretService:
         return [row for row in rows if owner_id and row.get("created_by") == owner_id]
 
     def _mine(self, name: str, owner_id: str, *, include_expired: bool) -> List[Dict]:
-        """*owner_id*'s stored secrets called *name*, newest first."""
+        """*owner_id*'s stored secrets called *name*, newest first, as the store lists them.
+
+        Of several for one workflow a run and an update both take the last one, the oldest, on purpose: a later
+        duplicate must not change which value a workflow runs with.
+        """
         rows = self._svc.list_secrets(scope=WORKFLOW_SCOPE, include_expired=include_expired)
         return [row for row in self._owned(rows, owner_id) if row["name"] == name]
-
-    def _refuse_second_name(self, name: str, owner_id: str, chat_id: str | None) -> None:
-        """One unexpired secret per owner, name and workflow."""
-        if self._of_workflow(self._mine(name, owner_id, include_expired=False), chat_id):
-            raise ValueError("The caller already has a secret of this name")
 
     def _of_workflow(self, rows: List[Dict], workflow_id: str | None) -> List[Dict]:
         """The rows stored for exactly this workflow; no id means the rows for all workflows."""
@@ -280,7 +275,7 @@ class WorkflowSecretService:
             )
             return None
         secret = self._svc.get_secret(secret_id=row["id"], include_value=True, accessed_by=accessed_by)
-        return secret.get("value") if secret else None
+        return secret["value"] if secret and self._owned([secret], owner_id) else None
 
     def update_secret(self, name: str, new_value: str, owner_id: str, workflow_id: str | None = None) -> bool:
         """
@@ -307,6 +302,7 @@ class WorkflowSecretService:
             secret_id=existing[-1]["id"],
             value=new_value,
             updated_by=owner_id,
+            owned_by=owner_id,
         )
         if updated:
             logger.info("Workflow secret updated: owner=%s", owner_id)
@@ -314,7 +310,9 @@ class WorkflowSecretService:
 
     def delete_secret(self, name: str, owner_id: str, workflow_id: str | None = None) -> bool:
         """
-        Deactivate the person's secret of this name and its expired entries; the store records each one.
+        Deactivate the person's secret of this name for one workflow, with that workflow's expired entries.
+
+        The store records each one. An entry of another workflow stays.
 
         Args:
             name: Secret name.
@@ -329,14 +327,16 @@ class WorkflowSecretService:
         Issue #2153.
         """
         mine = self._mine(name, owner_id, include_expired=True)
-        if workflow_id is None:
-            self._for_change(self._mine(name, owner_id, include_expired=False), None)  # refuses an unclear name
-        else:
-            mine = self._of_workflow(mine, workflow_id)
+        if workflow_id is None:  # the unexpired ones decide which workflow is meant, else the expired ones
+            judged = self._for_change(self._mine(name, owner_id, include_expired=False) or mine, None)
+            workflow_id = judged[0]["chat_id"] if judged else None
+        mine = self._of_workflow(mine, workflow_id)
         if not mine:
             self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE)
             return False
-        deleted = sum(self._svc.delete_secret(secret_id=row["id"], deleted_by=owner_id) for row in mine)
+        deleted = sum(
+            self._svc.delete_secret(secret_id=row["id"], deleted_by=owner_id, owned_by=owner_id) for row in mine
+        )
         if deleted:
             logger.info("Workflow secret deleted: owner=%s count=%d", owner_id, deleted)
         return deleted > 0

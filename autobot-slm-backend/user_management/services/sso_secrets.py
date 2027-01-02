@@ -26,6 +26,7 @@ Never log secret values.  Never expose them in exception messages.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 
@@ -213,27 +214,45 @@ class SSOSecretsManager:
         # external delete. The earlier copies then go before the SLM entries: a refusal there must leave the current
         # SLM entries in place, else the next read would serve the superseded copy.
         copies: set[str] = set()
+        in_vault: set[str] = set()
+        committed = False
         try:
             async with slm_vault.transaction() as vault_db:
                 await slm_vault.ensure_writable(vault_db)
                 await self._delete_backend_copies(provider_id, copies)
                 legacy = await self._delete_legacy(provider_id)
                 in_vault = await self._delete_slm_entries(vault_db, provider_id, actor)
-        except Exception:
-            await self._record_gone_copies(provider_id, copies, actor)
-            raise
-        await self._record_gone_copies(provider_id, copies - in_vault, actor)
+            committed = True
+        finally:  # a cancelled delete too; shielded, so a second cancellation does not cut the entries short
+            gone = copies - in_vault if committed else copies
+            unrecorded = await asyncio.shield(self._record_gone_copies(provider_id, gone, actor))
+        if unrecorded is not None:
+            raise unrecorded
         for field in sorted(legacy - in_vault - copies):
             await slm_vault.record_legacy_delete(
                 _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=self._session
             )
 
-    async def _record_gone_copies(self, provider_id: uuid.UUID, fields: set[str], actor: str | None) -> None:
-        """Audit main-backend copies that are gone already, whatever became of the rest of the delete."""
+    async def _record_gone_copies(
+        self, provider_id: uuid.UUID, fields: set[str], actor: str | None
+    ) -> slm_vault.SlmVaultError | None:
+        """Audit main-backend copies that are gone already, whatever became of the rest of the delete.
+
+        Each field is recorded on its own. An entry that cannot be stored is logged, and the first such error is
+        returned, not raised, so it never hides the error the delete itself ended with.
+        """
+        failed = None
         for field in sorted(fields):
-            await slm_vault.record_legacy_delete(
-                _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=None, store="main-backend"
-            )
+            try:
+                await slm_vault.record_legacy_delete(
+                    _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=None, store="main-backend"
+                )
+            except slm_vault.SlmVaultError as exc:
+                logger.error(
+                    "unified-vault: a removed copy has no audit entry; field=%s provider=%s", field, provider_id
+                )
+                failed = failed or exc
+        return failed
 
     async def _delete_backend_copies(self, provider_id: uuid.UUID, removed: set[str]) -> None:
         """Remove the main backend's copies, when it is provisioned (else only legacy rows exist).
