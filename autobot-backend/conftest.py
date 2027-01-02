@@ -721,11 +721,11 @@ sys.modules["code_intelligence.anti_pattern_detector"] = _ci_anti_stub
 # and code_intelligence.shared.scoring — it bypasses code_intelligence/__init__.py, which
 # stays stubbed. _real_load_and_bind falls back to a package stub if the load ever fails,
 # so import-time behaviour for api/*.py is never worse than the old hand-written stub.
-# #21004/#13181: python_files (merge_conflict_resolver imports it) and the analyzers api/ binds at import. #24524:
-# redis_analysis first, or redis_optimizer's import of it would run code_intelligence/__init__ here.
-_real_load_and_bind("code_intelligence.redis_analysis", backend_root / "code_intelligence/redis_analysis/__init__.py")
-for _leaf in ("python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
-    _real_load_and_bind(f"code_intelligence.{_leaf}", backend_root / "code_intelligence" / f"{_leaf}.py")
+# #21004/#13181/#24524: rules before optimizer: a from-import that must load one also runs code_intelligence/__init__.
+_rules = [f"redis_analysis/{m}" for m in ("__init__", "batching_rules", "flow_rules", "usage_rules")]
+for _leaf in (*_rules, "python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
+    _name = f"code_intelligence/{_leaf}".removesuffix("/__init__").replace("/", ".")
+    _real_load_and_bind(_name, backend_root / f"code_intelligence/{_leaf}.py")
 
 # NOTE (#13111): every entry below that also owns a colocated ``<name>_test.py`` is
 # real-loaded again by code_intelligence/conftest.py, which runs after this file and
