@@ -25,18 +25,24 @@ logger = get_logger(__name__)
 BATCH_SIZE = env_registered("AUTOBOT_DOC_INDEX_BATCH_SIZE")
 MAX_SPLIT_DEPTH = 4
 _PRIORITIES = {1: "critical", 2: "high", 3: "medium"}
-_LENGTH_ERROR_WORDS = (
+_LENGTH_ERROR_PHRASES = (
     "too large",
-    "too long",
-    "token",
+    "input too long",
+    "input is too long",
+    "prompt is too long",
+    "text is too long",
+    "token limit exceeded",
+    "too many tokens",
     "sequence length",
     "context length",
+    "context size",
+    "context window",
     "input length",
+    "maximum length",
     "max_length",
-    "exceeds",
-    "truncat",
-    "overflow",
+    "input truncated",
 )
+_RATE_LIMIT_PHRASES = ("rate limit", "per minute", "per min ")  # a quota, whatever else the message says
 
 
 class Piece(NamedTuple):
@@ -51,7 +57,9 @@ class Piece(NamedTuple):
 def is_length_error(exc: Exception) -> bool:
     """Whether the embedding model refused an input as too long (Ollama, OpenAI and similar, in plain text)."""
     message = str(exc).lower()
-    return any(word in message for word in _LENGTH_ERROR_WORDS)
+    if any(phrase in message for phrase in _RATE_LIMIT_PHRASES):
+        return False
+    return any(phrase in message for phrase in _LENGTH_ERROR_PHRASES)
 
 
 def _piece_for_chunk(

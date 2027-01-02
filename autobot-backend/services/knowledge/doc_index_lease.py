@@ -163,6 +163,12 @@ def _settled(seen: Dict[str, str], counted_here: int) -> bool:
     return "completed_at" in seen or max(counted_here, int(seen.get("attempts", 0))) >= RUN_ATTEMPTS
 
 
+def _close(holding: _Holding | None) -> None:
+    """End the holding: a thread the attempt left behind writes nothing more."""
+    if holding:
+        holding.over = True
+
+
 async def _attempt(indexer: Any, lease: LeaderLease | None, state: _RunState, number: int) -> Tuple[bool, Any]:
     """One ``index_all``, under *lease* when held: (completed, its result, or None when it did not return)."""
 
@@ -170,7 +176,10 @@ async def _attempt(indexer: Any, lease: LeaderLease | None, state: _RunState, nu
 
     async def _run() -> Tuple[bool, Any]:
         _HOLDING.set(holding)
-        result = await indexer.index_all(force=False)
+        try:
+            result = await indexer.index_all(force=False)
+        finally:
+            _close(holding)  # before the lease is released: another worker may take the key at once
         complete = _completed(result)
         await state.end(complete=complete)  # before the lease is released
         return complete, result
@@ -182,8 +191,7 @@ async def _attempt(indexer: Any, lease: LeaderLease | None, state: _RunState, nu
         await state.end(complete=False)
         return False, None
     finally:
-        if holding:
-            holding.over = True  # a thread it left behind writes nothing more
+        _close(holding)  # also when the run never started
 
 
 async def _ask(lease: LeaderLease) -> bool | None:
@@ -202,9 +210,8 @@ async def index_until_finished(
 ) -> Any:
     """Index under the run lease until a run completes, at most ``RUN_ATTEMPTS`` times for this start.
 
-    Returns the result to the worker whose attempt completed the run or was the last one, None to every
-    other one. A worker that Redis has never answered runs unleased: a missing index is worse than a
-    double run. One that has had an answer waits through a silence.
+    Returns the result to the worker whose attempt completed the run or was the last one, else None. A worker
+    Redis has never answered runs unleased (no index is worse than a double run); one it has answered waits.
     """
     lease = lease or LeaderLease(DOC_INDEX_RUN_KEY, label="doc index run", client_factory=client_factory)
     state, tried, answered = _RunState(client_factory), 0, False

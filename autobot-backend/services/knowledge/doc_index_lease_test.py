@@ -5,10 +5,13 @@
 """The startup documentation index run is finished by one worker, and a run cut short is taken up (#24613)."""
 
 import asyncio
+import errno
 import itertools
+import json
 import logging
 import re
 import threading
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -22,7 +25,7 @@ from autobot_shared.leader_lease import LeaderLease
 from knowledge.backends import InMemoryClient
 from services.knowledge import doc_index_batches
 from services.knowledge import doc_index_lease as runs
-from services.knowledge import doc_indexer
+from services.knowledge import doc_index_orphans, doc_indexer
 from services.knowledge.doc_indexer import IndexResult
 
 from .test_doc_indexer import _make_service
@@ -343,6 +346,107 @@ async def test_nothing_is_written_once_the_lease_time_has_passed(indexer, factor
     assert await asyncio.wait_for(runs.index_until_finished(indexer, factory, lease), 5) is None
 
     assert indexer._collection.count() == 0 and _hashed() == set()
+    assert (await runs.run_status(factory))["complete"] is False
+
+
+async def test_a_thread_of_an_ended_attempt_stores_nothing(indexer, factory, monkeypatch) -> None:
+    reached, resume, left = threading.Event(), threading.Event(), threading.Event()
+    store_batch = doc_index_batches.store_batch
+
+    def _observed(*args):
+        try:
+            return store_batch(*args)
+        finally:
+            left.set()
+
+    def _stand_still(_name: str) -> None:
+        reached.set()
+        resume.wait(5)
+
+    monkeypatch.setattr(doc_index_batches, "store_batch", _observed)
+    indexer._embed_model.hook = _stand_still
+    lease = LeaderLease(runs.DOC_INDEX_RUN_KEY, client_factory=factory)  # its time stays ahead
+    running = asyncio.create_task(runs.index_until_finished(indexer, factory, lease))
+    try:
+        assert await asyncio.to_thread(reached.wait, 5)
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        assert time.monotonic() < lease.held_until
+    finally:
+        resume.set()
+
+    assert await asyncio.to_thread(left.wait, 5)
+    assert indexer._collection.count() == 0
+
+
+async def test_the_attempt_is_over_before_the_lease_is_released(factory) -> None:
+    lease = _Watched(factory)
+    seen: list = []
+    release, over_at_release = lease.release, []
+
+    async def _index_all(**_kwargs):
+        seen.append(runs._HOLDING.get())
+        return IndexResult(success=1)
+
+    async def _release() -> None:
+        over_at_release.append(seen[0].over)
+        await release()
+
+    lease.release = _release
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(side_effect=_index_all)
+
+    await runs.index_until_finished(indexer, factory, lease)
+
+    assert over_at_release == [True]
+
+
+async def test_an_attempt_that_is_over_deletes_no_row() -> None:
+    collection, holding = MagicMock(), runs._Holding(MagicMock(held_until=float("inf")))
+    holding.over = True
+    token = runs._HOLDING.set(holding)
+    try:
+        with pytest.raises(runs.LeaseRanOut):
+            await doc_index_orphans.drop_stale_chunks(collection, "docs/doc0.md", {"old"}, set(), [])
+    finally:
+        runs._HOLDING.reset(token)
+
+    collection.delete.assert_not_called()
+
+
+def _disk_refuses(monkeypatch, refused) -> None:
+    write = doc_indexer.write_atomically
+
+    def _write(path, content):
+        if refused(json.loads(content)):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        write(path, content)
+
+    monkeypatch.setattr(doc_indexer, "write_atomically", _write)
+
+
+@pytest.mark.parametrize("single", [False, True], ids=["index-all", "index-file"])
+async def test_with_an_unwritable_hash_file_nothing_is_embedded(indexer, docs, monkeypatch, single: bool) -> None:
+    indexer._initialized = True
+    _disk_refuses(monkeypatch, lambda _hashes: True)
+
+    result = await (indexer.index_file(docs[0]) if single else indexer.index_all())
+
+    assert result.failed and result.success == 0
+    assert "hash file hashes.json not written: PermissionError (EACCES)" in result.errors[0]
+    assert str(docs[0].parent.parent) not in result.errors[0]
+    assert indexer._embed_model.asked == [] and indexer._collection.count() == 0
+
+
+async def test_a_hash_that_cannot_be_written_leaves_the_run_incomplete(indexer, docs, factory, monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RUN_ATTEMPTS", 1)
+    _disk_refuses(monkeypatch, lambda hashes: bool(hashes.get("docs/doc1.md")))
+
+    result = await runs.index_until_finished(indexer, factory)
+
+    assert (result.success, result.failed) == (2, 1)
+    assert result.errors[0].startswith("docs/doc1.md: hash file hashes.json not written")
+    assert _hashed() == {"docs/doc0.md", "docs/doc2.md"}
     assert (await runs.run_status(factory))["complete"] is False
 
 

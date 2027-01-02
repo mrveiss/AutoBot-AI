@@ -116,13 +116,29 @@ def test_the_metadata_and_ids_of_a_piece() -> None:
 
 @pytest.mark.parametrize(
     "message",
-    ["input too large", "token limit exceeded", "sequence length 600 > 512", "context length", "input truncated"],
+    [
+        "input too large",
+        "token limit exceeded",
+        "sequence length 600 > 512",
+        "context length",
+        "input truncated",
+        "the input length exceeds the context length",
+    ],
 )
 def test_a_length_error_is_recognised(message: str) -> None:
     assert batching.is_length_error(ValueError(message))
 
 
-@pytest.mark.parametrize("error", [ConnectionError("connection refused"), KeyError("missing_key")], ids=["net", "key"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionError("connection refused"),
+        KeyError("missing_key"),
+        PermissionError("401 Unauthorized: invalid token"),
+        RuntimeError("429 rate limit reached: token limit per minute exceeded"),
+    ],
+    ids=["net", "key", "login", "rate-limit"],
+)
 def test_another_error_is_not_a_length_error(error: Exception) -> None:
     assert not batching.is_length_error(error)
 

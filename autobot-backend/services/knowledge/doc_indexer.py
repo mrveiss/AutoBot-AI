@@ -226,12 +226,9 @@ def _load_hash_cache() -> Dict[str, str]:
 
 
 def _save_hash_cache(hashes: Dict[str, str]) -> None:
-    """Save file hashes to disk, replacing the file in one step."""
-    try:
-        doc_index_hashes(HASH_CACHE_FILE).parent.mkdir(parents=True, exist_ok=True)
-        write_atomically(doc_index_hashes(HASH_CACHE_FILE), json.dumps(hashes, indent=2))
-    except Exception as e:
-        logger.warning("Could not save hash cache: %s", e)
+    """Save file hashes to disk, replacing the file in one step; raises OSError when it cannot."""
+    doc_index_hashes(HASH_CACHE_FILE).parent.mkdir(parents=True, exist_ok=True)
+    write_atomically(doc_index_hashes(HASH_CACHE_FILE), json.dumps(hashes, indent=2))
 
 
 def _normalize_path(file_path: str, root_dir: Path) -> Tuple[str, str]:
@@ -636,11 +633,13 @@ class DocIndexerService:
         if file_hash is None:
             return IndexResult(total_files=1, skipped=1)
         rel_path = _normalize_path(file_str, self._root_dir)[1]
-        await asyncio.to_thread(self._write_hashes, {rel_path: ""})
-        result = await self._embed_one_file(file_path, tier)
-        if not result.failed:
-            await asyncio.to_thread(self._write_hashes, {rel_path: file_hash})
-        return result
+        failure = await self._record_hashes({rel_path: ""})
+        if not failure:
+            result = await self._embed_one_file(file_path, tier)
+            if result.failed:
+                return result
+            failure = await self._record_hashes({rel_path: file_hash})
+        return IndexResult(total_files=1, failed=1, errors=[failure]) if failure else result
 
     async def _embed_one_file(self, file_path: Path, tier: int) -> IndexResult:
         """Read, chunk and embed one file; a failure is returned as a failed result."""
@@ -783,7 +782,14 @@ class DocIndexerService:
         logger.info("Indexing %d documentation files...", len(files))
         # #24613: what is about to be embedded has no hash until it is stored, so a run cut short leaves it due
         due = dict.fromkeys((_normalize_path(p, self._root_dir)[1] for p, _ in files), "")
-        await asyncio.to_thread(self._write_hashes, due)
+        if failure := await self._record_hashes(due):
+            return IndexResult(total_files=total_result.total_files, failed=len(files), errors=[failure])
+        return await self._index_planned(files, total_result, start_time, new_hashes)
+
+    async def _index_planned(
+        self, files: List[Tuple[str, int]], total_result: IndexResult, start_time: float, new_hashes: Dict[str, str]
+    ) -> IndexResult:
+        """Embed the planned files, start the synthesis and close the result."""
         indexed_paths = await self._index_listed_files(files, total_result, start_time, new_hashes)
         if indexed_paths:  # Issue #4564: KBSynthesizer after ingest (best-effort)
             fire_and_forget(self._run_kb_synthesis(indexed_paths), name="doc-indexer-kb-synthesis")
@@ -829,14 +835,29 @@ class DocIndexerService:
         self, new_hashes: Dict[str, str], file_path: str, tier: int, result: IndexResult
     ) -> None:
         """Index one file, then record its hash; a failed one gets "" (#24613)."""
-        failed_before = result.failed
-        await self._index_single_file_content(file_path, tier, result)
+        one = IndexResult()
+        await self._index_single_file_content(file_path, tier, one)
         rel_path = _normalize_path(file_path, self._root_dir)[1]
-        file_hash = "" if result.failed > failed_before else new_hashes.get(rel_path, "")
-        await asyncio.to_thread(self._write_hashes, {rel_path: file_hash})
+        failure = await self._record_hashes({rel_path: "" if one.failed else new_hashes.get(rel_path, "")})
+        if failure:  # what is not recorded as stored is not counted as stored
+            one = IndexResult(failed=1, errors=one.errors + [f"{rel_path}: {failure}"])
+        result.success += one.success
+        result.failed += one.failed
+        result.skipped += one.skipped
+        result.errors.extend(one.errors)
+
+    async def _record_hashes(self, changes: Dict[str, str]) -> str | None:
+        """Write *changes* to the hash file; the error line when it cannot be written, else None."""
+        try:
+            await asyncio.to_thread(self._write_hashes, changes)
+        except OSError as e:
+            failure = f"hash file {doc_index_hashes(HASH_CACHE_FILE).name} not written: {describe_failure(e)}"
+            logger.error("Doc indexer: %s", failure)
+            return failure
+        return None
 
     def _write_hashes(self, changes: Dict[str, str]) -> None:
-        """Apply {path: hash} to the cache and record the store. Blocking.
+        """Apply {path: hash} to the cache and record the store. Blocking; raises OSError when unwritable.
 
         "" stands for a file that is not stored as it is now (planned, cut short or failed): its key
         stays, so its old rows are still served. The hashes of a run into another store are dropped."""
