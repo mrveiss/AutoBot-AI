@@ -7,7 +7,6 @@
  *
  * Encapsulates all HTTP fetching for CommandPermissionDialog:
  *   - approveOrDeny:   POST /agent-terminal/sessions/{id}/approve  (allow/deny)
- *   - denyWithComment: POST /agent-terminal/sessions/{id}/approve  (deny, with a comment)
  *   - postComment:     POST /chat/direct  (feedback comment)
  *
  * Both mutations use apiClient.post wrapped in useLoadingState so the
@@ -19,8 +18,6 @@
 import { ref, computed } from 'vue'
 import type { Ref } from 'vue'
 import apiClient from '@/utils/ApiClient'
-import appConfig from '@/config/AppConfig.js'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
@@ -71,24 +68,6 @@ export function useCommandPermissions() {
   }
 
   /**
-   * The same endpoint, denying with the person's comment. Returns the raw response:
-   * the caller tells a 409, an error status and a 200 refusal apart.
-   */
-  const denyWithComment = async (terminalSessionId: string, comment: string): Promise<Response> => {
-    const url = await appConfig.getApiUrl(
-      `${getApiBase()}/agent-terminal/sessions/${terminalSessionId}/approve`
-    )
-    return fetchWithAuth(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        approved: false, // Deny the command; the server records the signed-in caller (#17052)
-        comment // the person's alternative suggestion
-      })
-    })
-  }
-
-  /**
    * POST /chat/direct — submit user feedback comment.
    */
   const postComment = async (
@@ -114,7 +93,6 @@ export function useCommandPermissions() {
     errorApprove,
     errorComment,
     approveOrDeny,
-    denyWithComment,
     postComment
   }
 }

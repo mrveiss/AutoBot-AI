@@ -275,6 +275,9 @@ import { useOverseerAgent } from '@/composables/useOverseerAgent'
 // LiveEventManager (global channel), so useEventBus is the correct subscriber
 import { useEventBus } from '@/composables/useEventBus'
 import batchApiService from '@/services/BatchApiService'
+// MIGRATED: Using AppConfig.js for better configuration management
+import appConfig from '@/config/AppConfig.js'
+import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('ChatInterface')
@@ -296,7 +299,8 @@ import WorkflowProgressWidget from '@/components/workflow/WorkflowProgressWidget
 import VoiceConversationOverlay from './VoiceConversationOverlay.vue'
 import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
-import { approvalErrorMessage } from '@/utils/approvalResult'
+import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { readDenialAnswer } from '@/utils/approvalResult'
 import type { WireRiskLevel } from '@/utils/riskLevel'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
@@ -490,7 +494,7 @@ function toggleVoiceConversation(): void {
 
 // Toast notifications
 const { showToast } = useNotificationBus()
-const { denyWithComment, postComment } = useCommandPermissions()
+const { postComment } = useCommandPermissions()
 const notify = (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
   showToast(message, type, type === 'error' ? 0 : type === 'warning' ? 6000 : 4000)
 }
@@ -895,14 +899,22 @@ const onCommandCommented = async ({ comment }: { command: string; comment: strin
   const chatId = store.currentSessionId
   try {
     if (pendingCommand.value.terminalSessionId) {
-      const response = await denyWithComment(pendingCommand.value.terminalSessionId, comment)
-      if (response.status === 409) notify(t('chat.interface.alreadyDecided'), 'info') // #19951
-      else {
-        if (!response.ok) throw new Error(`Server returned ${response.status}`)
-        const refusal = approvalErrorMessage(await response.json(), t)
-        if (refusal) { notify(refusal, 'error'); return } // 200 can carry a refusal: still pending (#21174)
-        notify(t('chat.interface.feedbackSent'), 'success')
-      }
+      const approvalUrl = await appConfig.getApiUrl(
+        `${getApiBase()}/agent-terminal/sessions/${pendingCommand.value.terminalSessionId}/approve`
+      )
+
+      const response = await fetchWithAuth(approvalUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          approved: false,  // Deny the command; the server records the signed-in caller (#17052)
+          comment  // the person's alternative suggestion
+        })
+      })
+
+      const answer = await readDenialAnswer(response, t)
+      notify(answer.message, answer.type)
+      if (answer.pending) return // a refused denial leaves the command waiting
     }
     showCommandDialog.value = false
     await postComment(chatId, `Command feedback: ${comment}`)
