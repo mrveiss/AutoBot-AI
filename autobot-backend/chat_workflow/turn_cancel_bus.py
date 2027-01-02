@@ -29,8 +29,9 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker, close_subscription
+from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker
 
 logger = get_logger(__name__)
 
@@ -64,7 +65,7 @@ def _decode(raw: Any) -> dict:
 async def _serve(pubsub: Any, redis: Any, session_id: str, on_cancel: LocalCancel) -> None:
     """Handle cancels published for *session_id* until cancelled."""
     listener = uuid.uuid4().hex  # not the worker's id: two turns of one session can run here
-    async for message in pubsub.listen():
+    async for message in subscription_messages(pubsub):
         if message.get("type") != "message":
             continue
         try:

@@ -1788,7 +1788,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
         )
 
         # Use pub/sub subscribe() instead of polling get_latest().
-        # subscribe() blocks on pubsub.listen() and yields the event the moment
+        # subscribe() waits on the pub/sub subscription and yields the event the moment
         # it is published — no 1-second window that could miss the signal.
         async def _await_response() -> bool:
             # Do NOT filter by task_id here: if the frontend omits task_id in
