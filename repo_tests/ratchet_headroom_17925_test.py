@@ -12,11 +12,14 @@ is enforced (a landing stack tip, #22110), fails on a ceiling this tree crosses 
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 
 import pytest
+from repo_tests import _reach_base
 from repo_tests._guard_import import import_every_guard
+from repo_tests._ratchet_base import BaseUnavailable
 from repo_tests._ratchet_headroom import (
     ALREADY_BREACHING,
     AT_CEILING,
@@ -101,9 +104,19 @@ def test_declarations_with_no_absolute_ceiling_are_named_not_counted_clean(tmp_p
     assert "1 absolute, 2 not evaluated" in report
 
 
-def test_a_pin_the_base_can_bound_has_no_ceiling(tmp_path: Path) -> None:
+def test_a_pin_the_base_can_bound_has_no_ceiling(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 500)
     row = evaluate_reach(_declaration("synthetic-lower-limit", 500, growth=2), tmp_path, _no_base)
     assert row.verdict.value == NOT_EVALUATED and "#23800" in row.reason
+
+
+def test_a_pin_the_base_cannot_bound_keeps_its_ceiling(tmp_path: Path, monkeypatch) -> None:
+    def unavailable(_reach: object) -> int:
+        raise BaseUnavailable("new in this commit")
+
+    monkeypatch.setattr(_reach_base, "base_population", unavailable)
+    row = evaluate_reach(_declaration("synthetic-new-pin", 15, growth=2), tmp_path, lambda _r: 12)
+    assert (row.verdict.value, row.ceiling, row.headroom) == (WOULD_BREACH, 14, -1)
 
 
 def test_a_sweep_that_cannot_run_is_not_evaluated_not_clean(tmp_path: Path) -> None:
@@ -133,6 +146,8 @@ def test_every_absolute_ratchet_has_headroom_on_the_tree_that_lands() -> None:
     from repo_tests._reach_base import base_population  # noqa: PLC0415
 
     import_failures = import_every_guard()
+    with contextlib.suppress(BaseUnavailable):  # one base process for every pin; without a base each keeps its window
+        _reach_base.prefetch_base()
     declared = [r for r in REGISTRY.values() if not r.name.startswith("self-check::") and r.module]
     assert len(declared) >= 100, f"the population (registered declarations) reads as empty: {len(declared)}"
     rows = [evaluate_reach(reach, repo_root(), base_population) for reach in declared] + import_failure_rows(

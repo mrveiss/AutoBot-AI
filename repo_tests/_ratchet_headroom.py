@@ -74,7 +74,7 @@ def _no_ceiling(reach: Any) -> str:
         return "relative: a fraction of the tree, no absolute ceiling"
     if not reach.pinned_floor:
         return "floor computed from the base: no absolute ceiling"
-    if reach.bounded_by_base:
+    if reach.base_bound() is not None:  # the rule Reach.staleness applies: no usable base, the window holds
         return "a lower limit the base takes over from (#23800): no absolute ceiling"
     return ""
 
