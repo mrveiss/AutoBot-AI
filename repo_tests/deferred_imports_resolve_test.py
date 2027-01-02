@@ -34,7 +34,9 @@ from repo_tests import cross_module_symbol_binding as xmod
 from repo_tests._reach import declare
 from repo_tests.embedded_python_dependency_declared_test import _is_declared
 
-from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths_if_any
 
 _BACKEND = xmod.REPO_ROOT / "autobot-backend"
 _EXTERNAL_CHECKED = ("api", "services")
@@ -43,12 +45,11 @@ _EXTERNAL_CHECKED = ("api", "services")
 #: exception: each one fails every time it runs. Remove the entry with the fix.
 _KNOWN_BROKEN = {
     ("services/command_extraction_service.py", "services.knowledge_base"),  # command search: owner's decision
-    ("services/offline_speech.py", "pyttsx3"),  # declared in no requirements file
 }
 
 
 def _is_test_file(rel: Path) -> bool:
-    return rel.name.endswith("_test.py") or rel.name.startswith("test_") or "tests" in rel.parts
+    return is_test_filename(rel.name, include_js=False, include_conftest=False) or "tests" in rel.parts
 
 
 def _product_files(root: Path) -> list[Path]:
@@ -62,20 +63,13 @@ def _product_files(root: Path) -> list[Path]:
     return found
 
 
-def _tracked_backend_python(root: Path) -> list[str]:
-    try:
-        return tracked_paths(root, "autobot-backend/*.py")
-    except EmptyEnumeration:
-        return []
-
-
 #: About half the tracked backend python is product code; the rest is tests.
 REACH = declare(
     "deferred-import-swept-files",
     discover=_product_files,
     what="backend python files",
     min_fraction=0.4,
-    reference=lambda root: len(_tracked_backend_python(root)),
+    reference=lambda root: len(tracked_paths_if_any(root, "autobot-backend/*.py")),
     roots=("autobot-backend/",),
 )
 
@@ -290,7 +284,7 @@ def test_every_listed_defect_is_still_there() -> None:
     ],
 )
 def test_the_detector_on_the_two_shapes_it_was_written_for(source: str, expected: list[str]) -> None:
-    tree = ast.parse(f"def handler():\n    {source}\n")
+    tree = parse_cache.parse(f"def handler():\n    {source}\n")
     found = [t for node, guarded in _deferred_sites(tree) for t in _offences(node, guarded, check_external=True)]
     assert found == expected
 

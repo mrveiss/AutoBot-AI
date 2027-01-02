@@ -14,7 +14,6 @@ Provides structured, resumable security assessments with:
 Issue: #260
 """
 
-import asyncio
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -29,27 +28,17 @@ from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
 
-# Lazy import for memory integration to avoid circular imports (Issue #662: thread-safe)
-_memory_integration = None
-_memory_integration_lock = asyncio.Lock()
-
 
 async def _get_memory_integration():
-    """Lazy load memory integration (thread-safe)."""
-    global _memory_integration
-    if _memory_integration is None:
-        async with _memory_integration_lock:
-            # Double-check after acquiring lock
-            if _memory_integration is None:
-                try:
-                    from services.security_memory_integration import (
-                        get_security_memory_integration,
-                    )
+    """The shared memory integration, or None while it cannot be set up."""
+    try:
+        # Lazy import to avoid circular imports (Issue #662)
+        from services.security_memory_integration import get_security_memory_integration
 
-                    _memory_integration = await get_security_memory_integration()
-                except Exception as e:
-                    logger.warning("Memory integration not available: %s", e)
-    return _memory_integration
+        return await get_security_memory_integration()
+    except Exception as e:
+        logger.warning("Memory integration not available: %s", e)
+        return None
 
 
 class AssessmentPhase(str, Enum):

@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from '@autobot/ui'
 import { DOWNLOAD_UNAUTHORIZED_KEY, downloadAdminFile, downloadErrorKey } from '@/composables/adminFileDownload'
+import { writeSlmToken } from '@/utils/authStorage'
 
 const PAYLOAD = new Uint8Array([0xff, 0xd8, 0x00, 0x80, 0x89, 0x50, 0x4e, 0x47])
 
@@ -38,6 +39,7 @@ describe('downloadAdminFile (#21029)', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    sessionStorage.clear()
   })
 
   it('control: a text decode of this payload is lossy, so the test can detect one', async () => {
@@ -61,6 +63,18 @@ describe('downloadAdminFile (#21029)', () => {
     // saveBlob revokes the object URL in a later task; let it run while the spy is still installed
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test')
+  })
+
+  it('sends the stored SLM token as a bearer header (#21140)', async () => {
+    writeSlmToken('slm-test-token')
+    const fetchMock = vi.fn().mockResolvedValue(new Response(PAYLOAD, { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await downloadAdminFile('/home/autobot/a.bin', 'a.bin')
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer slm-test-token')
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
   })
 
   it('saves nothing and throws on a non-2xx answer', async () => {

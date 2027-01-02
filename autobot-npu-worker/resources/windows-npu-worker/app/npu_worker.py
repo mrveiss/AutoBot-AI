@@ -149,6 +149,10 @@ class WindowsNPUWorker(
         """Cleanup resources"""
         logger.info("Cleaning up NPU worker")
 
+        # Let a running model call end before the process does (#24371)
+        if self._inference_threads is not None:
+            await self._inference_threads.close()
+
         # Clear thread-safe LRU cache
         await self.embedding_cache.clear()
 

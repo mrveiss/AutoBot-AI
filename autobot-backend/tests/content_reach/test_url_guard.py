@@ -750,6 +750,7 @@ async def test_robots_fetch_rejects_redirect_to_internal_address(monkeypatch, ca
 async def test_robots_fetch_pins_connector_for_public_domain():
     """A genuinely public domain resolves, is pinned, and its robots.txt is returned on 200."""
     import content_reach._url_guard as guard_mod
+    from autobot_shared.testkit.http_responses import streamed_content
 
     class _OkResp:
         status = 200
@@ -760,8 +761,7 @@ async def test_robots_fetch_pins_connector_for_public_domain():
         async def __aexit__(self, *a):
             return False
 
-        async def text(self, encoding="utf-8", errors="replace"):
-            return "User-agent: *\nDisallow: /admin"
+        content = streamed_content(b"User-agent: *\nDisall", b"ow: /admin")
 
     class _OkSession:
         def __init__(self, *a, **kw):

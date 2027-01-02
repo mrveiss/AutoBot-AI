@@ -40,6 +40,22 @@ async def test_a_job_whose_claim_went_to_another_task_is_cancelled(started, monk
     assert job.cancelled()
 
 
+@pytest.mark.asyncio
+async def test_a_mark_stored_by_redis_whose_reply_was_lost_can_still_be_released(started, monkeypatch):
+    real_set = started.redis.set
+
+    async def apply_then_lose_the_reply(*args, **kwargs):
+        await real_set(*args, **kwargs)
+        raise ConnectionError("reply lost")
+
+    monkeypatch.setattr(started.redis, "set", apply_then_lose_the_reply)
+    token = await index_dedup.claim_admission("source:atlas")
+    mark = f"{index_dedup._QUEUED_PREFIX}source:atlas"
+    assert await started.redis.get(mark) == token
+    await index_dedup.release_queued("source:atlas", token)
+    assert not await started.redis.exists(mark)
+
+
 ATLAS = {"source_id": "atlas", "root_path": "/clone/atlas"}
 BOREALIS = {"source_id": "borealis", "root_path": "/clone/borealis"}
 
@@ -366,21 +382,14 @@ async def test_an_acquire_exception_is_retried_once_then_refused_never_a_local_c
     with caplog.at_level(logging.WARNING):
         assert await index_dedup.claim_run("source:atlas", "t1") == index_dedup.CONTENDED
     assert started.redis.eval.await_count == 2 and "boom" in " ".join(r.getMessage() for r in caplog.records)
-    assert "source:atlas" not in index_dedup._local_only and "source:atlas" not in index_dedup._running
+    assert "source:atlas" not in index_dedup._running
     answers = iter([ConnectionError("blip"), 1])  # contrast: one failure then an answer is a normal claim
     monkeypatch.setattr(started.redis, "eval", AsyncMock(side_effect=lambda *_: _raise_or(next(answers))))
     assert await index_dedup.claim_run("source:borealis", "t2") is None
-    assert "source:borealis" in index_dedup._running and "source:borealis" not in index_dedup._local_only
+    assert "source:borealis" in index_dedup._running
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
-    monkeypatch.setattr(index_dedup.config.redis, "enabled", True)  # enabled but no client: refused, retryable
     assert await index_dedup.claim_run("source:cirrus", "t3") == index_dedup.CONTENDED
-    assert "source:cirrus" not in index_dedup._local_only and "source:cirrus" not in index_dedup._running
-    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)  # contrast: disabled by config is local-only
-    assert await index_dedup.claim_run("source:cirrus", "t3") is None
-    assert index_dedup._local_only["source:cirrus"] == "t3"
-    assert await index_dedup.holds_run("source:cirrus", "t3") is True
-    await index_dedup.release_run("source:cirrus", "t3")
-    assert "source:cirrus" not in index_dedup._local_only and "source:cirrus" not in index_dedup._running
+    assert "source:cirrus" not in index_dedup._running
 
 
 def _raise_or(answer):
@@ -465,14 +474,8 @@ async def test_a_run_that_cannot_be_checked_is_not_reported_as_superseded(starte
 
 
 @pytest.mark.asyncio
-async def test_a_fenced_write_refuses_when_redis_is_enabled_but_has_no_client(monkeypatch):
+async def test_a_fenced_write_refuses_when_redis_has_no_client(monkeypatch):
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
-    monkeypatch.setattr(index_dedup, "_local_only", {})
-    monkeypatch.setattr(index_dedup.config.redis, "enabled", True)
     with pytest.raises(index_fence.IndexLeaseUnverifiable):  # nothing is marked, nothing is written
         async with index_fence.InflightWrite("source:atlas", "t-mine"):
             pytest.fail("the write must not start")
-    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)  # contrast: a local claim writes unmarked
-    monkeypatch.setattr(index_dedup, "_local_only", {"source:atlas": "t-mine"})
-    async with index_fence.InflightWrite("source:atlas", "t-mine"):
-        pass

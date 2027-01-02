@@ -137,6 +137,10 @@
         PIP_NO_BINARY: ":none:"
         PIP_USE_DEPRECATED: "legacy-resolver"
 
+    # #24542: the backend role's own read and checks, so this playbook refuses the same limits.
+    - name: Resolve host memory and check the limits before rendering the unit (#24498, #24542)
+      ansible.builtin.include_tasks: ../roles/backend/tasks/memory_limits.yml
+
     - name: Deploy backend systemd service
       ansible.builtin.template:
         src: ../roles/backend/templates/autobot-backend.service.j2

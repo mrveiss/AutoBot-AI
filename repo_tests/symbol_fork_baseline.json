@@ -62,7 +62,6 @@
     "fire_and_forget",
     "fix_file",
     "get_local_ip",
-    "get_npu_client",
     "get_redis_client",
     "get_redis_config",
     "in_scope",

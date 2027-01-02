@@ -104,20 +104,8 @@ class VideoPipeline(BasePipeline):
             return self._format_only_result(fmt, raw_bytes, mime, media_input.metadata)
 
     # ------------------------------------------------------------------
-    # Input decoding helpers
+    # Format helpers
     # ------------------------------------------------------------------
-
-    def _decode_input(self, data: Any) -> bytes:
-        """Normalize input data to raw bytes."""
-        if isinstance(data, bytes):
-            return data
-        if isinstance(data, str):
-            try:
-                return base64.b64decode(data)
-            except Exception:
-                with open(data, "rb") as fh:
-                    return fh.read()
-        raise ValueError(f"Unsupported video data type: {type(data)}")
 
     def _detect_format(self, raw_bytes: bytes, mime: str) -> str:
         """Detect video format from magic bytes or MIME type."""

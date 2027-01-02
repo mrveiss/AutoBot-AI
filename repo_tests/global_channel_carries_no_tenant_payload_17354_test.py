@@ -124,7 +124,7 @@ _KNOWN_TENANT_KEYS_ON_GLOBAL = frozenset(
         "worker_node.py:393",
         "worker_node.py:409",
         "services/autoresearch/auto_research_agent.py:1088",
-        "agent_loop/loop.py:1760",
+        "agent_loop/loop.py:1757",
     }
 )
 

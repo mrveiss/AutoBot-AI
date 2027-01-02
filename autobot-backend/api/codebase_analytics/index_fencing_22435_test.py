@@ -105,18 +105,11 @@ async def test_holds_run_fails_closed_with_a_warning_when_redis_is_unavailable(m
     assert KEY in " ".join(r.getMessage() for r in caplog.records)
 
 
-async def test_a_claim_taken_with_redis_disabled_stays_owned_by_its_process_and_others_fail_closed(monkeypatch):
-    """Contrast: a no-Redis claim is process-local ownership, so its run keeps writing and renewing;
-    a task that never claimed here still fails closed (#22435)."""
+async def test_with_no_redis_client_nothing_is_claimed(monkeypatch):
+    """Redis is required (#23734): a claim is never process-local, and no run may write."""
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
-    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)  # only a disabled Redis permits a local claim
     monkeypatch.setattr(index_dedup, "_running", {})
-    monkeypatch.setattr(index_dedup, "_local_only", {})
-    assert await index_dedup.claim_run(KEY, "mine") is None
-    assert await index_dedup.holds_run(KEY, "mine") is True
-    assert await index_dedup.refresh_run(KEY, "mine") is True
-    assert await index_dedup.holds_run(KEY, "other") is False
-    await index_dedup.release_run(KEY, "mine")
+    assert await index_dedup.claim_run(KEY, "mine") == index_dedup.CONTENDED
     assert await index_dedup.holds_run(KEY, "mine") is False
 
 
@@ -224,15 +217,15 @@ async def test_source_document_deletion_stops_when_the_claim_is_lost(fenced, mon
     assert collection.deleted == []
 
 
-async def test_a_lost_claim_during_collection_recreate_is_raised_not_a_failed_init(fenced, monkeypatch):
+async def test_a_lost_claim_before_collection_create_is_raised_not_a_failed_init(fenced, monkeypatch):
     """A lost claim inside _recreate_chromadb_collection ends the run superseded, never as None to retry."""
-    collection = PagedCollection([("a", {}, "")], is_async=True, filter_where=False)
-    client = MagicMock(get_or_create_collection=AsyncMock(return_value=collection))
+    client = MagicMock(get_or_create_collection=AsyncMock())
     monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
     _holder(monkeypatch, "newer")
+    source_id = "0a1b2c3d-0000-4000-8000-000000000001"
     with pytest.raises(IndexLeaseLost):
-        await _in(fenced, chromadb_storage._recreate_chromadb_collection, "mine", source_id="src-1")
-    assert collection.deleted == []
+        await _in(fenced, chromadb_storage._recreate_chromadb_collection, "mine", source_id=source_id)
+    client.get_or_create_collection.assert_not_awaited()
 
 
 async def test_hardcodes_are_not_stored_after_losing_the_claim(fenced, monkeypatch):

@@ -21,6 +21,7 @@ from typing import Any
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from knowledge.source_file import entry_name
 from services.knowledge.index_cache_paths import doc_index_store
 
 logger = get_logger(__name__)
@@ -143,6 +144,26 @@ def reindex_reason(
     if cache_entries and recorded != current:
         raise StoreLocationChanged(_refusal(cache_entries, recorded, current))
     return f"collection count=0 ({cache_entries} files in the hash cache, store '{current}')"
+
+
+def with_unindexed(collection: Any, files: list, changed: list, root: Path) -> list:
+    """*changed* plus each (path, tier) of *files* the collection holds no entry for (#24433).
+
+    The hash cache says a file was embedded once, not that its entries are still there. A read
+    that fails or returns no row at all is no evidence and adds nothing.
+    """
+    from utils.chromadb_client import get_all_paginated
+
+    try:
+        metadatas = get_all_paginated(collection, include=["metadatas"]).get("metadatas") or []
+    except Exception as e:
+        logger.warning("Could not read which files the collection holds: %s", e)
+        return changed
+    held = {(meta or {}).get("file_path") for meta in metadatas}
+    if not held:
+        return changed
+    queued = {path for path, _ in changed}
+    return changed + [(p, t) for p, t in files if p not in queued and entry_name(p, root) not in held]
 
 
 async def open_store_for_adoption(collection_name: str) -> tuple[str, Any]:

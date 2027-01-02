@@ -9,6 +9,9 @@ prompt listing (``api/prompts.py``), so a reload in the worker that got the requ
 Every worker therefore listens on :data:`RELOAD_CHANNEL`; the worker asked to reload does its own first,
 publishes, and waits for one answer from each listener ``PUBLISH`` counted.
 
+A worker whose subscription was down has missed what was published meanwhile, so it reloads when it
+is subscribed again.
+
 A reload is all or nothing: if any prompt file does not load, the worker keeps the prompts it had. A YAML
 file that is empty or not a mapping is no prompt, here as in the normal load.
 
@@ -23,6 +26,7 @@ import asyncio
 import contextlib
 import copy
 import json
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -48,6 +52,8 @@ WORKER_ID: str = uuid.uuid4().hex
 PROMPT_RELOAD_ACK_TIMEOUT_SECONDS: float = env_float_clamped(
     "AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", default=10.0, positive_finite=True
 )
+#: One reload at a time in this process, or an older read could be applied after a newer one.
+_RELOAD_LOCK = threading.Lock()
 #: While the listener stays without a subscription, how often it says so again.
 OUTAGE_LOG_INTERVAL_SECONDS: int = TTL_10_MINUTES
 
@@ -107,13 +113,14 @@ def _read_all(manager: Any) -> tuple[dict, dict, dict] | None:
 
 def reload_from_disk(manager: Any) -> bool:
     """Replace *manager*'s prompts with what is on disk now, bypassing the Redis copy; False keeps the old set."""
-    loaded = _read_all(manager)
-    if loaded is None:
-        return False
-    manager.prompts, manager.templates, manager.yaml_sections = loaded
-    # So a worker that starts later reads this set, not an older cached one.
-    manager._save_to_redis_cache(manager._get_cache_key(), {"prompts": manager.prompts})
-    manager._update_prompt_change_cache()
+    with _RELOAD_LOCK:  # every caller is a thread: the route, the listener and the catch-up
+        loaded = _read_all(manager)
+        if loaded is None:
+            return False
+        manager.prompts, manager.templates, manager.yaml_sections = loaded
+        # So a worker that starts later reads this set, not an older cached one.
+        manager._save_to_redis_cache(manager._get_cache_key(), {"prompts": manager.prompts})
+        manager._update_prompt_change_cache()
     return True
 
 
@@ -196,20 +203,55 @@ class _Outage:
             return
         self.logged_at = now
 
-    def over(self) -> None:
-        """One line when the subscription is back."""
-        if self.logged_at is not None:
-            logger.warning("Prompt reload listener subscribed again; a reload sent meanwhile did not reach it")
-            self.logged_at = None
+    def over(self) -> bool:
+        """True, and one line, when this subscription follows a failure."""
+        if self.logged_at is None:
+            return False
+        logger.warning("Prompt reload listener subscribed again; reloading for what it may have missed")
+        self.logged_at = None
+        return True
 
 
-async def _listen(redis: Any, outage: _Outage) -> None:
+class _CatchUp:
+    """Reload after a lost subscription, beside the listener: one at a time, and once more if asked meanwhile."""
+
+    def __init__(self) -> None:
+        self.task: asyncio.Task | None = None
+        self.wanted = False
+
+    def request(self) -> None:
+        self.wanted = True
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._run(), name="prompt-reload-catch-up")
+
+    async def _run(self) -> None:
+        while self.wanted:
+            self.wanted = False
+            try:
+                await reload_this_process()
+            except Exception:
+                logger.exception("Prompt reload after a lost subscription failed")
+
+    def cancel(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+
+
+async def _listen(redis: Any, outage: _Outage, catch_up: _CatchUp) -> None:
     """Answer reload requests until the subscription ends; one bad request does not end it."""
     pubsub = redis.pubsub()
     try:
         await pubsub.subscribe(RELOAD_CHANNEL)
-        outage.over()
+        if outage.over():
+            catch_up.request()
+        confirmed = False
         async for message in pubsub.listen():
+            # redis-py reconnects and subscribes again by itself; only a second confirmation shows it.
+            if message.get("type") == "subscribe":
+                if confirmed:
+                    logger.warning("Prompt reload subscription was renewed; reloading for what it may have missed")
+                    catch_up.request()
+                confirmed = True
             if message.get("type") != "message":
                 continue
             try:
@@ -222,18 +264,21 @@ async def _listen(redis: Any, outage: _Outage) -> None:
 
 async def serve_reload_requests() -> None:
     """The per-worker listener; it subscribes again after any failure."""
-    outage = _Outage()
-    while True:
-        try:
-            redis = await get_async_redis_client(database="main")
-            if redis is None:
-                outage.failed("Prompt reload listener has no Redis connection")
-            else:
-                await _listen(redis, outage)
-                outage.failed("Prompt reload subscription ended")
-        except Exception:
-            outage.failed("Prompt reload listener failed", trace=True)
-        await asyncio.sleep(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS)
+    outage, catch_up = _Outage(), _CatchUp()
+    try:
+        while True:
+            try:
+                redis = await get_async_redis_client(database="main")
+                if redis is None:
+                    outage.failed("Prompt reload listener has no Redis connection")
+                else:
+                    await _listen(redis, outage, catch_up)
+                    outage.failed("Prompt reload subscription ended")
+            except Exception:
+                outage.failed("Prompt reload listener failed", trace=True)
+            await asyncio.sleep(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS)
+    finally:
+        catch_up.cancel()
 
 
 def start_prompt_reload_listener(app: Any) -> None:

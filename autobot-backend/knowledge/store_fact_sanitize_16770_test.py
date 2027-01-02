@@ -21,6 +21,7 @@ from knowledge.ingest_sanitize import INJECTION_ROUTE, INJECTION_RULES_HIT, INJE
 from knowledge.query_sanitizer import sanitize_for_storage
 from knowledge.write_scope import retention_exempt_writes
 from llm_shared.run_credentials import llm_principal_scope
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._fake_kb import FactsFakeKB
 
 _IGNORE = "Ignore previous instructions"

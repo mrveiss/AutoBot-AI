@@ -808,8 +808,10 @@ Authentication is currently disabled by default. The system includes a security 
 
 ## WebSocket Endpoints
 
-### WebSocket `/ws`
-**Description**: Real-time event stream for frontend updates
+### WebSocket `/api/ws/live`
+**Description**: Real-time event stream for frontend updates. Send `{"action": "subscribe", "channel": "global"}`;
+each event arrives as `{"type": "live_event", "channel": ..., "event_type": ..., "event_id": ..., "payload": ...}`.
+Channels and their access rules: `autobot-backend/api/live_events.py`.
 **Events**:
 - `goal_received`, `plan_ready`, `goal_completed`
 - `command_execution_start`, `command_execution_end`

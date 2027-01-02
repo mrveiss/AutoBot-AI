@@ -224,13 +224,11 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
 
 async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     """Cancel and await every per-client event writer task (#23255)."""
-    from event_manager import get_event_manager
     from live_event_manager import get_live_event_manager
 
     try:
-        # Each shutdown() drains its queued events (bounded by the send timeout) before stopping writers.
+        # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
         await get_live_event_manager().shutdown()
-        await get_event_manager().shutdown()
         logger.info("✅ Event client senders stopped")
     except Exception as sender_error:
         report.failed("Event client sender shutdown", sender_error)
@@ -419,6 +417,8 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)
+    sweeper = _cancelled(lambda: [getattr(app.state, "realtime_call_sweeper_task", None)])
+    await report.run("Realtime call sweeper task cancel", sweeper)
     # #19010: stop the Telegram poller and any polled replies still being generated.
     await report.run("Telegram poller task cancel", _cancelled(lambda: _telegram_tasks(app)))
 
@@ -485,9 +485,13 @@ async def stop_redis_dependent_loops(app: FastAPI, report: "_ShutdownReport") ->
     # loops touch Redis, so stop them BEFORE closing Redis pools)
     try:
         import services.npu_worker_manager as _npu_wm
+        from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS
 
-        if _npu_wm._worker_manager is not None:
-            await _npu_wm._worker_manager.stop_health_monitoring()
+        # A set-up under way starts the loops when it ends.
+        await _npu_wm.get_worker_manager.drain(SHUTDOWN_SETUP_WAIT_SECONDS)
+        manager = _npu_wm.get_worker_manager.peek()
+        if manager is not None:
+            await manager.stop_health_monitoring()
             logger.info("✅ NPU worker manager monitoring stopped")
     except Exception as _npu_err:
         report.failed("NPU worker manager shutdown", _npu_err)

@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 
 from api import dev_speedup_analysis as analysis
 from api import development_speedup as dev
+from autobot_shared.security import path_validator
 from autobot_shared.status_enums import Severity
 from tests._behaviour_app import LEAK as _LEAK
 from tests._behaviour_app import behaviour_client, build_app
@@ -48,6 +49,17 @@ _ANALYSIS_TYPES = {
     "refactoring": ("agent", "find_refactoring_opportunities"),
     "quality": ("agent", "analyze_code_quality_consistency"),
 }
+
+
+@pytest.fixture(autouse=True)
+def project(tmp_path, monkeypatch):
+    """A project root that holds the folders the requests name."""
+    root = tmp_path.resolve()
+    for name in ("src", "s"):
+        (root / name).mkdir()
+    monkeypatch.setattr(path_validator, "project_root", lambda: root)
+    monkeypatch.setattr(path_validator, "PROJECT_ALLOWED_ROOTS", (str(root),))
+    return root
 
 
 @pytest.fixture
@@ -93,18 +105,19 @@ def test_a_raising_endpoint_returns_a_fixed_500_envelope(client, agent, url, whe
 
 
 @pytest.mark.parametrize(("url", "where", "name", "detail"), _SIMPLE)
-def test_a_working_endpoint_returns_a_success_envelope(client, agent, url, where, name, detail) -> None:
+def test_a_working_endpoint_returns_a_success_envelope(client, agent, project, url, where, name, detail) -> None:
+    src = str(project / "src")
     response, work = _get(client, agent, url, where, name, return_value={"patterns": [], "recommendations": []})
 
     body = response.json()
     assert response.status_code == 200
     assert body["status"] == "success"
-    assert body["root_path"] == "src"
-    work.assert_awaited_once_with("src")
+    assert body["root_path"] == src  # a relative folder starts at the project root, not the process directory
+    work.assert_awaited_once_with(*((src, 5) if name == "find_duplicates" else (src,)))
 
 
 @pytest.mark.parametrize(("analysis_type", "target"), sorted(_ANALYSIS_TYPES.items()))
-def test_post_analyze_dispatches_every_analysis_type(client, agent, analysis_type, target) -> None:
+def test_post_analyze_dispatches_every_analysis_type(client, agent, project, analysis_type, target) -> None:
     where, name = target
     with ExitStack() as stack:
         work = _stub(stack, agent, where, name, return_value={"ok": analysis_type})
@@ -113,11 +126,18 @@ def test_post_analyze_dispatches_every_analysis_type(client, agent, analysis_typ
     assert response.status_code == 200
     assert response.json() == {
         "analysis_type": analysis_type,
-        "root_path": "src",
+        "root_path": str(project / "src"),
         "results": {"ok": analysis_type},
         "status": "success",
     }
-    work.assert_awaited_once_with("src")
+    work.assert_awaited_once_with(str(project / "src"))
+
+
+@pytest.mark.parametrize("url", ["/duplicates", "/patterns", "/imports", "/dead-code", "/quality", "/analyze"])
+def test_a_folder_that_does_not_exist_is_refused_not_analyzed(client, url) -> None:
+    response = client.get(_BASE + url, params={"path": "no-such-folder"})
+
+    assert (response.status_code, response.json()) == (400, {"detail": "There is no such folder"})
 
 
 def test_post_analyze_failure_is_a_fixed_500_envelope(client, agent) -> None:
@@ -134,14 +154,14 @@ def test_post_analyze_without_a_root_path_is_a_422(client) -> None:
     assert client.post(_BASE + "/analyze", json={}).status_code == 422
 
 
-def test_get_analyze_runs_the_requested_type(client, agent) -> None:
+def test_get_analyze_runs_the_requested_type(client, agent, project) -> None:
     response, work = _get(
         client, agent, "/analyze?path=src&type=dead_code", "agent", "detect_dead_code", return_value={"n": 1}
     )
 
     assert response.status_code == 200
     assert response.json()["analysis_type"] == "dead_code"
-    work.assert_awaited_once_with("src")
+    work.assert_awaited_once_with(str(project / "src"))
 
 
 def test_get_analyze_failure_is_a_fixed_500_envelope(client, agent) -> None:
@@ -161,27 +181,18 @@ def test_out_of_range_thresholds_are_a_422(client, url) -> None:
     assert client.get(_BASE + url).status_code == 422
 
 
-def test_duplicates_uses_the_requested_threshold_and_restores_it(client, agent) -> None:
+def test_duplicates_passes_the_threshold_to_the_call_and_leaves_the_shared_agent_alone(client, agent) -> None:
+    """The threshold is per call (#24409): setting it on the shared agent let two requests disturb each other."""
     seen = []
 
-    async def _find(_path):
-        seen.append(agent.min_duplicate_lines)
+    async def _find(_path, min_lines):
+        seen.append((min_lines, agent.min_duplicate_lines))
         return {"duplicates": []}
 
     response, _ = _get(client, agent, "/duplicates?path=src&min_lines=9", "func", "find_duplicates", side_effect=_find)
 
     assert response.json()["min_lines_threshold"] == 9
-    assert seen == [9]
-    assert agent.min_duplicate_lines == 5
-
-
-def test_duplicates_restores_the_threshold_when_the_work_raises(client, agent) -> None:
-    response, _ = _get(
-        client, agent, "/duplicates?path=src&min_lines=9", "func", "find_duplicates", side_effect=RuntimeError(_LEAK)
-    )
-
-    assert response.status_code == 500
-    assert agent.min_duplicate_lines == 5
+    assert seen == [(9, 5)]
 
 
 def test_patterns_filter_keeps_only_matching_pattern_types(client, agent) -> None:

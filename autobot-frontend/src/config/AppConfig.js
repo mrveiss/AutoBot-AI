@@ -7,7 +7,7 @@
  * Single source of truth for all frontend configuration needs.
  */
 
-import { HttpError, getEnvPositiveInt } from '@autobot/ui';
+import { HttpError, getEnvPositiveInt, ownValue } from '@autobot/ui';
 import ServiceDiscovery from './ServiceDiscovery.js';
 import { INTERNAL_SERVICE_PROTOCOL } from '../constants/network.ts';
 import { createLogger } from '@/utils/debugUtils';
@@ -451,7 +451,7 @@ export class AppConfigService {
   getTimeout(operation = 'default') {
     // Use the centralized timeouts object (Issue #598)
     const timeouts = this.config.api.timeouts;
-    return timeouts[operation] || timeouts.default;
+    return ownValue(timeouts, operation, timeouts.default);
   }
 
   /**

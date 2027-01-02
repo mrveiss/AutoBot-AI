@@ -8,7 +8,7 @@
 // useFetchEndpoint -> useApiResource chain and mock only the HTTP layer
 // (fetchWithAuth), so a 5xx or an abort travels the path production uses.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { ref } from 'vue'
 
 const mockShowToast = vi.fn()
@@ -35,6 +35,8 @@ vi.mock('@/config/AppConfig.js', () => ({
 
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 
+vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', 't'] }))
+
 vi.mock('@/config/ssot-config', () => ({
   getApiBase: () => '/api',
   getBackendWsUrl: () => 'ws://test',
@@ -49,6 +51,7 @@ vi.mock('@/utils/debugUtils', () => ({
   }),
 }))
 
+import i18n, { loadLocaleMessages } from '@/i18n'
 import { useVoiceOutput } from '../useVoiceOutput'
 import { useVoiceProfiles } from '../useVoiceProfiles'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -58,10 +61,15 @@ const mockFetch = fetchWithAuth as unknown as ReturnType<typeof vi.fn>
 // The "no voices" toast is rate-limited on Date.now(); jump past the cooldown.
 let _clock = 50_000_000
 
+// The assertions read the English text, and no locale is loaded until asked for.
+beforeAll(async () => {
+  await loadLocaleMessages('en')
+})
+
 describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    _clock += 60_000
+    _clock += 3_600_000 // each test is a scene of its own, far from the last one's failures (#24149)
     // voices is a module-level singleton shared by every test in this file.
     useVoiceProfiles().voices.value = []
     vi.spyOn(Date, 'now').mockImplementation(() => _clock)
@@ -74,6 +82,17 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
     expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  it('says speech is not available when the voice list keeps failing (#24149)', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 503 })
+
+    await useVoiceOutput().speak('first', true)
+    await useVoiceOutput().speak('second', true)
+    await useVoiceOutput().speak('third', true)
+
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
   })
 
   it('stays quiet when the voices request hits a network error', async () => {
@@ -143,7 +162,8 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
     await speaking
 
     expect(newer).toEqual({ ok: true })
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 
   it('stays quiet after a failure, then a successful retry with voices', async () => {
@@ -158,6 +178,7 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
     await useVoiceOutput().speak('second', true)
 
     expect(useVoiceProfiles().voices.value).toHaveLength(1)
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 })

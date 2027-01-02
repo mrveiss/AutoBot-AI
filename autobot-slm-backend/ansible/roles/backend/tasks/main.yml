@@ -323,11 +323,10 @@
 # out-of-box. Previously the unit was deployed after the MVA-1633 start task, so
 # first-run on a clean node failed: "Could not find the requested service
 # autobot-backend". Tagged backend,config so tag-filtered runs register it too.
-# #13765: the unit below derives MemoryHigh/MemoryMax from ansible_memtotal_mb.
-# A full role run normally has facts, but this role is also reached with
-# gather_facts disabled, and an absent fact renders NO limits while looking
-# exactly like a deliberately-unlimited small host. Same include as
-# unit_only.yml so there is one place that guarantees the fact.
+# #13765: the unit below derives MemoryHigh/MemoryMax from host_memtotal_mb.
+# An absent value renders NO limits while looking exactly like a
+# deliberately-unlimited small host. Same include as
+# unit_only.yml so there is one place that guarantees the value.
 - name: "Backend | Resolve host memory before rendering the unit (#13765)"
   ansible.builtin.include_tasks:
     file: memory_limits.yml
@@ -624,23 +623,13 @@
       state: present
     tags: ['backend', 'packages']
 
-  # #19866: a component declares its own run-time packages in a list file, read on the controller. This role
-  # installs what the files hold and names no component. A missing file fails the task.
-  - name: "Backend | Read the system packages components declare (#19866)"
-    ansible.builtin.set_fact:
-      _backend_declared_packages: >-
-        {{ _backend_declared_packages | default([])
-           + (lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list) }}
-    loop: "{{ backend_system_package_lists }}"
+  # #19866, #24515: its own file, which update-all-nodes.yml runs too.
+  - name: "Backend | Install the system packages components declare (#19866)"
+    ansible.builtin.include_tasks:
+      file: system_packages.yml
+      apply:
+        tags: ['backend', 'packages']
     tags: ['backend', 'packages']
-
-  - name: "Backend | Install the declared system packages (#19866)"
-    ansible.builtin.apt:
-      name: "{{ _backend_declared_packages }}"
-      state: present
-    when: _backend_declared_packages | default([]) | length > 0
-    tags: ['backend', 'packages']
-
 
   - name: Create autobot user
     ansible.builtin.user:
