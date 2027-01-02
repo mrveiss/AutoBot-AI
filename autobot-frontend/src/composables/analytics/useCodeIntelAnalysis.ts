@@ -31,6 +31,7 @@ import { useCodeIntelScores } from './useCodeIntelScores'
 import { useCodeSmellAnalysis } from './useCodeSmellAnalysis'
 import { useBugPrediction } from './useBugPrediction'
 import { useSpecializedAnalysis } from './useSpecializedAnalysis'
+import { buildScoresExport, type StoredAnalyses } from './resultExports'
 
 // Re-export types and deps interface from shared types module
 export type { UseCodeIntelAnalysisDeps } from './codeIntelTypes'
@@ -299,7 +300,28 @@ export function useCodeIntelAnalysis(
       codeIntelRedisFindings.value.length,
   )
 
+  // The history panel loads the stored analyses and hands them up, so the export holds them (#24509).
+  const storedAnalyses = ref<StoredAnalyses | null>(null)
+  const intelligenceScoresExport = computed(() =>
+    buildScoresExport(
+      {
+        source_id: deps.sourceIdQuery.value.source_id,
+        security: scores.securityScore.value,
+        performance: scores.performanceScore.value,
+        redis: scores.redisHealth.value,
+        health: codeIntelHealthScore.value,
+        quality: codeIntelQualityScore.value,
+        code_health: smells.codeHealthScore.value,
+        suggestions: codeIntelSuggestions.value,
+        findings: scores.codeFindingsExport.value?.lists ?? [],
+      },
+      storedAnalyses.value,
+    ),
+  )
+
   return {
+    storedAnalyses,
+    intelligenceScoresExport,
     // Code Intelligence (facade-owned)
     codeIntelLoading,
     codeIntelSuggestions,

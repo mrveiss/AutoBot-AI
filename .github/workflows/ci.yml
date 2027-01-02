@@ -564,9 +564,15 @@ jobs:
         id: sat
         env:
           MATCHED: ${{ steps.sat_paths.outputs.changes || '[]' }}
+          # #19353: the built-glob guards cover what does not start the python suite; when the suite runs, it runs
+          # them. The same expression as this job's `run_python_suite` output, so python-paths.yml stays the source.
+          SUITE_RUNS: ${{ inputs.nightly == true || steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
         run: |
           set -euo pipefail
-          echo "satellites=$(jq -cn --argjson a "${MATCHED}" '$a | unique')" >> "$GITHUB_OUTPUT"
+          # $a and $suite are jq's variables, not the shell's.
+          # shellcheck disable=SC2016
+          keys='$a | unique | if $suite then . - ["built-glob-guards"] else . end'
+          echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson suite "${SUITE_RUNS}" "${keys}")" >> "$GITHUB_OUTPUT"
 
       # #22586/#22584: the guard subjects of this pull request's changed paths. Its one gating output is
       # `frontend_only`; a failure of either step is advisory and leaves it false (the full suite runs).
@@ -679,14 +685,10 @@ jobs:
         echo "$RUNNER_TEMP/short-check-venv/bin" >> "$GITHUB_PATH"
         bash scripts/ci/host_venv_cache.sh pip-cache
     - name: Install what the guards import
-      run: |
-        grep -E '^pytest(-asyncio|-xdist)?(==|$)' requirements-ci-test.txt > "$RUNNER_TEMP/short-check.txt"
-        pip install -c constraints/shared.txt -r "$RUNNER_TEMP/short-check.txt" pyyaml jinja2
+      run: bash scripts/ci/pytest_guard_list.sh install
+    # #18499: the same script and list as pr-precheck.yml's fast-guards job.
     - name: Fast guards
-      run: |
-        sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' tools/git-hooks/fast_guard_tests.txt \
-          | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
-          | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
+      run: bash scripts/ci/pytest_guard_list.sh run tools/git-hooks/fast_guard_tests.txt
 
   # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict. Every test
   # runs, except on a stack run, which runs the selection its diff reaches (#23551). Impact analysis under-selects
@@ -898,6 +900,7 @@ jobs:
       CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
       CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_PEAK_POLL_S: ${{ vars.CI_MEM_PEAK_POLL_S || '2' }}
       CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
       CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
@@ -1706,6 +1709,7 @@ jobs:
       contents: read
       security-events: read
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}

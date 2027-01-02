@@ -47,6 +47,8 @@ trafilatura
 # `tree_sitter_python` being importable — 5 files silently skipping code
 # indexing coverage without this.
 tree-sitter-python
+# The JS/TS/Vue extractor's tests (#22621: a deep tree ended a live index run) need its grammar.
+tree-sitter-javascript
 # #14551 CI incident: mirroring tree-sitter-python ALONE was not enough —
 # it does NOT declare `tree-sitter` as a runtime dependency (verified by the
 # real CI failure it caused: "No module named 'tree_sitter'" from

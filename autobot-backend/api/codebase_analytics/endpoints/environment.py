@@ -12,8 +12,6 @@ Provides:
 """
 
 import asyncio
-import sys
-from pathlib import Path
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
@@ -21,7 +19,6 @@ from fastapi.responses import JSONResponse
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ROUTE_DEADLINE_GRACE, ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import QUALITY_MODEL
 from autobot_shared.status_enums import Severity
 
@@ -69,7 +66,7 @@ def _validate_env_path_security(path: str, project_root: str) -> JSONResponse | 
     from autobot_shared.security.redaction import sanitize_log_value
 
     try:
-        validate_source_path(path, project_root)
+        validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
         # #13602: `path` is request-supplied and reaches a log store other
@@ -214,54 +211,41 @@ def _build_environment_result(analysis: dict, path: str, for_display: bool = Tru
     }
 
 
+class _AnalyzerUnavailable(RuntimeError):
+    """The analyzer could not be made; the log names the cause, the caller gets the class's fixed text."""
+
+
+class _AnalyzerNotImportable(_AnalyzerUnavailable):
+    """The engine, or a module it needs, could not be imported."""
+
+
+_UNAVAILABLE_MESSAGES = {
+    _AnalyzerNotImportable: (
+        "Environment analysis is not available: its engine, or a module it needs, could not be imported. "
+        "An administrator can find the module's name in the backend log, repair the installation "
+        "and restart the backend."
+    ),
+    _AnalyzerUnavailable: (
+        "Environment analysis is not available: the analyzer failed to start. "
+        "An administrator can find the cause in the backend log."
+    ),
+}
+
+
 def _get_environment_analyzer():
-    """
-    Get EnvironmentAnalyzer instance.
+    """A new EnvironmentAnalyzer; raises ``_AnalyzerUnavailable``, logging what stopped it (#17629).
 
-    Lazy import to avoid circular dependencies and allow graceful degradation
-    if the tools module is not available.
-
-    Issue #542: Fixed import path resolution by adding project root to sys.path
-    before the tools path, allowing env_analyzer.py to import from utils.
-
-    Issue #611: Fixed namespace conflict - the 'src' package from project root
-    is cached in sys.modules, preventing import of src.env_analyzer from
-    tools/code-analysis-suite. Use importlib to load directly from file path.
+    Imported at call time, so that a broken engine fails these two routes and not the whole router. A
+    normal import: loaded by file path the module was not in ``sys.modules``, where its dataclasses look.
     """
     try:
-        import importlib.util
+        from code_analysis.src.env_analyzer import EnvironmentAnalyzer
 
-        # Issue #542: Add backend root so env_analyzer.py can import from utils
-        # Issue #2655: Use autobot-backend/ (parents[3]) not repo root (parents[4])
-        backend_root = str(Path(__file__).resolve().parents[3])
-        for path_entry in (backend_root, str(project_root())):
-            if path_entry not in sys.path:
-                sys.path.insert(0, path_entry)
-
-        # Issue #611: Load env_analyzer directly from file to avoid namespace conflict
-        # Issue #2655: Fixed path — env_analyzer lives in autobot-backend/code_analysis/src/,
-        # not in tools/code-analysis-suite/src/ (which does not exist in this layout).
-        env_analyzer_path = Path(__file__).resolve().parents[3] / "code_analysis" / "src" / "env_analyzer.py"
-
-        if not env_analyzer_path.exists():
-            logger.warning(
-                "EnvironmentAnalyzer not available: %s does not exist",
-                env_analyzer_path,
-            )
-            return None
-
-        spec = importlib.util.spec_from_file_location("env_analyzer", env_analyzer_path)
-        if spec is None or spec.loader is None:
-            logger.warning("EnvironmentAnalyzer not available: Could not load spec")
-            return None
-
-        env_analyzer_module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(env_analyzer_module)
-
-        return env_analyzer_module.EnvironmentAnalyzer()
+        return EnvironmentAnalyzer()
     except Exception as e:
-        logger.warning("EnvironmentAnalyzer not available: %s", e)
-        return None
+        logger.warning("EnvironmentAnalyzer not available: %s", e, exc_info=True)
+        failure = _AnalyzerNotImportable if isinstance(e, ImportError) else _AnalyzerUnavailable
+        raise failure() from e
 
 
 def _build_error_response(message: str, status: str = "error") -> dict:
@@ -425,11 +409,11 @@ async def get_environment_analysis(
 
     try:
         analyzer = await asyncio.to_thread(_get_environment_analyzer)
-        if not analyzer:
-            return JSONResponse(_build_error_response("EnvironmentAnalyzer not available. Check tools installation."))
         return await _analyze_and_return_env_result(
             analyzer, path, pattern_list, use_llm_filter, llm_model, filter_priority, source_id=source_id
         )
+    except _AnalyzerUnavailable as e:
+        return JSONResponse(_build_error_response(_UNAVAILABLE_MESSAGES[type(e)]), status_code=503)
     except Exception as e:
         logger.error("Environment analysis failed: %s", e, exc_info=True)
         return JSONResponse(_build_error_response("Environment analysis failed"))
@@ -489,15 +473,6 @@ async def _fetch_live_env_recommendations(path: str, source_id: str) -> JSONResp
     """Helper for get_env_recommendations. Ref: #1088."""
     try:
         analyzer = await asyncio.to_thread(_get_environment_analyzer)
-        if not analyzer:
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "EnvironmentAnalyzer not available",
-                    "recommendations": [],
-                    "total": 0,
-                }
-            )
         analysis = await analyzer.analyze_codebase(path)
         recommendations = analysis.get("configuration_recommendations", [])
         return JSONResponse(
@@ -509,6 +484,9 @@ async def _fetch_live_env_recommendations(path: str, source_id: str) -> JSONResp
                 "source": "live_analysis",
             }
         )
+    except _AnalyzerUnavailable as e:
+        message = _UNAVAILABLE_MESSAGES[type(e)]
+        return JSONResponse({"status": "error", "message": message, "recommendations": [], "total": 0}, status_code=503)
     except Exception as e:
         logger.error("Failed to get env recommendations: %s", e, exc_info=True)
         return JSONResponse(

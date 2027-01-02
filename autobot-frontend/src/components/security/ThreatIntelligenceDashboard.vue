@@ -104,7 +104,7 @@
           class="url-input"
           @keyup.enter="checkUrl"
         />
-        <BaseButton variant="info"
+        <BaseButton variant="primary"
           @click="checkUrl"
           :disabled="checkLoading || !urlToCheck || !status.any_service_configured"
         >
@@ -212,7 +212,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, ownValue } from '@autobot/ui'
 import { ref, computed, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
@@ -321,7 +321,7 @@ function getThreatIcon(level: string): string {
     critical: '🔴',
     unknown: '❓'
   }
-  return icons[level] || '❓'
+  return ownValue(icons, level, '❓')
 }
 
 /**

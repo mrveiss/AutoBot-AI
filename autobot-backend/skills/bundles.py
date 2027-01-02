@@ -9,7 +9,7 @@ A bundle is a named, role-oriented group of existing builtin skill ids.
 No new skill logic is introduced — bundles are pure DATA that reference the
 skill ids registered by ``skills.registry.SkillRegistry``.  Installing a
 bundle delegates one-by-one to the existing
-``SkillRegistry.enable_skill`` / ``SkillManager.persist_skill_enabled``
+``SkillManager.set_enabled``
 pair, exactly as the per-skill ``POST /skills/{name}/enable`` endpoint does.
 """
 
@@ -116,18 +116,15 @@ def get_bundle(bundle_id: str) -> SkillBundle:
 async def enable_bundle(
     bundle_id: str,
     *,
-    registry,
     manager,
 ) -> Dict[str, object]:
     """Enable every member skill of a bundle via the existing governance path.
 
-    Delegates to ``registry.enable_skill`` (dependency-checked) and
-    ``manager.persist_skill_enabled`` (Redis persistence) for each member,
-    mirroring ``POST /skills/{name}/enable`` exactly.
+    Delegates to ``manager.set_enabled`` (dependency-checked and persisted) for
+    each member, mirroring ``POST /skills/{name}/enable`` exactly.
 
     Args:
         bundle_id: Id of the bundle to install.
-        registry: ``SkillRegistry`` instance (injected to allow testing).
         manager: ``SkillManager`` instance (injected to allow testing).
 
     Returns:
@@ -147,7 +144,7 @@ async def enable_bundle(
     failed: Dict[str, str] = {}
 
     for skill_id in bundle.member_skill_ids:
-        result = registry.enable_skill(skill_id)
+        result = await manager.set_enabled(skill_id, True)
         if not result["success"]:
             error_msg: str = result.get("error", "enable failed")
             # Skill not in registry vs other failure
@@ -159,7 +156,6 @@ async def enable_bundle(
                 failed[skill_id] = error_msg
             continue
 
-        await manager.persist_skill_enabled(skill_id, True)
         logger.info("Bundle '%s': enabled skill '%s'", bundle_id, skill_id)
         enabled.append(skill_id)
 

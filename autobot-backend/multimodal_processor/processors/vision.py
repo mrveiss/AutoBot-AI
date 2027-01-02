@@ -12,7 +12,6 @@ Part of Issue #381 - God Class Refactoring
 
 from __future__ import annotations
 
-import asyncio
 import io
 import time
 from typing import TYPE_CHECKING, Any, Dict
@@ -20,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Dict
 from autobot_shared.logging_manager import get_logger
 from config import get_config_section
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
+from media.core.pipeline import decode_base64_media
 
 from ..base import BaseModalProcessor
 from ..models import MultiModalInput, MultimodalResult
@@ -235,13 +235,12 @@ class VisionProcessor(BaseModalProcessor):
         """Load image from various input types (Issue #315 - extracted method)"""
         PILImage = _get_pil_image()
 
+        if isinstance(data, str):
+            data = decode_base64_media(data)
         if isinstance(data, bytes):
             return PILImage.open(io.BytesIO(data)).convert("RGB")
         elif isinstance(data, PILImage.Image):
             return data.convert("RGB")
-        elif isinstance(data, str):
-            # File path - read asynchronously (Issue #291)
-            return await asyncio.to_thread(lambda p: PILImage.open(p).convert("RGB"), data)
         else:
             raise ValueError(f"Unsupported image data type: {type(data)}")
 

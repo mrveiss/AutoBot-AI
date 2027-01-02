@@ -28,7 +28,7 @@ pinned connector — not one per direction. Nothing here reads the repository.
 from __future__ import annotations
 
 import pytest
-from repo_tests._raw_aiohttp_session import client_session_sites
+from repo_tests._raw_aiohttp_session import client_session_sites, has_reason
 
 __all__: list[str] = []
 
@@ -169,3 +169,29 @@ def test_unparsable_source_raises_rather_than_reporting_clean() -> None:
     """An empty result from a parser that choked is not a measurement."""
     with pytest.raises(SyntaxError):
         client_session_sites("def f(:\n    pass\n")
+
+
+# --- the stated reason ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        ("s = aiohttp.ClientSession()  # raw-session: held across calls\n", True),
+        ("# raw-session: pinned connector\n# and why\ns = aiohttp.ClientSession()\n", True),
+        ("s = aiohttp.ClientSession()\n", False),
+        ("s = aiohttp.ClientSession()  # raw-session:\n", False),
+        ("# raw-session: for the one above\n\ns = aiohttp.ClientSession()\n", False),
+        ("# raw-session: for the other\nx = 1\ns = aiohttp.ClientSession()\n", False),
+        ("s = aiohttp.ClientSession()\n# raw-session: written below\n", False),
+    ],
+)
+def test_a_reason_counts_only_at_the_construction(source: str, expected: bool) -> None:
+    """A reason elsewhere in the file must not cover a new construction."""
+    (site,) = client_session_sites(source)
+    assert has_reason(source, site.lineno) is expected
+
+
+def test_a_splat_is_recorded_so_a_connector_passed_through_it_is_not_invisible() -> None:
+    (site,) = client_session_sites("s = aiohttp.ClientSession(**session_kwargs)\n")
+    assert site.keywords == ("**",)

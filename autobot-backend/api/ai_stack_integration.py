@@ -48,7 +48,6 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.singleton_factory import peek_module_slot
 from dependencies import provide_knowledge_base
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.remote_read import admit_remote_read, remote_read_is_admin
@@ -89,7 +88,7 @@ router.include_router(_multi_agent_router)
 # ====================================================================
 
 
-register_singleton_probe("ai_stack", peek_module_slot("services.ai_stack_client", "_ai_stack_client"))
+register_singleton_probe("ai_stack", get_ai_stack_client.peek)
 
 
 @router.get("/agents", response_model=DataResponse[AIStackAgentsData])

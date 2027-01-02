@@ -22,7 +22,10 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
+from knowledge.fact_claim import FactNotWritten, claimed_write, fact_claim, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
+from knowledge.quarantine import STATE_MARK_FIELDS
 
 if TYPE_CHECKING:
     import redis
@@ -203,9 +206,6 @@ class VersioningMixin:
     async def _apply_version_to_fact(self, fact_id: str, target_version: Dict[str, Any]) -> bool:
         """Apply version content to fact (Issue #398: extracted)."""
         fact_key = f"fact:{fact_id}"
-        exists = await asyncio.to_thread(self.redis_client.exists, fact_key)
-        if not exists:
-            return False
         # #13708: a version recorded before this fix (or by any path that bypassed
         # sanitize_fact_content) can carry a raw credential -- reverting to it must
         # not push that back into the live Redis projection. Idempotent no-op on a
@@ -214,14 +214,22 @@ class VersioningMixin:
         # "content" again right after this returns, to record the revert itself
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
-        await asyncio.to_thread(
-            self.redis_client.hset,
-            fact_key,
-            mapping={
-                "content": target_version["content"],
-                "metadata": json.dumps(target_version.get("metadata", {})),
-            },
-        )
+        async with fact_claim(fact_id):
+            if not await asyncio.to_thread(self.redis_client.exists, fact_key):
+                return False  # asked inside the claim: a revert works on an entry that exists
+            stored = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
+            # A revert keeps the entry's current permissions and state marks (#24316)
+            current, reverted = json.loads(stored or "{}"), dict(target_version.get("metadata") or {})
+            for key in OWNERSHIP_KEYS + OWNER_KEYS + STATE_MARK_FIELDS:
+                reverted.pop(key, None)
+                if key in current:
+                    reverted[key] = current[key]
+            target_version["metadata"] = reverted  # revert_to_version records this as the new version
+            await claimed_write(
+                self.redis_client.hset,
+                fact_key,
+                mapping={"content": target_version["content"], "metadata": json.dumps(reverted)},
+            )
         return True
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:
@@ -255,6 +263,8 @@ class VersioningMixin:
                 "message": f"Successfully reverted to version {version}",
             }
 
+        except FactNotWritten as refused:
+            return {**fact_refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to revert %s to version %d: %s", fact_id, version, e)
             return {"status": "error", "message": "Versioning operation failed"}

@@ -12,8 +12,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from chat_history.deduplication import DeduplicationMixin, parse_message_timestamp
-from chat_history.message_times import distinct_ordered_times, message_timestamp, timestamp_sort_key
+from chat_history.deduplication import DeduplicationMixin
+from chat_history.message_times import (
+    distinct_ordered_times,
+    message_timestamp,
+    parse_message_timestamp,
+    timestamp_sort_key,
+)
 from chat_history.messages import MessagesMixin
 from chat_workflow.manager import ChatWorkflowManager
 

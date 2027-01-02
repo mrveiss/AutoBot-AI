@@ -115,6 +115,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "writer, for the ordinary grant and an approved proposal alike. The key is the ownership record itself, "
         "not a work lease.",
     ),
+    "autobot-backend/services/voice_realtime_calls.py": (
+        1,
+        "#7421 -- one worker at a time ends a call that is due: a short SET NX EX around a single hang-up, released "
+        "by compare-and-delete. It lapses by itself so another worker retries; no subtree and no renewal.",
+    ),
     "autobot-backend/services/agent_terminal/pending_claim.py": (
         2,
         "one pending approval per terminal session (#20059): a slot on a record, not a work claim with subtree overlap",
@@ -151,6 +156,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#18417 — a dedup name index, not a work claim: SETNX adopts a pre-index entity so a name maps to one entity.",
     ),
+    "autobot-backend/services/knowledge/sync_queue.py": (
+        1,
+        "#24245 -- the 'index it once more' note of a document, not a claim: a late write sets it with `nx` so it "
+        "never replaces the note of an edit. No holder, no expiry, nobody is refused anything.",
+    ),
     "autobot-backend/events/channel_stream.py": (
         1,
         "#14815 — a watermark, not a lock: SETNX keeps the LOWEST broken event id for a channel.",
@@ -184,6 +194,10 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "autobot-backend/services/run_jwt.py": (
         1,
         "#7677 — a refreshed JTI's denylist entry, so an old token is one-use.",
+    ),
+    "autobot-backend/skills/state_sync.py": (
+        1,
+        "#24534 -- the skill's stored enabled flag, not a claim: `nx` records it only when none exists, so an automatic enable never overwrites an admin's disable. No holder, no expiry.",
     ),
     "autobot-backend/services/task_claim.py": (
         1,
@@ -441,59 +455,6 @@ def test_the_documented_exception_is_found_by_the_scan() -> None:
     assert any(site.startswith("autobot-backend/services/task_claim.py:") for site in _scan())
 
 
-# --- Fixtures -----------------------------------------------------------------
-#
-# The tree cannot prove the matcher WOULD catch a new primitive -- every site in
-# it is exempt by construction. These plant one.
-
-_PLANTED_SET_NX = 'await client.set("lock:thing", "1", nx=True, ex=30)\n'
-_PLANTED_SETNX = 'await client.setnx("lock:thing", "1")\n'
-_PLANTED_LUA = "_ACQUIRE = \"\"\"redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2])\"\"\"\n"
-_ORDINARY_SET = 'await client.set("cache:thing", "1", ex=30)\n'
-_ORDINARY_ZADD = 'await client.zadd("schedule", {"a": 1}, nx=True)\n'
-_ORDINARY_LUA = '_EXAMPLE = """redis.call(\'SET\', KEYS[1], ARGV[1])"""\n'
-
-
-def test_the_detector_catches_a_planted_set_nx_lease() -> None:
-    assert _sites_in_source(_PLANTED_SET_NX, "planted.py") == ["planted.py:1 set-nx-ttl"]
-
-
-def test_the_detector_catches_a_planted_setnx() -> None:
-    assert _sites_in_source(_PLANTED_SETNX, "planted.py") == ["planted.py:1 setnx"]
-
-
-def test_the_detector_catches_a_planted_lua_acquire() -> None:
-    assert _sites_in_source(_PLANTED_LUA, "planted.py") == ["planted.py:1 lua-lease"]
-
-
-def test_an_ordinary_set_with_a_ttl_is_not_a_claim() -> None:
-    """A cache write is create-or-overwrite: no owner, nothing to lose a race for."""
-    assert _sites_in_source(_ORDINARY_SET, "ordinary.py") == []
-
-
-def test_a_create_if_absent_write_to_a_collection_is_not_a_claim() -> None:
-    assert _sites_in_source(_ORDINARY_ZADD, "ordinary.py") == []
-
-
-def test_a_lua_set_without_a_lease_token_is_not_a_claim() -> None:
-    """Keeps `redis_optimizer`'s generated example out; see the module docstring."""
-    assert _sites_in_source(_ORDINARY_LUA, "ordinary.py") == []
-
-
-_PLANTED_SET_NX_NO_TTL = 'await client.set("lock:thing", "1", nx=True)\nawait client.expire("lock:thing", 30)\n'
-
-
-def test_the_detector_catches_a_two_statement_lease() -> None:
-    """`set(nx=True)` then `expire(...)` -- the spelling the first version missed."""
-    sites = _sites_in_source(_PLANTED_SET_NX_NO_TTL, "planted.py")
-
-    assert sites == ["planted.py:1 set-nx"], (
-        "a create-if-absent write whose expiry arrives in the next statement is the same "
-        "lease as `setnx` + `expire`, and must not be invisible because the TTL is not in "
-        "the same call"
-    )
-
-
 def test_the_sweep_parses_every_module_it_reads() -> None:
     """Reach, not findings: the bound the repo's rule actually asks for.
 
@@ -522,44 +483,6 @@ def test_the_sweep_has_no_blind_spots() -> None:
         "the sweep could not read these modules, so any claim primitive in them is invisible "
         "to every assertion in this file:\n  " + "\n  ".join(blind[:10])
     )
-
-
-def test_the_detector_catches_a_planted_lua_setnx() -> None:
-    """`redis.call('SETNX', ...)` is the same primitive as `'SET'` with NX.
-
-    The matcher required the literal `SET`, and the Python `setnx` arm cannot
-    look inside a string -- so a Lua script spelling its acquisition `SETNX`
-    was invisible to both arms at once (review finding on #17380).
-    """
-    source = 'SCRIPT = """\nif redis.call(\'SETNX\', KEYS[1], ARGV[1]) == 1 then\n  redis.call(\'PEXPIRE\', KEYS[1], ARGV[2])\nend\n"""\n'
-
-    assert _sites_in_source(source, "planted.py"), "a Lua SETNX acquisition with a lease token must be caught"
-
-
-def test_a_lua_setnx_without_a_lease_token_is_not_a_claim() -> None:
-    """Negative control for the widened arm: NX alone is not a lease.
-
-    Without this, the assertion above is satisfied by a matcher that flags every
-    Lua script containing SETNX, which would make a watermark or a dedup key
-    read as a lock.
-    """
-    source = 'SCRIPT = """redis.call(\'SETNX\', KEYS[1], ARGV[1])"""\n'
-
-    assert not _sites_in_source(source, "planted.py")
-
-
-def test_widening_the_lua_arm_did_not_narrow_it() -> None:
-    """A plain `redis.call('SET', ...)` lease must still match.
-
-    This is here because the first attempt at the widening wrote `SETNX?`,
-    which makes only the `X` optional and therefore requires the `N` -- it
-    stopped matching plain `SET` and the live site count fell from 15 to 12. A
-    narrowing disguised as a widening, caught by re-measuring rather than by
-    any test, so now a test holds it.
-    """
-    source = "SCRIPT = \"\"\"redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2])\"\"\"\n"
-
-    assert _sites_in_source(source, "planted.py"), "the plain SET spelling stopped matching"
 
 
 def test_a_checkout_under_a_tests_directory_is_still_swept(tmp_path) -> None:

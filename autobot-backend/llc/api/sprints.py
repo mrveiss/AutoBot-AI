@@ -37,7 +37,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -642,20 +642,20 @@ async def get_project(
 async def attach_project_repo(
     project_id: uuid.UUID,
     body: AttachRepoRequest,
+    http_request: Request,
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> ProjectResponse:
-    """Attach a GitHub repo to a project by creating a CodeSource and storing its id (#11129)."""
+    """Attach a GitHub repo to a project as a new CodeSource (#11129); an earlier linked source is left intact."""
     project = await _load_owned_project(project_id, session, ctx)
-    # Re-attach: previous source link is overwritten; the old source object is left intact
-    # (lifecycle disposal is handled in Phase 2).
     from api.codebase_analytics import source_service  # noqa: PLC0415 — lazy to avoid heavy __init__
 
     src = await source_service.create_github_source(
         name=f"{project.name} ({body.repo})",
         repo=body.repo,
         credential_id=body.credential_id,
+        http_request=http_request,
         branch=body.branch,
         owner_id=str(_current_user.get("id") or _current_user.get("user_id") or ""),
     )
