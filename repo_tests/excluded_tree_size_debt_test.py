@@ -56,7 +56,7 @@ _SOURCE_TREES = ("autobot-infrastructure/", "autobot-backend/code_analysis/")
 #: Lower it by splitting a file, or by bringing its tree into
 #: `EXCLUDED_PREFIXES`' scope — which is a decision for whoever also updates
 #: `.pre-commit-config.yaml`, not something to do incidentally here.
-EXCLUDED_TREE_DEBT = 41  # #16654: npu_performance_measurement.py was split
+EXCLUDED_TREE_DEBT = 40  # #24415: the log forwarder script became a backend package
 
 
 def _hook():
