@@ -33,7 +33,12 @@ from autobot_shared.code_graph import (
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
-from autobot_shared.security.path_validator import enters_code_sources, stays_in_root, validate_source_path
+from autobot_shared.security.path_validator import (
+    canonicalize_path,
+    enters_code_sources,
+    stays_in_root,
+    validate_source_path,
+)
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -69,14 +74,20 @@ __all__ = [
 def _escapes_root(path: str, scan_root: str) -> bool:
     """True only when ``path`` is inside ``scan_root`` at some point and its ``..`` lead OUT of it (#13602).
 
-    Judged by its text and by where it points; a path that cannot be resolved counts
-    as one. A relative path starts at the root. Reads the file system: not for the event loop.
+    The refusal is judged on the same form of the path as the check: as sent and as
+    ``canonicalize_path`` returns it. A path that cannot be resolved counts as one.
+    Reads the file system: not for the event loop.
     """
-    requested = Path(scan_root, path)
     try:
-        points_out = not requested.resolve().is_relative_to(Path(scan_root).resolve())
+        return any(_climbs_out(form, scan_root) for form in (path, canonicalize_path(path)))
     except (OSError, ValueError):
         return True
+
+
+def _climbs_out(path: str, scan_root: str) -> bool:
+    """Judge one form of a path by its text and by where it points; a relative one starts at the root."""
+    requested = Path(scan_root, path)
+    points_out = not requested.resolve().is_relative_to(Path(scan_root).resolve())
     root = Path(os.path.normpath(scan_root)).parts
     at: list[str] = []
     entered = inside = False

@@ -246,6 +246,25 @@ class TestEscapeDiscriminator:
     def test_a_path_that_never_was_inside_does_not_climb_out(self, path, escapes):
         assert shared._escapes_root(path, "/project") is escapes
 
+    @pytest.mark.parametrize(
+        "path,escapes",
+        [
+            ("%2e%2e/file", True),
+            ("%252e%252e%252ffile", True),
+            ("\uff0e\uff0e/file", True),
+            ("pkg%2Fsub/../../file", True),
+            ("file%00", True),
+            ("pkg%2Ffile", False),
+            ("pkg/%2e%2e/file", False),
+            ("name%2e%2e.txt", False),
+            ("/other/%2e%2e/file", False),
+        ],
+    )
+    def test_the_refusal_is_judged_on_the_same_form_of_the_path_as_the_check(self, path, escapes):
+        assert shared._escapes_root(path, "/project") is escapes
+        message = shared.refused_scan_path_message(path, "/project")
+        assert message.endswith(f": {path}") is escapes, "the path is named as it was sent"
+
     def test_where_a_path_points_counts_as_well_as_its_text(self, tmp_path):
         root, elsewhere = tmp_path / "root", tmp_path / "elsewhere" / "deep"
         root.mkdir()
