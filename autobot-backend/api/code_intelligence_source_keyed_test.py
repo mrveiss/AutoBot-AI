@@ -188,7 +188,7 @@ def test_the_security_score_scans_and_caches_under_the_resolved_source(method, r
     task = SimpleNamespace(id="task-1")
     with (
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
-        patch.object(mod, "get_latest_task_status", AsyncMock(return_value=None)),
+        patch.object(celery_task_status, "get_latest_task_status", AsyncMock(return_value=None)),
         patch.object(mod, "store_latest_task_id", AsyncMock()) as store,
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=task)) as delay,
     ):
@@ -230,7 +230,6 @@ def test_a_stored_score_that_does_not_name_the_source_is_scanned_again_not_serve
     latest = AsyncMock(return_value=_completed(stored))
     with (
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
-        patch.object(mod, "get_latest_task_status", latest),
         patch.object(celery_task_status, "get_latest_task_status", latest),
         patch.object(mod, "store_latest_task_id", AsyncMock()),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=SimpleNamespace(id="t"))) as delay,
@@ -249,7 +248,6 @@ def test_a_stored_score_that_names_the_source_is_served(tmp_path):
     latest = AsyncMock(return_value=_completed(stored))
     with (
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
-        patch.object(mod, "get_latest_task_status", latest),
         patch.object(celery_task_status, "get_latest_task_status", latest),
         patch.object(mod.run_security_analysis, "delay", MagicMock()) as delay,
     ):

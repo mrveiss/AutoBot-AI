@@ -14,6 +14,7 @@ Celery states:   PENDING → "pending"
                  FAILURE → "failed" with error string
 """
 
+import asyncio
 from datetime import timedelta
 from typing import Any, Dict
 
@@ -21,7 +22,11 @@ from celery import current_app
 from celery.result import AsyncResult
 from fastapi import HTTPException
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from utils.catalog_http_exceptions import get_catalog_http_exception
+
+logger = get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Helpers for latest-task-id tracking (replaces BackgroundTaskManager
@@ -39,42 +44,62 @@ def _latest_task_key_ttl() -> int:
     return min(_LATEST_TASK_KEY_TTL, int(expires)) if expires else _LATEST_TASK_KEY_TTL
 
 
-async def store_latest_task_id(prefix: str, task_id: str) -> None:
-    """Persist *task_id* under ``{prefix}latest_task_id`` in analytics Redis."""
-    try:
-        from autobot_shared.redis_client import get_async_redis_client
+class LatestTaskUnreadable(RuntimeError):
+    """The latest task of a prefix could not be read: not the same as there being none (#23729)."""
 
-        redis = await get_async_redis_client(database="analytics")
-        if redis:
-            await redis.set(f"{prefix}latest_task_id", task_id, ex=_latest_task_key_ttl())
-    except Exception:
-        pass  # non-fatal; cached endpoint returns no_data
+
+async def _analytics_redis() -> Any:
+    """The Redis that holds the latest task ids; raises when there is no connection."""
+    from autobot_shared.redis_client import get_async_redis_client
+
+    redis = await get_async_redis_client(database="analytics")
+    if not redis:
+        raise ConnectionError("no connection to the analytics Redis")
+    return redis
+
+
+async def store_latest_task_id(prefix: str, task_id: str) -> bool:
+    """Persist *task_id* under ``{prefix}latest_task_id``; False when it could not be: reads do not find the task."""
+    try:
+        redis = await _analytics_redis()
+        await redis.set(f"{prefix}latest_task_id", task_id, ex=_latest_task_key_ttl())
+        return True
+    except Exception as exc:
+        logger.warning("Could not store the id of task %s, so reads do not find it: %s", task_id, type(exc).__name__)
+        return False
 
 
 async def get_latest_task_status(prefix: str) -> Dict[str, Any] | None:
-    """Status of the task stored for *prefix*, or None when none is stored or it cannot be read."""
+    """Status of the task stored for *prefix*, or None when none is stored; raises :class:`LatestTaskUnreadable`."""
     try:
-        from autobot_shared.redis_client import get_async_redis_client
-
-        redis = await get_async_redis_client(database="analytics")
-        if not redis:
-            return None
-        raw = await redis.get(f"{prefix}latest_task_id")
+        raw = await (await _analytics_redis()).get(f"{prefix}latest_task_id")
         if not raw:
             return None
-        return celery_result_to_status(AsyncResult(decode_redis_value(raw)))
-    except Exception:
-        pass
-    return None
+        result = AsyncResult(decode_redis_value(raw))  # here: another thread has no current Celery app
+        return await asyncio.to_thread(celery_result_to_status, result)  # asks the result backend
+    except Exception as exc:
+        logger.warning("Could not read the latest task of %s: %s", prefix, type(exc).__name__)
+        raise LatestTaskUnreadable("the latest task could not be read") from exc
+
+
+async def latest_task_status_or_503(prefix: str) -> Dict[str, Any] | None:
+    """:func:`get_latest_task_status` for a route that starts a task when there is none: unreadable is HTTP 503."""
+    try:
+        return await get_latest_task_status(prefix)
+    except LatestTaskUnreadable:
+        raise get_catalog_http_exception("API_0005", "The state of the analysis cannot be read at the moment") from None
 
 
 async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
     """Return the latest completed task result for *prefix*, or *None*.
 
     Reads the stored Celery task_id and fetches its AsyncResult.
-    Returns *None* when no completed result is available.
+    Returns *None* when no completed result is available, or it cannot be read.
     """
-    return latest_result(await get_latest_task_status(prefix))
+    try:
+        return latest_result(await get_latest_task_status(prefix))
+    except LatestTaskUnreadable:  # logged there
+        return None
 
 
 def latest_result(status: Dict[str, Any] | None) -> Dict[str, Any] | None:

@@ -375,20 +375,19 @@ async def _run_ephemeral_benchmark(split_name: str, k: int):
     )
 
     _DIM = 128
-    client = chromadb.EphemeralClient()
-    collection = client.create_collection(
-        name="benchmark_run",
-        metadata={"hnsw:space": "cosine"},
-    )
-    await asyncio.to_thread(  # builds the index: off the loop (#24364)
-        lambda: collection.add(
+
+    def _seeded():
+        client = chromadb.EphemeralClient()
+        collection = client.create_collection(name="benchmark_run", metadata={"hnsw:space": "cosine"})
+        collection.add(
             ids=[doc_id for doc_id, _, _ in _TOPIC_DOCS],
             embeddings=[_deterministic_embed(text, _DIM) for _, text, _ in _TOPIC_DOCS],
             documents=[text for _, text, _ in _TOPIC_DOCS],
             metadatas=[{"topic": topic} for _, _, topic in _TOPIC_DOCS],
         )
-    )
+        return client, collection
 
+    client, collection = await asyncio.to_thread(_seeded)  # opens the store and builds the index (#24364)
     split = BenchmarkSplit(split_name)
     harness = BenchmarkHarness(dataset=get_default_dataset())
 

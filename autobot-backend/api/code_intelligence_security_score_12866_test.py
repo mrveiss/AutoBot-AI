@@ -64,7 +64,7 @@ class TestNoInlineScan:
         """A completed scan must answer immediately; only a miss enqueues."""
         source = _endpoint_source()
 
-        cache_read = source.index("get_latest_task_status")
+        cache_read = source.index("latest_task_status_or_503")
         enqueue = source.index("run_security_analysis.delay")
         assert cache_read < enqueue, "cache must be consulted before enqueueing"
 

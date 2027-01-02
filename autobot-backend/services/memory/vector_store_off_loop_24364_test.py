@@ -99,21 +99,33 @@ async def test_the_chromadb_http_client_is_built_off_the_loop(monkeypatch):
 
 @pytest.mark.parametrize("host", ["store-host", ""], ids=["server", "local"])
 @pytest.mark.asyncio
-async def test_two_first_callers_get_the_same_chromadb_client(monkeypatch, host):
+async def test_two_first_callers_get_the_one_chromadb_client_that_is_built(monkeypatch, host):
     import chromadb
 
     from utils import async_chromadb_client, chromadb_client
 
     monkeypatch.setattr(async_chromadb_client, "_CHROMADB_HOST", host)
     monkeypatch.setattr(async_chromadb_client, "_async_client_cache", {})
-    monkeypatch.setattr(chromadb, "HttpClient", lambda **_kwargs: MagicMock())
-    monkeypatch.setattr(chromadb_client, "get_chromadb_client", lambda *_args: MagicMock())
+    built, entered, release = [], threading.Event(), threading.Event()
 
-    first, second = await asyncio.gather(
-        async_chromadb_client.get_async_chromadb_client(), async_chromadb_client.get_async_chromadb_client()
-    )
+    def build(*_args, **_kwargs):
+        built.append(MagicMock())
+        entered.set()
+        release.wait(2)
+        return built[-1]
+
+    monkeypatch.setattr(chromadb, "HttpClient", build)
+    monkeypatch.setattr(chromadb_client, "get_chromadb_client", build)
+
+    callers = [asyncio.create_task(async_chromadb_client.get_async_chromadb_client()) for _ in range(2)]
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)  # both asked before the first client is there
+    finally:
+        release.set()
+    first, second = await asyncio.gather(*callers)
 
     assert first is second
+    assert len(built) == 1
 
 
 @pytest.mark.asyncio
@@ -257,7 +269,7 @@ async def test_the_seed_status_is_read_off_the_loop():
 
 
 @pytest.mark.asyncio
-async def test_the_benchmark_collection_is_filled_and_dropped_off_the_loop(monkeypatch):
+async def test_the_benchmark_store_is_opened_filled_and_dropped_off_the_loop(monkeypatch):
     import chromadb
 
     from api import knowledge_rag
@@ -265,16 +277,16 @@ async def test_the_benchmark_collection_is_filled_and_dropped_off_the_loop(monke
 
     seen: list = []
     collection = SimpleNamespace(add=_noting(seen, None))
-    client = SimpleNamespace(create_collection=lambda **_kw: collection, delete_collection=_noting(seen, None))
+    client = SimpleNamespace(create_collection=_noting(seen, collection), delete_collection=_noting(seen, None))
     names = ("split_used", "dev_size", "test_size", "tuned_on_dev", "held_out_score", "mean_precision_at_k")
     report = SimpleNamespace(results=[], **dict.fromkeys(names, 0))
-    monkeypatch.setattr(chromadb, "EphemeralClient", lambda: client)
+    monkeypatch.setattr(chromadb, "EphemeralClient", _noting(seen, client))
     monkeypatch.setattr(rag_benchmarks, "BenchmarkHarness", lambda **_kw: SimpleNamespace(run=lambda *_a: report))
     monkeypatch.setattr("autobot_shared.redis_client.get_async_redis_client", AsyncMock(return_value=None))
 
     await knowledge_rag.run_rag_benchmark(request=SimpleNamespace(split="all", k=5), admin_check=True)
 
-    assert seen == [True, True]
+    assert seen == [True, True, True, True]
 
 
 @pytest.mark.asyncio

@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 from api import code_intelligence as mod
 from utils import celery_task_status
@@ -120,3 +122,82 @@ async def test_the_stored_task_id_does_not_outlive_its_result(world, monkeypatch
     body = await _read()
 
     assert (body["status"], body["task_id"]) == ("pending", "scan-2")
+
+
+def _no_backend(_task_id):
+    """A task whose result backend does not answer."""
+
+    class _Result:
+        id = "scan-1"
+
+        @property
+        def state(self):
+            raise ConnectionError("internal detail")
+
+    return _Result()
+
+
+@pytest.mark.parametrize("unreadable", ["task-id", "task-result", "connection"])
+@pytest.mark.asyncio
+async def test_a_read_that_cannot_see_the_scan_is_a_503_and_queues_nothing(world, monkeypatch, unreadable):
+    await _read()
+    if unreadable == "task-id":
+        monkeypatch.setattr(world.redis, "get", AsyncMock(side_effect=ConnectionError("internal detail")))
+    elif unreadable == "task-result":
+        monkeypatch.setattr(celery_task_status, "AsyncResult", _no_backend)
+    else:
+        monkeypatch.setattr("autobot_shared.redis_client.get_async_redis_client", AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as refused:
+        await _read()
+
+    assert refused.value.status_code == 503
+    assert "internal detail" not in str(refused.value.detail)
+    assert world.queued == ["scan-1"]
+
+
+@pytest.mark.asyncio
+async def test_other_readers_of_an_unreadable_task_still_get_no_result(world, monkeypatch):
+    await _read()
+    monkeypatch.setattr(celery_task_status, "AsyncResult", _no_backend)
+    (key,) = world.redis.values
+
+    assert await celery_task_status.get_latest_task_result(key.removesuffix("latest_task_id")) is None
+
+
+@pytest.mark.asyncio
+async def test_a_scan_whose_id_could_not_be_stored_says_so(world, monkeypatch):
+    said = MagicMock()
+    monkeypatch.setattr(world.redis, "set", AsyncMock(side_effect=ConnectionError("internal detail")))
+    monkeypatch.setattr(celery_task_status.logger, "warning", said)
+
+    body = await _read()
+
+    assert (body["status"], body["task_id"]) == ("pending", "scan-1")
+    assert "could not be stored" in body["message"] and "poll" not in body["message"]
+    assert "ConnectionError" in said.call_args.args and "internal detail" not in str(said.call_args)
+
+
+@pytest.mark.asyncio
+async def test_the_broker_and_the_result_backend_are_asked_off_the_loop(world, monkeypatch):
+    loop_thread, off_loop = threading.get_ident(), []
+
+    class _Result:
+        id, info = "scan-1", None
+
+        @property
+        def state(self):
+            off_loop.append(threading.get_ident() != loop_thread)
+            return "PENDING"
+
+    def delay(*_args):
+        off_loop.append(threading.get_ident() != loop_thread)
+        return SimpleNamespace(id="scan-1")
+
+    monkeypatch.setattr(mod.run_security_analysis, "delay", delay)
+    monkeypatch.setattr(celery_task_status, "AsyncResult", lambda _task_id: _Result())
+
+    await _read()
+    await _read()
+
+    assert off_loop == [True, True]
