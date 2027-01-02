@@ -279,6 +279,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
       deps.reportStatus(deps.t('analytics.codebase.status.indexingFailed', { error: errMsg }), 'indexingFailed')
       deps.notify(deps.t('analytics.codebase.notify.indexingFailed', { error: errMsg }), 'error')
     }
+    if (tracked && status !== 'completed') await pollIntermediateResults() // the poll that was still out is dropped
     if (isStale()) return // the page moved on while the follow-up ran: its job id is not ours to clear
     currentJobId.value = null
     await runStateRead
@@ -314,8 +315,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   }
 
   const pollIntermediateResults = async () => {
-    // Silent: both endpoints write to deps refs via onSuccess, and errors
-    // are logged internally by the composable.
+    // Silent: both endpoints write to deps refs via onSuccess; the composable logs errors.
     const ended = pollSession.guard(), forSource = deps.sourceKey()
     const outdated = () => ended() || forSource !== deps.sourceKey()
     await Promise.all([problemsPollEndpoint.load(undefined, outdated), statsPollEndpoint.load(undefined, outdated)])

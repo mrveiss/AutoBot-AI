@@ -482,6 +482,26 @@ describe('a source switch while a job is tracked (#20513)', () => {
     }
   })
 
+  it.each(['failed', 'cancelled'])('reads the problems and statistics again when the run ends %s with a progress poll still out', async (status) => {
+    const bodies = { a: RUNNING_A as unknown, b: IDLE_B }
+    const { job, deps, holds } = rig(bodies)
+    try {
+      holds['problems:a'] = deferred().promise // never answered
+      holds['stats:a'] = deferred().promise
+      void job.pollJobStatus()
+      await settle()
+      delete holds['problems:a']
+      delete holds['stats:a']
+      bodies.a = { ...DONE_A, status }
+      await job.pollJobStatus()
+      await settle()
+      expect(deps.problemsReport.value).toEqual([{ from: 'a' }])
+      expect(callsTo('/codebase/stats')).toHaveLength(2)
+    } finally {
+      job.stopJobPolling()
+    }
+  })
+
   it('a job of the old source that finishes after the switch does not clear the new source\'s job id', async () => {
     const { job, deps, switchTo } = rig({ a: DONE_A, b: RUNNING_B })
     try {

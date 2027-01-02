@@ -498,8 +498,7 @@ async def test_wrong_signing_key_rejected(rsa_keypair, rsa_keypair_b):
 
 @pytest.mark.asyncio
 async def test_full_verify_denylist_check_failure_denies_token(rsa_keypair):
-    """#16412: is_rs256_jti_revoked raising on the full-verify path (Redis down)
-    denies the token (503) instead of falling through and accepting it."""
+    """#16412: is_rs256_jti_revoked raising on the full-verify path (Redis down) denies the token (503)."""
     pem_priv, pem_pub = rsa_keypair
     token = _make_authority_token(
         pem_priv, claims={"username": "alice", "user_id": "uid-1", "role": "admin", "jti": "jti-full-verify"}
@@ -518,9 +517,7 @@ async def test_full_verify_denylist_check_failure_denies_token(rsa_keypair):
 
 @pytest.mark.asyncio
 async def test_cache_hit_denylist_check_failure_denies_token():
-    """#16412: a cache-hit must also deny the token when the revocation
-    check itself cannot run, not just when it returns True -- otherwise a
-    Redis outage would let every already-cached token sail through."""
+    """#16412: a cache hit also denies the token when the revocation check itself cannot run."""
     cached_claims = {"sub": "alice", "username": "alice", "jti": "jti-cache-hit", "exp": 2**40}
 
     with (
@@ -535,8 +532,7 @@ async def test_cache_hit_denylist_check_failure_denies_token():
 
 @pytest.mark.asyncio
 async def test_full_verify_denylist_check_healthy_accepts_non_revoked_token(rsa_keypair):
-    """Control (#16412): with the revocation check healthy and returning
-    "not revoked", a valid RS256 token carrying a jti is still accepted."""
+    """Control (#16412): a valid RS256 token with a jti that is not revoked is still accepted."""
     pem_priv, pem_pub = rsa_keypair
     token = _make_authority_token(
         pem_priv, claims={"username": "alice", "user_id": "uid-1", "role": "admin", "jti": "jti-healthy"}
@@ -551,11 +547,18 @@ async def test_full_verify_denylist_check_healthy_accepts_non_revoked_token(rsa_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exp", [{"exp": 1}, {}, {"exp": "later"}], ids=["passed", "missing", "unreadable"])
-async def test_a_cache_hit_needs_an_exp_that_has_not_passed(exp):
-    cached = {"username": "alice", "iat": 1, **exp}
-    with patch.object(_oidc_cache_stub, "get_cached_claims", AsyncMock(return_value=cached)):
-        assert await jwks_verifier.verify_authority_token("cached-token") is None
+@pytest.mark.parametrize(
+    ("exp", "user"),
+    [({"exp": 2**40}, "cached"), ({"exp": 1}, None), ({}, "signed"), ({"exp": "later"}, "signed")],
+    ids=["ahead", "passed", "missing", "unreadable"],
+)
+async def test_a_cache_hit_needs_an_exp_and_without_one_the_token_is_verified_in_full(rsa_keypair, exp, user):
+    pem_priv, pem_pub = rsa_keypair
+    token = _make_authority_token(pem_priv, claims={"username": "signed", "user_id": "uid-1", "role": "admin"})
+    hit = AsyncMock(return_value={"username": "cached", "iat": 1, **exp})
+    with _mock_httpx_fetch(_make_jwks(pem_pub)), patch.object(_oidc_cache_stub, "get_cached_claims", hit):
+        claims = await jwks_verifier.verify_authority_token(token)
+    assert (claims and claims["username"]) == user
 
 
 # ---------------------------------------------------------------------------

@@ -456,6 +456,24 @@ async def test_a_peer_that_does_not_read_does_not_hold_the_route():
     ws.close.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_a_check_that_ends_the_relay_while_the_node_is_closing_aborts_the_node_connection():
+    ws = _fake_ws()
+    conn = MagicMock(close=AsyncMock(side_effect=_forever))
+    captured, patches = _wired(resolve=_TARGET)
+    captured["conn"] = conn
+
+    with (
+        patch("api.vnc_proxy.VNC_PROXY_CLOSE_TIMEOUT_S", 60),  # only the cancellation can end the close in time
+        patch("api.vnc_proxy.VNC_PROXY_SESSION_CHECK_INTERVAL_S", 0.5),
+        patch("api.vnc_proxy.read_websocket_session", AsyncMock(return_value=None)),
+    ):
+        await asyncio.wait_for(_run(ws, patches, relay=AsyncMock()), 5)
+
+    conn.transport.abort.assert_called_once_with()
+    assert _close_code(ws) == 4001
+
+
 def test_the_default_limits_end_an_unreadable_session_within_a_minute():
     looks = 2 * vnc_proxy.VNC_PROXY_SESSION_CHECK_TIMEOUT_S + vnc_proxy.VNC_PROXY_SESSION_CHECK_RETRY_DELAY_S
     ends = 3 * vnc_proxy.VNC_PROXY_CLOSE_TIMEOUT_S  # the relay's backstop (twice), then the browser

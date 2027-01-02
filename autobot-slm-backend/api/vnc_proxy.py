@@ -192,11 +192,13 @@ async def _close_browser(websocket: WebSocket, code: int, reason: str) -> None:
 
 
 async def _close_upstream(conn: Any) -> None:
-    """Close the node connection within the time limit, then abort its transport."""
+    """Close the node connection within the time limit; abort its transport after that, or when cancelled."""
     try:
         await _within(VNC_PROXY_CLOSE_TIMEOUT_S, conn.close())
-    except TimeoutError:
+    except (TimeoutError, asyncio.CancelledError) as exc:
         conn.transport.abort()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
 
 
 async def _resolve_target(credential_id: str) -> VncProxyTarget | None:
@@ -228,7 +230,7 @@ async def _relay_to_node(websocket: WebSocket, target: VncProxyTarget, credentia
 
 
 async def _relay_while_allowed(websocket: WebSocket, target: VncProxyTarget, credential_id: str) -> None:
-    """Relay until either side ends or the session check says to close; neither task outlives this call."""
+    """Relay until either side ends or the session check says to close; both tasks are cancelled and waited for."""
     relay = asyncio.create_task(_relay_to_node(websocket, target, credential_id))
     check = asyncio.create_task(_session_withdrawn(websocket))
     try:
