@@ -44,6 +44,25 @@ from .chat_template_loader import render_chat_template
 logger = get_logger(__name__)
 
 
+async def _templated_text(resp: aiohttp.ClientResponse) -> AsyncIterator[str]:
+    """The text of a ``/api/generate`` stream; an error chunk raises, after the text already yielded (#24603)."""
+    from utils.async_stream_processor import PARTIAL_ANSWER_ERROR  # noqa: PLC0415  # lazy, as in ollama.py
+
+    yielded = False
+    async for line in resp.content:
+        decoded = line.decode("utf-8").strip()
+        if not decoded:
+            continue
+        chunk = json.loads(decoded)
+        if error := chunk.get("error"):
+            raise RuntimeError(f"{PARTIAL_ANSWER_ERROR if yielded else 'Ollama stream error'}: {error}")
+        if text := chunk.get("message", {}).get("content", "") or chunk.get("response", ""):
+            yielded = True
+            yield text
+        if chunk.get("done"):
+            break
+
+
 class OllamaProvider(BaseProvider):
     """
     Ollama provider implementation conforming to BaseProvider.
@@ -201,8 +220,6 @@ class OllamaProvider(BaseProvider):
 
     async def _chat_completion_templated(self, request: LLMRequest, chat_template: str) -> LLMResponse:
         """Render ``chat_template`` and POST to /api/generate directly (#4525)."""
-        # Issue #4525: when a chat_template is set, render messages to a
-        # prompt string and POST to /api/generate directly.
         # GH#11488: breaker accounting (Issue #6770) now lives at the
         # BaseProvider._guarded_completion seam — wrapping the same
         # "ollama_service" breaker here again double-counted failures.
@@ -254,6 +271,7 @@ class OllamaProvider(BaseProvider):
             processing_time=data.get("total_duration", 0) / 1e9,
             request_id=request.request_id,
             usage=usage,
+            finish_reason=data.get("done_reason") or "stop",  # "length": cut by num_predict (#24603)
             provider_metadata=self._build_provider_metadata(
                 model_api_name=model,
                 api_kwargs_applied=payload,
@@ -308,15 +326,8 @@ class OllamaProvider(BaseProvider):
         ) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Ollama stream returned HTTP {resp.status}: {await resp.text()}")
-            async for line in resp.content:
-                decoded = line.decode("utf-8").strip()
-                if not decoded:
-                    continue
-                chunk = json.loads(decoded)
-                if text := chunk.get("message", {}).get("content", "") or chunk.get("response", ""):
-                    yield text
-                if chunk.get("done"):
-                    break
+            async for text in _templated_text(resp):
+                yield text
 
     async def is_available(self) -> bool:
         """Return True if the Ollama /api/tags endpoint responds with HTTP 200."""

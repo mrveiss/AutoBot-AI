@@ -21,7 +21,13 @@ from autobot_shared.message_content import image_count
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
 from llm_shared.cache import CachedResponse
-from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest, LLMResponse
+from llm_shared.models import (
+    INCOMPLETE_FINISH_REASON,
+    THINK_OFF_IF_CAPABLE,
+    UNKNOWN_FINISH_REASON,
+    LLMRequest,
+    LLMResponse,
+)
 from llm_shared.run_credentials import AnsweringCredential, watch_answering_credential
 from llm_shared.structured_output import SCHEMA_NAME_KEY
 
@@ -220,6 +226,7 @@ class LLMResponseCacheMixin:
             request_id=request.request_id,
             cached=True,
             metadata=cached.metadata or {},
+            finish_reason=cached.finish_reason or UNKNOWN_FINISH_REASON,
         )
         self._calculate_cache_hit_rate(response)
         return response, slot
@@ -234,6 +241,8 @@ class LLMResponseCacheMixin:
         """
         if not slot or response.error or response.fallback_used or not response.content:
             return
+        if response.finish_reason == INCOMPLETE_FINISH_REASON:  # stopped early: never served again (#24603)
+            return
         cache_key, *keyed_for, sent = slot
         answered_by = [provider.provider_name, request.model_name, _answering(request, provider)]
         if [*answered_by, _answered_on(provider, sent)] != keyed_for:
@@ -246,6 +255,7 @@ class LLMResponseCacheMixin:
                 tokens_used=response.tokens_used,
                 processing_time=response.processing_time,
                 metadata={"request_id": request.request_id},
+                finish_reason=response.finish_reason,
             ),
         )
 

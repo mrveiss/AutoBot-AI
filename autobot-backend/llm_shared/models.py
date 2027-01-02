@@ -138,6 +138,13 @@ class ToolCall:
     arguments: dict
 
 
+#: ``finish_reason`` of an answer that stopped before the model ended it; such an answer is not cached (#24603).
+INCOMPLETE_FINISH_REASON = "incomplete"
+
+#: ``finish_reason`` when nothing recorded why the answer ended (a cache entry stored without one).
+UNKNOWN_FINISH_REASON = "unknown"
+
+
 @dataclass
 class LLMResponse:
     """Structured LLM response"""

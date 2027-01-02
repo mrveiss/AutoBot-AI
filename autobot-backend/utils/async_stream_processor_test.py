@@ -146,3 +146,34 @@ class TestThinkingChunksAndChunkCaps:
 
         assert texts == ["ok"] * 3
         assert sink["prompt_tokens"] == 7 and sink["completion_tokens"] == 3
+
+
+_FAILED = b'{"error": "model runner stopped"}\n'
+
+
+class TestAnAnswerThatStoppedEarly:
+    """#24603: an error after some text is reported, and the final chunk's own text is read."""
+
+    async def test_an_error_after_text_keeps_the_text_and_reports_the_error(self):
+        finish: dict = {}
+
+        content, completed, _ = await process_llm_stream(_FakeResponse([_ANSWER, _FAILED]), finish_sink=finish)
+
+        assert (content, completed) == ("ok", False)
+        assert finish == {"error": "model runner stopped", "done_reason": "incomplete"}
+
+    async def test_a_streaming_caller_gets_the_text_and_then_the_error(self):
+        texts: list = []
+
+        with pytest.raises(RuntimeError, match="incomplete.*model runner stopped"):
+            async for text in iter_llm_stream(_FakeResponse([_ANSWER, _FAILED])):
+                texts.append(text)
+
+        assert texts == ["ok"]
+
+    async def test_text_in_the_done_chunk_is_part_of_the_answer(self):
+        last = b'{"message": {"content": " all"}, "done": true, "done_reason": "stop"}\n'
+
+        content, completed, _ = await process_llm_stream(_FakeResponse([_ANSWER, last]), max_chunks=1)
+
+        assert (content, completed) == ("ok all", True)

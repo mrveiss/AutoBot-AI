@@ -205,7 +205,9 @@ class OllamaRequestExecutor(OllamaResponseMixin):
         """
         if use_streaming:
             response = await self.stream_response(url, headers, data, request_id, model)
-            self.streaming_manager.record_success(model)
+            failed = isinstance(response, dict) and response.get("error")
+            record = self.streaming_manager.record_failure if failed else self.streaming_manager.record_success
+            record(model)
         else:
             response = await self.non_streaming_request(url, headers, data, request_id)
 
@@ -286,6 +288,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
         from utils.async_stream_processor import NO_ANSWER_CONTENT, process_llm_stream
 
         usage: dict = {}  # the final chunk's token counts (#22123)
+        finish: dict = {}  # the final chunk's done_reason
         accumulated_content, completed_successfully, ttft_seconds = await process_llm_stream(
             response,
             provider="ollama",
@@ -293,6 +296,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
             max_total_chunks=self.settings.max_total_chunks,
             max_buffer_size=10 * 1024 * 1024,  # 10MB protection
             usage_sink=usage,
+            finish_sink=finish,
         )
 
         if not completed_successfully:
@@ -312,6 +316,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
             "done": True,
             "completed_successfully": completed_successfully,
             "usage": usage,
+            **finish,
             # Issue #14211: feeds the autobot_llm_time_to_first_token_seconds histogram.
             "time_to_first_token_seconds": ttft_seconds,
         }

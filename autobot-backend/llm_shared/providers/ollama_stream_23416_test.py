@@ -206,3 +206,15 @@ async def test_num_predict_is_sent_only_for_a_callers_own_max_tokens_on_both_pat
     expected = {"num_predict": 2048} if explicit else {}
     assert {k: v for k, v in blocking.items() if k == "num_predict"} == expected
     assert {k: v for k, v in streamed.items() if k == "num_predict"} == expected
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_turn_whose_stream_failed_after_text_carries_the_error_and_the_text():
+    """#24603: the half answer used to come back as a complete one, with no error."""
+    executor = _executor(_Wire([_line(message={"content": "Hel"}), _line(error="model runner stopped")]))
+
+    response = await executor.chat_completion(_request())
+
+    assert (response.content, response.error, response.finish_reason) == ("Hel", "model runner stopped", "incomplete")
+    executor.streaming_manager.record_failure.assert_called_once_with("m")
+    executor.streaming_manager.record_success.assert_not_called()
