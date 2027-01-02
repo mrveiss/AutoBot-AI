@@ -10,15 +10,17 @@ attention, counted once however many reasons it has: not servable (``knowledge/s
 older than the freshness rule allows, its source gone, or an extra copy of another fact. Research-quarantined facts
 are counted apart. Only numbers leave this module.
 
-One computation scans every fact and reads each whole hash, then scores in a worker thread. It is therefore kept for
-``QUALITY_FIGURES_TTL_SECONDS`` per worker process, and callers that arrive together share one computation. A
-failure is kept too, for ``QUALITY_FIGURES_RETRY_SECONDS``, so a store that is down is not scanned on every request.
+One computation scans every fact, keeps of each only what the figures need, then scores in a worker thread. It is
+therefore kept for ``QUALITY_FIGURES_TTL_SECONDS`` per worker process, and callers that arrive together share one
+computation. A failure is kept too, for ``QUALITY_FIGURES_RETRY_SECONDS``, so a store that is down is not scanned on
+every request.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Set
@@ -29,7 +31,13 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.single_flight import SingleFlight
 from knowledge.fact_stream import stream_facts
 from knowledge.quarantine import is_quarantined
-from knowledge.serving import is_servable, is_superseded
+from knowledge.serving import (
+    SUPERSEDED_FIELD,
+    VALIDITY_END_FIELDS,
+    VALIDITY_START_FIELD,
+    is_servable,
+    is_superseded,
+)
 from knowledge.source_liveness import missing_source_ids
 
 logger = get_logger(__name__)
@@ -43,6 +51,40 @@ _READER_FIELDS = ("quality_status", "quality_score", "warnings_count")
 _UNAVAILABLE = {"quality_status": "unavailable", "quality_score": None, "warnings_count": None}
 
 
+#: The metadata the score, the serving rule and the quarantine rule read; nothing else of a fact is kept.
+_FIGURE_METADATA = (
+    *("category", "tags", "title", "created_at", "collection", "verification_status", "is_active"),
+    *(SUPERSEDED_FIELD, VALIDITY_START_FIELD, *VALIDITY_END_FIELDS),
+)
+
+
+class _TextMark:
+    """A fact's text as the figures need it: its length, and whether another fact holds the same."""
+
+    __slots__ = ("_digest", "_length")
+
+    def __init__(self, text: str) -> None:
+        self._digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+        self._length = len(text)
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __hash__(self) -> int:
+        return hash(self._digest)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _TextMark) and other._digest == self._digest
+
+
+def _trimmed(fact: Dict[str, Any]) -> Dict[str, Any]:
+    metadata = fact.get("metadata")
+    if isinstance(metadata, dict) and metadata:
+        # The score asks whether there is any metadata, so a fact with none of these keys stays non-empty.
+        metadata = {key: metadata[key] for key in _FIGURE_METADATA if key in metadata} or {"kept": False}
+    return {**fact, "content": _TextMark(fact.get("content") or ""), "metadata": metadata}
+
+
 async def _read_facts(kb: Any) -> List[Dict[str, Any]]:
     """Every fact, superseded and quarantined ones included, each with its vectorization stamp."""
 
@@ -51,6 +93,7 @@ async def _read_facts(kb: Any) -> List[Dict[str, Any]]:
         if fact:
             stamp = data.get(b"vectorization_status") or data.get("vectorization_status")
             fact["vectorization_status"] = decode_redis_value(stamp) if stamp else None
+            fact = _trimmed(fact)
         return fact
 
     kb.ensure_initialized()

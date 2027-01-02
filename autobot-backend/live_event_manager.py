@@ -77,7 +77,7 @@ _VALID_PREFIXES = {
     # `/api/canvas/{id}/ws` that the backend never served, and serving it would
     # have made a third parallel delivery system of the kind principle 1 names.
     "canvas",
-    # #23560: knowledge-change events, filtered per subscriber (`_send_checked`).
+    # #23560: knowledge-change events, filtered per subscriber (`_cut_for_reader`).
     "knowledge",
 }
 
@@ -90,15 +90,18 @@ def _is_valid_channel(channel: str) -> bool:
     return len(parts) == 2 and parts[0] in _VALID_PREFIXES and bool(parts[1])
 
 
-async def _send_checked(ws: WebSocket, message: dict) -> None:
-    """Send one queued message; a knowledge change is cut to what this socket's user may read (#23560)."""
+async def _cut_for_reader(ws: WebSocket, message: dict) -> dict | None:
+    """One queued message as this socket's user gets it: a knowledge change is cut to what they may read (#23560)."""
     # Only events carry knowledge; a control frame (`resync`) has nothing to cut and must arrive.
     if message.get("type") == "live_event" and message.get("channel", "").startswith("knowledge:"):
         from knowledge.change_events import for_subscriber  # lazy: the knowledge layer imports this module
 
-        message = await for_subscriber(ws, message)
-    if message is not None:
-        await ws.send_json(message)
+        return await for_subscriber(ws, message)
+    return message
+
+
+async def _send_json(ws: WebSocket, message: dict) -> None:
+    await ws.send_json(message)
 
 
 class LiveEventManager:
@@ -156,7 +159,8 @@ class LiveEventManager:
                 await self._drop_client(ws)
 
             self._senders[key] = ClientSender(
-                partial(_send_checked, ws),
+                partial(_send_json, ws),
+                prepare=partial(_cut_for_reader, ws),
                 namespace=DROP_NS_LIVE_EVENTS,
                 failure_reason=DROP_REASON_CLIENT_SEND_FAILED,
                 on_drop=on_drop,

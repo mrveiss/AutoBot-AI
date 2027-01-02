@@ -4,6 +4,9 @@
 # Author: mrveiss
 """The knowledge-change event: noted where a write commits, sent only to those who may read it (#23560)."""
 
+import asyncio
+import uuid
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,8 +17,14 @@ import live_event_manager as lem
 from api.live_events import _authorize_channel
 from autobot_memory_graph.entities import EntityOperationsMixin
 from autobot_memory_graph.relations import RelationOperationsMixin
-from knowledge import change_events, fact_store
+from autobot_shared.eventually import eventually
+from autobot_shared.ssot_config import config
+from initialization import lifespan_shutdown
+from knowledge import change_events, fact_store, tenant_groups
 from models.knowledge_fact import KnowledgeFact
+from services import kb_wipe_action
+from services.mcp_admin_access import current_role_of
+from services.workflow_automation import command_step
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 _CHANNEL = change_events.KNOWLEDGE_CHANGES_CHANNEL
@@ -24,6 +33,7 @@ _BOB = {"username": "bob", "user_id": "bob", "role": "user"}
 _ADMIN = {"username": "root", "user_id": "root", "role": "admin"}
 _PRIVATE = {"owner_id": "alice", "visibility": "private"}
 _PUBLIC = {"owner_id": "alice", "visibility": "system"}
+_QUARANTINED = {**_PUBLIC, "collection": config.research_quarantine_collection}
 
 
 class _Socket:
@@ -49,10 +59,21 @@ async def nothing_pending(monkeypatch):
     """Each test flushes by hand: no window runs out in the middle of one."""
     monkeypatch.setattr(change_events, "COALESCE_SECONDS", 60.0)
     change_events._pending.clear()
+    change_events._unlisted = False
     yield
     change_events._pending.clear()
+    change_events._unlisted = False
     if change_events._flush_task is not None:
         change_events._flush_task.cancel()
+
+
+@pytest.fixture(autouse=True)
+def account_roles(monkeypatch) -> dict:
+    """The role each account holds now: as it signed in, unless a test changes it."""
+    roles = {user["user_id"]: user["role"] for user in (_ALICE, _BOB, _ADMIN)}
+    monkeypatch.setattr("services.mcp_admin_access.current_role_of", AsyncMock(side_effect=roles.get))
+    monkeypatch.setattr("auth_middleware.get_auth_middleware", lambda: SimpleNamespace(enable_auth=True))
+    return roles
 
 
 @pytest.fixture
@@ -184,9 +205,7 @@ async def test_a_relation_between_facts_needs_both_to_be_readable(sockets, monke
 
 async def test_a_control_frame_reaches_the_socket_unfiltered(sockets) -> None:
     resync = {"type": "resync", "channel": _CHANNEL, "reason": "relay_interrupted"}
-    await lem._send_checked(sockets.bob, resync)
-
-    assert sockets.bob.messages == [resync]
+    assert await lem._cut_for_reader(sockets.bob, resync) == resync
 
 
 @pytest.mark.parametrize("damaged", [["not", "a", "dict"], "text", 7])
@@ -230,3 +249,166 @@ async def test_a_failed_publish_does_not_fail_the_write(monkeypatch, stored) -> 
 @pytest.mark.parametrize("channel, allowed", [(_CHANNEL, True), ("knowledge:bob", False)])
 async def test_only_the_one_knowledge_channel_can_be_subscribed(channel, allowed) -> None:
     assert await _authorize_channel(channel, _ALICE) is allowed
+
+
+async def test_stopping_publishes_what_waits_and_ends_the_task(published) -> None:
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+    task = change_events._flush_task
+
+    await change_events.stop_change_events()
+
+    published.assert_awaited_once()
+    assert task.done() and change_events._flush_task is None and change_events._pending == {}
+
+
+async def test_app_shutdown_delivers_a_change_still_waiting(sockets, monkeypatch) -> None:
+    monkeypatch.setattr(lem, "get_live_event_manager", lambda: sockets.manager)
+    monkeypatch.setattr("event_manager.get_event_manager", lambda: SimpleNamespace(shutdown=AsyncMock()))
+    report = MagicMock()
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+
+    await lifespan_shutdown.stop_event_client_senders(report)
+
+    assert sockets.bob.ids() == ["f1"]
+    report.failed.assert_not_called()
+
+
+async def test_a_publish_cut_short_keeps_what_it_took(monkeypatch) -> None:
+    monkeypatch.setattr("events.bus.publish_event", AsyncMock(side_effect=asyncio.CancelledError))
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+
+    with pytest.raises(asyncio.CancelledError):
+        await change_events.flush()
+
+    assert _noted() == {"f1": "added"}
+
+
+@pytest.mark.parametrize("notes, listed, more", [(2, 2, False), (5, 2, True)], ids=["within", "past"])
+async def test_past_the_bound_the_event_says_there_is_more(sockets, monkeypatch, notes, listed, more) -> None:
+    monkeypatch.setattr(change_events, "MAX_PENDING_CHANGES", 2)
+    for number in range(notes):
+        change_events.note_fact_change(f"f{number}", "added", None, _PUBLIC)
+    assert len(change_events._pending) == listed
+
+    await sockets.deliver()
+
+    [message] = sockets.bob.messages
+    assert len(sockets.bob.ids()) == listed and message["payload"]["more"] is more
+
+
+@pytest.mark.parametrize(
+    "before, after, told",
+    [
+        (None, _QUARANTINED, False),
+        (_QUARANTINED, None, False),
+        (_QUARANTINED, _QUARANTINED, False),
+        (_QUARANTINED, _PUBLIC, True),
+        (_PUBLIC, _QUARANTINED, True),
+    ],
+    ids=["added", "removed", "edited", "released", "withdrawn"],
+)
+async def test_a_quarantined_version_is_told_to_nobody(sockets, before, after, told) -> None:
+    change_events.note_fact_change("q1", "updated", before, after)
+    await sockets.deliver()
+
+    for socket in (sockets.alice, sockets.bob, sockets.admin):
+        assert socket.ids() == (["q1"] if told else [])
+
+
+async def test_a_relation_to_a_quarantined_fact_is_told_to_nobody(sockets, monkeypatch) -> None:
+    rows = {"open": {"metadata": _PUBLIC}, "held": {"metadata": _QUARANTINED}}
+    monkeypatch.setattr(fact_store, "load_fact", AsyncMock(side_effect=rows.get))
+
+    change_events.note_fact_relation_change("open", "related_to", "held", "added")
+    await sockets.deliver()
+
+    assert sockets.admin.messages == [] and sockets.alice.messages == []
+
+
+@pytest.mark.parametrize("role_now, ids", [("admin", ["e1"]), ("user", []), (None, [])])
+async def test_the_role_is_read_again_for_an_administrators_socket(sockets, account_roles, role_now, ids) -> None:
+    account_roles["root"] = role_now
+    change_events.note_graph_change("entity", "e1", "added")
+
+    await sockets.deliver()
+
+    assert sockets.admin.ids() == ids
+
+
+@pytest.mark.parametrize("active, told", [(True, True), (False, False)], ids=["active", "deactivated"])
+async def test_a_deactivated_administrators_open_socket_loses_what_is_for_administrators(
+    sockets, monkeypatch, active, told
+) -> None:
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    account = SimpleNamespace(is_active=active, deleted_at=None, is_platform_admin=True)
+    monkeypatch.setattr("services.mcp_admin_access.current_role_of", current_role_of)  # the real lookup
+    monkeypatch.setattr(command_step, "db_session_context", session)
+    monkeypatch.setattr(command_step.UserService, "get_user", AsyncMock(return_value=account))
+    user_id = str(uuid.uuid4())
+    admin = _Socket({"username": "gone", "user_id": user_id, "role": "admin"})
+    await sockets.manager.subscribe(admin, _CHANNEL)
+    change_events.note_graph_change("entity", "e1", "added")
+    change_events.note_fact_change("theirs", "added", None, _PRIVATE)
+
+    await sockets.deliver()
+
+    assert sorted(admin.ids()) == (["e1", "theirs"] if told else [])
+
+
+async def test_a_note_made_during_a_publish_cut_short_is_merged_with_what_was_taken(monkeypatch) -> None:
+    async def noted_again_then_cut(*_args, **_kwargs):
+        change_events.note_fact_change("f1", "updated", None, _PRIVATE)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr("events.bus.publish_event", noted_again_then_cut)
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+
+    with pytest.raises(asyncio.CancelledError):
+        await change_events.flush()
+
+    assert _noted() == {"f1": "added"}
+    assert len(change_events._pending[("fact", "f1")]["scopes"]) == 2
+
+
+async def test_unknown_teams_skip_the_event_for_that_reader_only(sockets, monkeypatch) -> None:
+    lookup = AsyncMock(side_effect=lambda user_id, _org: None if user_id == "bob" else [])
+    monkeypatch.setattr(tenant_groups, "team_ids_of", lookup)
+    change_events.note_fact_change("shared", "added", None, _PUBLIC)
+    change_events.note_fact_change("mine", "added", None, _PRIVATE)
+
+    await sockets.deliver()
+
+    assert sockets.bob.messages == []
+    assert sorted(sockets.alice.ids()) == ["mine", "shared"]
+    assert lookup.await_count == 3, "once for each reader, whatever the number of audiences"
+
+
+async def test_a_lookup_that_does_not_answer_keeps_the_socket(sockets, monkeypatch) -> None:
+    async def never(_user_id, _org_id):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(tenant_groups, "team_ids_of", never)
+    monkeypatch.setattr("events.client_sender.CLIENT_SEND_TIMEOUT_S", 0.05)
+    resync = {"type": "resync", "channel": _CHANNEL, "reason": "relay_interrupted"}
+    change_events.note_fact_change("shared", "added", None, _PUBLIC)
+    await change_events.flush()
+    sockets.manager._senders[id(sockets.bob)].enqueue(resync)
+
+    await eventually(lambda: sockets.bob.messages == [resync])
+    assert id(sockets.bob) in sockets.manager._senders
+
+
+async def test_a_wipe_tells_every_reader_there_is_more_and_lists_nothing(sockets, monkeypatch) -> None:
+    monkeypatch.setattr(kb_wipe_action, "execute_redis", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(kb_wipe_action, "clear_chroma", AsyncMock())
+    await sockets.deliver()
+    assert sockets.bob.messages == []
+
+    await kb_wipe_action._wipe(MagicMock(), {"redis": [], "collections": []}, False)
+    await sockets.deliver()
+
+    [message] = sockets.bob.messages
+    assert message["payload"] == {"changes": [], "more": True}

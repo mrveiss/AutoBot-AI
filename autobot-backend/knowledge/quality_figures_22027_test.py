@@ -184,3 +184,17 @@ async def test_a_source_counts_as_missing_when_it_was_seen_gone_or_not_there() -
 
         with patch("knowledge.source_liveness.get_async_session_factory", return_value=factory):
             assert await missing_source_ids() == {"gone", "absent"}
+
+
+@pytest.mark.asyncio
+async def test_only_what_the_figures_need_is_kept_of_a_fact() -> None:
+    kb = _KB()
+    kb.put("one", content="x" * 500, metadata={"category": "ops", "notes": "y" * 500})
+    kb.put("two", content="x" * 500, metadata={"notes": "only"})
+
+    kept = {fact["fact_id"]: fact for fact in await figures_module._read_facts(kb)}
+
+    assert kept["one"]["metadata"] == {"category": "ops"}
+    assert kept["two"]["metadata"], "a fact with metadata still has some"
+    text = kept["one"]["content"]
+    assert not isinstance(text, str) and len(text) == 500 and text == kept["two"]["content"]

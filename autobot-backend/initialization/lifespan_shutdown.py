@@ -225,9 +225,11 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
 async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     """Cancel and await every per-client event writer task (#23255)."""
     from event_manager import get_event_manager
+    from knowledge.change_events import stop_change_events
     from live_event_manager import get_live_event_manager
 
     try:
+        await stop_change_events()  # noted knowledge changes are published while the writers still run
         # Each shutdown() drains its queued events (bounded by the send timeout) before stopping writers.
         await get_live_event_manager().shutdown()
         await get_event_manager().shutdown()
