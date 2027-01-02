@@ -92,10 +92,6 @@ process autobot-backend/content_reach/_url_guard.py:_robots_cache
 process autobot-backend/content_reach/registry.py:ContentSourceRegistry._chains
 process autobot-backend/content_reach/registry.py:ContentSourceRegistry._probe_cache
 process autobot-backend/dependencies.py:DependencyCache._cache
-process autobot-backend/dependency_container.py:AsyncServiceContainer._initialized_services
-process autobot-backend/dependency_container.py:AsyncServiceContainer._instances
-process autobot-backend/dependency_container.py:AsyncServiceContainer._services
-process autobot-backend/dependency_container.py:AsyncServiceContainer._shutdown_hooks
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.session_clients
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.websocket_clients
 process autobot-backend/enterprise_feature_manager.py:EnterpriseFeatureManager.features
@@ -140,7 +136,6 @@ process autobot-backend/llm_shared/cache.py:LLMResponseCache._memory_cache_acces
 process autobot-backend/llm_shared/cache.py:LLMResponseCache._metrics
 process autobot-backend/llm_shared/decisions.py:_BACKENDS
 process autobot-backend/llm_shared/fallback_chain.py:FallbackChainManager._chains
-process autobot-backend/llm_shared/observability/registry.py:_registry
 process autobot-backend/llm_shared/optimization/connection_pool.py:ConnectionPoolManager._clients
 process autobot-backend/llm_shared/optimization/connection_pool.py:ConnectionPoolManager._configs
 process autobot-backend/llm_shared/optimization/connection_pool.py:ConnectionPoolManager._metrics
@@ -210,14 +205,6 @@ process autobot-backend/services/agent_terminal/session_workspace.py:_retries
 process autobot-backend/services/agent_terminal/session_workspace.py:_unscoped_retries
 process autobot-backend/services/agent_terminal/workspace_fence.py:_runs
 process autobot-backend/services/agent_terminal/workspace_fence.py:_shells
-process autobot-backend/services/approval_execution.py:_ADMIN_ONLY
-process autobot-backend/services/approval_execution.py:_DECISION_REVIEWS
-process autobot-backend/services/approval_execution.py:_DECLINED_HANDLERS
-process autobot-backend/services/approval_execution.py:_FREE_TEXT_KEYS
-process autobot-backend/services/approval_execution.py:_PROPOSERS
-process autobot-backend/services/approval_execution.py:_REGISTRY
-process autobot-backend/services/approval_execution.py:_RESUME_HANDLERS
-process autobot-backend/services/approval_execution.py:_SERVER_ONLY
 process autobot-backend/services/audit/audit.py:_CROSS_THREAD_WRITES
 process autobot-backend/services/backend_restart.py:_dispatch
 process autobot-backend/services/captcha_human_loop.py:CaptchaHumanLoop._pending_resolutions
@@ -409,8 +396,6 @@ process autobot_shared/browser/registry.py:_BACKENDS
 process autobot_shared/chat_model_context.py:_thinking_by_session
 process autobot_shared/circuit_breaker.py:CircuitBreakerManager.circuit_breakers
 process autobot_shared/coordination/collection_lease.py:_Renewer._due
-process autobot_shared/egress_allowlist.py:_providers
-process autobot_shared/egress_allowlist.py:_sources
 process autobot_shared/env_registry_core.py:REGISTRY
 process autobot_shared/error_boundaries/boundary_manager.py:ErrorBoundaryManager.error_reports
 process autobot_shared/error_boundaries/boundary_manager.py:ErrorBoundaryManager.recovery_handlers

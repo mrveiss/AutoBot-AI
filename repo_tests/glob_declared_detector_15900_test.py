@@ -13,7 +13,7 @@ fixtures are test data, so the sweep skips this file (``_SELF_AND_ITS_RECORD``).
 from __future__ import annotations
 
 import pytest
-from repo_tests import _glob_prefix_reads
+from repo_tests import _glob_built_patterns, _glob_prefix_reads
 from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
 from repo_tests._python_filter_match import _filter_patterns
 from repo_tests.glob_declared_reads_15900_test import (
@@ -247,8 +247,21 @@ def test_the_pattern_still_matches_every_declaration_form() -> None:
         'ext = "md"\nmatch value:\n    case ext:\n        PATTERN = f"*.{ext}"\n',
         'ext = "md"\ntry:\n    run()\nexcept Exception as ext:\n    PATTERN = f"*.{ext}"\n',
         'def sorted(xs):\n    return ["txt"]\nPATTERNS = [f"*.{ext}" for ext in sorted(["md"])]\n',
+        'EXTS = {"md"}\nEXTS.symmetric_difference_update({"txt"})\nPATTERNS = [f"*.{ext}" for ext in EXTS]\n',
+        'ext = "md"\nclass C:\n    PATTERN = f"*.{ext}"\n    ext = "txt"\n',
+        'ext = "md"\nclass C:\n    if flag:\n        ext = "txt"\n    PATTERN = f"*.{ext}"\n',
     ],
-    ids=["filled-by-alias", "global-write", "nonlocal-write", "match-capture", "except-name", "shadowed-sorted"],
+    ids=[
+        "filled-by-alias",
+        "global-write",
+        "nonlocal-write",
+        "match-capture",
+        "except-name",
+        "shadowed-sorted",
+        "symmetric-difference",
+        "class-read-before-its-binding",
+        "class-binding-not-certain",
+    ],
 )
 def test_a_name_rebound_out_of_sight_is_not_read_as_its_literal(source: str) -> None:
     assert unresolved_patterns_in(source) == {"f'*.{ext}'"}
@@ -268,3 +281,32 @@ def test_a_name_assigned_inside_a_comprehension_belongs_to_the_scope_around_it()
     source = 'ext = "md"\nchanges = [(ext := "txt") for _ in (0,)]\nPATTERN = f"*.{ext}"\n'
     assert glob_declarations_in(source) == {"*.md", "*.txt"}
     assert unresolved_patterns_in(source) == set()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'ext = "md"\nclass C:\n    ext = "txt"\n    PATTERN = f"*.{ext}"\n',
+        'class C:\n    for ext in ("txt",):\n        PATTERN = f"*.{ext}"\n',
+    ],
+    ids=["assigned-above", "own-loop"],
+)
+def test_a_class_body_reads_what_it_has_already_bound(source: str) -> None:
+    assert glob_declarations_in(source) == {"*.txt"}
+    assert unresolved_patterns_in(source) == set()
+
+
+def test_a_collection_past_the_limit_is_given_up_before_it_is_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """400 entries starred 400 times are 160,000; the first 65 read already say it cannot be declared."""
+    read: list[object] = []
+    values = _glob_built_patterns._Resolver.values
+
+    def counted(self, node, depth=0):
+        read.append(node)
+        return values(self, node, depth)
+
+    monkeypatch.setattr(_glob_built_patterns._Resolver, "values", counted)
+    many, starred = ", ".join(['"md"'] * 400), ", ".join(["*A"] * 400)
+    source = f'A = ({many})\nB = ({starred})\nPATTERNS = [f"*.{{ext}}" for ext in B]\n'
+    assert unresolved_patterns_in(source) == {"f'*.{ext}'"}
+    assert len(read) < 200, f"{len(read)} values read for a limit of 64"

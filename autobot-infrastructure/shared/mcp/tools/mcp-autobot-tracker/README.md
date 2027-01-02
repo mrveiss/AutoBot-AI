@@ -97,6 +97,7 @@ The installer automatically configures Claude Desktop. Manual configuration:
 - `AUTOBOT_REDIS_PASSWORD`, `AUTOBOT_REDIS_USERNAME` (`REDIS_PASSWORD`, `REDIS_USERNAME` win, as in the platform's client): Redis AUTH. The installers put the password only in `redis.env` (mode 600), which the service reads. They never write it into the unit or the Claude Desktop config: for Claude Desktop, add it to the `env` block yourself and keep that file private.
 - `AUTOBOT_REDIS_TLS_ENABLED=true` with `AUTOBOT_REDIS_TLS_PORT`, and `AUTOBOT_TLS_CA_PATH`, `AUTOBOT_TLS_CERT_PATH`, `AUTOBOT_TLS_KEY_PATH` for the certificates. The tracker has no default certificate directory: set the paths.
 - `AUTOBOT_REDIS_HOST`, `AUTOBOT_REDIS_PORT`: the Redis endpoint. There is no built-in host; a missing value stops the tracker with a message naming it.
+- Service hosts: `AUTOBOT_BACKEND_HOST`, `AUTOBOT_FRONTEND_HOST`, `AUTOBOT_NPU_WORKER_HOST`, `AUTOBOT_AI_STACK_HOST`, `AUTOBOT_BROWSER_SERVICE_HOST`. The old bare names (`MAIN_MACHINE_IP` and the `*_VM_IP` ones) still work for one release.
 - `MCP_TRACKER_PROJECT_ROOT`, `MCP_TRACKER_LOG_DIR`: the project root and the directory of the watched logs (`data/logs` under it). `redis-env.sh` sets both; the installer creates the logs there.
 - `MCP_TRACKER_REDIS_DB`, `MCP_TRACKER_REDIS_KNOWLEDGE_DB`, `MCP_TRACKER_REDIS_MAIN_DB`, `MCP_TRACKER_REDIS_AUDIT_DB`: database numbers, derived from `redis-databases.yaml`. `install.sh` writes all of these settings; by hand, run `. ./redis-env.sh` in the tracker directory and re-run the installer after a number changes.
 - `validate-fixes.cjs` also needs `AUTOBOT_BACKEND_HOST` and `AUTOBOT_BACKEND_TLS_PORT` (`redis-env.sh` sets them too), and accepts a backend certificate from the CA in `AUTOBOT_TLS_CA_PATH`.
@@ -219,8 +220,8 @@ System Logs → Background Monitor → Redis Storage → MCP Resources
 
 ### Manual Testing
 ```bash
-# Test Redis connection, with the settings the service uses (install.sh writes them to redis.env)
-./test-mcp-tracker.sh
+# Test Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 
 # Test service
 systemctl status autobot-mcp-tracker.service
@@ -238,8 +239,8 @@ systemctl status autobot-mcp-tracker.service
 # Check logs
 journalctl -u autobot-mcp-tracker.service -f
 
-# Check Redis connection, with the settings the service uses
-./test-mcp-tracker.sh
+# Check Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 ```
 
 **Claude Desktop not seeing MCP server**
