@@ -4,11 +4,14 @@
 # Author: mrveiss
 """Unit tests for LLC outbound PM sync (GH#8257)."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from llc.sync.outbound_sync import (
     _DEFAULT_STATUS_MAP,
     LLCOutboundSyncService,
@@ -390,3 +393,25 @@ async def test_dispatch_jira_transitioned_uses_numeric_transition_id():
             "update_issue_status",
             {"issue_key": "PROJ-10", "transition_id": "21"},
         )
+
+
+@pytest.mark.asyncio
+async def test_the_subscriber_hands_on_published_messages_only():
+    """The subscription's confirmation is not a work item event."""
+    pubsub = QueuePubSub()
+    redis = MagicMock()
+    redis.pubsub = MagicMock(return_value=pubsub)
+    service = LLCOutboundSyncService()
+    service._handle_message = AsyncMock()
+
+    with patch("llc.sync.outbound_sync.get_async_redis_client", AsyncMock(return_value=redis)):
+        running = asyncio.create_task(service._run())
+        try:
+            await eventually(lambda: pubsub.channels, watch=running)
+            pubsub.put(b"{}", b"llc:work_item:created", kind="pmessage")
+            await eventually(lambda: service._handle_message.await_count == 1, watch=running)
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    assert service._handle_message.await_args.args[0]["type"] == "pmessage"

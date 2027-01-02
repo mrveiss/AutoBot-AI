@@ -18,6 +18,7 @@ via importlib — matching the approach used in other SLM unit tests that avoid 
 """
 
 import asyncio
+import contextlib
 import importlib.util
 import json
 import logging
@@ -30,6 +31,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 
 # ---------------------------------------------------------------------------
 # Bootstrap — must happen before any import of rbac_middleware
@@ -123,6 +127,17 @@ _GRANT_SCOPE_SPEC = importlib.util.spec_from_file_location(
 )
 sys.modules[_GRANT_SCOPE_SPEC.name] = importlib.util.module_from_spec(_GRANT_SCOPE_SPEC)
 _GRANT_SCOPE_SPEC.loader.exec_module(sys.modules[_GRANT_SCOPE_SPEC.name])
+
+# #24624: the listener waits through the shared helper. Load it for real, with its one
+# setting given, so no pydantic settings are read.
+_redis_config_mod = MagicMock()
+_redis_config_mod.SOCKET_TIMEOUT_S = 5.0
+sys.modules["autobot_shared.redis_management.config"] = _redis_config_mod
+_SUBSCRIPTION_SPEC = importlib.util.spec_from_file_location(
+    "autobot_shared.redis_subscription", _SHARED_ROOT / "redis_subscription.py"
+)
+sys.modules[_SUBSCRIPTION_SPEC.name] = importlib.util.module_from_spec(_SUBSCRIPTION_SPEC)
+_SUBSCRIPTION_SPEC.loader.exec_module(sys.modules[_SUBSCRIPTION_SPEC.name])
 
 # Load the module under test directly (bypasses __init__ import chain).
 # The restore block MUST run even if exec_module() raises, or a bad stub here
@@ -473,68 +488,58 @@ class TestPermissionCheckHelpers:
 # ---------------------------------------------------------------------------
 # 6. Pub/sub invalidation listener clears L1
 #
-# Strategy: after yielding test messages, fake_listen raises CancelledError so
-# the while-True reconnect loop terminates cleanly without needing a real timer.
+# Strategy: the listener runs on a queue-fed subscription. Entries are cached only
+# after its first confirmation was taken, then messages are published to it.
 # ---------------------------------------------------------------------------
+
+
+@contextlib.asynccontextmanager
+async def _listening():
+    """The listener on a stand-in subscription that has taken its first confirmation."""
+    pubsub = QueuePubSub()
+    redis = AsyncMock()
+    redis.pubsub = MagicMock(return_value=pubsub)
+    with patch.object(_rbac_mod, "get_async_redis_client", AsyncMock(return_value=redis)):
+        task = asyncio.create_task(_rbac_mod._run_invalidation_listener())
+        try:
+            await eventually(lambda: pubsub.channels and pubsub.queue.empty(), watch=task)
+            yield pubsub, task
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+def _cache(*user_ids):
+    for user_id in user_ids:
+        _rbac_mod._permission_cache[user_id] = ({"perm"}, time.time())
 
 
 class TestPubSubListener:
     @pytest.mark.asyncio
     async def test_listener_clears_single_user_on_message(self):
-        user_id = _fresh_uuid()
-        _rbac_mod._permission_cache[str(user_id)] = ({"perm"}, time.time())
+        user_id, other = str(_fresh_uuid()), str(_fresh_uuid())
+        async with _listening() as (pubsub, task):
+            _cache(user_id, other)
+            pubsub.put(json.dumps({"user_id": user_id}))
+            await eventually(lambda: user_id not in _rbac_mod._permission_cache, watch=task)
 
-        messages = [
-            {"type": "subscribe", "data": 1},
-            {"type": "message", "data": json.dumps({"user_id": str(user_id)})},
-        ]
-
-        async def fake_listen():
-            for msg in messages:
-                yield msg
-            raise asyncio.CancelledError
-
-        pubsub = MagicMock()
-        pubsub.subscribe = AsyncMock()
-        pubsub.listen = fake_listen
-
-        redis = AsyncMock()
-        redis.pubsub = MagicMock(return_value=pubsub)
-
-        with patch.object(_rbac_mod, "get_async_redis_client", AsyncMock(return_value=redis)):
-            try:
-                await _rbac_mod._run_invalidation_listener()
-            except asyncio.CancelledError:
-                pass
-
-        assert str(user_id) not in _rbac_mod._permission_cache
+            assert other in _rbac_mod._permission_cache
 
     @pytest.mark.asyncio
     async def test_listener_clears_all_on_empty_user_id_message(self):
-        for _ in range(3):
-            _rbac_mod._permission_cache[str(_fresh_uuid())] = ({"perm"}, time.time())
+        async with _listening() as (pubsub, task):
+            _cache(*(str(_fresh_uuid()) for _ in range(3)))
+            pubsub.put(json.dumps({}))
 
-        messages = [{"type": "message", "data": json.dumps({})}]
+            await eventually(lambda: not _rbac_mod._permission_cache, watch=task)
 
-        async def fake_listen():
-            for msg in messages:
-                yield msg
-            raise asyncio.CancelledError
+    @pytest.mark.asyncio
+    async def test_a_renewed_subscription_clears_once(self):
+        async with _listening() as (pubsub, task):
+            _cache(str(_fresh_uuid()))
+            pubsub.put(1, _rbac_mod._PUBSUB_CHANNEL, kind="subscribe")
 
-        pubsub = MagicMock()
-        pubsub.subscribe = AsyncMock()
-        pubsub.listen = fake_listen
-
-        redis = AsyncMock()
-        redis.pubsub = MagicMock(return_value=pubsub)
-
-        with patch.object(_rbac_mod, "get_async_redis_client", AsyncMock(return_value=redis)):
-            try:
-                await _rbac_mod._run_invalidation_listener()
-            except asyncio.CancelledError:
-                pass
-
-        assert _rbac_mod._permission_cache == {}
+            await eventually(lambda: not _rbac_mod._permission_cache, watch=task)
 
 
 # ---------------------------------------------------------------------------

@@ -10,8 +10,10 @@ all original functionality while reducing nesting depth.
 """
 
 import ast
+import asyncio
 import importlib
 import inspect
+import json
 import sys
 import textwrap
 import types
@@ -19,6 +21,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueueSyncPubSub
 from llm_shared.models import LLMResponse
 from task_handlers import TaskExecutor
 from tests.helpers._llm_service_double import make_llm_service_double
@@ -403,7 +407,7 @@ if __name__ == "__main__":
 async def test_the_legacy_listener_does_not_claim_readiness():
     """Nothing publishes to the channel (#17290): the log must say so, not that the worker is listening."""
     pubsub = MagicMock()
-    pubsub.listen.return_value = iter(())
+    pubsub.subscribed = False
     log = MagicMock()
     with patch("worker_node.get_redis_client", return_value=None):
         worker = WorkerNode()
@@ -420,3 +424,25 @@ async def test_the_legacy_listener_does_not_claim_readiness():
     log.warning.assert_called_once()
     assert "nothing publishes to it" in log.warning.call_args.args[0]
     assert channel in log.warning.call_args.args
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_listener_waits_in_a_thread_and_takes_a_task():
+    """The event loop goes on while the synchronous client waits; a published task still reaches the worker."""
+    pubsub = QueueSyncPubSub()
+    with patch("worker_node.get_redis_client", return_value=None):
+        worker = WorkerNode()
+    worker.redis_client = MagicMock()
+    worker.redis_client.pubsub.return_value = pubsub
+    worker._process_and_respond = AsyncMock()
+
+    listening = asyncio.create_task(worker.listen_for_tasks())
+    try:
+        await eventually(lambda: pubsub.channels, watch=listening)
+        pubsub.put(json.dumps({"task_id": "t1"}))  # queued from the loop: it runs while the thread waits
+        await eventually(lambda: worker._process_and_respond.await_count == 1, watch=listening)
+    finally:
+        listening.cancel()
+        await asyncio.gather(listening, return_exceptions=True)
+
+    worker._process_and_respond.assert_awaited_once_with({"task_id": "t1"})

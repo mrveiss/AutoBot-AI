@@ -14,6 +14,7 @@ import json
 import os
 import platform
 import sys
+import threading
 from typing import Any, Dict
 
 import psutil
@@ -21,6 +22,7 @@ import psutil
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.gpu_telemetry import parse_nvidia_value, query_nvidia_gpus
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_subscription import subscription_messages_sync
 from constants.threshold_constants import TimingConstants
 
 logger = get_logger(__name__)
@@ -429,24 +431,32 @@ class WorkerNode:
         In local mode: Runs indefinitely without external task listening.
         """
         if self.redis_client:
-            pubsub = self.redis_client.pubsub()
-            pubsub.subscribe(LEGACY_TASK_CHANNEL)
-            logger.warning(
-                "Worker %s subscribed to the legacy channel '%s'; nothing publishes to it, so no task will arrive",
-                self.worker_id,
-                LEGACY_TASK_CHANNEL,
-            )
+            await self._listen_on_redis()
+        else:
+            logger.info(f"Worker {self.worker_id} running in local task execution mode. " "No external task listening.")
+            while True:
+                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_DELAY * 2)
 
-            for message in pubsub.listen():
+    async def _listen_on_redis(self):
+        """Take tasks from the legacy channel; each blocking step runs in a thread."""
+        pubsub = self.redis_client.pubsub()
+        await asyncio.to_thread(pubsub.subscribe, LEGACY_TASK_CHANNEL)
+        logger.warning(
+            "Worker %s subscribed to the legacy channel '%s'; nothing publishes to it, so no task will arrive",
+            self.worker_id,
+            LEGACY_TASK_CHANNEL,
+        )
+        stop = threading.Event()  # a cancelled await leaves its thread waiting; this ends that wait
+        messages = subscription_messages_sync(pubsub, stopped=stop.is_set)
+        try:
+            while (message := await asyncio.to_thread(next, messages, None)) is not None:
                 if message["type"] == "message":
                     task_payload = json.loads(message["data"])
                     task_id = task_payload.get("task_id", "N/A")
                     logger.info("Worker %s received task: %s", self.worker_id, task_id)
                     fire_and_forget(self._process_and_respond(task_payload), name="worker-task-process")
-        else:
-            logger.info(f"Worker {self.worker_id} running in local task execution mode. " "No external task listening.")
-            while True:
-                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_DELAY * 2)
+        finally:
+            stop.set()
 
     async def _process_and_respond(self, task_payload: Dict[str, Any]):
         """

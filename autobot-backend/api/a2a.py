@@ -66,6 +66,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_subscription import subscription_messages
 
 logger = get_logger(__name__)
 
@@ -330,7 +331,7 @@ async def _close_pubsub(pubsub, channel: str) -> None:
 async def _pubsub_reader(pubsub, queue: BoundedEventQueue, task_id: str) -> None:
     """Feed pub/sub messages into the queue (helper for stream_task_events)."""
     try:
-        async for msg in pubsub.listen():
+        async for msg in subscription_messages(pubsub):
             if msg["type"] == "message":
                 data = msg["data"]
                 data = decode_redis_value(data)

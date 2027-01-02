@@ -41,6 +41,7 @@ import json
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from skills.skill_promotion_publisher import CHANNEL_SKILL_PROMOTED
 
@@ -104,12 +105,7 @@ class BlockedPlanResumer:
         try:
             await pubsub.subscribe(CHANNEL_SKILL_PROMOTED)
             logger.info("blocked-plan resumer subscribed to %s", CHANNEL_SKILL_PROMOTED)
-            async for message in pubsub.listen():
-                if self._stopping:
-                    break
-                if message.get("type") != "message":
-                    continue
-                await self._handle_event(message.get("data"))
+            await self._consume(pubsub)
         except asyncio.CancelledError:
             logger.debug("resumer loop cancelled")
         except Exception as exc:
@@ -129,6 +125,18 @@ class BlockedPlanResumer:
             except Exception:
                 pass
 
+    async def _consume(self, pubsub: Any) -> None:
+        """Handle each event; a renewed subscription tries the blocked plans once, for what it did not hear."""
+        confirmed = False
+        async for message in subscription_messages(pubsub, stopped=lambda: self._stopping):
+            if message.get("type") == "subscribe":
+                if confirmed:
+                    logger.warning("resumer: subscription renewed; trying the blocked plans")
+                    await self._resume_blocked()
+                confirmed = True
+            if message.get("type") == "message":
+                await self._handle_event(message.get("data"))
+
     async def _handle_event(self, raw_data: Any) -> None:
         """Decode a skill_promoted message and trigger try_resume on every
         blocked plan. Per-plan resume failures are isolated."""
@@ -140,7 +148,10 @@ class BlockedPlanResumer:
 
         skill_name = payload.get("skill_name") if isinstance(payload, dict) else None
         logger.debug("resumer: skill_promoted received for skill=%s", skill_name)
+        await self._resume_blocked(skill_name)
 
+    async def _resume_blocked(self, skill_name: str | None = None) -> None:
+        """Try every blocked plan; one that fails does not stop the others."""
         # Snapshot blocked plan IDs so concurrent execute_workflow calls
         # can't grow the iteration set mid-loop.
         blocked_plan_ids = [

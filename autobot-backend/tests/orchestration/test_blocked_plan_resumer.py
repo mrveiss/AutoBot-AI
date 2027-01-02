@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from orchestration.blocked_plan_resumer import BlockedPlanResumer
 
 
@@ -63,16 +64,10 @@ async def test_stop_cancels_running_task():
     """stop() awaits cancellation of the listener task."""
     resumer = BlockedPlanResumer(_runner_with_plans({}))
 
-    async def never_listen():
-        while True:
-            await asyncio.sleep(60)
-            yield {}
-
-    pubsub = MagicMock()
-    pubsub.subscribe = AsyncMock()
+    pubsub = QueuePubSub()
+    pubsub.subscribe = AsyncMock(side_effect=pubsub.subscribe)
     pubsub.unsubscribe = AsyncMock()
     pubsub.aclose = AsyncMock()
-    pubsub.listen = never_listen
     client = MagicMock()
     client.pubsub = MagicMock(return_value=pubsub)
 
@@ -229,3 +224,26 @@ async def test_is_running_reflects_started_task():
         assert resumer.is_running in (True, False)  # may complete fast
     await resumer.stop()
     assert resumer.is_running is False
+
+
+@pytest.mark.asyncio
+async def test_a_renewed_subscription_tries_the_blocked_plans_once():
+    """The first confirmation does nothing; a second one stands for events that were not heard."""
+    runner = _runner_with_plans({"p1": _plan_stub("blocked")})
+    resumer = BlockedPlanResumer(runner)
+    pubsub = QueuePubSub()
+    client = MagicMock()
+    client.pubsub = MagicMock(return_value=pubsub)
+
+    with patch("autobot_shared.redis_client.get_async_redis_client", new_callable=AsyncMock, return_value=client):
+        await resumer.start()
+        try:
+            await eventually(lambda: pubsub.channels and pubsub.queue.empty(), watch=resumer._task)
+            assert runner.try_resume_blocked_plan.await_count == 0
+
+            pubsub.put(1, kind="subscribe")
+            await eventually(lambda: runner.try_resume_blocked_plan.await_count == 1, watch=resumer._task)
+        finally:
+            await resumer.stop()
+
+    runner.try_resume_blocked_plan.assert_awaited_once_with("p1")

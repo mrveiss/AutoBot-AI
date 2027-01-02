@@ -27,6 +27,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.field_encryption import FieldDecryptionError
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import expire_if_value
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
@@ -400,9 +401,8 @@ class LLCOutboundSyncService:
         logger.info("Subscribed to %s", _LLC_WORK_ITEM_CHANNEL)
 
         try:
-            while not self._stop_event.is_set():
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                if message is None:
+            async for message in subscription_messages(pubsub, stopped=self._stop_event.is_set):
+                if message["type"] not in ("pmessage", "message"):
                     continue
                 fire_and_forget(self._handle_message(message), name="llc-outbound-sync-message")
         finally:
