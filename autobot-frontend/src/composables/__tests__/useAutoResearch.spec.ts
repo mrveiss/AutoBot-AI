@@ -10,6 +10,10 @@ import { useAutoResearch } from '../useAutoResearch'
 
 const mockGet = vi.fn()
 const mockPost = vi.fn()
+const mockCall = vi.fn()
+
+/** The typed read of the pending autoresearch rows. */
+const PENDING_READ = ['get', '/api/approval-gates/pending', { query: { source: 'autoresearch' } }] as const
 
 // useAutoResearch was migrated from useApi → useApiClient (GH#7446).
 // Mock the canonical surface so the stale vi.mock('../useApi') doesn't survive.
@@ -17,6 +21,7 @@ vi.mock('@/plugins/api', () => ({
   useApiClient: () => ({
     get: mockGet,
     post: mockPost,
+    call: mockCall,
   }),
 }))
 
@@ -83,6 +88,7 @@ describe('useAutoResearch', () => {
     vi.clearAllMocks()
     mockGet.mockReset()
     mockPost.mockReset()
+    mockCall.mockReset()
     mockShowSubtleErrorNotification.mockReset()
   })
 
@@ -113,7 +119,7 @@ describe('useAutoResearch', () => {
   })
 
   it('reads the pending autoresearch rows of the approval record', async () => {
-    mockGet.mockResolvedValue([
+    mockCall.mockResolvedValue([
       {
         id: 'ap-1',
         risk_tier: 'medium',
@@ -124,7 +130,7 @@ describe('useAutoResearch', () => {
     const { pendingApprovals, fetchPendingApprovals } = useAutoResearch()
     await fetchPendingApprovals()
 
-    expect(mockGet).toHaveBeenCalledWith('/approval-gates/pending?source=autoresearch')
+    expect(mockCall).toHaveBeenCalledWith(...PENDING_READ)
     expect(pendingApprovals.value).toEqual([
       { id: 'ap-1', session_id: 's1', experiment_id: 'e1', risk_tier: 'medium', metrics: { improvement_pct: 6.8 } },
     ])
@@ -132,7 +138,7 @@ describe('useAutoResearch', () => {
 
   it('drops an older read that ends after a newer one', async () => {
     let endOlderRead: (rows: unknown[]) => void = () => {}
-    mockGet.mockReturnValueOnce(new Promise((resolve) => (endOlderRead = resolve))).mockResolvedValueOnce([])
+    mockCall.mockReturnValueOnce(new Promise((resolve) => (endOlderRead = resolve))).mockResolvedValueOnce([])
     const research = useAutoResearch()
 
     const older = research.fetchPendingApprovals()
@@ -144,14 +150,14 @@ describe('useAutoResearch', () => {
   })
 
   it.each(['approve', 'reject'] as const)('%s decides the record and reads the list again', async (verb) => {
-    mockPost.mockResolvedValue({})
-    mockGet.mockResolvedValue([])
+    mockCall.mockImplementation((method: string) => Promise.resolve(method === 'get' ? [] : {}))
     const research = useAutoResearch()
 
     await (verb === 'approve' ? research.approveExperiment : research.rejectExperiment)('ap-1')
 
-    expect(mockPost).toHaveBeenCalledWith(`/approval-gates/ap-1/${verb}`, {})
-    expect(mockGet).toHaveBeenCalledWith('/approval-gates/pending?source=autoresearch')
+    const decision = { path: { approval_id: 'ap-1' }, body: {} }
+    expect(mockCall).toHaveBeenCalledWith('post', `/api/approval-gates/{approval_id}/${verb}`, decision)
+    expect(mockCall).toHaveBeenCalledWith(...PENDING_READ)
   })
 
   it.each([
@@ -159,8 +165,9 @@ describe('useAutoResearch', () => {
     [403, en.autoResearch.errors.decisionRefused],
     [500, en.autoResearch.errors.decisionFailed],
   ])('a decision answered %s says why, reads the list again and frees the card', async (status, message) => {
-    mockPost.mockRejectedValue(new HttpError(status))
-    mockGet.mockResolvedValue([])
+    mockCall.mockImplementation((method: string) =>
+      method === 'get' ? Promise.resolve([]) : Promise.reject(new HttpError(status)),
+    )
     const research = useAutoResearch()
 
     const decided = research.approveExperiment('ap-1')
@@ -168,7 +175,7 @@ describe('useAutoResearch', () => {
     await decided
 
     expect(mockShowSubtleErrorNotification).toHaveBeenCalledExactlyOnceWith('AutoResearch', message, 'warning')
-    expect(mockGet).toHaveBeenCalledWith('/approval-gates/pending?source=autoresearch')
+    expect(mockCall).toHaveBeenCalledWith(...PENDING_READ)
     expect(research.decidingApprovals.value.size).toBe(0)
   })
 
