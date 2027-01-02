@@ -18,6 +18,21 @@ export function getCssVar(name: string, fallback = ''): string {
 }
 
 /**
+ * A token's colour as `rgb(...)`, for canvas libraries that cannot parse `oklch()` (cytoscape, #17570).
+ * The browser paints one pixel with the token's value and reads it back. Without a canvas, or when the
+ * token is unset, the value is returned as it is.
+ */
+export function getCanvasColor(name: string): string {
+  const value = getCssVar(name)
+  const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  if (!value || !context) return value
+  context.fillStyle = value
+  context.fillRect(0, 0, 1, 1)
+  const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
+  return `rgb(${red}, ${green}, ${blue})`
+}
+
+/**
  * Map a single severity level to a theme-aware CSS color.
  * Issue #704: Design token colors for severity indicators.
  * Issue #1606: Restored as shared utility (removed in #1587).

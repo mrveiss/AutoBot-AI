@@ -135,6 +135,19 @@ latest. A figure that could not be read says **Unavailable**, and is tried again
 
 A fact opened in the Browser shows its own quality. **Not assessed** means nothing has rated it yet.
 
+## Map of a collection (administrators)
+
+Open a collection in the ChromaDB Explorer and choose **Draw the map**. **Overall shape** (PCA) shows the biggest
+differences in the collection and looks the same every time; **Close groups** (t-SNE) puts similar documents
+together, and the space between two groups says little. Points can be coloured by a metadata field.
+
+Choose a point, a document in the list beside the map, or **Show similar documents** on a search result, to see the
+ten most similar documents with their distances (smaller is more alike).
+
+A map is calculated from at most 500 documents (`AUTOBOT_KB_PROJECTION_SAMPLE_CAP`), taken from across a larger
+collection, and says how many it shows. It needs at least three. Research-quarantined facts are left out, and a
+document without metadata is not shown. Nothing is kept: each map is calculated when asked for.
+
 ## Tips
 
 - Add meaningful titles and tags when uploading. This dramatically improves

@@ -585,3 +585,14 @@ register_env_var(
         component="knowledge",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_PROJECTION_SAMPLE_CAP",
+        type=int,
+        default=500,
+        description="Most rows one vector-space map is computed from (#17570).",
+        component="knowledge",
+        range=(3, 5000),
+    )
+)

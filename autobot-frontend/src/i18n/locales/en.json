@@ -4941,7 +4941,35 @@
     "chromaExplorer": {
       "documentCount": "{count} documents",
       "includeEmpty": "Include empty collections ({count})",
-      "subtitle": "Browse and search vector collections"
+      "subtitle": "Browse and search vector collections",
+      "map": {
+        "title": "Map of this collection",
+        "method": "How to draw the map",
+        "pca": "Overall shape",
+        "tsne": "Close groups",
+        "pcaHelp": "Overall shape (PCA) shows the biggest differences in the collection. It is fast, and gives the same picture every time.",
+        "tsneHelp": "Close groups (t-SNE) puts similar documents together. It is slower, and the space between two groups says little about how different they are.",
+        "show": "Draw the map",
+        "computing": "Calculating the map…",
+        "drawing": "Loading the chart…",
+        "drawFailed": "The chart could not be loaded. The list of documents still works.",
+        "retry": "Try again",
+        "failed": "The map could not be calculated.",
+        "emptyCollection": "This collection is empty, so there is nothing to draw.",
+        "tooFew": "A map needs at least {min} documents. You can see {count} here.",
+        "sample": "Showing {shown} of {total} documents (a map holds at most {cap}).",
+        "colourBy": "Colour the points by",
+        "noColour": "One colour",
+        "noValue": "No value",
+        "other": "Other values",
+        "documents": "Documents on the map",
+        "nearest": "Most similar to {id}",
+        "searching": "Looking for similar documents…",
+        "nearFailed": "Similar documents could not be loaded for this one.",
+        "noNeighbours": "No similar documents found.",
+        "distanceHelp": "The number is the distance: the smaller it is, the more alike the two documents are.",
+        "showSimilar": "Show similar documents"
+      }
     },
     "manSection": {
       "format": "{name}, section {section}: {sectionName}",
