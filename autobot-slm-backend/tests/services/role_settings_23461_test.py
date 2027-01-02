@@ -235,7 +235,8 @@ async def test_a_failed_apply_is_not_reported_as_complete(monkeypatch):
 
     result = await role_settings.apply_role_config(object(), "playbooks/x.yml", ["t"], {}, ["n1"])
 
-    assert result == {"success": False, "message": "", "node_count": 1, "output": "fatal"}
+    assert (result["success"], result["node_count"], result["output"]) == (False, 1, "fatal")
+    assert "complete" not in result["message"]
 
 
 def _node(node_id: str, roles=(), detected=()) -> SimpleNamespace:
@@ -261,3 +262,14 @@ async def test_the_count_is_the_nodes_the_role_gate_selects_declared_or_detected
     assert await role_settings._resolve_limit(FakeAsyncSession(default_result=nodes), None) == (None, 3), "no gate"
     picked = FakeAsyncSession(default_result=nodes[1:])
     assert await role_settings._resolve_limit(picked, ["b", "c"], _TTS) == (["b", "c"], 1), "the limit stays whole"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("picked", [["c"], None])
+async def test_a_run_that_would_change_no_node_is_refused(picked):
+    db = FakeAsyncSession(default_result=[_node("c", ["llm"])])
+
+    with pytest.raises(role_settings.HTTPException) as caught:
+        await role_settings._resolve_limit(db, picked, _TTS)
+
+    assert caught.value.status_code == 404 and "nothing was applied" in caught.value.detail

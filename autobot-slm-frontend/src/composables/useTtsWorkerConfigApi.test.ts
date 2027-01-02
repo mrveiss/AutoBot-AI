@@ -19,6 +19,7 @@ vi.mock('@/utils/ApiClient', () => ({
   },
 }))
 
+import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
 import { useTtsWorkerConfigApi } from './useTtsWorkerConfigApi'
 
 describe('useTtsWorkerConfigApi', () => {
@@ -52,9 +53,11 @@ describe('useTtsWorkerConfigApi', () => {
 
     expect(mockCall).toHaveBeenNthCalledWith(1, 'post', '/api/settings/admin/tts-worker/apply', {
       body: { node_ids: null },
+      timeout: REMOTE_EXEC_TIMEOUT_MS,
     })
     expect(mockCall).toHaveBeenNthCalledWith(2, 'post', '/api/settings/admin/tts-worker/apply', {
       body: { node_ids: ['n1'] },
+      timeout: REMOTE_EXEC_TIMEOUT_MS,
     })
   })
 })
