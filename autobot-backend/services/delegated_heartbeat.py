@@ -20,7 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from models.agent_org import AgentOrgNode
 from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, HeartbeatStatus
-from services.heartbeat_scheduler import NOT_ACTIVE, HeartbeatScheduler, _find_state, _next_wakeup
+from services.heartbeat_scheduler import AGENT_TERMINATED, NOT_ACTIVE, HeartbeatScheduler, _find_state, _next_wakeup
 
 logger = get_logger(__name__)
 
@@ -95,11 +95,14 @@ class DelegatedHeartbeat(HeartbeatScheduler):
             await self._start_next_pending(agent_id)
 
     async def wakeup_refusal(self, agent_id: str) -> str | None:
-        """Also an agent the runner does not know: its request would never be asked for."""
+        """Also an agent the runner does not know, or that its organisation terminated: its request would never run."""
         async with self._session_factory() as session:
-            node = await session.execute(select(AgentOrgNode.id).where(AgentOrgNode.agent_id == agent_id).limit(1))
-            if node.first() is None:
-                return NOT_RUNNABLE
+            nodes = await session.execute(select(AgentOrgNode.status).where(AgentOrgNode.agent_id == agent_id))
+            statuses = set(nodes.scalars())
+        if not statuses:
+            return NOT_RUNNABLE
+        if statuses == {HeartbeatStatus.TERMINATED.value}:  # the same word as ``LLCAgentStatus.TERMINATED``
+            return AGENT_TERMINATED
         return await super().wakeup_refusal(agent_id)
 
     async def wakeup(

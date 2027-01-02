@@ -28,7 +28,7 @@ from llc.scheduler.run_status import RunSuperseded, mark_running
 from llc.services.run_liveness import stall_timeout_seconds
 from llc.tests import test_heartbeat_controls_24484 as _controls
 from models.heartbeat import STOPPED_STATUSES
-from services.delegated_heartbeat import DelegatedHeartbeat
+from services.delegated_heartbeat import BUSY, DelegatedHeartbeat
 from testkit.fake_async_session import FakeAsyncSession
 
 ACTIVE = _controls.ACTIVE
@@ -210,6 +210,25 @@ async def test_the_poll_waits_as_long_as_the_provider_asked(
     await controls.wakeup(node.agent_id)
 
     assert len(dispatched) == runs
+
+
+async def test_a_later_run_does_not_end_the_wait_the_provider_asked_for(
+    factory, dispatched, controls  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, refused, _),) = dispatched
+    assert await mark_running(factory, refused) == 0
+    assert await controls.trigger_now(node.agent_id) == BUSY
+    await _change(
+        factory, refused, status=LLCRunStatus.RATE_LIMITED.value, retry_after=now_utc() + timedelta(seconds=60)
+    )
+    assert await controls.trigger_now(node.agent_id) is None  # an explicit trigger does not wait
+    await _change(factory, dispatched[1][1], status=LLCRunStatus.SKIPPED.value)
+
+    await controls.wakeup(node.agent_id)
+
+    assert len(dispatched) == 2
 
 
 @pytest.mark.parametrize("stop", sorted(STOPPED_STATUSES))
