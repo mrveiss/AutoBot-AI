@@ -80,3 +80,24 @@ async def test_a_forbidden_tool_runs_nothing() -> None:
     assert "forbidden" in results["grep_search"]["error"].lower()
     side_by_side.assert_not_awaited()
     one_at_a_time.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side_by_side_chosen", [False, True])
+@pytest.mark.parametrize(
+    ("ids", "keys"),
+    [
+        (("c1", "c2"), ["grep_search#c1", "grep_search#c2"]),
+        ((None, None), ["grep_search#1", "grep_search#2"]),
+        (("c1", "c1"), ["grep_search#c1", "grep_search#c1.2"]),
+    ],
+)
+async def test_two_calls_of_one_tool_keep_both_results(side_by_side_chosen: bool, ids, keys) -> None:
+    loop, side_by_side, one_at_a_time = _loop(enable_parallel_tools=side_by_side_chosen)
+    calls = [{"tool_name": "grep_search", "args": {"path": path}, "id": i} for path, i in zip(("/a", "/b"), ids)]
+    side_by_side.side_effect = lambda name, args: {"read": args["path"]}
+    one_at_a_time.side_effect = lambda tool: {"read": tool["args"]["path"]}
+
+    results = await loop._execute_tools(calls)
+
+    assert {key: result["read"] for key, result in results.items()} == dict(zip(keys, ("/a", "/b")))
