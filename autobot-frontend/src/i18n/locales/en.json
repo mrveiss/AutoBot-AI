@@ -310,7 +310,6 @@
       "assignCompany": "Assign",
       "assignedSuccess": "Chat assigned to {company}",
       "assignFailed": "Could not assign the chat to a company",
-      "sharedSearchBehind": "The shared knowledge is saved, but search has not been updated yet.",
       "showFallbackChip": "Show fallback badge",
       "selectChats": "Select chats",
       "sessionActions": "Chat actions",
@@ -385,7 +384,9 @@
       "send": "Compare",
       "streaming": "Streaming…",
       "done": "Done",
-      "error": "Error"
+      "error": "Error",
+      "unavailable": "unavailable",
+      "modelFromProvider": "{model} ({provider})"
     },
     "input": {
       "retryUpload": "Retry upload",
@@ -1306,6 +1307,8 @@
     "stopListening": "Stop listening",
     "speaking": "Speaking...",
     "speechUnavailable": "Speech is not available right now.",
+    "voiceNotOffered": "That voice is not available to you, so the default voice is used.",
+    "speechNotPermitted": "Your account is not permitted to use speech.",
     "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
     "voiceName": "Voice name",
@@ -3899,7 +3902,7 @@
     "projectionRepair": {
       "title": "Rebuild fact entries",
       "description": "Adds the missing lookup entries, lists and vectors of stored facts from the database and corrects the counters. Stored text and metadata are not changed, and nothing is deleted.",
-      "confirmRestore": "Redis holds nothing of {count} stored facts. They may have been deleted earlier. Restore them?",
+      "confirmRestore": "Redis holds nothing of {count} stored facts. Restore them?",
       "leftOut": "Stored facts left out until you confirm them: {count}",
       "start": "Rebuild",
       "alreadyRunning": "A rebuild is already running.",
@@ -7251,6 +7254,7 @@
       "reload": "Reload",
       "unload": "Unload",
       "discoveringPlugins": "Discovering plugins...",
+      "refusedTitle": "Packages that cannot be used",
       "noNewPlugins": "No new plugins found",
       "noNewPluginsHint": "All discovered plugins are already installed, or no plugin directories are configured.",
       "available": "available",

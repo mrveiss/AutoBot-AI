@@ -193,7 +193,6 @@
       "filesCopiedKept": "Nokopēti, bet oriģināls palika: {files}.",
       "deleteFailed": "Neizdevās izdzēst dažas tērzēšanas sarunas",
       "sharedSuccess": "Tērzēšana veiksmīgi kopīgota",
-      "sharedSearchBehind": "Kopīgotās zināšanas ir saglabātas, bet meklēšana vēl nav atjaunināta.",
       "showFallbackChip": "Rādīt rezerves atzīmi"
     },
     "interface": {
@@ -822,6 +821,8 @@
     "confirmDeleteVoice": "Vai dzēst balsi \"{name}\"?",
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
+    "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
+    "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
       "url": "saite",

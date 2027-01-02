@@ -29,6 +29,7 @@ from knowledge.tags import TagsMixin
 from knowledge.versioning import VersioningMixin
 from models.knowledge_fact import KnowledgeFact
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _META = {"owner_id": "u1", "visibility": "private", "tags": ["old"]}
 
@@ -40,6 +41,7 @@ class _KB(TagsMixin, VersioningMixin, FactsMixin):
         self.server = fakeredis.FakeServer()
         self.redis_client = fakeredis.FakeRedis(server=self.server)
         self.redis_client.hset("fact:f1", mapping={"content": "text", "metadata": json.dumps(_META)})
+        self.redis_client.sadd("tag:old", "f1")
         self.ownership_manager = KnowledgeOwnership(self.redis_client)
         self.vector_store = None
         self.ensure_initialized = self._schedule_bm25_refresh = MagicMock()
@@ -69,9 +71,9 @@ def row(monkeypatch) -> KnowledgeFact:
 _TAG_WRITERS = [
     ("add", lambda kb: kb.add_tags_to_fact("f1", ["new"]), ["new", "old"]),
     ("remove", lambda kb: kb.remove_tags_from_fact("f1", ["old"]), []),
-    ("rename", lambda kb: kb._update_fact_tag_rename("f1", "old", "new"), ["new"]),
-    ("delete-everywhere", lambda kb: kb._remove_tag_from_fact_metadata("f1", "old"), []),
-    ("merge", lambda kb: kb._update_fact_tags_for_merge({"f1"}, ["old"], "new"), ["new"]),
+    ("rename", lambda kb: kb._move_tags("f1", ["old"], [], "new"), ["new"]),
+    ("delete-everywhere", lambda kb: kb.delete_tag_globally("old"), []),
+    ("merge", lambda kb: kb.merge_tags(["old"], "new"), ["new"]),
 ]
 
 
@@ -89,7 +91,7 @@ async def test_a_tag_change_reaches_the_row(row, write, tags) -> None:
 async def test_sharing_reaches_the_row(row) -> None:
     kb = _KB()
 
-    assert (await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1"))["shared_count"] == 1
+    assert (await kb.share_facts(["f1"], ["u2"], "u1", {"user_id": "u1", "role": "user"}))["shared_count"] == 1
 
     assert (row.metadata_json["shared_with"], row.metadata_json["visibility"]) == (["u2"], "shared")
 
@@ -284,7 +286,7 @@ async def test_a_tag_read_leaves_out_a_quarantined_fact() -> None:
     kb.redis_client.sadd("tag:old", "f1", "f2")
 
     by_tag = await kb.get_facts_by_tag("old", include_content=True)
-    searched = await kb.search_facts_by_tags(["old"])
+    searched = await kb.search_facts_by_tags(["old"], True, 10, 0)
 
     assert [fact["id"] for fact in by_tag["facts"]] == ["f1"]
     assert [fact["id"] for fact in searched["facts"]] == ["f1"]

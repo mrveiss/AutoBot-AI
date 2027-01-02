@@ -37,7 +37,8 @@ async def start_projection_repair(
 ):
     """Add the missing lookup entries and lists of stored facts and correct the counters. Deletes nothing.
 
-    A fact Redis does not hold is restored only when ``confirm_restore`` states how many there are.
+    A fact Redis does not hold is restored only when ``confirm_restore`` and ``confirm_digest`` repeat the
+    number and the digest the route answered for them.
     409 while another rebuild runs.
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -49,5 +50,5 @@ async def start_projection_repair(
         raise HTTPException(status_code=503, detail="Whether a rebuild is running cannot be told right now")
     if not held:
         raise HTTPException(status_code=409, detail="A rebuild is already running")
-    confirmed = request_data.confirm_restore if request_data else None
-    return await lease.run_while_held(lambda: repair_fact_projections(kb, confirmed))
+    asked = request_data or ProjectionRepairRequest()
+    return await lease.run_while_held(lambda: repair_fact_projections(kb, asked.confirm_restore, asked.confirm_digest))

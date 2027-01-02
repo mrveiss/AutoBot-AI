@@ -14,19 +14,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.knowledge_readable_ids import readable_fact_ids
 from api.schemas_knowledge import (
-    KnowledgeOrganizationCleanupResponse,
     KnowledgeOrganizationPolicyResponse,
     KnowledgeOrganizationStatsResponse,
     OrganizationKnowledgePolicy,
     OrganizationKnowledgeStats,
     UpdateOrganizationPolicyRequest,
 )
+from api.schemas_knowledge_repair import RetentionCleanupResponse
 from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_delete import delete_facts_still_judged
+from knowledge.fact_repair import set_digest
+from knowledge.fact_stream import is_retention_exempt
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import parse_fact_metadata
 from knowledge_factory import get_or_create_knowledge_base
@@ -267,21 +269,38 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
-    """Delete facts whose creation date precedes cutoff_date, row and vectors included. Ref: #1088, #24338."""
+def _expiry_rule(cutoff_date):
+    """Whether retention removes a fact: created before *cutoff_date* and not exempt (#17530)."""
     from autobot_shared.time_utils import parse_utc_iso
 
     def _expired(fact_id: str, raw_metadata: str) -> bool:
+        if is_retention_exempt(raw_metadata):
+            return False
         created_at = parse_fact_metadata(fact_id, raw_metadata).get("created_at")
         try:
             return bool(created_at) and parse_utc_iso(created_at) < cutoff_date
         except (ValueError, TypeError):
             return False  # an unreadable date is not an old one
 
-    return await delete_facts_still_judged(kb, fact_ids, _expired)
+    return _expired
 
 
-@router.delete("/cleanup", response_model=KnowledgeOrganizationCleanupResponse)
+async def _expired_ids(kb, fact_ids: list, cutoff_date) -> list:
+    """Those of *fact_ids* that retention would remove now."""
+    expired, found = _expiry_rule(cutoff_date), []
+    for fact_id in fact_ids:
+        raw = decode_redis_value(await kb.redis().hget(f"fact:{fact_id}", "metadata"))
+        if raw and expired(fact_id, raw):
+            found.append(fact_id)
+    return found
+
+
+async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> tuple[int, list]:
+    """Delete the expired among *fact_ids*, row and vectors included: how many, and which are incomplete. #1088."""
+    return await delete_facts_still_judged(kb, fact_ids, _expiry_rule(cutoff_date))
+
+
+@router.delete("/cleanup", response_model=RetentionCleanupResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="cleanup_organization_knowledge",
@@ -291,6 +310,8 @@ async def cleanup_organization_knowledge(
     request: Request,
     current_user: Dict = Depends(get_current_user),
     retention_days: int = 90,
+    confirm_count: int | None = None,
+    confirm_digest: str | None = None,
 ):
     """Clean up old organization knowledge based on retention policy.
 
@@ -298,6 +319,9 @@ async def cleanup_organization_knowledge(
 
     Args:
         retention_days: Delete knowledge older than this many days
+        confirm_count: The number of facts to delete, as the call without it answered.
+        confirm_digest: The digest that call answered with the number. Nothing is deleted until both name the facts
+            as they are now. Exempt entries (``is_retention_exempt``) are never counted or deleted.
 
     Returns:
         Cleanup summary
@@ -326,7 +350,10 @@ async def cleanup_organization_knowledge(
         fact_ids = await kb.ownership_manager.get_organization_facts(organization_id=org_id)
 
         cutoff_date = now_utc() - timedelta(days=retention_days)
-        deleted_count = await _delete_expired_facts(kb, fact_ids, cutoff_date)
+        expired = await _expired_ids(kb, fact_ids, cutoff_date)
+        digest = set_digest(expired)
+        confirmed = (confirm_count, confirm_digest) == (len(expired), digest)
+        deleted_count, incomplete = await _delete_expired_facts(kb, expired, cutoff_date) if confirmed else (0, [])
 
         logger.info(
             "Cleaned up %d facts older than %d days for org %s",
@@ -340,6 +367,9 @@ async def cleanup_organization_knowledge(
             "organization_id": org_id,
             "retention_days": retention_days,
             "deleted_count": deleted_count,
+            "incomplete": incomplete,
+            "awaiting_confirmation": 0 if confirmed else len(expired),
+            "awaiting_digest": digest if expired and not confirmed else None,
             "cutoff_date": cutoff_date.isoformat(),
         }
 

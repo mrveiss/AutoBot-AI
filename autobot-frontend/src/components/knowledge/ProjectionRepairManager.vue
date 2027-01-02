@@ -3,7 +3,7 @@
  * ProjectionRepairManager — rebuild what Redis holds about facts from the stored rows (#24338).
  *
  * The route is admin-only and deletes nothing; the report says what was restored and what cannot be.
- * Facts Redis does not hold at all may be ones deleted earlier: they are restored only on confirmation.
+ * Facts Redis does not hold at all are restored on confirmation.
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -39,7 +39,9 @@ async function rebuild() {
     let waiting = report.value.awaiting_confirmation
     // A different number than confirmed comes back as a new count, which is asked about again.
     while (waiting > 0 && (await confirmRestore(waiting))) {
-      report.value = await apiClient.call('post', ROUTE, { body: { confirm_restore: waiting } })
+      report.value = await apiClient.call('post', ROUTE, {
+        body: { confirm_restore: waiting, confirm_digest: report.value.awaiting_digest }
+      })
       waiting = report.value.awaiting_confirmation
     }
   } catch (err) {

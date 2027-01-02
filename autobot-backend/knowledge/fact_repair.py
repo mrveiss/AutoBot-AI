@@ -8,8 +8,8 @@ The durable rows are the facts (``autobot_shared/store_authority.py``); this add
 and corrects the fact counters. No fact, row, key or vector is deleted, and the text and metadata of a fact that
 Redis holds are not replaced. A fact with a hash and no row is left as it is; the next start adopts it.
 
-A row whose fact Redis does not hold at all can be what an earlier delete left behind, which removed Redis's copy
-and kept the row. Those are counted and left alone until an administrator confirms that number (#24338).
+A row whose fact Redis does not hold at all is counted, and restored once an administrator confirms that number
+(#24338).
 
 The counters are moved by the difference between what they said and what was counted. A store or delete while the
 counting runs can still leave them off by it.
@@ -18,8 +18,9 @@ counting runs can still leave them off by it.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, Set
+from typing import Any, Dict, Iterable, Set, Tuple
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -37,28 +38,39 @@ def _counters(checked: Dict[str, Any]) -> str:
     return "corrected" if checked.get("corrected") else "unchecked"
 
 
-async def rows_without_entry(kb: Any) -> Set[str]:
-    """The ids of stored rows for which Redis holds no fact."""
+def set_digest(ids: Iterable[str]) -> str:
+    """A short digest of a set of ids: a confirmation names it, so that it covers exactly the set that was answered."""
+    return content_digest("\n".join(sorted(ids)), width=16)
+
+
+async def checked_rows(kb: Any) -> Tuple[Set[str], Set[str]]:
+    """The ids of the stored rows now: those Redis holds a fact for, and those it does not."""
     from knowledge import fact_store  # lazy, as in fact_projection.py
 
+    held: Set[str] = set()
     missing: Set[str] = set()
     async for batch in fact_store.iter_facts():
         pipe = kb.redis_client.pipeline()
         for fact in batch:
             pipe.hexists(f"fact:{fact['fact_id']}", "content")  # a hash of status notes alone is no fact
         found = await asyncio.to_thread(pipe.execute)
-        missing.update(fact["fact_id"] for fact, held in zip(batch, found) if not held)
-    return missing
+        for fact, there in zip(batch, found):
+            (held if there else missing).add(fact["fact_id"])
+    return held, missing
 
 
-async def repair_fact_projections(kb: Any, confirm_restore: int | None = None) -> Dict[str, Any]:
+async def repair_fact_projections(
+    kb: Any, confirm_restore: int | None = None, confirm_digest: str | None = None
+) -> Dict[str, Any]:
     """Add the missing entries of stored facts, then correct the counters; says what it could not restore.
 
-    A fact Redis does not hold is restored only when *confirm_restore* is the number of such rows there are now.
+    A fact Redis does not hold is restored only when *confirm_restore* and *confirm_digest* name the number and the
+    :func:`set_digest` of such rows as they are now. Only the rows of that check are rebuilt.
     """
-    missing = await rows_without_entry(kb)
-    held_back = set() if confirm_restore == len(missing) else missing
-    rebuilt = await kb.rebuild_fact_projections(skip=held_back)
+    held, missing = await checked_rows(kb)
+    digest = set_digest(missing)
+    confirmed = (confirm_restore, confirm_digest) == (len(missing), digest)
+    rebuilt = await kb.rebuild_fact_projections(only=held | missing if confirmed else held)
     checked = await kb._verify_stats_consistency()  # after the rebuild: it counts the hashes
     counters = _counters(checked)
     vectors_checked = checked.get("actual_vectors", 0) is not None  # absent: the counters were not read at all
@@ -73,7 +85,8 @@ async def repair_fact_projections(kb: Any, confirm_restore: int | None = None) -
         "counters": counters,
         "vectors_checked": vectors_checked,
         "not_rebuilt": not_rebuilt,
-        "awaiting_confirmation": len(held_back),
+        "awaiting_confirmation": 0 if confirmed else len(missing),
+        "awaiting_digest": digest if missing and not confirmed else None,
     }
     logger.info("Fact projection repair: %s", report)
     return report

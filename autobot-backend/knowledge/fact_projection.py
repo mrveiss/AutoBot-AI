@@ -490,18 +490,18 @@ class FactProjectionMixin:
         json.loads(decoded.get("metadata") or "{}")  # the reader above answers {} for metadata it cannot parse
         return await fact_store.persist_fact(fact_id, decoded["content"], metadata, only_if_new=True)
 
-    async def rebuild_fact_projections(self, batch_size: int = 500, skip: Set[str] = frozenset()) -> Dict[str, Any]:
+    async def rebuild_fact_projections(self, batch_size: int = 500, only: Set[str] | None = None) -> Dict[str, Any]:
         """Add the missing Redis entries of every stored fact (#15663 rule 2, ``store_authority.py``).
 
         Idempotent. Each row is projected under its lock, so a fact deleted meanwhile is not brought back, and is
-        queued so that a missing vector is made (#24338). The ids in *skip* are left out. ``knowledge.fact_repair``
-        starts it for an administrator.
+        queued so that a missing vector is made (#24338). With *only*, just those ids are taken.
+        ``knowledge.fact_repair`` starts it for an administrator.
         """
         from knowledge import fact_store  # lazy: see the module docstring
 
         rebuilt = failed = 0
         async for batch in fact_store.iter_facts(batch_size=batch_size):
-            for fact in (fact for fact in batch if fact["fact_id"] not in skip):
+            for fact in (fact for fact in batch if only is None or fact["fact_id"] in only):
                 try:
                     rebuilt += await project_again_if_stored(self, fact["fact_id"])
                 except Exception as exc:  # noqa: BLE001 - counted and reported, the other facts still run

@@ -35,8 +35,8 @@ class AccessLevel(str, Enum):
 
     AUTOBOT = "autobot"  # Platform documentation (available to all authenticated users)
     GENERAL = "general"  # Public knowledge (no auth required, org-wide shared)
-    SYSTEM = "system"  # System capability documentation (scoped by visibility)
-    USER = "user"  # User-created content (scoped by visibility, default)
+    CAPABILITY_DOC = "system"  # System capability documentation (scoped by visibility)
+    USER_CONTENT = "user"  # User-created content (scoped by visibility, default)
 
 
 # Deprecated alias (#11290): VisibilityLevel is now the canonical
@@ -121,7 +121,7 @@ class KnowledgeOwnership:
         shared_with: List[str] | None = None,
         organization_id: str | None = None,
         group_ids: List[str] | None = None,
-        access_level: str = AccessLevel.USER,
+        access_level: str = AccessLevel.USER_CONTENT,
     ) -> None:
         """Set ownership metadata and update Redis indexes.
 
@@ -244,7 +244,7 @@ class KnowledgeOwnership:
 
         owner_id = fact_metadata.get("owner_id")
         visibility = fact_metadata.get("visibility", VisibilityLevel.PRIVATE)
-        access_level = fact_metadata.get("access_level", AccessLevel.USER)
+        access_level = fact_metadata.get("access_level", AccessLevel.USER_CONTENT)
         shared_with = decode_id_list(fact_metadata.get("shared_with"))
         fact_org_id = fact_metadata.get("organization_id")
         fact_group_ids = decode_id_list(fact_metadata.get("group_ids"))

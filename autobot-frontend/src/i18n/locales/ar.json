@@ -147,7 +147,6 @@
       "filesKept": "لم تُحذف المحادثة لتعذّر نقل بعض الملفات. إذا لم تنجح المحاولة مرة أخرى، فاختر مجلدًا آخر أو خيارًا آخر.",
       "filesNotMoved": "لم تُنقل: {files}.",
       "filesCopiedKept": "نُسخت لكن الأصل بقي: {files}.",
-      "sharedSearchBehind": "تم حفظ المعرفة المشتركة، لكن البحث لم يُحدَّث بعد.",
       "showFallbackChip": "إظهار شارة الاحتياطي"
     },
     "input": {
@@ -488,6 +487,8 @@
     "custom": "مخصص",
     "loadingVoices": "جارٍ تحميل الأصوات...",
     "confirmDeleteVoiceTitle": "حذف ملف الصوت",
+    "voiceNotOffered": "هذا الصوت غير متاح لك، لذا يُستخدم الصوت الافتراضي.",
+    "speechNotPermitted": "حسابك غير مصرح له باستخدام الكلام.",
     "tapToEnableAudio": "انقر في أي مكان لتمكين تشغيل الصوت",
     "speech": {
       "url": "رابط",

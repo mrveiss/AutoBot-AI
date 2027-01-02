@@ -22,9 +22,11 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
+from knowledge.fact_claim import FactNotWritten, fact_claim, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_entries import is_saved
-from knowledge.ownership_index import without_ownership
+from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
+from knowledge.quarantine import STATE_MARK_FIELDS
 
 if TYPE_CHECKING:
     import redis
@@ -216,13 +218,20 @@ class VersioningMixin:
         # "content" again right after this returns, to record the revert itself
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
-        # #24338: through update_fact, so the row holds the revert too, and search is embedded again.
-        # Who owns and sees the fact stays as it is now: an old version must not bring back a share since withdrawn.
-        result = await self.update_fact(
-            fact_id, content=target_version["content"], metadata=without_ownership(target_version.get("metadata"))
-        )
-        if not is_saved(result):
-            raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+        async with fact_claim(fact_id):
+            stored = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
+            # A revert keeps the entry's current permissions and state marks (#24316): they are left out of what is
+            # written, and ``update_fact`` keeps what a change does not name.
+            current, reverted, kept = json.loads(stored or "{}"), dict(target_version.get("metadata") or {}), {}
+            for key in OWNERSHIP_KEYS + OWNER_KEYS + STATE_MARK_FIELDS:
+                reverted.pop(key, None)
+                if key in current:
+                    kept[key] = current[key]
+            # #24338: through update_fact, so the row holds the revert too, and search is embedded again.
+            result = await self.update_fact(fact_id, content=target_version["content"], metadata=reverted)
+            if not is_saved(result):
+                raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+        target_version["metadata"] = {**reverted, **kept}  # revert_to_version records this as the new version
         target_version["search_stale"] = bool(result.get("search_stale"))
         return True
 
@@ -262,6 +271,8 @@ class VersioningMixin:
                 "message": message,
             }
 
+        except FactNotWritten as refused:
+            return {**fact_refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to revert %s to version %d: %s", fact_id, version, e)
             return {"status": "error", "message": "Versioning operation failed"}

@@ -218,7 +218,7 @@ def _fact_metadata(memory: ParsedMemory, owner_id: str) -> Dict[str, Any]:
         "source_name": memory.slug,
         "source_file": memory.source_file,
         # #16642 security review: imported facts are admin-only by default —
-        # AccessLevel.SYSTEM (not USER) because this is session-derived
+        # AccessLevel.CAPABILITY_DOC (not USER_CONTENT) because this is session-derived
         # project knowledge, not a specific end user's chat content; visibility
         # PRIVATE restricts it to owner_id until an explicit share widens it.
         # Metadata alone is inert without an enforced read path honouring it
@@ -227,7 +227,7 @@ def _fact_metadata(memory: ParsedMemory, owner_id: str) -> Dict[str, Any]:
         # proof this metadata shape is actually respected by that check.
         "owner_id": owner_id,
         "visibility": ScopeLevel.PRIVATE.value,
-        "access_level": AccessLevel.SYSTEM.value,
+        "access_level": AccessLevel.CAPABILITY_DOC.value,
     }
 
 

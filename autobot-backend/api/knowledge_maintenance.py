@@ -22,7 +22,7 @@ from pathlib import Path as PathLib
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 
-from api.knowledge_error_mapping import raise_fact_error
+from api.knowledge_error_mapping import raise_fact_error, raise_if_fact_refused
 from api.knowledge_lint_chunks import _fetch_all_chunks  # noqa: F401 -- stays importable from here (#16707)
 from api.knowledge_projection_repair import router as projection_repair_router
 from api.quarantine_read_audit import audit_admin_quarantine_read, request_actor, request_person
@@ -45,7 +45,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
-from knowledge.fact_delete import FACT_NOT_FOUND, delete_facts_still_judged
+from knowledge.fact_delete import FACT_NOT_FOUND, delete_facts_still_judged, delete_listed_facts
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from knowledge.organization_write import organization_checked_writes, require_writable_ownership
@@ -196,20 +196,6 @@ def _find_duplicates_in_groups(fact_groups: dict) -> tuple[list, list]:
     return duplicates_found, facts_to_delete
 
 
-async def _delete_facts_in_batches(kb, facts_to_delete: list, batch_size: int = 100) -> int:
-    """Delete facts in batches (Issue #398: extracted).
-
-    Returns:
-        Number of facts deleted
-    """
-    deleted_count = 0
-    for i in range(0, len(facts_to_delete), batch_size):
-        batch = facts_to_delete[i : i + batch_size]
-        await asyncio.to_thread(kb.redis_client.delete, *batch)
-        deleted_count += len(batch)
-    return deleted_count
-
-
 @router.post("/deduplicate", response_model=DeduplicateFactsResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -247,11 +233,10 @@ async def deduplicate_facts(
     duplicates_found, facts_to_delete = _find_duplicates_in_groups(fact_groups)
 
     # Delete duplicates if not dry run
-    deleted_count = 0
+    deleted_count, not_deleted = 0, []
     if not dry_run and facts_to_delete:
-        logger.info("Deleting %s duplicate facts...", len(facts_to_delete))
-        deleted_count = await _delete_facts_in_batches(kb, facts_to_delete)
-        logger.info("Deleted %s duplicate facts", deleted_count)
+        ids = [decode_redis_value(key).removeprefix("fact:") for key in facts_to_delete]
+        deleted_count, not_deleted = await delete_listed_facts(kb, ids)
 
     return {
         "status": "success",
@@ -261,6 +246,7 @@ async def deduplicate_facts(
         "duplicate_groups_found": len(duplicates_found),
         "total_duplicates": len(facts_to_delete),
         "deleted_count": deleted_count,
+        "not_deleted": not_deleted,
         "duplicates": duplicates_found[:50],
     }
 
@@ -854,7 +840,7 @@ async def cleanup_orphaned_facts(
     Returns:
         Report of orphans found and removed
     """
-    orphans_response = await find_orphaned_facts(req)
+    orphans_response = await find_orphaned_facts(admin_check=admin_check, req=req)
     orphaned_facts = orphans_response.get("orphaned_facts", [])
 
     if not orphaned_facts:
@@ -865,22 +851,20 @@ async def cleanup_orphaned_facts(
         }
 
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-    deleted_count = 0
+    deleted_count, incomplete = 0, []
     if not dry_run:
-        logger.info("Deleting %s orphaned facts...", len(orphaned_facts))
 
         ids = [f["fact_key"].removeprefix("fact:") for f in orphaned_facts]
-        deleted_count = await delete_facts_still_judged(
+        deleted_count, incomplete = await delete_facts_still_judged(
             kb, ids, lambda fact_id, raw: _check_orphaned_fact(f"fact:{fact_id}", raw)[1]
         )
-
-        logger.info("Deleted %s orphaned facts", deleted_count)
 
     return {
         "status": "success",
         "dry_run": dry_run,
         "orphaned_count": len(orphaned_facts),
         "deleted_count": deleted_count,
+        "incomplete": incomplete,
         "orphaned_facts": orphaned_facts[:20],  # Return first 20 for preview
     }
 
@@ -1376,6 +1360,7 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
         }
 
     message = result.get("message", "Unknown error")
+    raise_if_fact_refused(result)
     raise_fact_error(message, 400 if message == RESERVED_CATEGORY else 500)
 
 
@@ -1392,9 +1377,7 @@ async def update_fact(
     req: Request = None,
 ):
     """
-    Update an existing knowledge base fact.
-
-    Requires admin authentication (#744).
+    Update an existing knowledge base fact (admin only, #744).
 
     Parameters:
     - fact_id: UUID of the fact to update
@@ -1530,12 +1513,11 @@ async def bulk_delete_facts(
         request.confirm,
     )
 
-    result = await kb.bulk_delete(
-        fact_ids=request.fact_ids,
-        confirm=request.confirm,
-    )
-
-    return result
+    if not request.confirm:
+        raise HTTPException(status_code=400, detail="Set confirm to true to delete")
+    result = await kb.bulk_delete(fact_ids=request.fact_ids)
+    failed = result.pop("errors", 0)  # a count; the response names errors as a list
+    return {**result, "errors": ["%d facts were not deleted" % failed] if failed else []}
 
 
 @router.post("/bulk/category", response_model=BulkCategoryUpdateResponse)

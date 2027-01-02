@@ -23,11 +23,13 @@ from knowledge.fact_sharing import FactSharingMixin
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.tags import TagsMixin
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
 _FACT = "11111111-1111-1111-1111-111111111111"
 _META = {"owner_id": "u1", "visibility": "private", "tags": ["old"]}
 _BEHIND = "Saved; search has not been updated yet."
+_OWNER = {"user_id": "u1", "role": "user"}
 
 
 class _KB(TagsMixin, FactSharingMixin, FactsMixin):
@@ -97,14 +99,14 @@ async def test_a_tag_change_that_is_not_saved_fails_and_indexes_nothing(call) ->
 
 
 async def test_a_saved_share_counts_and_says_search_is_behind() -> None:
-    answer = await _KB().share_facts([_FACT], shared_with=["u2"], shared_by="u1")
+    answer = await _KB().share_facts([_FACT], ["u2"], "u1", _OWNER)
 
     assert (answer["shared_count"], answer["errors"]) == (1, [])
-    assert (answer["search_stale"], answer["message"]) == (True, _BEHIND)
+    assert answer["warnings"] == [{"fact_id": _FACT, "warning": _BEHIND}]
 
 
 async def test_a_share_that_is_not_saved_is_an_error() -> None:
-    answer = await _KB(saved=False).share_facts([_FACT], shared_with=["u2"], shared_by="u1")
+    answer = await _KB(saved=False).share_facts([_FACT], ["u2"], "u1", _OWNER)
 
     assert answer == {"shared_count": 0, "errors": [{"fact_id": _FACT, "error": "Fact sharing failed"}]}
 

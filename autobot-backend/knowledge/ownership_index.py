@@ -88,11 +88,6 @@ def drop_ownership_unless_admin(metadata: Optional[Dict[str, Any]], caller_role:
     """
     if is_admin_role(caller_role):
         return dict(metadata or {})
-    return without_ownership(metadata)
-
-
-def without_ownership(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """*metadata* without the fields that say who owns and sees a fact."""
     return {key: value for key, value in (metadata or {}).items() if key not in OWNERSHIP_KEYS + OWNER_KEYS}
 
 

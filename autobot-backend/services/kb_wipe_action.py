@@ -17,10 +17,7 @@ embeddings live (``services.kb_wipe_chroma``). The executor deletes exactly the 
 name against the code's scope, and never lists the server to decide what to delete. Settings, including the
 embedding-model override, survive. A plan made before the rows were part of it is refused with nothing deleted.
 
-The rows go first: they are what a rebuild restores facts from (#24338). A failure in the Redis step leaves Redis
-entries and vectors without rows: they are still served, and the next start records the entries as rows again. A
-failure in the vector step leaves only vectors: nothing records them again, and they are served until a new wipe is
-approved. A new proposal, approved, plans and removes what is left.
+The stored rows are deleted first. A wipe that stops part-way is finished by a new proposal, once approved.
 
 Known partial wipe: the pipeline loader also writes PropertyGraph nodes (``knowledge/pipeline/loaders/
 redis_graph_loader.py``) that the memory graph shares. The wipe removes the loader's own ``entity:`` and
@@ -92,8 +89,9 @@ PLATFORM_WIDE_NOTE = (
 PROPOSAL_DESCRIPTION = (
     f"{PLATFORM_WIDE_NOTE} Deletes the stored fact rows (the plan gives their number), drops the knowledge "
     "base's own search index, removes the knowledge key prefixes and empties the knowledge ChromaDB collections. "
-    "Settings, boards, collections, categories and all other data "
-    "are untouched."
+    "Settings, boards, collections, categories and all other data are untouched. "
+    "Entries stored after the plan was made keep their rows but lose their Redis entries and vectors; the "
+    "administrator's rebuild restores them."
 )
 _WHAT = "the knowledge wipe"
 #: Where a proposal came from. Only the operator script may name a requester that is not a user id.
@@ -285,6 +283,17 @@ def _require_approved(approval: "Approval") -> None:
     require_approved(approval, ACTION, "the wipe")
 
 
+async def _refuse_during_a_model_switch(approval: "Approval") -> None:
+    """A running embedding-model switch is copying the same facts into a new collection: wait for it to end."""
+    from knowledge.embedding_switch import ORPHANED, switch_status
+
+    if (await switch_status())["state"] in ("building", "settling", ORPHANED):
+        raise ValueError(
+            f"approval {approval.id}: an embedding model switch is running, so nothing was deleted; "
+            "ask for a new proposal when it has ended"
+        )
+
+
 async def _frozen_scope(approval: "Approval") -> dict:
     """Exactly what the approved plan says to delete, checked against the code's scope, before anything is deleted."""
     plan = (approval.context or {}).get("plan")
@@ -297,6 +306,7 @@ async def _frozen_scope(approval: "Approval") -> dict:
         )
     allowed = await asyncio.to_thread(kb_collection_names)  # read now: the wipe changes what this reads
     await refuse_where_the_kb_would_not_start(allowed)
+    await _refuse_during_a_model_switch(approval)
     try:
         datetime.fromisoformat(plan["fact_rows_through"])  # refused here, before anything is deleted
         return {

@@ -18,6 +18,7 @@ import pytest
 
 from autobot_shared.fake_credentials import openai_api_key
 from knowledge.versioning import VersioningMixin
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _SECRET = openai_api_key()
 

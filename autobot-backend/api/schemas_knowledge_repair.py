@@ -8,11 +8,15 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from api.schemas_knowledge import KnowledgeOrganizationCleanupResponse
+
 
 class ProjectionRepairRequest(BaseModel):
     """The number of facts without a Redis entry that the administrator confirms restoring."""
 
     confirm_restore: Optional[int] = Field(default=None, ge=0)
+    #: ``awaiting_digest`` of the answer that gave the number.
+    confirm_digest: Optional[str] = None
 
 
 class ProjectionRepairResponse(BaseModel):
@@ -27,3 +31,14 @@ class ProjectionRepairResponse(BaseModel):
     not_rebuilt: List[Literal["category_membership", "access_lists"]]
     #: Rows Redis holds no fact for, left alone until a request confirms this number.
     awaiting_confirmation: int = 0
+    #: The digest of the waiting ids, which the confirming request repeats.
+    awaiting_digest: Optional[str] = None
+
+
+class RetentionCleanupResponse(KnowledgeOrganizationCleanupResponse):
+    """``DELETE /cleanup``: also what waits for the confirmed number, and what was deleted incompletely."""
+
+    incomplete: List[str] = []
+    awaiting_confirmation: int = 0
+    #: The digest of the waiting ids, which the confirming request repeats.
+    awaiting_digest: Optional[str] = None
