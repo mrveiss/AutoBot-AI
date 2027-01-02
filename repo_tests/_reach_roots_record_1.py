@@ -314,6 +314,11 @@ REACH_ROOTS = {
         "tools",
         "verify_causal_extractor.py",
     ),
+    "repo_tests/service_start_targets_exist_24343_test.py": (
+        "autobot-infrastructure",
+        "autobot-slm-backend/ansible",
+        "scripts",
+    ),
     "repo_tests/service_version_literals_test.py": (
         "autobot-backend/a2a/",
         "autobot-backend/api/",

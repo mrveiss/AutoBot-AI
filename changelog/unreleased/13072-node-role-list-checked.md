@@ -1,5 +1,5 @@
 ---
-type: test
+type: chore
 scope: slm
 issue: 13072
 ---

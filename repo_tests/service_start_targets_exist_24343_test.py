@@ -14,11 +14,13 @@ that name, or its ``.j2`` template. It does not read which ``PYTHONPATH`` or fol
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import tracked_paths, tracked_paths_if_any
 
 _ROOT = repo_root()
 _ANSIBLE = "autobot-slm-backend/ansible/"
@@ -29,7 +31,7 @@ _SCRIPT = re.compile(r"[^\s\"'=]+\.(?:py|js)(?=[\s\"']|$)")
 #: ``-m`` targets that come from an installed package, not from this repository.
 _INSTALLED_MODULES = frozenset({"uvicorn", "celery"})
 
-#: The sweep's floor: fewer ``ExecStart`` targets than this means it stopped reading the units.
+#: Fewer ``ExecStart`` targets than this means the line patterns stopped matching.
 _MIN_TARGETS = 8
 
 #: (file, target) -> why it may name something the repository lacks. An entry that no longer matches fails.
@@ -49,6 +51,17 @@ def _unit_sources(paths: list[str]) -> list[str]:
         for p in paths
         if p.endswith(_UNIT_SUFFIXES) or (p.startswith(_ANSIBLE) and p.endswith((".yml", ".yaml", ".j2")))
     ]
+
+
+REACH = declare(
+    "service-start-targets-24343",
+    discover=lambda root: _unit_sources(tracked_paths_if_any(Path(root))),
+    roots=("autobot-infrastructure", "autobot-slm-backend/ansible", "scripts"),
+    what="unit files and Ansible files that may start a service",
+    # 554 when declared; pinned because the base has no such declaration to measure yet
+    floor=530,
+    growth=50,
+)
 
 
 def _targets(text: str) -> list[str]:
@@ -79,9 +92,8 @@ def _missing(sources: dict[str, str], paths: list[str]) -> set[tuple[str, str]]:
 
 
 def _live() -> tuple[dict[str, str], list[str]]:
-    paths = list(tracked_paths(_ROOT))
-    sources = {rel: (_ROOT / rel).read_text(encoding="utf-8") for rel in _unit_sources(paths)}
-    return sources, paths
+    sources = {rel: (_ROOT / rel).read_text(encoding="utf-8") for rel in REACH.examined(_ROOT)}
+    return sources, list(tracked_paths(_ROOT))
 
 
 def test_every_service_starts_something_the_repository_has() -> None:
@@ -121,7 +133,14 @@ def test_the_native_playbook_takes_the_npu_worker_from_its_role() -> None:
     text = (_ROOT / _ANSIBLE / "playbooks" / "deploy-native-services.yml").read_text(encoding="utf-8")
     plays = yaml.safe_load(text)
     (tasks,) = [play["tasks"] for play in plays if play.get("hosts") == "npu"]
-    (role,) = [task for task in tasks if "ansible.builtin.include_role" in task]
+    included = [task.get("ansible.builtin.include_role", {}).get("name") for task in tasks]
+    assert [name for name in included if name] == ["python_interpreter", "npu-worker"]
+    interpreter, worker = included.index("python_interpreter"), included.index("npu-worker")
+    (packages,) = [
+        at for at, task in enumerate(tasks) if task.get("apt", {}).get("name") == "{{ python_interpreter_packages }}"
+    ]
+    assert interpreter < packages < worker, "the worker's builds need the interpreter and its headers first"
+    role = tasks[worker]
     assert role["ansible.builtin.include_role"] == {"name": "npu-worker", "apply": {"tags": ["npu"]}}
     assert role["vars"]["host_roles_known"] is False, "the role's wrong-node clean-up must remove nothing here"
     assert role["vars"]["npu_retire_legacy_dirs"] is False, "nor may its legacy clean-up"
