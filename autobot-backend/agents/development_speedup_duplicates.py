@@ -187,7 +187,7 @@ class _Collector:
         self.functions: Dict[bytes, List[Place]] = defaultdict(list)
         self.function_lines: Dict[Place, int] = {}
 
-    def add_file(self, path: str) -> None:
+    def read_file(self, path: str) -> None:
         content = _read(path)
         self._add_blocks(content, path)
         self._add_functions(content, path)
@@ -251,7 +251,7 @@ async def scan_duplicates(paths: List[str], block_lines: int) -> Dict[str, Any]:
             files.left_out_large += 1
             continue
         try:
-            await asyncio.to_thread(collector.add_file, path)
+            await asyncio.to_thread(collector.read_file, path)
             files.read += 1
         except FileNotFoundError:  # deleted since the folder was listed
             files.removed += 1
