@@ -78,9 +78,9 @@ def test_the_exemption_names_the_files_it_declined_to_scan(tmp_path):
     """
     result = _run_hook(tmp_path, "_probe_16008_cli.py", _CLI)
     assert "Not scanned" in result.stdout, f"the exemption was silent:\n{result.stdout}"
-    assert "_probe_16008_cli.py" in result.stdout, (
-        f"the exemption did not name the file it applied to, so a reviewer cannot disagree with it:\n{result.stdout}"
-    )
+    assert (
+        "_probe_16008_cli.py" in result.stdout
+    ), f"the exemption did not name the file it applied to, so a reviewer cannot disagree with it:\n{result.stdout}"
 
 
 def _tracked_scripts() -> list[pathlib.Path]:
