@@ -40,7 +40,7 @@ from api.schemas_analytics import (
     QualityTrendsResponse,
 )
 from api.schemas_common import DataResponse
-from api.source_scope import SourceIdQuery, require_source_id
+from api.source_scope import SourceIdQuery, kept_answer, require_source_id
 from api.ws_security import open_authenticated_ws
 from auth_middleware import check_admin_permission
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS
@@ -1012,10 +1012,9 @@ async def get_health_score(
     source_root = await _resolve_source_root_or_404(source_id)
     data = await get_quality_data_from_storage(source_root=source_root, source_id=source_id)
 
-    # Issue #543: Handle no data case
     metrics = (data or {}).get("metrics", {})
     if not metrics:
-        return no_data_response(
+        empty = no_data_response(
             "No analysis data. Run codebase indexing first.",
             metrics={},
             patterns=[],
@@ -1023,6 +1022,7 @@ async def get_health_score(
             stats={},
             trends=[],
         )
+        return {**empty, **(await kept_answer(source_id, AnalysisSection.QUALITY_SCORE) or {})}  # #20491
 
     health = calculate_health_score(metrics)
 

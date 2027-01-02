@@ -243,7 +243,10 @@ async def remember_result(
     completed_at: str | None = None,
     commit: str | None = None,
 ) -> None:
-    """Keep *payload* as the last finished result of *section*; never raises. No source, nothing kept."""
+    """Keep *payload* as the last finished result of *section*; never raises. No source, nothing kept.
+
+    Awaited: the caller goes on once the copy is encoded and written, or the write is given up.
+    """
     if not source_id:
         return
     try:

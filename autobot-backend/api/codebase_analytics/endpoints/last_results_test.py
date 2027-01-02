@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,6 +16,7 @@ from api.codebase_analytics import source_storage
 from api.codebase_analytics.endpoints import last_results
 from api.codebase_analytics.router import router
 from api.codebase_analytics.source_models import CodeSource, SourceAccess
+from utils import celery_task_status
 from utils.last_analysis_results import LastResultUnreadable, StoredResult
 
 SOURCE = CodeSource(name="alpha", owner_id="alice", access=SourceAccess.PRIVATE)
@@ -79,3 +81,33 @@ def test_an_unknown_section_is_refused(call):
 
     assert response.status_code == 422
     reader.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "section,expected", [("pattern_summary", ("running", "task-1")), ("dependencies", (None, None))]
+)
+def test_a_going_pattern_run_is_named(call, monkeypatch, section, expected):
+    going = AsyncMock(return_value={"status": "running", "task_id": "task-1"})
+    monkeypatch.setattr(celery_task_status, "get_latest_task_status", going)
+
+    response, _ = call(url=f"/last-results/{section}?source_id={SOURCE.id}", return_value=None)
+
+    assert (response.json()["latest_run"], response.json()["latest_task_id"]) == expected
+
+
+def test_the_answer_is_encoded_off_the_event_loop(call, monkeypatch):
+    real, seen = last_results._response_bytes, []
+
+    def recorded(fields):
+        try:
+            asyncio.get_running_loop()
+            seen.append("loop")
+        except RuntimeError:
+            seen.append("worker")
+        return real(fields)
+
+    monkeypatch.setattr(last_results, "_response_bytes", recorded)
+
+    call(return_value=None)
+
+    assert seen == ["worker"]

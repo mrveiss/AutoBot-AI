@@ -7,16 +7,19 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import re
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis.aioredis
 import pytest
 from fastapi import HTTPException
 
-from api import source_scope
+from api import analytics_bug_prediction, analytics_quality, code_intelligence, source_scope
+from api.codebase_analytics.endpoints import dependencies, duplicates, import_tree, last_results
 from api.source_scope import cached_task_result
 from autobot_shared.eventually import eventually
+from tasks import analytics_tasks
 from tasks.analytics_tasks import _kept
 from testkit.redis_standin import hand_out
 from utils import celery_task_status
@@ -281,3 +284,123 @@ async def test_a_removed_source_gets_nothing_and_an_unread_registry_writes(redis
     await store.remember_result(SECTION, "src-a", {"n": 1})
 
     assert (await store.last_analysis_result(SECTION, "src-a") is not None) is kept
+
+
+async def _health_score(monkeypatch):
+    monkeypatch.setattr(analytics_quality, "_resolve_source_root_or_404", AsyncMock(return_value="/src"))
+    monkeypatch.setattr(analytics_quality, "get_quality_data_from_storage", AsyncMock(return_value=None))
+    return await analytics_quality.get_health_score(source_id="src-a", admin_check=True)
+
+
+async def _pattern_result(monkeypatch):
+    response = await last_results.get_last_analysis_result(AnalysisSection.PATTERN_SUMMARY, "src-a")
+    body = json.loads(response.body)
+    return {**(body["result"] or {}), "status": body["status"]}
+
+
+#: Each section the page reads outside its generic read, with the route it reads it from.
+_OWN_ROUTES = {
+    "dependencies": lambda _: dependencies.get_cached_dependency_result(source_id="src-a"),
+    "import_tree": lambda _: import_tree.get_cached_import_tree_result(source_id="src-a"),
+    "duplicates": lambda _: duplicates.get_cached_duplicate_result(source_id="src-a"),
+    "security_score": lambda _: code_intelligence.get_cached_security_score(source_id="src-a"),
+    "bug_prediction": lambda _: analytics_bug_prediction.get_cached_bug_prediction(source_id="src-a"),
+    "pattern_summary": _pattern_result,
+    "quality_score": _health_score,
+}
+
+
+def test_every_section_read_elsewhere_has_its_route_tried_here():
+    frontend = Path(__file__).parents[2] / "autobot-frontend/src/composables/analytics/useCodebaseLastResults.ts"
+    block = frontend.read_text(encoding="utf-8").split("READ_ELSEWHERE = {")[1].split("}")[0]
+
+    assert set(re.findall(r"^\s+(\w+):", block, re.MULTILINE)) == set(_OWN_ROUTES)
+
+
+@pytest.mark.parametrize("name", sorted(_OWN_ROUTES))
+async def test_the_route_of_a_section_serves_its_kept_result(redis, monkeypatch, name):
+    await store.remember_result(AnalysisSection(name), "src-a", {"status": "success", "kept_mark": 7})
+    _latest_task(monkeypatch, None)  # the task pointer has expired
+
+    answer = await _OWN_ROUTES[name](monkeypatch)
+
+    assert (answer["status"], answer["kept_mark"]) == ("success", 7)
+
+
+@pytest.mark.parametrize(
+    "task,latest_run",
+    [
+        (None, None),
+        ({"status": "failed", "error": "boom", "completed_at": None}, "failed"),
+        ({"status": "running", "task_id": "task-1"}, "running"),
+    ],
+)
+async def test_the_kept_bug_prediction_is_read_whatever_the_latest_run_does(redis, monkeypatch, task, latest_run):
+    await store.remember_result(AnalysisSection.BUG_PREDICTION, "src-a", {"total_files": 3})
+    _latest_task(monkeypatch, task)
+
+    answer = await analytics_bug_prediction.get_cached_bug_prediction(source_id="src-a")
+
+    assert (answer["total_files"], answer.get("latest_run")) == (3, latest_run)
+
+
+@pytest.mark.parametrize("task", [None, {"status": "failed", "error": "boom", "completed_at": None}])
+async def test_a_result_too_large_to_keep_says_why_nothing_is_shown(redis, monkeypatch, task):
+    monkeypatch.setattr(store, "LAST_RESULT_MAX_BYTES", 1)
+    await store.remember_result(SECTION, "src-a", {"modules": 3})
+    _latest_task(monkeypatch, task)
+
+    answer = await cached_task_result("dep_task:", "src-a", SECTION)
+
+    assert (answer["status"], answer["reason"]) == ("no_data", "too_large")
+
+
+async def test_an_unreadable_kept_result_says_so(redis, monkeypatch):
+    monkeypatch.setattr(redis, "get", AsyncMock(side_effect=ConnectionError("down")))
+    _latest_task(monkeypatch, None)
+
+    assert await cached_task_result("dep_task:", "src-a", SECTION) == {"status": "no_data", "reason": "unreadable"}
+
+
+async def test_a_first_run_still_going_is_named_so_it_can_be_followed(redis, monkeypatch):
+    _latest_task(monkeypatch, {"status": "running", "task_id": "task-1"})
+
+    answer = await cached_task_result("dep_task:", "src-a", SECTION)
+
+    assert answer == {"status": "no_data", "latest_run": "running", "latest_task_id": "task-1"}
+
+
+def _pattern_run(monkeypatch, root, scanned, checkpoint, **request):
+    """Run the pattern task on *scanned* of a source at *root*; the keeping call is what is asked about."""
+    keep = AsyncMock()
+    analyzer = MagicMock()
+    analyzer.return_value.analyze_directory = AsyncMock(return_value=MagicMock(to_dict=lambda: {"report": 1}))
+    analyzer.return_value._store_patterns = AsyncMock()
+    monkeypatch.setattr("code_intelligence.pattern_analysis.CodePatternAnalyzer", analyzer)
+    monkeypatch.setattr(analytics_tasks, "remember_result", keep)
+    monkeypatch.setattr(analytics_tasks, "_progress", lambda *a, **k: None)
+    monkeypatch.setattr(analytics_tasks, "_confirmed_dir_or_refusal", AsyncMock(return_value=(scanned, None)))
+    monkeypatch.setattr(analytics_tasks, "_scan_root_or_refusal", AsyncMock(return_value=(root, None)))
+    monkeypatch.setattr(analytics_tasks, "load_path_checkpoint", AsyncMock(return_value=checkpoint))
+    monkeypatch.setattr(analytics_tasks, "save_path_checkpoint", AsyncMock())
+    body = {"source_id": "src-a", "path": scanned, **request}
+    assert analytics_tasks.run_pattern_analysis.apply(args=(body,)).failed() is False
+    return keep
+
+
+@pytest.mark.parametrize("sub_path,enabled,whole", [("", True, True), ("pkg", True, False), ("", False, False)])
+def test_only_a_whole_pattern_run_is_kept(tmp_path, monkeypatch, sub_path, enabled, whole):
+    (tmp_path / "pkg").mkdir()
+    scanned = str(tmp_path / sub_path) if sub_path else str(tmp_path)
+
+    keep = _pattern_run(monkeypatch, tmp_path, scanned, None, enable_regex_detection=enabled)
+
+    assert keep.await_count == (1 if whole else 0)
+    if whole:
+        assert keep.await_args.args[0] is AnalysisSection.PATTERN_SUMMARY
+
+
+def test_a_run_answered_from_its_checkpoint_keeps_nothing(tmp_path, monkeypatch):
+    keep = _pattern_run(monkeypatch, tmp_path, str(tmp_path), {"report": 1})
+
+    keep.assert_not_awaited()

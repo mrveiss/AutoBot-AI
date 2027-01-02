@@ -18,3 +18,5 @@ class LastResultResponse(BaseModel):
     commit: str | None = None
     stale: bool = False
     result: Dict[str, Any] | None = None
+    latest_run: Literal["running", "failed"] | None = None  # pattern analysis only
+    latest_task_id: str | None = None

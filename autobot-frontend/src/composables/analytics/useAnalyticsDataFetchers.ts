@@ -36,6 +36,7 @@ import { useDeclarationPages } from './useDeclarationPages'
 import { loadProjectRoot } from './projectRoot'
 import { useRunState } from './useRunState'
 import { useStaleResults } from './useStaleResults'
+import { followGoingRun } from './resultTimes'
 import { readDependencyRun, type DependencyExport } from './resultExports'
 import { readImportTree } from './importTreeTotal'
 import { runTimed } from '@/composables/api/useTimedNotify'
@@ -98,6 +99,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     (r) => (r.status === 'no_data' ? [] : readImportTree(r)),
   )
 
+  const { follow: _followDependencyTask } = useBackgroundTask(`${getApiBase()}/analytics/codebase/analytics/dependencies`)
+  const { follow: _followImportTreeTask } = useBackgroundTask(`${getApiBase()}/analytics/codebase/analytics/import-tree`)
   const dupTask = useBackgroundTask(
     `${getApiBase()}/analytics/codebase/duplicates`,
   )
@@ -286,11 +289,10 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   // #20493: the code-smell panel and its export share this one load.
   const smells = useCodeSmellProblems(withSourceId)
 
-  // The request context of the three cached loaders is the source asked for: the flag of the
-  // selected source is not set or cleared by a late answer for the previous one (#17982).
+  // The three cached loaders' context is the source asked for: a late answer changes no flag of another (#17982).
   const cachedDuplicatesEndpoint = useFetchEndpoint<unknown, unknown, string>(
     { path: '/api/analytics/codebase/duplicates/cached', scopeToSource: true, requireSource: true,
-      label: 'Cached duplicates endpoint', pickData: (raw) => raw, onError: failDuplicates,
+      label: 'Cached duplicates endpoint', pickData: (raw) => { void followGoingRun(raw, dupTask.follow, () => loadCachedDuplicates()); return raw }, onError: failDuplicates,
       onSuccess: (raw, _body, forSource) => { showDuplicates(raw); staleResults.markFromCached('duplicates', raw, forSource) },
       onNoData: (forSource) => { clearDuplicateResults(duplicateAnalysis); duplicateScanState.value = 'not_scanned'; staleResults.clear('duplicates', forSource) } },
     { withSourceId },
@@ -304,8 +306,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       path: '/api/analytics/codebase/analytics/dependencies/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached dependencies endpoint',
-      pickData: (raw) => readDependencyRun(raw, sourceIdQuery.value.source_id) ?? null,
-      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: new URLSearchParams(forSource).get('source_id') ?? undefined } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
+      pickData: (raw) => { staleResults.seen('dependencies', raw); void followGoingRun(raw, _followDependencyTask, () => loadCachedDependencies()); return readDependencyRun(raw, sourceIdQuery.value.source_id) ?? null },
+      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: new URLSearchParams(forSource).get('source_id') ?? undefined } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.markSeen('dependencies', forSource) },
     },
     { withSourceId },
   )
@@ -318,8 +320,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       path: '/api/analytics/codebase/analytics/import-tree/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached import tree endpoint',
-      pickData: (raw) => readImportTree(raw) ?? null,
-      onSuccess: (d, raw, forSource) => { importTreeData.value = d; staleResults.markFromCached('importTree', raw, forSource) }, onNoData: (forSource) => { importTreeData.value = null; staleResults.clear('importTree', forSource) },
+      pickData: (raw) => { staleResults.seen('importTree', raw); void followGoingRun(raw, _followImportTreeTask, () => loadCachedImportTree()); return readImportTree(raw) ?? null },
+      onSuccess: (d, raw, forSource) => { importTreeData.value = d; staleResults.markFromCached('importTree', raw, forSource) }, onNoData: (forSource) => { importTreeData.value = null; staleResults.markSeen('importTree', forSource) },
     },
     { withSourceId },
   )
@@ -333,9 +335,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const loadCachedDuplicates = () => cachedDuplicatesEndpoint.load(undefined, deps.sourceIdParam.value)
   const loadCachedDependencies = () => cachedDependenciesEndpoint.load(undefined, deps.sourceIdParam.value)
   const loadCachedImportTree = () => cachedImportTreeEndpoint.load(undefined, deps.sourceIdParam.value)
-  // #17758: both routes now REQUIRE source_id -- omitting it is a 422, not a
-  // repo-wide scan. `useTaskLoader.load(body, query)` takes the query record,
-  // and `sourceIdQuery` is the same one the `*/cached` fetchers already send.
+  // #17758: both routes REQUIRE source_id; `load(body, query)` takes the record the cached fetchers send.
   const loadDependencyData = () => { staleResults.clear('dependencies'); return _loadDependencyTask(undefined, sourceIdQuery.value) }
   const loadImportTreeData = () => { staleResults.clear('importTree'); return _loadImportTreeTask(undefined, sourceIdQuery.value) }
 

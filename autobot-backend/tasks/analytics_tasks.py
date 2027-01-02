@@ -25,7 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 from tasks.pattern_checkpoint import checkpoint_options, load_path_checkpoint, save_path_checkpoint
-from utils.last_analysis_results import AnalysisSection, remember_result
+from utils.last_analysis_results import AnalysisSection, names_whole_root, remember_result
 
 logger = get_logger(__name__)
 
@@ -330,9 +330,8 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
 def run_pattern_analysis(self, request_data: dict) -> dict:
     """Celery wrapper for pattern analysis background job (#6505, GH#8439).
 
-    GH#8439: saves a path-scoped checkpoint after successful completion so
-    that a retry (new task ID, same path) can resume from the cached result
-    instead of restarting from zero.
+    GH#8439: a finished run saves a path-scoped checkpoint, so a retry (new task ID, same path)
+    resumes from it. A run of the whole source with every detector is the kept result (#20491).
     """
     from api.codebase_analytics.endpoints.pattern_analysis import (
         _ANALYSIS_TIMEOUT,
@@ -352,12 +351,11 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
         if refusal is not None:
             return refusal
 
-        # Resume from checkpoint if analysis for this path was recently completed.
         saved = await load_path_checkpoint(scan_dir, request.source_id, checkpoint_options(request))
         if saved:
             logger.info("run_pattern_analysis: resuming from checkpoint for path %s", scan_dir)
             _progress(self, "Loaded from checkpoint", 100.0, started)
-            return saved
+            return saved  # not kept again: the run that made it kept it, with its own time
 
         async def _on_progress(step: str, progress: float) -> None:
             _progress(self, step, progress, started)
@@ -368,8 +366,7 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
             enable_regex_detection=request.enable_regex_detection,
             enable_complexity_analysis=request.enable_complexity_analysis,
             similarity_threshold=request.similarity_threshold,
-            # Issue #12384: tag every stored pattern with the requester's
-            # source_id so the read-side endpoints can scope queries to it.
+            # Issue #12384: stored patterns carry the requester's source_id, so reads can scope to it.
             source_id=request.source_id,
             # Findings are written only after the post-scan containment check below passes (#20513).
             enable_embedding_storage=False,
@@ -385,9 +382,12 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
         await analyzer._store_patterns(report)
         result = report.to_dict()
         await save_path_checkpoint(scan_dir, result, request.source_id, checkpoint_options(request))
-        return result
+        root = (await _scan_root_or_refusal(request.source_id))[0]
+        every = all(v for k, v in request_data.items() if k.startswith("enable_"))  # a detector off narrows it
+        return {**result, "whole_source": bool(root) and every and await names_whole_root(scan_dir, str(root))}
 
-    return _wrap(_run_async(_work()), started)
+    keeping = _kept(AnalysisSection.PATTERN_SUMMARY, request.source_id, _work(), lambda r: r.get("whole_source"))
+    return _wrap(_run_async(keeping), started)
 
 
 # ---------------------------------------------------------------------------
@@ -596,4 +596,4 @@ def run_pattern_summary_analysis(self, path: str, source_id: str) -> dict:
             "complexity_score": report.complexity_score,
         }
 
-    return _wrap(_run_async(_kept(AnalysisSection.PATTERN_SUMMARY, source_id, _work())), started)
+    return _wrap(_run_async(_work()), started)  # counts only: the full run is what is kept (#20491)

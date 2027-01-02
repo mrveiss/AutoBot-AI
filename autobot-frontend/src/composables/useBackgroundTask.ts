@@ -105,6 +105,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
   // AbortControllers for in-flight requests
   let _startController: AbortController | null = null
   let _pollController: AbortController | null = null
+  let gone = false // the page was left, as a change of source does: nothing is followed for it
 
   /**
    * POST to start the analysis, then poll until done.
@@ -238,6 +239,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
 
       const poller = usePollingJob<PollResult>(
         async () => {
+          if (gone) return { done: true, outcome: 'error' }
           try {
             const backendUrl = await getBackendUrl()
             const resp = await fetchWithAuth( // fetchWithAuth retained: AbortController signal for polling abort — exempt (#6256)
@@ -299,6 +301,20 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     })
   }
 
+  /**
+   * Follow a run that is already going, as after the page was left (#20491).
+   * `false` when a run is followed already, or when this one was before.
+   */
+  const follow = async (id: string): Promise<boolean> => {
+    if (gone || running.value || taskId.value === id) return false
+    running.value = true
+    error.value = null
+    wasInterrupted.value = false
+    taskId.value = id
+    await poll(id)
+    return !gone
+  }
+
   /** Reset all state. */
   const reset = () => {
     running.value = false
@@ -312,6 +328,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
   }
 
   onUnmounted(() => {
+    gone = true
     _startController?.abort()
     _pollController?.abort()
   })
@@ -326,6 +343,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     taskId,
     taskStatus,
     start,
+    follow,
     reset,
   }
 }

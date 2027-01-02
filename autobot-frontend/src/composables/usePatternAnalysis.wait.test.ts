@@ -5,12 +5,14 @@
 
 /** Issue #20491: a pattern analysis that outlives the page's wait ends with an error that says so. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { defineComponent, effectScope } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
 
-vi.mock('@/utils/ApiClient', () => ({ default: { get: vi.fn() } }))
+vi.mock('@/utils/ApiClient', () => ({ default: { get: vi.fn(), call: vi.fn() } }))
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getServiceUrl: vi.fn(async () => 'http://backend.test') } }))
 
+import apiClient from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { TASK_WAIT_MAX_MS } from '@/composables/taskWait'
 import { usePatternAnalysis } from '@/composables/usePatternAnalysis'
@@ -36,5 +38,56 @@ describe('usePatternAnalysis at the end of the wait (#20491)', () => {
     expect(await outcome).toBe(false)
     expect(analysis.analyzing.value).toBe(false)
     expect(analysis.error.value).toContain('stopped waiting after 60 minutes')
+  })
+})
+
+describe('usePatternAnalysis when the page is opened again (#20491)', () => {
+  const report = { analysis_summary: { total_patterns_found: 2 }, duplicate_patterns: [{ description: 'd' }] }
+  const open = async (kept: Record<string, unknown>) => {
+    vi.mocked(apiClient.call).mockResolvedValue(kept as never)
+    const analysis = effectScope().run(() => usePatternAnalysis((url) => `${url}?source_id=a`))!
+    await analysis.getCachedSummary()
+    await flushPromises()
+    return analysis
+  }
+
+  it('shows the kept full run with when it was made', async () => {
+    const analysis = await open({ status: 'success', result: report, completed_at: '2027-01-02T13:05:00Z' })
+
+    expect(analysis.duplicatePatterns.value).toEqual(report.duplicate_patterns)
+    expect(analysis.reportTime.value?.completedAt).toBe('2027-01-02T13:05:00Z')
+  })
+
+  it('follows a run that is still going to its result', async () => {
+    vi.mocked(fetchWithAuth).mockImplementation(async () => answer({ status: 'completed', result: report }))
+    const analysis = await open({ status: 'success', result: report, latest_run: 'running', latest_task_id: 't2' })
+
+    expect(vi.mocked(fetchWithAuth).mock.calls.some(([url]) => String(url).includes('/status/t2'))).toBe(true)
+    expect(analysis.analyzing.value).toBe(false)
+  })
+  it('follows the run of the new source, and shows nothing of the one that was left', async () => {
+    vi.useFakeTimers()
+    let status = 'running'
+    vi.mocked(fetchWithAuth).mockImplementation(async () => answer({ status, result: report }))
+    const page = async (id: string) => {
+      vi.mocked(apiClient.call).mockResolvedValue({ status: 'no_data', latest_run: 'running', latest_task_id: id } as never)
+      vi.mocked(apiClient.get).mockResolvedValue({ has_cached_data: false } as never)
+      let analysis!: ReturnType<typeof usePatternAnalysis>
+      const wrapper = mount(
+        defineComponent({ setup: () => { analysis = usePatternAnalysis((url) => `${url}?source_id=${id}`); return () => null } }),
+      )
+      await analysis.getCachedSummary()
+      await vi.advanceTimersByTimeAsync(5000)
+      return { analysis, wrapper }
+    }
+    const a = await page('a1')
+    a.wrapper.unmount()
+    const b = await page('b1')
+    status = 'completed'
+    await vi.advanceTimersByTimeAsync(10000)
+
+    expect(a.analysis.analysisReport.value).toBeNull()
+    expect(b.analysis.duplicatePatterns.value).toEqual(report.duplicate_patterns)
+    vi.useRealTimers()
   })
 })

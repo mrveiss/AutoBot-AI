@@ -31,6 +31,10 @@ export interface StaleResultsHandle {
    */
   markFromCached: (kind: StaleResultKind, body: unknown, forSource?: string) => void
   clear: (kind: StaleResultKind, forSource?: string) => void
+  /** Keep the answer a cached route gave, for `markSeen` when it held no result. */
+  seen: (kind: StaleResultKind, body: unknown) => void
+  /** No result in the answer: say why, and whether a run is going (#20491). */
+  markSeen: (kind: StaleResultKind, forSource?: string) => void
 }
 
 export const STALE_RESULTS_KEY: InjectionKey<StaleResultsHandle> = Symbol('codebase-stale-results')
@@ -42,7 +46,13 @@ export const STALE_RESULTS_KEY: InjectionKey<StaleResultsHandle> = Symbol('codeb
 export function useStaleResults(currentSource: () => string): StaleResultsHandle {
   const flags = reactive<Record<StaleResultKind, boolean>>({ duplicates: false, dependencies: false, importTree: false })
   const times = reactive<Partial<Record<StaleResultKind, ResultTime>>>({})
+  const answered: Partial<Record<StaleResultKind, unknown>> = {}
   const handle: StaleResultsHandle = {
+    seen: (kind, body) => void (answered[kind] = body),
+    markSeen: (kind, forSource) => {
+      handle.markFromCached(kind, answered[kind], forSource)
+      delete answered[kind] // a later load that asked nothing has no answer to repeat
+    },
     flags,
     times,
     markFromCached: (kind, body, forSource = currentSource()) => {

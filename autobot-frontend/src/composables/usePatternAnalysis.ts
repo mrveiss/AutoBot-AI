@@ -9,10 +9,11 @@
  * Author: mrveiss
  */
 
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, onUnmounted, watch } from 'vue'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { taskWaitOptions } from '@/composables/taskWait'
-import { failedRunMessage, type WithSkippedSteps } from '@/composables/analytics/patternRunNotes'
+import { failedRunMessage, genericPatternToSuggestion, keptPatternRun, type WithSkippedSteps } from '@/composables/analytics/patternRunNotes'
+import { followGoingRun, type ResultTime } from '@/composables/analytics/resultTimes'
 import { useExpansion } from '@/composables/useExpansion'
 import appConfig from '@/config/AppConfig.js'
 import { getConfig, getApiBase } from '@/config/ssot-config'
@@ -181,31 +182,22 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   const currentTaskId = ref<string | null>(null)
   const taskStatus = ref<AnalysisTaskStatus | null>(null)
 
-  // Analysis results
   const analysisReport = ref<PatternAnalysisReport | null>(null)
   const duplicatePatterns = ref<DuplicatePattern[]>([])
   const regexOpportunities = ref<RegexOpportunity[]>([])
   const complexityHotspots = ref<ComplexityHotspot[]>([])
   const refactoringSuggestions = ref<RefactoringSuggestion[]>([])
 
-  /** Normalize a streamed GenericPattern into the rendered suggestion shape (#9724). */
-  function genericPatternToSuggestion(p: GenericPattern): RefactoringSuggestion {
-    return {
-      title: p.description,
-      description: p.suggestion ?? p.description,
-      pattern_type: p.pattern_type,
-      severity: p.severity,
-      affected_locations: p.locations ?? [],
-      refactoring_type: p.pattern_type,
-      suggested_name: '',
-      code_template: '',
-      estimated_loc_reduction: 0,
-      estimated_complexity_reduction: 0,
-      estimated_effort: 'unknown',
-      confidence: p.confidence ?? 0,
-      benefits: [],
-    }
+  const reportTime = ref<ResultTime>()
+  watch(analysisReport, () => (reportTime.value = undefined), { flush: 'sync' })
+  function showReport(report: PatternAnalysisReport, time?: ResultTime) {
+    analysisReport.value = report
+    duplicatePatterns.value = report.duplicate_patterns || []
+    regexOpportunities.value = report.regex_opportunities || []
+    complexityHotspots.value = report.complexity_hotspots || []
+    reportTime.value = time
   }
+
   const storageStats = ref<PatternStorageStats | null>(null)
   const { getStorageStats, clearStorage, getReport } = usePatternStorage({
     withSourceId, wrap, error, storageStats,
@@ -214,12 +206,11 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   // AbortControllers — replaced (aborting previous) before each new fetch
   let _analyzeController: AbortController | null = null
   let _pollController: AbortController | null = null
+  let gone = false // the page was left, as a change of source does
 
-  // UI state
   type Section = 'duplicates' | 'regex' | 'complexity' | 'refactoring'
   const { isExpanded: isSectionExpanded, toggle: toggleSection } = useExpansion<Section>()
 
-  // Computed properties
   const totalPatterns = computed(() => {
     return (analysisReport.value?.analysis_summary?.total_patterns_found || 0)
   })
@@ -241,8 +232,6 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
       return getConfig().backendUrl
     }
   }
-
-  // API Methods
 
   /**
    * Run full pattern analysis on the selected source, or a sub-path of it
@@ -349,10 +338,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
 
         return !error.value
       } else if (data.status === 'success' && data.report) {
-        analysisReport.value = data.report
-        duplicatePatterns.value = data.report.duplicate_patterns || []
-        regexOpportunities.value = data.report.regex_opportunities || []
-        complexityHotspots.value = data.report.complexity_hotspots || []
+        showReport(data.report)
         analyzing.value = false
         return true
       }
@@ -392,6 +378,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
 
       const poller = usePollingJob<PollResult>(
         async () => {
+          if (gone) return { done: true, outcome: 'error' }
           try {
             const backendUrl = await getBackendUrl()
             _pollController?.abort()
@@ -451,10 +438,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
             }
 
             if (data.status === 'completed' && data.result) {
-              analysisReport.value = data.result
-              duplicatePatterns.value = data.result.duplicate_patterns || []
-              regexOpportunities.value = data.result.regex_opportunities || []
-              complexityHotspots.value = data.result.complexity_hotspots || []
+              showReport(data.result)
               analyzing.value = false
               return { done: true, outcome: 'completed' }
             }
@@ -502,11 +486,24 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
     })
   }
 
-  /** Cached summary from ChromaDB (#208); `raise` for callers with no fallback to report a failed read (#17651). */
+  /** Follow a full run that was going when the page was left (#20491). */
+  const followRun = async (taskId: string): Promise<boolean> => {
+    if (gone || analyzing.value || currentTaskId.value === taskId) return false
+    analyzing.value = true
+    currentTaskId.value = taskId
+    await pollTaskStatus(taskId)
+    return true
+  }
+
+  /** The kept full run, else the cached summary from ChromaDB (#208); `raise` for callers with no fallback to report a failed read (#17651). */
   const getCachedSummary = async (raise = false): Promise<boolean> => {
     try {
       const url = withSourceId('/api/analytics/codebase/patterns/cached-summary')
       if (!hasSource(url, 'cached pattern summary')) return false
+      const kept = await keptPatternRun<PatternAnalysisReport>(selectedSourceId() || '')
+      if (kept?.report) showReport(kept.report, kept.time)
+      void followGoingRun(kept?.answer, followRun, () => undefined)
+      if (kept?.report) return true
       const data = await apiClient.get<Record<string, unknown>>(url)
       if (data.has_cached_data && (data.total_patterns as number) > 0) {
         // Update report from cached data
@@ -700,6 +697,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
    * Reset all state
    */
   onUnmounted(() => {
+    gone = true
     _analyzeController?.abort()
     _pollController?.abort()
   })
@@ -793,6 +791,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
     currentTaskId,
     taskStatus,
     analysisReport,
+    reportTime,
     duplicatePatterns,
     regexOpportunities,
     complexityHotspots,
