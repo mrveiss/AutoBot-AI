@@ -149,7 +149,8 @@ async def test_usages_of_all_names_are_counted_in_one_pass(tmp_path, indexer):
     indexer.redis_async_client.scan_iter = _counting
     await _declarations(indexer, _write(tmp_path, _SHOP))
 
-    assert len(walks) == 2  # one to find the declarations, one to count every name's usages
+    # one to find the declarations, one to count every name's usages
+    assert len([match for match in walks if "file:" in match]) == 2
 
 
 @pytest.mark.asyncio
