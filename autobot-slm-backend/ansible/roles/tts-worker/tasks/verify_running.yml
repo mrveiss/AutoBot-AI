@@ -4,8 +4,9 @@
 # Author: mrveiss
 ---
 # Whether the worker is running after a restart (#23316): `systemctl restart` returns at once for this unit, so a
-# worker that exits while it starts passed every run. The health route must answer, and systemd must not have had to
-# start the unit again meanwhile. Callers flush the restart handler first; without that this reads the old process.
+# worker that exits while it starts passed every run. The health route must answer, with a speech model where one
+# should be there, and systemd must not have had to start the unit again while it was waited for. Callers flush
+# the restart handler first; without that this reads the old process.
 
 - name: "TTS Worker | Read the unit before waiting for it (#23316)"
   ansible.builtin.command:
@@ -14,7 +15,13 @@
   changed_when: false
   become: true
 
-# The model loads before the worker listens, so an answer means startup finished.
+# A time to stop at, not only a number of tries: a try that gets no answer takes its whole timeout on top of the delay.
+- name: "TTS Worker | Fix until when the health route is waited for (#23316)"
+  ansible.builtin.set_fact:
+    _tts_health_deadline: "{{ (now().timestamp() | int) + (tts_health_retries | int) * (tts_health_delay | int) }}"
+
+# The model loads before the worker listens, so an answer means startup finished. It also answers when the model did
+# not load, and then refuses every synthesis: the answer is read below.
 - name: "TTS Worker | Wait for the health route to answer (#23316)"
   ansible.builtin.uri:
     url: "http://{{ tts_health_host }}:{{ tts_port }}/health"
@@ -22,7 +29,7 @@
     timeout: 10
     use_proxy: false
   register: _tts_health
-  until: _tts_health is succeeded
+  until: _tts_health is succeeded or now().timestamp() >= _tts_health_deadline | int
   retries: "{{ tts_health_retries }}"
   delay: "{{ tts_health_delay }}"
   ignore_errors: true  # the task below fails the run, with the unit's log
@@ -38,6 +45,7 @@
   ansible.builtin.set_fact:
     _tts_worker_running: >-
       {{ _tts_health is succeeded and 'ActiveState=active' in _tts_unit_after.stdout_lines
+         and (not tts_health_needs_model | bool or (_tts_health.json | default({})).model_loaded | default(false))
          and (_tts_unit_after.stdout_lines | select('match', 'NRestarts=') | list)
              == (_tts_unit_before.stdout_lines | select('match', 'NRestarts=') | list) }}
 
@@ -49,6 +57,7 @@
   changed_when: false
   failed_when: false
   become: true
+  no_log: true  # the log may hold credentials; the task below shows it masked
   when: not _tts_worker_running | bool
 
 # Credentials are masked and each line cut before they reach the run's output; the SLM masks the message again.
@@ -56,7 +65,10 @@
   ansible.builtin.fail:
     msg: >-
       The speech worker on {{ inventory_hostname }} is not running:
-      {{ 'its health route did not answer' if _tts_health is failed else 'systemd had to start it again' }}
+      {{ 'its health route did not answer' if _tts_health is failed
+         else 'it answers without a speech model'
+         if tts_health_needs_model | bool and not (_tts_health.json | default({})).model_loaded | default(false)
+         else 'systemd had to start it again' }}
       ({{ _tts_unit_after.stdout_lines | join(', ') }}). End of its error log:
       {{ _tts_error_log.stdout_lines | default([])
          | map('regex_replace', 'hf_[A-Za-z0-9]+', 'hf_***')

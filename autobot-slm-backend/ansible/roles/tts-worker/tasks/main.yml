@@ -409,6 +409,9 @@
     file: verify_running.yml
     apply:
       tags: [tts, service]
+  vars:
+    # Exit 2 of the pre-download: the model could not be fetched, which provisioning tolerates (#10566).
+    tts_health_needs_model: "{{ (_tts_predownload | default({})).rc | default(0) != 2 }}"
   when:
     - tts_worker_can_start | default(false) | bool
     - autobot_restart_services | default(true) | bool

@@ -7,12 +7,13 @@
 # update-tts-worker-config.yml - Triggered by POST /api/settings/admin/tts-worker/apply
 # Pushes the TTS worker configuration to the nodes that carry the tts-worker role.
 #
-# Runs the role's code_only task file (worker, .env, systemd unit; the restart handler fires when
-# one changed) and NOT the full role: provisioning (venv, torch and model installs) must not re-run
-# for a settings change, as in update-all-nodes.yml (#12886). The one provisioning step it does run
-# is the one the switch needs: with the watermark on, watermark_packages.yml installs AudioSeal into
+# Runs the role's code_only task file (worker, .env, systemd unit), then restarts the worker whether or not
+# one of them changed. NOT the full role: provisioning (venv, torch and model installs) must not re-run for a
+# settings change, as in update-all-nodes.yml (#12886). The one provisioning step it does run is the one the
+# switch needs: with the watermark on, watermark_packages.yml installs AudioSeal into
 # the existing venv first, so a node provisioned before the watermark existed gets it (#23316).
-# The run succeeds only when the worker then answers on its health route (tasks/verify_running.yml).
+# The run succeeds only when the worker then answers on its health route with a speech model
+# (tasks/verify_running.yml).
 #
 # Extra vars (injected by SLM backend, #23316; also merged into every tts-worker run, #23461):
 #   tts_watermark_enabled  - "true" or "false": AudioSeal watermark on synthesized speech
@@ -54,8 +55,17 @@
       when: role_tts_worker_active | bool
       tags: ['tts-worker']
 
+    # A file can be up to date while the running process is not: a sync without restarts writes it too (#20743).
+    - name: "TTS Config | Ask for a restart whether or not a file changed"
+      ansible.builtin.debug:
+        msg: "Restarting the speech worker, so that the running process reads the saved settings"
+      changed_when: true
+      notify: restart tts-worker
+      when: role_tts_worker_active | bool
+      tags: ['tts-worker']
+
     # The restart is a handler, which would otherwise run after the checks below (#23316).
-    - name: "TTS Config | Restart now what the settings changed"
+    - name: "TTS Config | Restart the worker now"
       ansible.builtin.meta: flush_handlers
       tags: ['tts-worker']
 
@@ -65,6 +75,16 @@
         fail_msg: >-
           The setting is not in use on {{ inventory_hostname }}: the speech worker's venv does not import what the
           worker needs, so the worker was not restarted. A full run of the tts-worker role rebuilds the venv.
+      when: role_tts_worker_active | bool
+      tags: ['tts-worker']
+
+    # code_only.yml leaves the .env, which holds the switch, when it cannot read the Redis address in it (#24030).
+    - name: "TTS Config | Fail where the settings file was left as it was"
+      ansible.builtin.assert:
+        that: redis_address_readable | default(true) | bool
+        fail_msg: >-
+          The setting was not written on {{ inventory_hostname }}: the Redis address in the speech worker's settings
+          file could not be read, so the file was left as it was. Make the file readable, then apply again.
       when: role_tts_worker_active | bool
       tags: ['tts-worker']
 

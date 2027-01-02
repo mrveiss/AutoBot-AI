@@ -189,6 +189,9 @@ def watermark_module(tmp_path, monkeypatch):
 
     torch = types.SimpleNamespace(from_numpy=_Tensor, no_grad=contextlib.nullcontext)
     monkeypatch.setitem(sys.modules, "torch", torch)
+    # The loader sets NO_TORCH_COMPILE: set then removed here, so that teardown restores the variable as it was.
+    monkeypatch.setenv("NO_TORCH_COMPILE", "x")
+    monkeypatch.delenv("NO_TORCH_COMPILE")
     monkeypatch.setitem(sys.modules, "audioseal", types.SimpleNamespace(AudioSeal=_AudioSeal))
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=_download))
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
@@ -241,12 +244,21 @@ def test_the_detector_is_loaded_from_its_verified_file_with_the_message_size(wat
 def test_audioseal_is_imported_with_torch_compile_off(watermark_module, monkeypatch):
     w = watermark_module
     _trust_the_files(w)
-    monkeypatch.setenv("NO_TORCH_COMPILE", "x")  # so that teardown restores the variable as it was
-    monkeypatch.delenv("NO_TORCH_COMPILE")
+    library = sys.modules["audioseal"]
+    at_import: list[str | None] = []
+
+    def _imported(name):
+        if name == "AudioSeal":
+            at_import.append(os.environ.get("NO_TORCH_COMPILE"))
+        return getattr(library, name)
+
+    watched = types.ModuleType("audioseal")
+    watched.__getattr__ = _imported  # type: ignore[method-assign]
+    monkeypatch.setitem(sys.modules, "audioseal", watched)
 
     w.module.load_watermarker()
 
-    assert os.environ["NO_TORCH_COMPILE"] == "1"
+    assert at_import == ["1"], "set before the import: the library reads it then"
 
 
 def test_the_preload_verifies_only_what_it_is_given_and_the_loader_reuses_it(watermark_module):

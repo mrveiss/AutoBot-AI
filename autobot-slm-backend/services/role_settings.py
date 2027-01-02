@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import redact_content, redact_text
 from models.database import Node, Setting
 from services import database
 from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR, DeploySecretUnavailable, references_names
@@ -158,14 +159,19 @@ async def _resolve_limit(
     """The ansible limit for ``node_ids`` (every node when empty) and how many of those nodes the role changes.
 
     An explicit selection that matches no node is refused (404): with an empty limit the run would reach
-    every node.
+    every node. With a role gate, a run that would change no node is refused the same way.
     """
     query = select(Node).where(Node.node_id.in_(node_ids)) if node_ids else select(Node)
     nodes = (await db.execute(query)).scalars().all()
     if node_ids and not nodes:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="None of the selected nodes exist")
     limit = [n.node_id for n in nodes] if node_ids else None
-    return limit, sum(1 for n in nodes if _role_runs_on(n, role_tokens))
+    count = sum(1 for n in nodes if _role_runs_on(n, role_tokens))
+    if role_tokens is not None and not count:
+        which = "None of the selected nodes carries" if node_ids else "No node carries"
+        detail = f"{which} this role; nothing was applied"
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+    return limit, count
 
 
 def _run_message(play_result: Mapping[str, Any]) -> str:
@@ -175,6 +181,11 @@ def _run_message(play_result: Mapping[str, Any]) -> str:
     from services.ansible_utils import AnsibleRunFailed, failure_log_text
 
     return failure_log_text(AnsibleRunFailed(play_result.get("output") or ""))
+
+
+def _masked_output(output: str | None) -> str | None:
+    """A run's output as an Apply answers it: whole, with credentials masked."""
+    return None if output is None else redact_text(redact_content(output))
 
 
 async def apply_role_config(
@@ -187,9 +198,8 @@ async def apply_role_config(
 ) -> Dict[str, Any]:
     """Run a role's config playbook on ``node_ids`` (all nodes when empty); shared by the LLM and TTS Apply.
 
-    ``role_tokens``: the ``node_roles`` tokens the playbook's role gate accepts, so ``node_count`` is the nodes
-    it changes; ``None`` when it has no gate. Returns ``success``, ``message``, ``node_count`` and ``output``;
-    an unmatched selection is a 404, any run failure a 500.
+    ``role_tokens``: what the playbook's role gate accepts (``None``: no gate), so ``node_count`` is the nodes it
+    changes. Returns ``success``, ``message``, ``node_count``, ``output``; nothing to change is a 404, a raise a 500.
     """
     from services.playbook_executor import get_playbook_executor  # lazy: the executor imports this module
 
@@ -206,5 +216,5 @@ async def apply_role_config(
         "success": play_result.get("success", False),
         "message": _run_message(play_result),
         "node_count": node_count,
-        "output": play_result.get("output"),
+        "output": _masked_output(play_result.get("output")),
     }
