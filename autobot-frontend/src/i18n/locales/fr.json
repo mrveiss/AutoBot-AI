@@ -1680,7 +1680,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Aucun contenu disponible",
-      "readFailed": "Impossible de charger le contenu de la ressource."
+      "readFailed": "Impossible de charger le contenu de la ressource.",
+      "changed": "Cette ressource a peut-être changé depuis que vous l'avez ouverte.",
+      "reload": "Recharger"
     },
     "title": "Base de connaissances",
     "upload": {

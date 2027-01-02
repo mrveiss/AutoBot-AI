@@ -115,6 +115,10 @@ EXCLUDED: dict[str, str] = {
     f"{_BACKEND}api/system_health.py::_PROBES": "health checks of the base's subsystems; not in the first set",
     f"{_BACKEND}llm_shared/decisions.py::_BACKENDS": "backends for structured decisions; not in the first set",
     f"{_BACKEND}llm_shared/observability/registry.py::_owners": "which package added each observer",
+    f"{_BACKEND}services/mcp_resource_channels.py::_file_watch_rules": (
+        "the one read rule of the filesystem bridge for watching files, handed in by the API layer;"
+        " an access check, not a point for packages to fill"
+    ),
     f"{_BACKEND}services/approval_execution.py::_RESUME_HANDLERS": _APPROVAL,
     f"{_BACKEND}services/approval_execution.py::_DECLINED_HANDLERS": _APPROVAL,
     f"{_BACKEND}services/approval_execution.py::_PROPOSERS": _APPROVAL,

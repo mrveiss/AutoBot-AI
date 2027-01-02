@@ -1386,7 +1386,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Satura nav",
-      "readFailed": "Neizdevās ielādēt resursa saturu."
+      "readFailed": "Neizdevās ielādēt resursa saturu.",
+      "changed": "Šis resurss kopš atvēršanas, iespējams, ir mainījies.",
+      "reload": "Ielādēt vēlreiz"
     },
     "title": "Zināšanu bāze",
     "upload": {

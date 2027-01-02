@@ -39,7 +39,7 @@ export function canvasChannel(canvasId: string): string {
   return `canvas:${canvasId}`
 }
 
-export function useCanvasWebSocket(canvasId: string) {
+export function useCanvasWebSocket(canvasId: string, onResync?: () => void) {
   const store = useCanvasStore()
   const { subscribe, isConnected, connect, disconnect } = useEventBus()
 
@@ -47,12 +47,13 @@ export function useCanvasWebSocket(canvasId: string) {
     if (event.event_type !== 'canvas_cell') return
     try {
       // The bus delivers the payload already parsed, so the JSON.parse the
-      // raw-socket version needed is gone. `type` is no longer inside the
-      // payload — the bus carries it as `event_type` — so it is restored here
-      // to keep `CanvasWsMessage` and the store's contract unchanged.
-      const msg = { ...(event.payload as Omit<CanvasWsMessage, 'type'>), type: 'canvas_cell' } as CanvasWsMessage
+      // raw-socket version needed is gone. The event's name is `event_type`;
+      // a `type` inside the payload is the cell's own kind.
+      const msg = event.payload as unknown as CanvasWsMessage
 
       if (store.conflict?.cellId === msg.cellId) {
+        // The echo of the user's own save is not a second version to keep.
+        if (store.cells.find(c => c.id === msg.cellId)?.content === msg.content) return
         store.addCell('agent')
         const newId = store.cells[store.cells.length - 1].id
         store.upsertStreamCell({ ...msg, cellId: newId })
@@ -65,7 +66,7 @@ export function useCanvasWebSocket(canvasId: string) {
     }
   }
 
-  const unsubscribe = subscribe(canvasChannel(canvasId), handleEvent)
+  const unsubscribe = subscribe(canvasChannel(canvasId), handleEvent, onResync)
 
   // The bus is shared, so this composable unsubscribes its own channel rather
   // than disconnecting the socket other views are also using.

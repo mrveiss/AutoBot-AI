@@ -10,7 +10,7 @@ Shares the in-memory store and client helpers of ``versioning_test``.
 import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -128,6 +128,7 @@ async def test_the_initial_version_is_recorded_under_the_workflow_lock(monkeypat
         manager_module.WorkflowAutomationManager, "__init__", lambda self: setattr(self, "active_workflows", {})
     )
     manager = manager_module.WorkflowAutomationManager()
+    manager.messenger = manager._owner_records = MagicMock()  # the links to the other processes
     await manager.create_automated_workflow("n", "d", [_step("step_1")], "s-1", owner_id="u-alice")
     assert seen == [True]
 
