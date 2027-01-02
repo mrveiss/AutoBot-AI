@@ -54,7 +54,7 @@ The reference work's value to us is its **delivery semantics**, not its server. 
 |---|---|---|
 | Dev ledger `watch` | Starts at `$` (now), no cursor: every event between two `watch` runs (Monitor restart, session restart) is never seen | `ledger:cmd_watch` — `last = "$"`; `xread({STREAM: last}, block=30000)` |
 | In-product peer inbox | In-memory list; `drain()` empties before the recipient's turn uses it — a turn that crashes after drain loses it; a process restart loses every queued message; list unbounded | `peer_inbox.py:PeerInbox.drain` — `drained, self._entries = self._entries, []`; docstring "inboxes are not persisted or cross-process" |
-| Company OS comment/mention wake | Wake is **skipped** when the agent already has a QUEUED/RUNNING run, and nothing re-wakes it later; the comment sits unread until something else wakes the agent | `llc/scheduler/event_wake.py:66-68` — `if active is not None: logger.info("Event wake skipped ...") ; return None`; `git grep -iE 'rewake|pending_wake|deferred_wake|missed_wake' -- autobot-backend/llc` → 0 hits |
+| Company OS comment/mention wake | Wake is **skipped** when the agent already has a QUEUED/RUNNING run, and nothing re-wakes it later; the comment sits unread until something else wakes the agent | `llc/scheduler/event_wake.py:66-68` — `if active is not None: logger.info("Event wake skipped ...") ; return None`; `git grep -iE 'rewake\|pending_wake\|deferred_wake\|missed_wake' -- autobot-backend/llc` → 0 hits |
 
 ### What We Can Adopt
 
@@ -63,9 +63,10 @@ The reference work's value to us is its **delivery semantics**, not its server. 
    its next request; a killed wait confirms nothing → redelivered.
    - *Applies to:* dev ledger `cmd_watch`/`cmd_events` (store a per-name last-seen stream id in `lg:cursor:<name>`,
      start `XREAD` from it, advance after print+flush — or a Redis consumer group with `XACK`);
-     Company OS `event_wake.py` (a mention/comment that hits a busy agent sets a durable "pending wake" read by the
-     run's completion path, or the next run's context lists comments after the agent's cursor);
-     `peer_inbox.py` (`drain` → `peek` + `ack(message_id)` after the turn consumes it).
+     Company OS `event_wake.py` (a mention/comment that hits a busy agent sets a durable "pending wake", and the
+     run's completion path, or another durable dispatcher, starts the pending run: nothing else may be scheduled);
+     `peer_inbox.py` (persist the entries, since the list is in memory only; then `drain` → `pending` +
+     `ack(message_id)` after the turn consumes it).
    - *Audit:* `git grep -iE 'unread|last_read|read_cursor|seen_at|mark_read|read_receipt' -- autobot-backend/llc
      autobot-frontend/src/components/llc autobot-frontend/src/views` → only unrelated hits ("unread PIPE",
      "unreadable"); `git grep -E 'xread|xadd' -- autobot-backend/llc` → 0; ledger source read in full for
