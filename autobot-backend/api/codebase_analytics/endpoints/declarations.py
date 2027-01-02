@@ -13,9 +13,9 @@ from fastapi import APIRouter
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from utils.chroma_shared_read import read_rows_shared
 from utils.io_executor import run_in_analytics_executor
 
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .store_state import index_state, store_unavailable
@@ -58,7 +58,7 @@ async def _query_chromadb_declarations(code_collection, source_id: str) -> tuple
     Returns:
         Tuple of (declarations_list, storage_type_str)
     """
-    results = await read_rows_shared(code_collection, _declaration_filter(source_id))
+    results = await read_rows_as_seen(code_collection, _declaration_filter(source_id))
     all_declarations = await run_in_analytics_executor(_declarations_from_rows, results.get("metadatas", []))
     logger.info("Retrieved %s declarations from ChromaDB", len(all_declarations))
     return all_declarations, "chromadb"

@@ -48,7 +48,7 @@ async def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
     for mod in (stats_mod, report_mod):
         with (
             patch.object(mod, "get_code_collection", return_value=collection),
-            patch.object(mod, "read_rows_shared", AsyncMock(return_value={"metadatas": rows})),
+            patch.object(mod, "read_rows_as_seen", AsyncMock(return_value={"metadatas": rows})),
             patch.object(mod, "filter_problems_by_file_existence", lambda problems, _root: problems),
         ):
             if mod is stats_mod:

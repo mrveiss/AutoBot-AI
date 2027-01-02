@@ -30,9 +30,9 @@ from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_import_tree_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
-from utils.chroma_shared_read import read_rows_shared
 
 from ..import_graph import iter_import_statements, read_source_tree
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .shared import (
@@ -255,7 +255,7 @@ async def _load_import_tree_from_index(
     # #17758/#20513: no unscoped branch; a missing source is an error, not "no data".
     source_id = require_source_id(source_id, "import-tree index query")
     where = {"$and": [{"type": "import"}, {"source_id": source_id}]}
-    results = await read_rows_shared(code_collection, where)
+    results = await read_rows_as_seen(code_collection, where)
     metadatas = results.get("metadatas", [])
     if not metadatas:
         return None

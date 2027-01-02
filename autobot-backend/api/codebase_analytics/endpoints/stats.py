@@ -18,12 +18,12 @@ from api.source_scope import CROSS_SOURCE_OPENAPI, SourceIdQuery, require_source
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
-from utils.chroma_shared_read import read_rows_shared
 from utils.io_executor import run_in_analytics_executor
 
 from ..analyzers import normalize_hardcode_record
 from ..problem_dedup import dedupe_same_location_problems, normalise_line
 from ..problem_query import ProblemCategory, problem_where, select_category
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection, get_redis_connection
 from .indexing import current_job_body
@@ -377,7 +377,7 @@ async def _fetch_problems_from_chromadb(
     ``file_category`` narrows by category (#20493, see ``problem_query``).
     """
     where_filter = problem_where(require_source_id(source_id, "problems query"), problem_type, file_category)
-    results = await read_rows_shared(code_collection, where_filter)
+    results = await read_rows_as_seen(code_collection, where_filter)
     rows = results.get("metadatas", [])
     return await run_in_analytics_executor(_problems_from_rows, rows, file_category, source_root)
 
