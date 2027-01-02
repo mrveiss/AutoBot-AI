@@ -152,7 +152,7 @@ def _blocks(call: ast.Call, function: ast.AST, clients: RedisClients) -> bool:
     return command in _BLOCKING_COMMANDS and clients.kind(function, receiver) == BLOCKING_CLIENT
 
 
-def find_blocking_calls(
+def find_blocking_redis_calls(
     file_path: str, contexts: List[NodeContext], clients: RedisClients, source_lines: List[str]
 ) -> List[RedisOptimizationResult]:
     """Un-awaited commands on a synchronous client inside an ``async def``."""

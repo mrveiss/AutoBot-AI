@@ -36,7 +36,7 @@ class PerformanceASTVisitor(ast.NodeVisitor):
         self.findings.extend(loop_rules.find_queries_in_loops(ctx, contexts, node))
         self.findings.extend(loop_rules.find_requests_in_loops(ctx, contexts))
         self.findings.extend(loop_rules.find_string_building(ctx, contexts, node))
-        self.findings.extend(async_rules.find_blocking_calls(ctx, contexts))
+        self.findings.extend(async_rules.find_calls_blocking_the_loop(ctx, contexts))
         self.findings.extend(async_rules.find_sequential_awaits(ctx, node))
         self.findings.extend(resource_rules.find_list_lookups(ctx, node))
         self.findings.extend(resource_rules.find_unclosed_resources(ctx, node))

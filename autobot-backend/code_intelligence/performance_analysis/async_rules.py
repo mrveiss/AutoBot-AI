@@ -66,7 +66,7 @@ def _blocking_issue(ctx: RuleContext, call: ast.Call, name: str, match: Tuple[st
     )
 
 
-def find_blocking_calls(ctx: RuleContext, contexts: List[NodeContext]) -> Iterator[PerformanceIssue]:
+def find_calls_blocking_the_loop(ctx: RuleContext, contexts: List[NodeContext]) -> Iterator[PerformanceIssue]:
     """Un-awaited blocking calls made by an async function itself, not by a function nested in it."""
     awaited: Set[int] = {id(each.node.value) for each in contexts if isinstance(each.node, ast.Await)}
     for each in contexts:

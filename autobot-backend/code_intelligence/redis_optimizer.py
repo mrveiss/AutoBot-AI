@@ -85,7 +85,7 @@ class RedisOptimizer:
             *usage_rules.find_keys_usage(file_path, operations),
             *usage_rules.find_missing_expiry(file_path, operations),
             *usage_rules.find_direct_connections(file_path, contexts, source_lines),
-            *usage_rules.find_blocking_calls(file_path, contexts, clients, source_lines),
+            *usage_rules.find_blocking_redis_calls(file_path, contexts, clients, source_lines),
         ]
 
     def analyze_file(self, file_path: str) -> ScanResults:
