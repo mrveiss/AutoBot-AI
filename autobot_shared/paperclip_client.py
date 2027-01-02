@@ -140,6 +140,7 @@ class PaperclipClient:
 
     async def open(self) -> None:
         if self._session is None or self._session.closed:
+            # raw-session: held across calls, with this client's key as a default header
             self._session = aiohttp.ClientSession(
                 headers=self._base_headers(),
                 timeout=aiohttp.ClientTimeout(total=30, connect=5),

@@ -98,6 +98,39 @@ describe('TtsWorkerSettings', () => {
     expect(wrapper.text()).toContain('playbook failed')
   })
 
+  it('an Apply refused for an unpinned torch names the nodes and the way out, not success', async () => {
+    const fatal = 'fatal: [n1]: FAILED! => {"msg": "TTS_TORCH_NOT_PINNED[n1] Nothing is installed"}'
+    applyToNodes.mockResolvedValue({ success: false, message: '', node_count: 1, output: fatal })
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Apply failed on n1')
+    expect(wrapper.text()).toContain('nothing was installed')
+    expect(wrapper.text()).not.toContain('Applied to')
+    expect(wrapper.text()).not.toContain('also failed on')
+  })
+
+  it('with several nodes a torch refusal also names those that failed for another reason', async () => {
+    const output = [
+      'fatal: [n1]: FAILED! => {"msg": "TTS_TORCH_NOT_PINNED[n1] Nothing is installed"}',
+      'PLAY RECAP *****',
+      'n1 : ok=3    changed=0    unreachable=0    failed=1    skipped=0',
+      'n2 : ok=0    changed=0    unreachable=1    failed=0    skipped=0',
+      'n3 : ok=9    changed=2    unreachable=0    failed=0    skipped=1',
+    ].join('\n')
+    applyToNodes.mockResolvedValue({ success: false, message: '', node_count: 3, output })
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Apply failed on n1:')
+    expect(wrapper.text()).toContain('also failed on n2, for another reason')
+    expect(wrapper.text()).not.toContain('n3')
+  })
+
   it('a failed load disables every control, so Save cannot write off over a stored on, until Retry works', async () => {
     getConfig.mockRejectedValueOnce(new Error('boom'))
     const wrapper = await mountView()

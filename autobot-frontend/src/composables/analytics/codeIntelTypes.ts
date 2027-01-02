@@ -30,6 +30,9 @@ export interface UseCodeIntelAnalysisDeps {
 // --- Score result types ---
 
 export interface SecurityScoreResult {
+  /** When the run that scored it ended, and for which source (#24509). */
+  ran_at?: string
+  source_id?: string
   security_score: number
   grade: string
   risk_level: string
@@ -48,6 +51,7 @@ export interface CachedSecurityScoreRaw {
   from_cache?: boolean
   completed_at?: string
   security_score?: number
+  source_id?: string
   grade?: string
   risk_level?: string
   status_message?: string
@@ -60,6 +64,9 @@ export interface CachedSecurityScoreRaw {
 }
 
 export interface PerformanceScoreResult {
+  /** When the run that scored it ended, and for which source (#24509). */
+  ran_at?: string
+  source_id?: string
   performance_score: number
   grade: string
   status_message: string
@@ -70,6 +77,9 @@ export interface PerformanceScoreResult {
 }
 
 export interface RedisHealthResult {
+  /** When the run that scored it ended, and for which source (#24509). */
+  ran_at?: string
+  source_id?: string
   redis_health_score: number
   grade: string
   status_message: string
