@@ -272,16 +272,20 @@ After tests pass locally, verify the fix works on remote server:
 # Deploy the fix from main through your normal deployment process.
 # AUTOBOT_BACKEND_HOST comes from the installation's configuration; if it is unset, ask the user for the host.
 
+# ssh takes an IPv6 address without brackets, so strip any
+host="${AUTOBOT_BACKEND_HOST:?not set}"
+host="${host#\[}"; host="${host%\]}"
+
 # Verify the original error is gone
-ssh "autobot@${AUTOBOT_BACKEND_HOST:?not set}" "journalctl -u autobot-backend --since '1 hour ago' | grep 'ConnectionRefusedError' || echo 'Error is gone'"
+ssh "autobot@${host}" "journalctl -u autobot-backend --since '1 hour ago' | grep 'ConnectionRefusedError' || echo 'Error is gone'"
 
 # Hit the affected endpoint (an IPv6 address needs brackets in a URL)
-host="${AUTOBOT_BACKEND_HOST:?not set}"
-case "$host" in \[*) ;; *:*) host="[$host]" ;; esac
-curl -s "http://${host}:8001/api/health" | jq
+url_host="$host"
+case "$host" in *:*) url_host="[$host]" ;; esac
+curl -s "http://${url_host}:8001/api/health" | jq
 
 # Check for new errors
-ssh "autobot@${AUTOBOT_BACKEND_HOST:?not set}" "journalctl -u autobot-backend --since '1 minute ago' | grep -i error || echo 'No new errors'"
+ssh "autobot@${host}" "journalctl -u autobot-backend --since '1 minute ago' | grep -i error || echo 'No new errors'"
 ```
 
 ## Guardrails
