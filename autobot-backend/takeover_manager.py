@@ -716,7 +716,7 @@ class TakeoverManager(AsyncRedisOverrideMixin):
             priority=request.priority,
             agent_type="takeover_manager",
             inputs={"session_id": session_id},
-            metadata={"original_request": asdict(request)},
+            metadata={"original_request": json.loads(request.to_json())},
         )
         await self.memory_manager.astart_task(completion_task_id)
         await self.memory_manager.acomplete_task(completion_task_id, outputs=completion_data)
