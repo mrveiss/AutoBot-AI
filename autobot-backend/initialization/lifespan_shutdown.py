@@ -174,7 +174,11 @@ async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> 
 
 
 async def stop_documentation_watchers(report: "_ShutdownReport") -> None:
-    """Stop the documentation watcher and the KB folder watcher."""
+    """Stop the startup documentation index run, the documentation watcher and the KB folder watcher."""
+    from services.knowledge.doc_index_lease import stop_index_run
+
+    await report.run("Documentation index run shutdown", stop_index_run())
+
     # Issue #165: Stop documentation watcher
     try:
         from services.documentation_watcher import stop_documentation_watcher

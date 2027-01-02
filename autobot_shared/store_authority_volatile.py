@@ -51,6 +51,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
     ),
+    "doc_index_run_state": Concept(
+        name="doc_index_run_state",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/knowledge/doc_index_lease.py",),
+        rebuilt_by="The next backend start counts and records its own run; which documents are indexed is in "
+        "the indexer's hash cache, not here.",
+        note="Ephemeral by design (#24613): attempts and outcome of one start's documentation index run, with a "
+        "TTL. Losing it lets the run be tried again and shows no run state.",
+    ),
     "llm_provider_switch": Concept(
         name="llm_provider_switch",
         system_of_record=Store.REDIS,
