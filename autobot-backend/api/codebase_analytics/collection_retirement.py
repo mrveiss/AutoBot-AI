@@ -13,6 +13,7 @@ import asyncio
 from typing import Any, NamedTuple
 
 from api.source_scope import is_analysis_scope
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.coordination.collection_lease import delete_lease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.runtime_data_paths import chromadb_data_dir
@@ -133,11 +134,20 @@ async def purge_source_generations(source_id: str) -> None:
 async def purge_if_source_deleted(source_id: str | None) -> None:
     """An index run ended: when a person deleted its source meanwhile, remove what the run wrote (#24541).
 
-    The delete does not wait for a run, so its own purge can run before the run's last write. Never
-    raises. A registry that cannot be read says nothing, and nothing is removed.
+    The delete does not wait for a run, so its own purge can run before the run's last write. A failure is
+    logged, not raised. A registry that cannot be read says nothing, and nothing is removed. The work is a
+    task of its own: a caller cancelled while it waits leaves it running, and shutdown waits for it.
     """
     if not source_id or not is_nameable(source_id) or is_analysis_scope(source_id):
         return  # a folder analysis has no registered source to delete
+    from .source_service import _CLEANUP_TASK_PREFIX  # noqa: PLC0415 - it imports this module
+
+    task = fire_and_forget(_purge_when_gone(source_id), name=f"{_CLEANUP_TASK_PREFIX}run-{source_id}")
+    await asyncio.shield(task)
+
+
+async def _purge_when_gone(source_id: str) -> None:
+    """Purge *source_id*'s index when the registry no longer holds the source."""
     from .source_service import _purge_source_index  # noqa: PLC0415 - it imports this module
 
     try:

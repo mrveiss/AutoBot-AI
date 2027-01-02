@@ -4,6 +4,7 @@
 # Author: mrveiss
 """#24541: index generations when a source is deleted, a run record is lost or a collection is gone."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,6 +17,7 @@ from api.codebase_analytics import (
     scanner,
     source_service,
     storage,
+    subprocess_runner,
 )
 from api.codebase_analytics.code_generations_24434_test import client  # noqa: F401 - the fixture
 from api.codebase_analytics.code_generations_24434_test import (
@@ -67,6 +69,36 @@ async def test_the_delete_purges_the_index_again_once_the_record_is_gone(monkeyp
     await source_service._clean_up_after_delete(SID_A, "atlas")
 
     purge.assert_awaited_once_with(SID_A)
+
+
+async def test_a_cancelled_run_still_removes_what_it_wrote_for_a_deleted_source(monkeypatch):
+    """The supervisor raised the cancellation on before the purge; a second cancel must not cut the purge short."""
+    waiting, purging, release, purged = (asyncio.Event() for _ in range(4))
+
+    async def never_exits(*_args):
+        waiting.set()
+        await asyncio.Event().wait()
+
+    async def purge(_source_id):
+        purging.set()
+        await release.wait()
+        purged.set()
+
+    for name in ("record_run_started", "record_run_finished", "_spawn_worker", "_kill_worker"):
+        monkeypatch.setattr(subprocess_runner, name, AsyncMock())
+    monkeypatch.setattr(subprocess_runner, "_wait_with_watchdog", never_exits)
+    monkeypatch.setattr(run_status, "_source_exists", AsyncMock(return_value=False))
+    monkeypatch.setattr(source_service, "_purge_source_index", purge)
+    run = asyncio.create_task(subprocess_runner._supervise_subprocess("task", "/folder", None, None, SID_A))
+
+    await asyncio.wait_for(waiting.wait(), timeout=1)
+    run.cancel()
+    await asyncio.wait_for(purging.wait(), timeout=1)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    release.set()
+    await asyncio.wait_for(purged.wait(), timeout=1)
 
 
 async def test_run_records_are_copied_under_the_lock_that_their_removal_holds(records, monkeypatch):

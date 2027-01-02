@@ -288,15 +288,20 @@ async def _run_indexing_subprocess(
 async def _supervise_subprocess(
     task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id, adopt_fn=None
 ) -> None:
-    """Wait for the indexing subprocess; record a crash as failed, a clean exit as terminal."""
-    returncode, kill_reason = await _launch_and_wait(task_id, root_path, source_id)
-    if returncode != 0:
-        if adopt_fn:
-            await adopt_fn(task_id)  # #18764: keep the worker's progress and started_at on the failed record
-        await _handle_subprocess_crash(
-            task_id, returncode, mark_task_failed_fn, save_task_fn, source_id=source_id, kill_reason=kill_reason
-        )
-        await purge_if_source_deleted(source_id)  # #24541: a killed worker could not do this itself
-    else:
-        logger.info("[Task %s] Subprocess completed successfully (rc=0)", task_id)
-        await _record_terminal_if_done(task_id, source_id)
+    """Wait for the indexing subprocess; record a crash as failed, a clean exit as terminal.
+
+    #24541: however the run ends (cancelled too), what it wrote for a deleted source is removed.
+    """
+    try:
+        returncode, kill_reason = await _launch_and_wait(task_id, root_path, source_id)
+        if returncode != 0:
+            if adopt_fn:
+                await adopt_fn(task_id)  # #18764: keep the worker's progress and started_at on the failed record
+            await _handle_subprocess_crash(
+                task_id, returncode, mark_task_failed_fn, save_task_fn, source_id=source_id, kill_reason=kill_reason
+            )
+        else:
+            logger.info("[Task %s] Subprocess completed successfully (rc=0)", task_id)
+            await _record_terminal_if_done(task_id, source_id)
+    finally:
+        await purge_if_source_deleted(source_id)  # a killed worker could not do this itself
