@@ -24,7 +24,8 @@
     backup_path: "{{ backup_dir }}/{{ backup_name }}"
     include_models: true
     postgres_user: postgres
-    # The space check counts everything uncompressed; an operator lowers that share, or skips it with 0.
+    # The space check's estimate counts everything uncompressed and only warns; an operator lowers that share,
+    # or skips the whole check with 0.
     space_estimate_percent: "{{ backup_space_estimate_percent | default(100) }}"
     # Canonical ChromaDB data dir — must match the redis role's chromadb_data_dir
     # default (roles/redis/defaults/main.yml). The legacy /var/lib/chromadb path
@@ -83,14 +84,23 @@
           + ([autobot.base_dir ~ '/llm-models'] if include_models | bool else [])
           + ((transcriber_places | default({})).stores | default([]) | map(attribute='path') | list)
           + ([(transcriber_places | default({})).uploads, (transcriber_places | default({})).database]
-             | select | list) }}
+             | select | list)
+          + ['--sqlite-root=' ~ autobot.base_dir ~ '/autobot-backend/data',
+          '--sqlite-root=' ~ autobot.base_dir ~ '/autobot-slm-backend/data',
+          '--plain-file=/var/lib/grafana/grafana.db', '--plain-file=/var/lib/redis/appendonly.aof']
+          + ((transcriber_places | default({})).stores | default([]) | map(attribute='path')
+             | map('regex_replace', '^', '--store=') | list)
+          + ([(transcriber_places | default({})).uploads] | select | map('regex_replace', '^', '--store=') | list)
+          + ((transcriber_places | default({})).databases | default([])
+             | map('regex_replace', '^', '--not-plain=') | list) }}
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/_shared/files/node_backup_folders.py') }}"
       register: backup_space
       changed_when: false
 
     - name: Report the space check
       ansible.builtin.debug:
-        msg: "{{ backup_space.stdout_lines | default(['check mode: space not checked']) }}"
+        # One string: a warning has to be a message starting "WARNING: " (services/update_report.py).
+        msg: "{{ backup_space.stdout | default('check mode: space not checked') }}"
 
     # =========================================================================
     # BACKUP DIRECTORY SETUP

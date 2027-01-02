@@ -5,6 +5,10 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import sys
+import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -57,6 +61,47 @@ async def test_no_logged_start_lists_nothing_without_a_query():
     db = MagicMock(execute=AsyncMock())
     assert await _deploy_runs_since()(db, None) == []
     db.execute.assert_not_awaited()
+
+
+def _report_route(namespace):
+    """The shipped route without its decorator and annotations, which need the stubbed import chain."""
+    tree = ast.parse(_SOURCE.read_text(encoding="utf-8"))
+    func = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "get_update_report")
+    func.decorator_list, func.returns = [], None
+    for arg in func.args.args:
+        arg.annotation = None
+    exec(compile(ast.Module([func], []), str(_SOURCE), "exec"), namespace)  # noqa: S102 - the repo's own source
+    return namespace["get_update_report"]
+
+
+@pytest.mark.asyncio
+async def test_the_log_is_read_off_the_event_loop_and_the_database_on_it(monkeypatch):
+    threads = {}
+
+    def note(name, value):
+        threads[name] = threading.get_ident()
+        return value
+
+    async def runs_since(db, started_at):
+        return note("database", [started_at])
+
+    code_sync = SimpleNamespace(_get_slm_deployed_commit=AsyncMock(return_value="abc"))
+    monkeypatch.setitem(sys.modules, "api", SimpleNamespace(code_sync=code_sync))
+    monkeypatch.setitem(sys.modules, "api.code_sync", code_sync)
+    route = _report_route(
+        {
+            "asyncio": asyncio,
+            "SELF_UPDATE_LOG_PATH": "log",
+            "read_deploy_activity": AsyncMock(return_value=SimpleNamespace(in_progress=False)),
+            "read_self_update_verdict": lambda path, run_alive: note("verdict", SimpleNamespace(run_started_at="then")),
+            "build_update_report": lambda path, target, runs, alive: note("report", (target, runs)),
+            "_deploy_runs_since": runs_since,
+        }
+    )
+    assert await route(None, None) == ("abc", ["then"])
+    loop = threading.get_ident()
+    assert threads["database"] == loop
+    assert loop not in (threads["verdict"], threads["report"])
 
 
 def test_the_route_requires_the_admin_permission():

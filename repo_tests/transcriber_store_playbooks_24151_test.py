@@ -47,11 +47,74 @@ def test_the_last_complete_ones_and_another_node_are_never_removed(tmp_path: Pat
         _retention().prune_node_backups(node_backups, "web", 30, 0)
 
 
-def test_short_space_says_how_to_recover(tmp_path: Path) -> None:
+def _disk_with(monkeypatch, free: int) -> None:
+    monkeypatch.setattr(_retention(), "_free", lambda folder: (free, free))
+
+
+def _space(tmp_path: Path, *more: str) -> int:
+    margins = ["--min-free-gb=0", "--buffer-percent=0", f"--backup-dir={tmp_path / 'backups'}"]
+    return _retention().main(["space", *margins, *more])
+
+
+def test_short_space_says_how_to_recover(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "data").write_bytes(b"x" * 100)
+    sources = [tmp_path / "data", tmp_path / "absent"]
+    _disk_with(monkeypatch, 99)
     with pytest.raises(ValueError, match="Nothing was copied. To recover"):
-        _retention().check_space(tmp_path / "backups", [tmp_path / "data", tmp_path / "absent"], 10**9, 20)
-    assert _retention().check_space(tmp_path / "backups", [tmp_path / "data"], 0, 0).startswith("SPACE:")
+        _retention().check_space(tmp_path / "backups", sources, 0, 0, uncompressed=100)
+    _disk_with(monkeypatch, 100)
+    assert _retention().check_space(tmp_path / "backups", sources, 0, 0, uncompressed=100).startswith("SPACE:")
+
+
+def test_a_nested_or_linked_store_is_counted_once(tmp_path: Path, monkeypatch) -> None:
+    data, store = tmp_path / "data", tmp_path / "data" / "transcriber"
+    store.mkdir(parents=True)
+    (store / "a.wav").write_bytes(b"x" * 100)
+    (tmp_path / "linked").symlink_to(store)
+    _disk_with(monkeypatch, 150)
+    sources = [store, data, tmp_path / "linked", data]
+    assert _retention().check_space(tmp_path, sources, 0, 0).startswith("SPACE:")
+
+
+def test_a_backup_that_only_fits_compressed_goes_on_with_a_warning(tmp_path: Path, monkeypatch, capsys) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "metrics").write_bytes(b"x" * 1000)  # reaches the backup only in an archive
+    _disk_with(monkeypatch, 500)
+    assert _space(tmp_path, str(tmp_path / "data")) == 0
+    said = capsys.readouterr().out
+    assert said.startswith("WARNING: the backup may not fit") and len(said.splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("option", "name"),
+    [("--store", "a.wav"), ("--sqlite-root", "app.db"), ("--plain-file", "appendonly.aof")],
+)
+def test_what_is_copied_uncompressed_and_does_not_fit_is_refused(
+    tmp_path: Path, monkeypatch, capsys, option: str, name: str
+) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / name).write_bytes(b"x" * 1000)
+    given = tmp_path / "data" / name if option == "--plain-file" else tmp_path / "data"
+    _disk_with(monkeypatch, 500)
+    assert _space(tmp_path, f"{option}={given}") == 1
+    assert "copied without compression" in capsys.readouterr().out
+
+
+def test_databases_of_one_name_or_another_steps_are_not_added_up(tmp_path: Path) -> None:
+    for name, size in [("one/app.db", 100), ("two/app.db", 70), ("one/other.db", 50), ("one/transcriber.db", 900)]:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(b"x" * size)
+    roots = [tmp_path / "one", tmp_path / "two"]
+    assert _retention()._flat_copy_bytes(roots, [], []) == 150
+    assert _retention()._flat_copy_bytes(roots, [], [str(tmp_path / "one" / "other.db")]) == 100
+
+
+def test_the_playbook_names_what_is_uncompressed_and_says_a_warning_as_one_message() -> None:
+    playbook = tasks("backup-node-data.yml")
+    argv = playbook["Check the space for all parts before writing"]["ansible.builtin.command"]["argv"]
+    for option in ("--store=", "--sqlite-root=", "--plain-file=", "--not-plain="):
+        assert option in argv
+    assert "backup_space.stdout |" in playbook["Report the space check"]["ansible.builtin.debug"]["msg"]
 
 
 def _retention():
@@ -226,13 +289,13 @@ def test_the_record_folder_has_one_home() -> None:
     assert record == "{{ restore_record_dir }}/record.json"
 
 
-def test_the_space_estimate_can_be_lowered_or_skipped(tmp_path: Path) -> None:
+def test_the_space_estimate_can_be_lowered_or_skipped(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "data").write_bytes(b"x" * 100)
     sources = [tmp_path / "data"]
-    with pytest.raises(ValueError, match="backup_space_estimate_percent"):
-        _retention().check_space(tmp_path, sources, 10**9, 20)
-    assert "not checked" in _retention().check_space(tmp_path, sources, 10**9, 20, 0)
-    assert "0.00 GB needed" in _retention().check_space(tmp_path, sources, 0, 0, 50)
+    _disk_with(monkeypatch, 60)
+    assert "backup_space_estimate_percent" in _retention().check_space(tmp_path, sources, 0, 0)
+    assert _retention().check_space(tmp_path, sources, 0, 0, 50).startswith("SPACE:")
+    assert "not checked" in _retention().check_space(tmp_path, sources, 0, 0, 0, uncompressed=100)
 
 
 def test_the_run_says_what_keeps_old_backups_from_being_pruned(tmp_path: Path) -> None:

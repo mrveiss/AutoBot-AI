@@ -341,6 +341,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         variables={
             "backup_dir": f"{FLEET_INSTALL_ROOT}/backups",
             "include_models": True,
+            "backup_space_estimate_percent": 100,  # the share the space warning counts; 0 skips the check
         },
         estimated_duration="10-30 minutes (depends on data size)",
         requires_confirmation=True,

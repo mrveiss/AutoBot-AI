@@ -48,7 +48,7 @@ async def get_nodes_offline_after_update(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, int | str]:
     """Nodes the last self-update left offline and still are (#20250), with when that update ran."""
-    verdict = read_self_update_verdict(SELF_UPDATE_LOG_PATH)
+    verdict = await asyncio.to_thread(read_self_update_verdict, SELF_UPDATE_LOG_PATH)
     online = (await db.execute(select(func.count(Node.id)).where(Node.status == NodeStatus.ONLINE.value))).scalar() or 0
     still_offline = min(verdict.nodes_offline, max(0, verdict.nodes_total - online))
     if not verdict.run_started_at:  # an undated report can't be told from an old one, so it isn't shown
@@ -98,9 +98,11 @@ async def get_update_report(
     from api.code_sync import _get_slm_deployed_commit  # code_sync mounts this router
 
     alive = (await read_deploy_activity()).in_progress  # #19770: running vs ended without a recap
-    started_at = read_self_update_verdict(SELF_UPDATE_LOG_PATH, run_alive=alive).run_started_at
+    # The log is read and redacted off the event loop, as the panel polls this. The session stays on it.
+    verdict = await asyncio.to_thread(read_self_update_verdict, SELF_UPDATE_LOG_PATH, run_alive=alive)
     target = await _get_slm_deployed_commit()  # the marker moves before pip runs, so it is the target, not a success
-    return build_update_report(SELF_UPDATE_LOG_PATH, target, await _deploy_runs_since(db, started_at), alive)
+    runs = await _deploy_runs_since(db, verdict.run_started_at)
+    return await asyncio.to_thread(build_update_report, SELF_UPDATE_LOG_PATH, target, runs, alive)
 
 
 class UpdateProgress(BaseModel):

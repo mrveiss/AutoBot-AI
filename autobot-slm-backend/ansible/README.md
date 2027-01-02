@@ -304,12 +304,16 @@ the service user, and its recordings (`transcriber/`, readable by their owner on
 and from every other place that still has a store's files. All databases are copied first and the files after them,
 so an upload during the run is included. A handed-over link that was not fetched yet has no file and is counted apart.
 
-**Space.** Before anything is written it adds up everything it reads, uncompressed, and fails when that plus
-`buffer_percent` (default 20) does not leave `min_free_gb` (default 10) free. Free space, move backups elsewhere
-(those without `BACKUP.COMPLETE` first), or point `backup_dir` at a larger disk. Archives are compressed, so the
-estimate is high: `backup_space_estimate_percent` (default 100) sets the share of it to count, and 0 skips this
-check. The LLM models archive is awaited for at most an hour (`include_models=false` leaves it out); one that fails or takes
-longer leaves the backup incomplete.
+**Space.** Before anything is written it refuses the run only when the backup certainly does not fit: what is copied
+without compression (the transcriber's files without its databases, the SQLite databases, Grafana's `grafana.db`,
+`appendonly.aof`) is larger than what is free. Most other parts are compressed, to a size nobody knows beforehand,
+so they never refuse a run. It also adds up everything it reads, uncompressed, each folder once; when that plus
+`buffer_percent` (default 20) would not leave `min_free_gb` (default 10) free, the run goes on and prints a line
+starting `WARNING:`. If the disk then fills, the backup is not marked `BACKUP.COMPLETE`. To make room, free space,
+move backups elsewhere (those without `BACKUP.COMPLETE` first), or point `backup_dir` at a larger disk.
+`backup_space_estimate_percent` (default 100) sets the share of the uncompressed estimate that the warning counts;
+0 skips the whole check, the refusal too. The LLM models archive is awaited for at most an hour
+(`include_models=false` leaves it out); one that fails or takes longer leaves the backup incomplete.
 
 **Complete and pruning.** A run in which every part succeeded writes `BACKUP.COMPLETE`. A folder older than
 `backup_retention_days` (default 30, 0 disables) is removed, at the start of a run, only when at least
