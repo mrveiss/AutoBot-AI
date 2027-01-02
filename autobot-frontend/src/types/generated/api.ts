@@ -53362,6 +53362,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DocIndexRunStatus */
+        DocIndexRunStatus: {
+            /** Attempts */
+            attempts: number;
+            /** Running */
+            running: boolean;
+            /** Complete */
+            complete: boolean;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Another Attempt Follows */
+            another_attempt_follows: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** DockerContainerSpec */
         DockerContainerSpec: {
             /** Name */
@@ -53576,6 +53591,7 @@ export interface components {
              */
             success: boolean;
             stats?: components["schemas"]["DocsStatsEnvelope"];
+            doc_index_run?: components["schemas"]["DocIndexRunStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -60228,6 +60244,7 @@ export interface components {
             vectorization_stats?: {
                 [key: string]: unknown;
             } | null;
+            doc_index_run?: components["schemas"]["DocIndexRunStatus"] | null;
         } & {
             [key: string]: unknown;
         };
