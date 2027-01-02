@@ -6,12 +6,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.coordination import work_claims
 from knowledge import fact_store
+from knowledge.fact_claim import fact_claim
 from knowledge.judged_write import (
     FactChanged,
     is_judged,
@@ -22,6 +26,7 @@ from knowledge.judged_write import (
 )
 from models.knowledge_fact import KnowledgeFact
 from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _ROW = {"content": "old", "metadata": {"updated_at": "2027-01-02T00:00:00+00:00"}, "content_hash": "h1"}
 
@@ -134,14 +139,56 @@ async def test_a_fact_that_is_nowhere_is_none(monkeypatch):
     assert await read_judged(SimpleNamespace(_read_fact_for_write=AsyncMock(return_value=None)), "f") is None
 
 
+def _served(copied=None, **more):
+    """A knowledge base whose Redis copy holds *copied* as metadata, to serve a row with."""
+    parts = {
+        "_delete_fact_from_vector_store": AsyncMock(),
+        "_project_fact_to_redis": AsyncMock(),
+        "_read_fact_for_write": AsyncMock(return_value=({"content": "the page's"}, copied or {})),
+        "redis_client": MagicMock(),
+    }
+    return SimpleNamespace(**{**parts, **more})
+
+
 async def test_the_row_is_served_again_although_the_vector_delete_fails(stored):
-    kb = SimpleNamespace(
-        _delete_fact_from_vector_store=AsyncMock(side_effect=ConnectionError),
-        _project_fact_to_redis=AsyncMock(),
-        redis_client=MagicMock(),
-    )
+    kb = _served(_delete_fact_from_vector_store=AsyncMock(side_effect=ConnectionError))
 
     await serve_stored_row(kb, "f")
 
     kb._project_fact_to_redis.assert_awaited_once_with("f", "old", _ROW["metadata"])
     kb.redis_client.sadd.assert_called_once()
+
+
+@pytest.mark.parametrize("in_the_row", [{}, {"tags": ["generated"]}], ids=["no-tags", "other-tags"])
+async def test_serving_the_row_keeps_the_tags_of_the_copy(stored, in_the_row):
+    stored.rows[(KnowledgeFact, "f")].metadata_json = {**_ROW["metadata"], **in_the_row}
+    kb = _served({"tags": ["mine"], "title": "the page's"})
+
+    await serve_stored_row(kb, "f")
+
+    kb._project_fact_to_redis.assert_awaited_once_with("f", "old", {**_ROW["metadata"], "tags": ["mine"]})
+
+
+async def test_a_fact_that_another_change_holds_is_not_touched(stored):
+    kb = _served()
+
+    async with fact_claim("f"):
+        other = asyncio.get_running_loop().create_task(serve_stored_row(kb, "f"), context=contextvars.Context())
+        await other
+
+        kb._delete_fact_from_vector_store.assert_not_awaited()
+        kb._project_fact_to_redis.assert_not_awaited()
+
+        await serve_stored_row(kb, "f")  # the holder's own
+
+    kb._project_fact_to_redis.assert_awaited_once()
+
+
+async def test_without_a_claim_store_nothing_is_touched_and_nothing_raised(stored, monkeypatch):
+    monkeypatch.setattr(work_claims, "get_async_redis_client", AsyncMock(side_effect=ConnectionError))
+    kb = _served()
+
+    await serve_stored_row(kb, "f")
+
+    kb._delete_fact_from_vector_store.assert_not_awaited()
+    kb._project_fact_to_redis.assert_not_awaited()

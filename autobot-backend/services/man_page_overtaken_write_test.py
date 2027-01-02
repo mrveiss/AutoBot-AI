@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import functools
 import json
 from unittest.mock import AsyncMock, MagicMock
 
@@ -23,6 +24,7 @@ from models.knowledge_fact import KnowledgeFact
 from services import man_page_ingestion, man_page_store
 from services.man_page_store import PageWrite
 from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
 _PAGE = {"unique_key": "host:os:printf:1", "visibility": "system", "category": "system/manpages"}
@@ -92,15 +94,18 @@ def kb(monkeypatch):
     return _PageKb(session.rows)
 
 
-def _edit(kb, fact_id, **change):
-    """A person's edit, made by another request: nothing of the scan's own context reaches it."""
+async def _in_another_request(work):
+    """Nothing of the scan's own context, its claim included, reaches *work*."""
+    return await asyncio.get_running_loop().create_task(work, context=contextvars.Context())
+
+
+def _edit(kb, fact_id, claimed=True, **change):
+    """A person's edit. ``claimed=False``: one that the claim of the write in progress did not keep out."""
     change = change or {"content": _NOTE}
 
     async def edit():
-        request = asyncio.get_running_loop().create_task(
-            kb.update_fact(fact_id, **change), context=contextvars.Context()
-        )
-        assert (await request)["status"] == "success"
+        write = kb.update_fact if claimed else functools.partial(_PageKb.update_fact.__wrapped__, kb)
+        assert (await _in_another_request(write(fact_id, **change)))["status"] == "success"
 
     return edit
 
@@ -143,10 +148,33 @@ async def test_an_edit_made_after_the_page_was_judged_is_not_overwritten(kb, mon
 
 @pytest.mark.parametrize("moment", ["after_row_write", "while_embedding"])
 @pytest.mark.asyncio
+async def test_an_edit_sent_while_the_page_is_written_is_told_to_retry_and_then_kept(kb, moment):
+    await _page(kb, "first edition")
+    fact_id = _only_fact(kb)
+    answers = []
+
+    async def edit():
+        answers.append(await _in_another_request(kb.update_fact(fact_id, content=_NOTE)))
+
+    setattr(kb, moment, edit)
+
+    assert await _page(kb, "second edition") is PageWrite.STORED
+    assert [answer.get("busy") for answer in answers] == [True]
+    assert kb.says(fact_id) == ("second edition", "second edition")
+
+    await edit()
+
+    assert answers[1]["status"] == "success"
+    assert await _page(kb, "third edition") is PageWrite.HELD
+    assert kb.says(fact_id) == (_NOTE, _NOTE)
+
+
+@pytest.mark.parametrize("moment", ["after_row_write", "while_embedding"])
+@pytest.mark.asyncio
 async def test_an_edit_made_while_the_page_is_written_has_the_last_word(kb, moment):
     await _page(kb, "first edition")
     fact_id = _only_fact(kb)
-    setattr(kb, moment, _edit(kb, fact_id))
+    setattr(kb, moment, _edit(kb, fact_id, claimed=False))
 
     assert await _page(kb, "second edition") is PageWrite.OVERTAKEN
     assert kb.says(fact_id) == (_NOTE, _NOTE)
@@ -158,7 +186,7 @@ async def test_an_edit_made_while_the_page_is_written_has_the_last_word(kb, mome
 async def test_an_edited_title_is_not_lost_to_a_page_judged_before_it(kb):
     await _page(kb, "first edition")
     fact_id = _only_fact(kb)
-    kb.after_row_write = _edit(kb, fact_id, metadata={"title": "renamed"})
+    kb.after_row_write = _edit(kb, fact_id, claimed=False, metadata={"title": "renamed"})
 
     await _page(kb, "second edition")
 
@@ -280,7 +308,7 @@ async def test_an_edit_is_served_although_the_pages_own_vectors_fail(kb, embeddi
     fact_id = _only_fact(kb)
 
     async def edited_then_no_vectors():
-        await _edit(kb, fact_id)()
+        await _edit(kb, fact_id, claimed=False)()
         kb.embedding = embedding
 
     kb.after_row_write = edited_then_no_vectors

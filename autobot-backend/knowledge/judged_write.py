@@ -18,7 +18,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Iterator, Mapping, NamedTuple, Optional
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
+from knowledge.fact_claim import fact_claim
 
 logger = get_logger(__name__)
 
@@ -70,12 +72,14 @@ def _readable(raw: Any, row: Optional[Dict[str, Any]]) -> bool:
         return False
 
 
+def _tags_of(copied: Any) -> Dict[str, Any]:
+    """The tags in the metadata of a Redis copy: a tag change writes them there and not to the row."""
+    return {"tags": copied["tags"]} if isinstance(copied, dict) and "tags" in copied else {}
+
+
 def _over_the_copy(row: Optional[Dict[str, Any]], copied: Dict[str, Any]) -> Dict[str, Any]:
-    """The metadata of *row*; what only the Redis copy holds stays, and so do its tags, which are edited only there."""
-    if row is None:
-        return copied
-    tags = {"tags": copied["tags"]} if "tags" in copied else {}
-    return {**copied, **row["metadata"], **tags}
+    """The metadata of *row*; what only the Redis copy holds stays, and so do the copy's tags."""
+    return copied if row is None else {**copied, **row["metadata"], **_tags_of(copied)}
 
 
 def metadata_to_update(fact_id: str, copied: Dict[str, Any]) -> Dict[str, Any]:
@@ -113,8 +117,20 @@ async def read_judged(kb: Any, fact_id: str) -> Optional[JudgedFact]:
 async def serve_stored_row(kb: Any, fact_id: str) -> None:
     """After a write that another one overtook: search and the Redis copy follow the row again. Never raises.
 
-    The copies and vectors of the two writes can have landed in either order. The vector goes, so that the
-    reconciler, which embeds what has none, embeds the text of the row.
+    It runs under the fact's claim, so that it overwrites no other change of the fact. While another one holds the
+    claim, or none can be had, nothing is touched.
+    """
+    try:
+        async with fact_claim(fact_id):
+            await finish_through_cancel(_serve_row(kb, fact_id), name="knowledge entry projection")
+    except Exception as exc:
+        logger.warning("Fact %s is not projected again after a write: %s", fact_id, type(exc).__name__)
+
+
+async def _serve_row(kb: Any, fact_id: str) -> None:
+    """The copies and vectors of two writes can have landed in either order, so both follow the row; the tags stay.
+
+    The vector goes, so that the reconciler, which embeds what has none, embeds the text of the row.
     """
     from knowledge.fact_projection import project_again_if_stored  # lazy: it brings the knowledge stack in
 
@@ -123,6 +139,7 @@ async def serve_stored_row(kb: Any, fact_id: str) -> None:
     except Exception as exc:
         logger.warning("Could not drop the vector of fact %s, overtaken by a write: %s", fact_id, type(exc).__name__)
     try:
-        await project_again_if_stored(kb, fact_id)
+        current = await kb._read_fact_for_write(fact_id)
+        await project_again_if_stored(kb, fact_id, _tags_of(current[1]) if current else None)
     except Exception as exc:
         logger.warning("Could not project fact %s again after a write: %s", fact_id, type(exc).__name__)
