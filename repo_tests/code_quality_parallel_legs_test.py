@@ -253,8 +253,9 @@ def test_main_writes_the_mypy_cache_the_stacks_read() -> None:
     assert warm["permissions"] == _body()["permissions"], "a caller may not grant less than the called workflow"
     (cache,) = [s for s in _cache_steps("type-check") if s["with"]["path"] == ".mypy_cache"]
     assert cache["with"]["key"] == (
-        "${{ steps.mypy-key.outputs.key }}${{ inputs.cache-warm && format('-{0}', github.sha) || '' }}"
-    ), "main's key only extends the stack's, so the stack's primary key matches it by prefix"
+        "${{ steps.mypy-key.outputs.key }}${{ inputs.cache-warm && format('-{0}', hashFiles('autobot_shared/**/*.py', "
+        "'autobot-backend/**/*.py', 'autobot-slm-backend/**/*.py')) || '' }}"
+    ), "main's key extends the stack's by the hash of the checked sources: a prefix match, and unchanged code saves nothing"
 
 
 def test_a_warm_run_is_the_type_check_leg_alone_and_findings_do_not_fail_it() -> None:

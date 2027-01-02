@@ -291,13 +291,14 @@ jobs:
     # restore-keys give a warm partial cache when only some of them changed -- safe, mypy re-checks any file whose
     # own hash changed.
     # Hosted stacks read main's entry (a branch reads no other branch's caches), written by cache-warm.yml through this
-    # same job. Its key ends in the commit, so each warm saves a fresh one; the primary key here matches it by prefix.
+    # same job. Its key ends in the hash of the checked sources: a warm saves again only when they changed, and the
+    # primary key here matches the newest entry by prefix.
     - name: Restore the mypy incremental cache
       if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: .mypy_cache
-        key: ${{ steps.mypy-key.outputs.key }}${{ inputs.cache-warm && format('-{0}', github.sha) || '' }}
+        key: ${{ steps.mypy-key.outputs.key }}${{ inputs.cache-warm && format('-{0}', hashFiles('autobot_shared/**/*.py', 'autobot-backend/**/*.py', 'autobot-slm-backend/**/*.py')) || '' }}
         restore-keys: ${{ steps.mypy-key.outputs.prefix }}
 
     # Self-hosted (where the stacks run): the same key and restore prefix against the host's own disk, copied in
