@@ -43735,6 +43735,10 @@ export interface components {
             message?: string | null;
             /** Latest Run */
             latest_run?: string | null;
+            /** Latest Task Id */
+            latest_task_id?: string | null;
+            /** Reason */
+            reason?: string | null;
             /** Stale */
             stale?: boolean | null;
         } & {
@@ -61567,6 +61571,10 @@ export interface components {
             result?: {
                 [key: string]: unknown;
             } | null;
+            /** Latest Run */
+            latest_run?: ("running" | "failed") | null;
+            /** Latest Task Id */
+            latest_task_id?: string | null;
         } & {
             [key: string]: unknown;
         };

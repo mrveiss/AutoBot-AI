@@ -2,7 +2,7 @@
   <div class="pattern-analysis-section analytics-section">
     <AnalyticsSectionHeader
       icon="puzzle-piece"
-      :title="$t('analytics.patterns.title')"
+      :title="$t('analytics.patterns.title')" :completed-at="reportTime?.completedAt || undefined" :stale="reportTime?.stale"
       :count="totalPatterns > 0 ? `(${$t('analytics.patterns.patternsCount', { count: totalPatterns })})` : ''"
       :loading="loading"
       :export-reason="hasResults ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
@@ -322,7 +322,7 @@ const {
   getStorageStats,
   clearStorage: clearStorageApi,
   reset,
-  loadCachedData, retryable, retryFailed, dismissError
+  loadCachedData, retryable, retryFailed, dismissError, reportTime
 } = useRetryablePatternAnalysis((url: string) => props.withSourceId(url))
 
 // #12741: a capped list is expandable; the notice below it is the control.

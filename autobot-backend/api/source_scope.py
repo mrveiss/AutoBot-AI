@@ -163,37 +163,51 @@ async def _stored_answer(source_id: str, payload: dict, completed_at: "str | Non
     return {**payload, "status": "success", "from_cache": True, "completed_at": completed_at, "stale": stale}
 
 
-async def _latest_run_state(prefix: str) -> "str | None":
-    """``running`` or ``failed`` for the latest task under *prefix*; None when it says neither."""
+async def latest_run_fields(prefix: str) -> dict:
+    """``latest_run`` for the latest task under *prefix*, with the id of one still going; else empty."""
     from utils.celery_task_status import LatestTaskUnreadable, get_latest_task_status
 
     try:
         status = await get_latest_task_status(prefix)
     except LatestTaskUnreadable:  # logged there
-        return None
+        return {}
     state = (status or {}).get("status")
     if state in ("pending", "running"):
-        return "running"
-    return "failed" if state == "failed" else None
+        return {"latest_run": "running", "latest_task_id": status.get("task_id")}
+    return {"latest_run": "failed"} if state == "failed" else {}
 
 
-async def last_finished_answer(prefix: str, source_id: str, section: "AnalysisSection") -> "dict | None":
-    """The kept result of *section* for a scoped *prefix* whose latest task has none to give (#20491).
+async def kept_answer(source_id: str, section: "AnalysisSection") -> "dict | None":
+    """The reply for the kept result of *section*, or None when there is none.
 
-    None when nothing is kept or the store cannot be read, so the caller answers from the task alone.
-    ``latest_run`` says that a newer run is still going, or that it failed.
+    A result that cannot be shown answers ``no_data`` with its ``reason``: ``too_large`` or ``unreadable``.
     """
     from utils.last_analysis_results import LastResultUnreadable, last_analysis_result
 
     try:
         stored = await last_analysis_result(section, source_id)
     except LastResultUnreadable:  # logged there
+        return {"status": "no_data", "reason": "unreadable"}
+    if stored is None:
         return None
-    if stored is None or stored.result is None:
-        return None
-    answer = await _stored_answer(source_id, stored.result, stored.completed_at)
-    latest_run = await _latest_run_state(prefix)
-    return {**answer, "latest_run": latest_run} if latest_run else answer
+    if stored.result is None:
+        return {"status": "no_data", "reason": "too_large"}
+    return await _stored_answer(source_id, stored.result, stored.completed_at)
+
+
+async def last_finished_answer(prefix: str, source_id: str, section: "AnalysisSection") -> "dict | None":
+    """:func:`kept_answer` for a scoped *prefix* whose latest task has no result to give (#20491).
+
+    ``latest_run`` says that a newer run is still going, or that it failed. None when there is
+    neither a kept result nor a going run, so the caller answers from the task alone.
+    """
+    answer = await kept_answer(source_id, section)
+    if answer and answer.get("reason") == "unreadable":
+        return answer
+    run = await latest_run_fields(prefix)
+    if answer is None:
+        return {"status": "no_data", **run} if run.get("latest_run") == "running" else None
+    return {**answer, **run}
 
 
 async def cached_task_result(prefix: str, source_id: str, section: "AnalysisSection | None" = None) -> dict:
@@ -205,7 +219,8 @@ async def cached_task_result(prefix: str, source_id: str, section: "AnalysisSect
     the next correction to it reaches every endpoint instead of the one whose
     symptom was reported.
 
-    With *section*, the last finished result is served while a newer run has none (#20491).
+    With *section*, the last finished result is served while a newer run has none, and an answer
+    without data says when a run is going or why the kept result cannot be shown (#20491).
     """
     from utils.celery_task_status import get_latest_task_result
 
@@ -214,8 +229,8 @@ async def cached_task_result(prefix: str, source_id: str, section: "AnalysisSect
     if cached and cached.get("result"):
         return await _stored_answer(source_id, cached["result"], cached.get("completed_at"))
     kept = await last_finished_answer(scoped, source_id, section) if section else None
-    if kept:
+    if kept and kept.get("reason") != "unreadable":
         return kept
     if cached and cached.get("error"):
         _refuse_a_failed_scan(prefix, source_id, cached["error"])
-    return {"status": "no_data"}
+    return kept or {"status": "no_data"}

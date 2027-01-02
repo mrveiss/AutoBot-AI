@@ -1736,12 +1736,12 @@ class CachedSecurityScoreResponse(BaseModel):
     owasp_breakdown: Dict[str, Any] | None = None
     message: str | None = None
     latest_run: str | None = None  # #20491: "running" | "failed" beside an earlier result
+    latest_task_id: str | None = None  # the going run, so a page can follow it
+    reason: str | None = None  # why a kept result is not shown: "too_large" | "unreadable"
     stale: bool | None = None  # the source was synced after this result
 
 
 # code_intelligence.py route response schemas (GH #6509 Batch A)
-
-
 class CodeIntelAnalysisResultResponse(BaseModel):
     """Response for POST /analyze (directory or inline code)."""
 

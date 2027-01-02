@@ -6,6 +6,12 @@
 /** What a pattern analysis says about steps it left out, and why a run ended, as sentences (#24636). */
 
 import i18n from '@/i18n'
+import type { GenericPattern, RefactoringSuggestion } from '@/composables/usePatternAnalysis'
+import type { ResultTime } from '@/composables/analytics/resultTimes'
+import apiClient from '@/utils/ApiClient'
+import { createLogger } from '@/utils/debugUtils'
+
+const logger = createLogger('patternRunNotes')
 
 export interface SkippedStep {
   step: string
@@ -94,4 +100,39 @@ export function failedRunMessage(run: FailedRun, fallback: string): string {
   return doing
     ? i18n.global.t(`${KEY}.stoppedDuring`, { limit, step: i18n.global.t(doing) })
     : i18n.global.t(`${KEY}.stopped`, { limit })
+}
+
+/** Normalize a streamed GenericPattern into the rendered suggestion shape (#9724). */
+export function genericPatternToSuggestion(p: GenericPattern): RefactoringSuggestion {
+  return {
+    title: p.description,
+    description: p.suggestion ?? p.description,
+    pattern_type: p.pattern_type,
+    severity: p.severity,
+    affected_locations: p.locations ?? [],
+    refactoring_type: p.pattern_type,
+    suggested_name: '',
+    code_template: '',
+    estimated_loc_reduction: 0,
+    estimated_complexity_reduction: 0,
+    estimated_effort: 'unknown',
+    confidence: p.confidence ?? 0,
+    benefits: [],
+  }
+}
+
+/** The kept full pattern run of a source, with the read's own answer; `null` when it cannot be read. */
+export async function keptPatternRun<T>(sourceId: string): Promise<{ answer: unknown; report?: T; time?: ResultTime } | null> {
+  try {
+    const answer = await apiClient.call('get', '/api/analytics/codebase/last-results/{section}', {
+      path: { section: 'pattern_summary' },
+      query: { source_id: sourceId },
+    })
+    const full = answer.status === 'success' && !!answer.result && 'analysis_summary' in answer.result
+    if (!full) return { answer }
+    return { answer, report: answer.result as unknown as T, time: { completedAt: answer.completed_at, stale: answer.stale } }
+  } catch (e: unknown) {
+    logger.warn('The kept pattern run could not be read:', e)
+    return null
+  }
 }

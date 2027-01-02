@@ -12,6 +12,7 @@ import { defineComponent, effectScope, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import apiClient from '@/utils/ApiClient'
 import { useLastResults, type LastResultEntry } from '../useLastResults'
+import { cachedResultTime, followGoingRun } from '../resultTimes'
 import {
   lastResultEntries,
   READ_ELSEWHERE,
@@ -295,5 +296,31 @@ describe('how the custom entries apply a stored result (#20491)', () => {
 
     expect(intel.environmentAnalysis.value).toMatchObject({ total_hardcoded_values: 1 })
     expect(intel.llmFilteringResult.value).toEqual(filtering)
+  })
+})
+
+describe('what a cached route says when it has no result to show (#20491)', () => {
+  it('names why, without a time', () => {
+    expect(cachedResultTime({ status: 'no_data', reason: 'too_large' })).toEqual({ tooLarge: true, latestRun: undefined })
+    expect(cachedResultTime({ status: 'no_data', reason: 'unreadable' })?.error).toBe('unreadable')
+  })
+
+  it('follows a going run and reads again when it ends', async () => {
+    const follow = vi.fn(async () => true)
+    const reread = vi.fn()
+    await followGoingRun({ latest_run: 'running', latest_task_id: 't1' }, follow, reread)
+
+    expect(follow).toHaveBeenCalledWith('t1')
+    expect(reread).toHaveBeenCalledOnce()
+  })
+
+  it('follows nothing when no run is going, and reads nothing when the run is followed already', async () => {
+    const follow = vi.fn(async () => false)
+    const reread = vi.fn()
+    await followGoingRun({ latest_run: 'failed', latest_task_id: 't1' }, follow, reread)
+    await followGoingRun({ latest_run: 'running', latest_task_id: 't1' }, follow, reread)
+
+    expect(follow).toHaveBeenCalledOnce()
+    expect(reread).not.toHaveBeenCalled()
   })
 })

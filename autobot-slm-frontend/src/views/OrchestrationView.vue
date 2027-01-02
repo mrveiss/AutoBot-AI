@@ -438,7 +438,7 @@ const migrationResult = ref<{
 // =============================================================================
 
 // Use reactive Record so Vue tracks property additions
-const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>(Object.create(null))
+const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>(Object.create(null)) // keyed by node id
 const loadingRolesForNode = reactive<Record<string, boolean>>(Object.create(null))
 const playbookMigrateResult = ref<PlaybookMigrateResult | null>(null)
 

@@ -28,8 +28,8 @@ export const READ_ELSEWHERE = {
   duplicates: 'its cached route (useAnalyticsDataFetchers)',
   security_score: 'its cached route (useCachedSecurityScore)',
   bug_prediction: 'its cached route (useBugPrediction)',
-  pattern_summary: 'its cached summary (PatternAnalysis)',
-  quality_score: "the overview's Code Quality card reads the stored metrics (useDashboardLoaders)",
+  pattern_summary: 'the kept full run, read by the pattern panel (usePatternAnalysis)',
+  quality_score: "the Code Quality card's health score route, which answers with it (useDashboardLoaders)",
 } as const satisfies Partial<Record<AnalysisSection, string>>
 
 const FINDINGS_SECTIONS: AnalysisSection[] = ['security_findings', 'performance_findings', 'redis_findings']

@@ -32,8 +32,21 @@ export const RESULT_TIMES_KEY: InjectionKey<(key: ResultKey) => ResultTime | und
 
 /** What a stored answer of a cached route says about its time; `undefined` when it says nothing. */
 export function cachedResultTime(body: unknown): ResultTime | undefined {
-  const b = (body ?? {}) as { completed_at?: unknown; latest_run?: unknown }
+  const b = (body ?? {}) as { completed_at?: unknown; latest_run?: unknown; reason?: unknown }
   const completedAt = typeof b.completed_at === 'string' ? b.completed_at : undefined
   const latestRun = b.latest_run === 'running' || b.latest_run === 'failed' ? b.latest_run : undefined
+  if (b.reason === 'too_large') return { tooLarge: true, latestRun }
+  if (b.reason === 'unreadable') return { error: 'unreadable', latestRun }
   return completedAt || latestRun ? { completedAt, latestRun } : undefined
+}
+
+/** Follow the run a stored answer says is going, then read the answer again (#20491). */
+export async function followGoingRun(
+  body: unknown,
+  follow: (taskId: string) => Promise<boolean>,
+  reread: () => unknown,
+): Promise<void> {
+  const b = (body ?? {}) as { latest_run?: unknown; latest_task_id?: unknown }
+  if (b.latest_run !== 'running' || typeof b.latest_task_id !== 'string') return
+  if (await follow(b.latest_task_id)) await reread()
 }

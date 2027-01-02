@@ -21,9 +21,11 @@
 
 import { computed, ref, type Ref } from 'vue'
 import i18n from '@/i18n'
+import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import { useTaskLoader } from '@/composables/useTaskLoader'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurityScore'
+import { followGoingRun } from './resultTimes'
 import { buildFindingsExport, type FindingsList, type FindingsRunMeta } from './resultExports'
 import { createLogger } from '@/utils/debugUtils'
 import type {
@@ -115,6 +117,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   const { sourceIdQuery, withSourceId } = deps
 
   // --- Security score (useTaskLoader — polling, different pattern) ---
+  const { follow: _followSecurityScoreTask } = useBackgroundTask(`${getApiBase()}/code-intelligence/security/score`)
 
   const {
     data: securityScore,
@@ -378,9 +381,16 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
 
   // A failed stored read (422, network) shows in the panel's error slot; a legitimate
   // `no_data` leaves the endpoint error empty, so it stays the empty state.
+  /** Why a kept score is not shown, as its stored read says (#20491). */
+  const keptScoreProblem = () => {
+    const reason = (cachedSecurityScoreEndpoint.raw.value as { reason?: string } | null)?.reason
+    if (!reason) return ''
+    return i18n.global.t(`analytics.codebase.lastResult.${reason === 'too_large' ? 'tooLarge' : 'unreadable'}`)
+  }
   const securityScoreError = computed(
     () =>
       liveSecurityScoreError.value ||
+      (!cachedReadSuperseded.value && keptScoreProblem()) ||
       (cachedSecurityScoreEndpoint.error.value && !cachedReadSuperseded.value
         ? i18n.global.t('analytics.codebase.errors.cachedSecurityScoreFailed', {
             error: cachedSecurityScoreEndpoint.error.value,
@@ -392,6 +402,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   const loadCachedSecurityScore = async () => {
     cachedReadSuperseded.value = false
     await cachedSecurityScoreEndpoint.load()
+    void followGoingRun(cachedSecurityScoreEndpoint.raw.value, _followSecurityScoreTask, loadCachedSecurityScore)
   }
 
   return {

@@ -11,6 +11,7 @@
  */
 
 import { ref, computed, watch } from 'vue'
+import { followGoingRun } from './resultTimes'
 import { useExpansion } from '@/composables/useExpansion'
 import apiClient from '@/utils/ApiClient'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
@@ -87,7 +88,10 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
       if (data.status === 'success' && data.files) {
         bugPredictionTask.result.value = data
         bugPredictionTask.error.value = null
+      } else if (data.reason) {
+        storedError.value = t(`analytics.codebase.lastResult.${data.reason === 'too_large' ? 'tooLarge' : 'unreadable'}`)
       }
+      void followGoingRun(data, bugPredictionTask.follow, readStoredBugPrediction)
     } catch (e: unknown) {
       // "Nothing stored" is a 200 `no_data`; a thrown request is a failure.
       storedError.value = e instanceof Error ? e.message : String(e)
