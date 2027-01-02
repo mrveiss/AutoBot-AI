@@ -51,9 +51,8 @@ export interface CanvasDocument {
   updatedAt: string
 }
 
-/** WS message envelope from the backend. */
+/** The payload of a `canvas_cell` event: one cell as it now is. */
 export interface CanvasWsMessage {
-  type: 'canvas_cell'
   cellId: string
   seq: number
   /** The whole content of the cell as it is now, not a piece to add to it. */
@@ -61,6 +60,7 @@ export interface CanvasWsMessage {
   /** The server's state name (`queued`, `streaming`, `committed`, ...). */
   state: string
   owner?: CellOwner
+  /** The cell's own kind (`text`, `code`, ...), not the event's name. */
   type?: string
   position?: number
   rich_payload?: unknown

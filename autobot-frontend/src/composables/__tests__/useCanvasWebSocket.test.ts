@@ -86,18 +86,15 @@ describe('useCanvasWebSocket (#17020)', () => {
     )
   })
 
-  it('restores the type field the bus carries separately', () => {
-    // The raw socket put `type` inside the message; the bus carries it as
-    // `event_type`. `CanvasWsMessage` and the store's contract are unchanged,
-    // so the composable has to put it back.
+  it("keeps the cell's own kind, which is not the event's name", () => {
     const store = useCanvasStore()
-    const spy = vi.spyOn(store, 'upsertStreamCell')
     useCanvasWebSocket('cv-1')
     const handler = subscribe.mock.calls[0][1] as Handler
 
-    handler(cellEvent())
+    handler(cellEvent({ type: 'code' }))
+    handler(cellEvent({ cellId: 'cell-2', type: 'text' }))
 
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ type: 'canvas_cell' }))
+    expect(store.cells.map(c => [c.id, c.contentType])).toEqual([['cell-1', 'code'], ['cell-2', 'markdown']])
   })
 
   it('ignores an event type it does not handle', () => {

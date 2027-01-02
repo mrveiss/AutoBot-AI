@@ -47,10 +47,9 @@ export function useCanvasWebSocket(canvasId: string, onResync?: () => void) {
     if (event.event_type !== 'canvas_cell') return
     try {
       // The bus delivers the payload already parsed, so the JSON.parse the
-      // raw-socket version needed is gone. `type` is no longer inside the
-      // payload — the bus carries it as `event_type` — so it is restored here
-      // to keep `CanvasWsMessage` and the store's contract unchanged.
-      const msg = { ...(event.payload as Omit<CanvasWsMessage, 'type'>), type: 'canvas_cell' } as CanvasWsMessage
+      // raw-socket version needed is gone. The event's name is `event_type`;
+      // a `type` inside the payload is the cell's own kind.
+      const msg = event.payload as CanvasWsMessage
 
       if (store.conflict?.cellId === msg.cellId) {
         // The echo of the user's own save is not a second version to keep.

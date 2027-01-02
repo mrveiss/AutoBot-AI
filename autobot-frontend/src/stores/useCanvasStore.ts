@@ -28,6 +28,14 @@ export const useCanvasStore = defineStore('canvas', () => {
   const _history: HistoryEntry[] = []
   let _historyIndex = -1
 
+  function _snapshot() {
+    // Drop any forward (redo) states, then push post-edit state
+    _history.splice(_historyIndex + 1)
+    _history.push({ cells: cells.value.map(c => ({ ...c })) })
+    _historyIndex = _history.length - 1
+    if (_history.length > 100) { _history.shift(); _historyIndex-- }
+  }
+
   // What the server is known to hold, per cell, and the cells made here that it does not have yet.
   const _saved = new Map<string, CellSaveItem>()
   const _localIds = new Set<string>()
