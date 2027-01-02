@@ -82,12 +82,12 @@ through its own origin, because its strict CSP (`connect-src 'self'`) blocks a d
   `NodeCredential` and `Node` rows (`services/vnc_proxy_target.py`), never from the request, so it is not an open relay.
 - The socket is authenticated first (`_authenticate_websocket_token`), then must be an admin session holding
   `service.management`, as the VNC credential routes require. An unknown, inactive or foreign id closes `4404`.
-  The backend service token is refused (`4003`). The JWT is accepted only in the `bearer` subprotocol, never
+  The backend service token is refused (`4001`). The JWT is accepted only in the `bearer` subprotocol, never
   `?token=` (`4001`), so it stays out of the nginx access log.
 - The upstream connect passes `assert_egress_policy` (the credential origins are registered as internal origins)
-  and refuses redirects. TLS to the node is verified. `SLM_VERIFY_SSL=false` turns that off in the SLM's relay, as
-  for every SLM node call. `AUTOBOT_SKIP_TLS_VERIFY` (development and CI only) turns it off in both proxies where
-  neither a CA file of the fleet nor one that `AUTOBOT_TLS_CA_PATH` names is there.
+  and refuses redirects. TLS to the node is verified. In the SLM's relay only `SLM_VERIFY_SSL=false` turns that
+  off, as for every SLM node call. In the main app's proxy `AUTOBOT_SKIP_TLS_VERIFY` (development and CI only)
+  turns it off where neither a CA file of the fleet nor one that `AUTOBOT_TLS_CA_PATH` names is there.
   Nodes have their certificate from the fleet's own CA, which is in no system trust store: both proxies trust the
   `ca-cert.pem` that an update puts into the node's certificate directory (`fleet_ca_path` in `autobot_shared/tls.py`).
   The main app's proxy takes the file `AUTOBOT_TLS_CA_PATH` names first. Both see a CA that is placed or replaced
@@ -96,7 +96,14 @@ through its own origin, because its strict CSP (`connect-src 'self'`) blocks a d
   draws the desktop in its own page: `VncScreen` of `@autobot/vnc` with the `@novnc/novnc` client, which the SLM
   frontend installs. The toolbar under it acts through that client and the picture on the page, not through a
   server route. The page waits for a desktop longer than the relay waits for its node. It opens no address of a node, so the strict CSP stays as it is. The close code tells the
-  user what is wrong (4001 sign-in, 4003 not allowed, 4404 no credential, 1011 node not reached).
+  user what is wrong (4001 sign-in, 4003 not allowed, 4404 no credential, 1011 node not reached, 1013 session not checked).
+- The relay takes only the SLM's own sessions. While it runs, it checks the session every
+  30 s (`AUTOBOT_VNC_PROXY_SESSION_CHECK_INTERVAL_S`, 1 to 60), with the close codes of the opening. One check takes
+  at most 10 s (`..._SESSION_CHECK_TIMEOUT_S`). A check that cannot be read is made once more after 5 s
+  (`..._SESSION_CHECK_RETRY_DELAY_S`); when that fails too, the relay closes `1013`. With the defaults, a session
+  that can no longer be read ends the relay within 60 s.
+- Closing either side has a time limit of 1 s (`AUTOBOT_VNC_PROXY_CLOSE_TIMEOUT_S`). A node connection that does not
+  close is aborted. The browser's connection is closed by the server once the route returns.
 - `vnc_credentials` returns this relative path as `websocket_url`, never the node address.
 
 **Whether a desktop can be viewed** (`autobot-backend/api/desktop_page_availability.py`, #22146): `novnc_available`

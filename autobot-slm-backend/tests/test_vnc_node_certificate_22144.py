@@ -96,7 +96,7 @@ def test_without_a_fleet_ca_verification_stays_on(cert_dir):
     assert (context.verify_mode, context.check_hostname) == (ssl.CERT_REQUIRED, True)
 
 
-def test_the_shared_skip_switch_does_not_turn_verification_off(cert_dir, monkeypatch):
+def test_the_slm_relay_follows_its_own_verify_setting(cert_dir, monkeypatch):
     monkeypatch.setenv("AUTOBOT_SKIP_TLS_VERIFY", "true")
     context = vnc_proxy_target.upstream_ssl_context()
     assert (context.verify_mode, context.check_hostname) == (ssl.CERT_REQUIRED, True)

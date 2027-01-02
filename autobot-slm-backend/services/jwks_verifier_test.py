@@ -14,7 +14,7 @@ Covers:
 - JWKS-unreachable returns None (no crash)
 - Expired authority token rejected
 - Claims normalization (username / sub / admin / authority_token)
-- RS256 jti-revocation check failure denies the token (401), on both the
+- RS256 jti-revocation check failure denies the token (503), on both the
   cache-hit and full-verify call sites (#16412, fail-closed)
 - Control: a non-revoked RS256 token is still accepted when the check is
   healthy (#16412)
@@ -499,7 +499,7 @@ async def test_wrong_signing_key_rejected(rsa_keypair, rsa_keypair_b):
 @pytest.mark.asyncio
 async def test_full_verify_denylist_check_failure_denies_token(rsa_keypair):
     """#16412: is_rs256_jti_revoked raising on the full-verify path (Redis down)
-    denies the token (401) instead of falling through and accepting it."""
+    denies the token (503) instead of falling through and accepting it."""
     pem_priv, pem_pub = rsa_keypair
     token = _make_authority_token(
         pem_priv, claims={"username": "alice", "user_id": "uid-1", "role": "admin", "jti": "jti-full-verify"}
@@ -513,7 +513,7 @@ async def test_full_verify_denylist_check_failure_denies_token(rsa_keypair):
     ):
         await jwks_verifier.verify_authority_token(token)
 
-    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
 
 @pytest.mark.asyncio
@@ -521,7 +521,7 @@ async def test_cache_hit_denylist_check_failure_denies_token():
     """#16412: a cache-hit must also deny the token when the revocation
     check itself cannot run, not just when it returns True -- otherwise a
     Redis outage would let every already-cached token sail through."""
-    cached_claims = {"sub": "alice", "username": "alice", "jti": "jti-cache-hit", "authority_token": True}
+    cached_claims = {"sub": "alice", "username": "alice", "jti": "jti-cache-hit", "exp": 2**40}
 
     with (
         patch.object(_oidc_cache_stub, "get_cached_claims", AsyncMock(return_value=cached_claims)),
@@ -530,7 +530,7 @@ async def test_cache_hit_denylist_check_failure_denies_token():
     ):
         await jwks_verifier.verify_authority_token("irrelevant-token-cache-hit-path")
 
-    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
 
 @pytest.mark.asyncio
@@ -548,6 +548,14 @@ async def test_full_verify_denylist_check_healthy_accepts_non_revoked_token(rsa_
 
     assert result is not None
     assert result["username"] == "alice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exp", [{"exp": 1}, {}, {"exp": "later"}], ids=["passed", "missing", "unreadable"])
+async def test_a_cache_hit_needs_an_exp_that_has_not_passed(exp):
+    cached = {"username": "alice", "iat": 1, **exp}
+    with patch.object(_oidc_cache_stub, "get_cached_claims", AsyncMock(return_value=cached)):
+        assert await jwks_verifier.verify_authority_token("cached-token") is None
 
 
 # ---------------------------------------------------------------------------

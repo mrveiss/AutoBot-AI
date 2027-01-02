@@ -148,6 +148,7 @@ describe('connecting', () => {
     [4003, T.closedForbidden],
     [4404, T.closedNotFound],
     [1011, T.closedUnreachable],
+    [1013, T.closedSessionUnchecked],
     [1006, T.connectFailed],
   ])('a relay that closes with %i says what is wrong and shows no desktop', async (code, text) => {
     await mountTool()

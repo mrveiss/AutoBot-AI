@@ -50,6 +50,7 @@ const CLOSED_TEXT: Record<number, string> = {
   4003: 'tools.admin.noVNCTool.closedForbidden',
   4404: 'tools.admin.noVNCTool.closedNotFound',
   1011: 'tools.admin.noVNCTool.closedUnreachable',
+  1013: 'tools.admin.noVNCTool.closedSessionUnchecked',
 }
 
 /** What to tell the user about a closed connection; *wasConnected* tells an ended session from a failed one. */

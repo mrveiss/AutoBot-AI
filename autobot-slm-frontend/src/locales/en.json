@@ -4282,6 +4282,7 @@
         "close": "Close",
         "closedForbidden": "Your account may not open remote desktops.",
         "closedNotFound": "The SLM has no usable VNC credential for {name} any more. Refresh the list.",
+        "closedSessionUnchecked": "Your session could not be checked. Try again.",
         "closedSignIn": "Your sign-in is no longer valid. Sign in again, then connect.",
         "closedUnreachable": "The SLM could not open the desktop of {name}. The SLM's log names the reason.",
         "connect": "Connect",
