@@ -222,7 +222,6 @@ def _build_frontend_services_config(ollama_url: str, redis_config: dict) -> dict
         "redis": {
             "host": redis_config.get("host", ssot_config.vm.redis),
             "port": redis_config.get("port", ssot_config.port.redis),
-            "enabled": redis_config.get("enabled", True),
         },
         "lmstudio": {
             "url": config.get_nested("backend.llm.local.providers.lmstudio.endpoint", ssot_config.llm.lmstudio_host),
@@ -285,7 +284,6 @@ async def get_frontend_config(admin_check: bool = Depends(check_admin_permission
     redis_config = {
         "host": ssot_config.vm.redis,
         "port": ssot_config.port.redis,
-        "enabled": ssot_config.redis.enabled,
     }
     frontend_config = {
         "services": _build_frontend_services_config(ollama_url, redis_config),

@@ -117,7 +117,13 @@ TS_SDK_REQUESTS: tuple[TsRequest, ...] = (
     # schema, so there is nothing for the oracle to check field names against
     # (see route_request_bodies's own docstring on this exact route).
     TsRequest("knowledge.ts", "addText", "POST", "/knowledge_base/add_text", body_fields=None),
-    TsRequest("knowledge.ts", "search", "POST", "/knowledge_base/search", body_fields=frozenset({"query", "limit"})),
+    TsRequest(
+        "knowledge.ts",
+        "search",
+        "POST",
+        "/knowledge_base/search",
+        body_fields=frozenset({"query", "limit", "category"}),
+    ),
     TsRequest(
         "knowledge.ts",
         "getEntries",

@@ -153,6 +153,27 @@ def test_every_exemption_gives_a_reason() -> None:
     assert not set(EXEMPT) & HOMES
 
 
+def stale_exemptions(root, exempt: dict[str, str]) -> list[str]:
+    """Exempt paths that are gone or hold no ceiling table any more: each entry must leave then."""
+    stale = []
+    for rel in exempt:
+        path = root / rel
+        if not path.is_file() or not ceiling_tables(path.read_text(encoding="utf-8")):
+            stale.append(rel)
+    return stale
+
+
+def test_no_exemption_is_stale() -> None:
+    assert stale_exemptions(repo_root(), EXEMPT) == [], "remove the stale EXEMPT entries"
+
+
+def test_a_stale_exemption_is_reported(tmp_path) -> None:
+    (tmp_path / "keeps.py").write_text('T = {"a.py": 700, "b.py": 800}\n', encoding="utf-8")
+    (tmp_path / "dropped.py").write_text('T = {"a.py": 1, "b.py": 2}\n', encoding="utf-8")
+    exempt = {"keeps.py": "why", "dropped.py": "why", "gone.py": "why"}
+    assert stale_exemptions(tmp_path, exempt) == ["dropped.py", "gone.py"]
+
+
 def test_the_homes_are_still_matched() -> None:
     """The control for the matcher: it MUST see the real tables, or an empty result means nothing."""
     root = repo_root()

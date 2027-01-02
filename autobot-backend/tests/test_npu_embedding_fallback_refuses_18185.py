@@ -174,3 +174,12 @@ async def test_two_different_queries_reach_the_query_engine_as_two_different_str
     sent = [call.args[0] for call in engine.query.call_args_list]
     assert sent == ["how do I rotate keys", "what is the backup schedule"]
     assert "search query" not in sent
+
+
+@pytest.mark.asyncio
+async def test_cross_modal_search_raises_when_the_query_cannot_be_embedded():
+    obj = _instance()
+    obj.chroma_client, obj.collections = MagicMock(), {"text": MagicMock()}
+    obj._require_recorded_spaces = MagicMock()
+    with patch(ACC, AsyncMock(side_effect=RuntimeError("device lost"))), pytest.raises(RuntimeError):
+        await obj.cross_modal_search("q", "text", target_modalities=["text"], principal=SYSTEM_SCOPE)

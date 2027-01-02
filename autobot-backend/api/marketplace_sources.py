@@ -263,6 +263,7 @@ async def _fetch_catalog_document(url: str) -> CatalogDocument:
 
     connector = aiohttp.TCPConnector(resolver=_PinnedResolver(), use_dns_cache=False)
     try:
+        # raw-session: connector pinned to the checked IP; the pooled session cannot take one per request
         async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
             # allow_redirects=False — a redirect to an internal IP would bypass
             # the SSRF guard. Reject any 3xx so the caller fixes the URL.

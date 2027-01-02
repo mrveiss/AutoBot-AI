@@ -134,6 +134,13 @@ class TestListRuns:
         ids = [r["id"] for r in resp.json()]
         assert ids == ["b"]
 
+    def test_filter_by_model_name_alone(self, client, mock_redis):
+        a = _run_doc("a", model="openrouter/google/gemma")
+        b = _run_doc("b", model="ollama/llama3:8b")
+        mock_redis.hgetall.return_value = {"a": json.dumps(a), "b": json.dumps(b)}
+        resp = client.get("/benchmarks/runs?model=google/gemma")
+        assert [r["id"] for r in resp.json()] == ["a"]
+
     def test_filter_by_prompt_type(self, client, mock_redis):
         a = _run_doc("a", prompt_type="code")
         b = _run_doc("b", prompt_type="reasoning")

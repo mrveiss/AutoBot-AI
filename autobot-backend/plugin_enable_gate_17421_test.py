@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
-import plugin_manager as plugin_routes
+from api import plugins as plugin_routes
 from auth_middleware import check_admin_permission
 from autobot_shared.eventually import eventually
 from autobot_shared.plugin_sdk import PluginLoader, PluginManager

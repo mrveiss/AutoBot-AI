@@ -160,21 +160,21 @@ class TestLazySingletonProbesReportIdle:
         assert result.status == "down"
 
     @pytest.mark.asyncio
-    async def test_intelligent_agent_not_initialized_is_idle(self, monkeypatch: pytest.MonkeyPatch):
+    async def test_intelligent_agent_not_initialized_is_idle(self):
         import api.intelligent_agent as mod
 
-        monkeypatch.setattr(mod, "_agent_instance", None)
+        mod._agent.set_for_test(None)
 
         result = await mod.probe_intelligent_agent()
 
         assert result.status == "idle"
 
     @pytest.mark.asyncio
-    async def test_playwright_not_initialized_is_idle(self, monkeypatch: pytest.MonkeyPatch):
+    async def test_playwright_not_initialized_is_idle(self):
         import services.playwright_service as ps_mod
         from api.playwright import probe_playwright
 
-        monkeypatch.setattr(ps_mod, "_playwright_service", None, raising=False)
+        ps_mod.get_playwright_service.set_for_test(None)
 
         result = await probe_playwright()
 

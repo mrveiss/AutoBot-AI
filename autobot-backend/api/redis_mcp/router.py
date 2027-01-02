@@ -59,7 +59,7 @@ from api.redis_mcp.vector_search import (
     handle_redis_vector_index_info,
     handle_redis_vector_search,
 )
-from auth_middleware import get_current_user
+from auth_middleware import get_auth_middleware, get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -106,7 +106,7 @@ async def get_redis_mcp_tools(
     current_user: dict = Depends(get_current_user),
 ) -> List[dict]:
     """List all Redis MCP tools available to the current user."""
-    is_admin = _is_admin(current_user)
+    is_admin = _is_admin(current_user) or _registry_without_sign_in(current_user)
     all_tools = get_all_tools()
     # Filter out tools blocked for this role
     visible = []
@@ -444,6 +444,14 @@ _TOOL_HANDLERS = {
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _registry_without_sign_in(user: dict) -> bool:
+    """The registry's service key while sign-in is off: there every caller is the administrator (#22474).
+
+    For the listing only. With sign-in on the key lists what a chat may use, and it never runs a tool.
+    """
+    return user.get("service") is True and not get_auth_middleware().enable_auth
 
 
 def _is_admin(user: dict) -> bool:

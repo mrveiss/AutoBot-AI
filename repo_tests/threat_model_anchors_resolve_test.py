@@ -106,7 +106,10 @@ def _anchors() -> list[tuple[str, str, int]]:
 #:
 #: 172 -> 175 (#16562): +3 lines for one new boundary, what a browser may connect to (Cross-cutting, "Browser egress").
 #: No prose elsewhere grew.
-_MAX_LINES = 175
+#:
+#: 175 -> 177 (#17161): +2 lines for one new boundary, who writes and who decides an approval action (Cross-cutting,
+#: "Approval actions"). No prose elsewhere grew.
+_MAX_LINES = 177
 
 
 def test_document_exists_and_is_short_enough_to_read_every_review():

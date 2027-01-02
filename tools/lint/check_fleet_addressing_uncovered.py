@@ -303,7 +303,7 @@ EXEMPT: dict[str, str] = {
 #: path -> occurrences permitted today. **This may only SHRINK.**
 #: No address appears here by design -- see the module docstring.
 BASELINE: dict[str, int] = {
-    "CHANGELOG.md": 11,
+    "CHANGELOG.md": 9,
     "autobot-backend/README.md": 1,
     "autobot-backend/skills/builtin/bugfix/SKILL.md": 3,
     "autobot-backend/tests/test_prompt_manager.py": 1,
@@ -337,7 +337,6 @@ BASELINE: dict[str, int] = {
     "autobot-infrastructure/autobot-slm-frontend/README.md": 4,
     "autobot-infrastructure/shared/config/grafana/dashboards/autobot-multi-machine.json": 44,
     "autobot-infrastructure/shared/config/grafana/grafana.ini": 1,
-    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/README.md": 3,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/test_conversation.json": 1,
     "autobot-infrastructure/shared/scripts/bulletproof-frontend/README.md": 2,
     "autobot-infrastructure/shared/scripts/systemd/slm-admin-ui.service": 1,

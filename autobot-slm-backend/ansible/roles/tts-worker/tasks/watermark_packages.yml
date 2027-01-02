@@ -74,6 +74,18 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 
+# Only the settings Apply gets here with no pin read: packages.yml reads it on the provision and update paths, which
+# leave the packages out beside a kept torch (below) instead of failing.
+- name: "TTS Worker | Require the pinned torch in the venv (#24399)"
+  ansible.builtin.include_tasks:
+    file: require_pinned_torch.yml
+    apply:
+      tags: [tts, packages]
+  when:
+    - tts_watermark_enabled | bool
+    - _tts_torch_pin is not defined
+  tags: ['tts', 'packages']
+
 # pip's temporary folder is made and emptied here too: the settings Apply runs this file on its own.
 - name: "TTS Worker | Create pip's temporary folder for the watermark packages"
   ansible.builtin.file:

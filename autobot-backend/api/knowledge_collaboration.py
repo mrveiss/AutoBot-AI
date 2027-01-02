@@ -14,10 +14,12 @@ Issue #679: Hierarchical knowledge access control system supporting:
 """
 
 import asyncio
+import functools
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.knowledge_error_mapping import raise_if_fact_refused
 from api.knowledge_readable_ids import readable_fact_ids
 from api.schemas_knowledge import (
     KnowledgeAccessInfoResponse,
@@ -35,6 +37,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
+from knowledge.fact_claim import CHANGE_KEYS, share_write
 from knowledge.organization_write import require_own_teams, require_writable_organization
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
@@ -144,7 +147,9 @@ async def _write_fact_metadata(kb, fact_id: str, metadata: Dict) -> None:
     A bare ``hset`` left the durable row and ChromaDB -- whose metadata the search pre-filter
     reads -- on the old visibility and sharing.
     """
-    result = await kb.update_fact(fact_id=fact_id, metadata=metadata)
+    changed = {key: metadata[key] for key in CHANGE_KEYS if key in metadata}  # only who may read it (#24316)
+    result = await kb.update_fact(fact_id=fact_id, metadata=changed)
+    raise_if_fact_refused(result)  # 503, not 500, when the claim store fails here
     if result.get("status") != "success":
         # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
         detail = result["message"] if result.get("search_stale") else "Failed to update the fact's permissions"
@@ -371,6 +376,8 @@ async def share_knowledge(
     Raises:
         403: If the caller can read the fact but is neither its owner nor an admin
         404: If the fact is absent or the caller cannot read it
+        409: If another change to the fact is running; the body carries the current lists
+        503: If changes cannot be coordinated; nothing was changed
     """
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None or not kb.ownership_manager:
@@ -378,17 +385,16 @@ async def share_knowledge(
 
     try:
         _, user_org_id, _ = extract_user_context_from_request(current_user)
-        metadata = await _authorize_share_write(fact_id, kb, current_user)
-        await require_own_teams(share_request.group_ids, user_org_id)
-
-        updated_metadata = await kb.ownership_manager.share_fact(
-            fact_id=fact_id,
-            user_ids=share_request.user_ids,
-            group_ids=share_request.group_ids,
-            fact_metadata=metadata,
-        )
-
-        await _write_fact_metadata(kb, fact_id, updated_metadata)
+        authorize = functools.partial(_authorize_share_write, fact_id, kb, current_user)
+        async with share_write(fact_id, authorize) as metadata:
+            await require_own_teams(share_request.group_ids, user_org_id)
+            updated_metadata = await kb.ownership_manager.share_fact(
+                fact_id=fact_id,
+                user_ids=share_request.user_ids,
+                group_ids=share_request.group_ids,
+                fact_metadata=metadata,
+            )
+            await _write_fact_metadata(kb, fact_id, updated_metadata)
 
         logger.info(
             "Shared fact %s with %d users and %d groups",
@@ -440,6 +446,8 @@ async def unshare_knowledge(
     Raises:
         403: If the caller can read the fact but is neither its owner nor an admin
         404: If the fact is absent or the caller cannot read it
+        409: If another change to the fact is running; the body carries the current lists
+        503: If changes cannot be coordinated; nothing was changed
     """
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None or not kb.ownership_manager:
@@ -447,16 +455,15 @@ async def unshare_knowledge(
 
     try:
         user_id, _, _ = extract_user_context_from_request(current_user)
-        metadata = await _authorize_share_write(fact_id, kb, current_user)
-
-        updated_metadata = await _unshare_fact_by_entity(
-            fact_id, entity_id, entity_type, metadata, kb.ownership_manager
-        )
-
-        await _write_fact_metadata(kb, fact_id, updated_metadata)
-        # #16664: unshare_fact bumped before the write; a search in between cached the old
-        # metadata under the revoked principal's new-epoch key, so orphan it again now.
-        await asyncio.to_thread(bump_acl_epoch, kb.ownership_manager.redis_client)
+        authorize = functools.partial(_authorize_share_write, fact_id, kb, current_user)
+        async with share_write(fact_id, authorize) as metadata:
+            updated_metadata = await _unshare_fact_by_entity(
+                fact_id, entity_id, entity_type, metadata, kb.ownership_manager
+            )
+            await _write_fact_metadata(kb, fact_id, updated_metadata)
+            # #16664: unshare_fact bumped before the write; a search in between cached the old
+            # metadata under the revoked principal's new-epoch key, so orphan it again now.
+            await asyncio.to_thread(bump_acl_epoch, kb.ownership_manager.redis_client)
 
         logger.info("Unshared fact %s from %s %s", fact_id, entity_type, entity_id)
 
@@ -501,6 +508,8 @@ async def update_knowledge_permissions(
     Raises:
         403: If user is not the owner or lacks permissions
         404: If fact not found
+        409: If another change to the fact is running; the body carries the current lists
+        503: If changes cannot be coordinated; nothing was changed
     """
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None or not kb.ownership_manager:
@@ -509,15 +518,18 @@ async def update_knowledge_permissions(
     try:
         # Fetch metadata and verify the caller is the owner
         user_id, user_org_id, _ = extract_user_context_from_request(current_user)
-        metadata = await _fetch_and_verify_owner(fact_id, kb, current_user)
-        await require_own_teams(permissions_request.group_ids, user_org_id)
+        authorize = functools.partial(_fetch_and_verify_owner, fact_id, kb, current_user)
+        async with share_write(fact_id, authorize) as metadata:
+            await require_own_teams(permissions_request.group_ids, user_org_id)
 
-        # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
-        old_visibility = metadata.get("visibility")
-        await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)  # by the previous visibility
-        metadata = _apply_visibility_to_metadata(metadata, permissions_request, user_org_id, current_user.get("role"))
-        await require_writable_organization(current_user, metadata["organization_id"])  # #24050
-        await _write_fact_metadata(kb, fact_id, metadata)
+            # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
+            old_visibility = metadata.get("visibility")
+            await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)  # by the previous visibility
+            metadata = _apply_visibility_to_metadata(
+                metadata, permissions_request, user_org_id, current_user.get("role")
+            )
+            await require_writable_organization(current_user, metadata["organization_id"])  # #24050
+            await _write_fact_metadata(kb, fact_id, metadata)
         logger.info("Updated fact %s permissions: %s -> %s", fact_id, old_visibility, permissions_request.visibility)
 
         return {

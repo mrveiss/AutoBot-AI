@@ -8,6 +8,9 @@ Shared LLM utilities for ECL pipeline cognifiers.
 Issue #1074: Extract duplicated parse/build helpers from cognifiers (ARCH-3/4).
 Issue #10598: Shared multi-chunk batching helper — pack K chunks into one LLM
 call keyed by chunk index, with per-chunk fallback (generalizes #10647).
+Issue #17274: all replies are parsed by ``llm_shared.json_utils.extract_json_object``.
+Parse policy: the per-chunk extraction call is made once and an unparsable reply raises
+(#10645); it is not retried, so a bad reply costs no second model call.
 """
 
 import json
@@ -18,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
 from llm_shared.admission import AdmissionPriority, is_admission_timeout
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 
 logger = get_logger(__name__)
@@ -40,41 +44,13 @@ async def _extract_each(chunks: List[Any], extract_one: Callable[[Any], Awaitabl
     return results
 
 
-def parse_llm_json_response(
-    content: str,
-    *,
-    fallback_dict: bool = False,
-    strict: bool = False,
-) -> List[Dict[str, Any]] | Dict[str, Any]:
-    """Parse LLM response as JSON, handling markdown code fences.
-
-    Args:
-        content: Raw LLM response text.
-        fallback_dict: If True, return a dict fallback on parse failure
-                       (used by summarizer). Otherwise return empty list.
-        strict: If True, re-raise ``json.JSONDecodeError`` instead of
-                returning an empty fallback — callers that must not swallow
-                parse failures (e.g. cognifier extractors) use this so
-                malformed LLM responses surface as errors (#10645).
-
-    Returns:
-        Parsed JSON (list or dict depending on LLM output).
-    """
+def parse_or_fallback(content: str, fallback: Any) -> Any:
+    """``extract_json_object(content)``, or ``fallback`` with a warning when it is not JSON (#17274)."""
     try:
-        return json.loads(content)
+        return extract_json_object(content)
     except json.JSONDecodeError:
-        if "```json" in content:
-            json_str = content.split("```json")[1].split("```")[0].strip()
-            return json.loads(json_str)
-        if "```" in content:
-            json_str = content.split("```")[1].split("```")[0].strip()
-            return json.loads(json_str)
-        if strict:
-            raise
         logger.warning("Could not parse LLM response as JSON")
-        if fallback_dict:
-            return {"summary": content, "key_topics": [], "key_entities": []}
-        return []
+        return fallback
 
 
 def literal_prompt_list(literal_type: Any, *, quote: bool = False) -> str:
@@ -178,7 +154,7 @@ def parse_indexed_batch_response(content: str, n_chunks: int) -> Dict[int, List[
     dropped chunks via per-chunk fallback — a partial/truncated batch response no
     longer silently yields zero items for the missing chunks (#11012).
     """
-    parsed = parse_llm_json_response(content)
+    parsed = extract_json_object(content)  # JSONDecodeError is a ValueError
     if not isinstance(parsed, dict):
         raise ValueError("batched response was not a JSON object")
     if {str(i) for i in range(n_chunks)}.isdisjoint(parsed.keys()):

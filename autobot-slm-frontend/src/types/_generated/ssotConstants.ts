@@ -21,6 +21,7 @@ export const SSOT_PORT_DEFAULTS = {
   redis: 6379,
   vnc: 6080,
   ollama: 11434,
+  npu: 8081,
 } as const
 
 /** Generated from `autobot_shared/ssot_tls.py::TLSConfig` defaults */

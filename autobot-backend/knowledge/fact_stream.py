@@ -18,6 +18,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.fact_key_families import fact_keys_only, is_fact_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, reset_log_once
+from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.provenance import reserved_provenance_keys
 from knowledge.quarantine import not_quarantined
 from knowledge.serving import not_superseded
@@ -160,3 +161,27 @@ async def get_facts_page(
     keys = fact_keys_only(raw)
     rows = await _read_batch(redis, keys) if keys else []
     return int(next_cursor), list(_eligible(keys, rows, kb._process_fact_data, collection, False))
+
+
+async def facts_page_by_id(
+    redis: Any, fact_ids: List[str], keep: Callable[[Dict[str, Any]], bool], offset: int, limit: int
+) -> "tuple[List[Dict[str, Any]], int]":
+    """The page of the servable facts among *fact_ids* that *keep* accepts, in the order given, and their total.
+
+    *keep* gets the decoded hash. The hashes are read in batches and only the page is held.
+    """
+    page: List[Dict[str, Any]] = []
+    total = 0
+    for start in range(0, len(fact_ids), FACT_SCAN_BATCH_SIZE):
+        batch = fact_ids[start : start + FACT_SCAN_BATCH_SIZE]
+        rows = await _read_batch(redis, [f"fact:{fact_id}" for fact_id in batch])
+        for fact_id, row in zip(batch, rows, strict=True):
+            if not row:
+                continue
+            decoded = _decode_redis_hash(row)
+            fact = {"id": fact_id, "content": decoded.get("content", ""), "metadata": decoded["_parsed_metadata"]}
+            if not_quarantined(fact) and not_superseded(fact) and keep(decoded):
+                if offset <= total < offset + limit:
+                    page.append(fact)
+                total += 1
+    return page, total

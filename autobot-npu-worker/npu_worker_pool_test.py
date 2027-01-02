@@ -765,7 +765,7 @@ async def test_get_npu_pool_returns_singleton():
     import npu_integration as npu_module
 
     # Reset global state
-    npu_module._npu_pool = None
+    npu_module.get_npu_pool.set_for_test(None)
 
     pool1 = await npu_module.get_npu_pool()
     pool2 = await npu_module.get_npu_pool()
@@ -774,7 +774,7 @@ async def test_get_npu_pool_returns_singleton():
     assert isinstance(pool1, npu_module.NPUWorkerPool)
 
     # Cleanup
-    npu_module._npu_pool = None
+    npu_module.get_npu_pool.set_for_test(None)
 
 
 # =============================================================================

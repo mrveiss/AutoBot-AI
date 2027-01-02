@@ -15,10 +15,21 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from api.codebase_analytics import run_status
+from api.codebase_analytics import problem_storage, run_status
 
 
 @pytest.fixture(autouse=True)
 def _no_real_run_record_store():
-    with patch.object(run_status, "get_code_collection_async", AsyncMock(return_value=None)):
+    with patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=None)):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_problem_embedder():
+    """The problem writer embeds its chunks (#24434); no test starts the NPU client or loads a model for it."""
+
+    async def _unit_vectors(documents):
+        return [[1.0]] * len(documents)
+
+    with patch.object(problem_storage, "_generate_batch_embeddings", _unit_vectors):
         yield

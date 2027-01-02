@@ -272,7 +272,7 @@ import { useNotificationBus } from '@/composables/useNotificationBus';
 import { useBatchSelection } from '@/composables/useBatchSelection';
 import apiClient from '@/utils/ApiClient';
 import { formatDateTime as formatDate } from '@/utils/formatHelpers';
-import { BaseAlert, BaseButton } from '@autobot/ui';
+import { BaseAlert, BaseButton, ownValue } from '@autobot/ui';
 import { createLogger } from '@/utils/debugUtils';
 
 type KnowledgeDecision = 'add_to_kb' | 'keep_temporary' | 'delete';
@@ -393,7 +393,7 @@ const getSuggestionText = (action: KnowledgeDecision): string => {
     'keep_temporary': t('knowledge.persistence.suggestionKeepTemporary'),
     'delete': t('knowledge.persistence.suggestionDelete'),
   };
-  return suggestions[action] || '';
+  return ownValue(suggestions, action, '');
 };
 
 const handleItemToggle = (item: PendingKnowledgeItem): void => {

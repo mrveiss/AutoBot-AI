@@ -11,6 +11,7 @@ Pool sizes are coordinated via SSOT config (#2860).
 """
 
 import asyncio
+import functools
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.sql_identifier import validate_sql_identifier
+from autobot_shared.single_flight import SHUTDOWN_SETUP_WAIT_SECONDS, SingleFlight
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 
 # Import shared database helpers (Issue #292 - Eliminate duplicate code)
@@ -211,7 +213,8 @@ class AsyncSQLiteConnectionPool:
 
 # Global async connection pools per database
 _async_connection_pools: Dict[str, AsyncSQLiteConnectionPool] = {}
-_async_pools_lock = asyncio.Lock()
+_pool_flight: SingleFlight[str, AsyncSQLiteConnectionPool] = SingleFlight()
+_pool_teardown: SingleFlight[None, None] = SingleFlight()  # a lookup that finds no pool waits for it
 
 
 async def get_async_connection_pool(db_path: str, pool_size: int | None = None) -> AsyncSQLiteConnectionPool:
@@ -232,30 +235,44 @@ async def get_async_connection_pool(db_path: str, pool_size: int | None = None) 
     if db_path in _async_connection_pools:
         return _async_connection_pools[db_path]
 
-    # Create new pool with lock
-    async with _async_pools_lock:
-        # Double-check after acquiring lock
-        if db_path in _async_connection_pools:
-            return _async_connection_pools[db_path]
+    while teardown := _pool_teardown.live(None):  # a pool made now would be closed and dropped with the others
+        await _pool_teardown.wait(teardown)
+    return await _pool_flight.run(db_path, functools.partial(_create_pool, db_path, pool_size))
 
-        # Create new pool
-        pool = AsyncSQLiteConnectionPool(db_path, pool_size)
-        _async_connection_pools[db_path] = pool
-        logger.info(
-            "Created async connection pool for %s with size %s",
-            db_path,
-            pool.pool_size,
-        )
-        return pool
+
+async def _create_pool(db_path: str, pool_size: int | None) -> AsyncSQLiteConnectionPool:
+    """Create and publish the pool of *db_path*; the size of the first caller counts."""
+    if db_path in _async_connection_pools:
+        return _async_connection_pools[db_path]
+
+    # Create new pool
+    pool = AsyncSQLiteConnectionPool(db_path, pool_size)
+    _async_connection_pools[db_path] = pool
+    logger.info(
+        "Created async connection pool for %s with size %s",
+        db_path,
+        pool.pool_size,
+    )
+    return pool
 
 
 async def close_all_async_pools():
-    """Close all async connection pools."""
-    async with _async_pools_lock:
-        for db_path, pool in _async_connection_pools.items():
+    """Close all async connection pools, those still being created included."""
+    await _pool_teardown.run(None, _close_pools)
+
+
+async def _close_pools() -> None:
+    closed: set = set()
+    while True:
+        await _pool_flight.drain(SHUTDOWN_SETUP_WAIT_SECONDS)
+        found = [(path, pool) for path, pool in _async_connection_pools.items() if pool not in closed]
+        if not found:  # no await between the drain and the clear
+            break
+        for db_path, pool in found:
             logger.info("Closing async pool for %s", db_path)
+            closed.add(pool)
             await pool.close_all()
-        _async_connection_pools.clear()
+    _async_connection_pools.clear()
 
 
 # Async N+1 Query Prevention Helpers

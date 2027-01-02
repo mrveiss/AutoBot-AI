@@ -52,7 +52,7 @@ def test_env_override_reaches_the_watchdog_module():
 
 
 def test_unparseable_env_keeps_the_default_instead_of_failing_the_import():
-    assert _limits_with_env(AUTOBOT_INDEXING_HARD_TIMEOUT="soon")[0] == 1800
+    assert _limits_with_env(AUTOBOT_INDEXING_HARD_TIMEOUT="soon")[0] == 86400
 
 
 def test_empty_env_keeps_the_defaults_instead_of_failing_the_import():
@@ -60,7 +60,7 @@ def test_empty_env_keeps_the_defaults_instead_of_failing_the_import():
         AUTOBOT_INDEXING_HARD_TIMEOUT="",
         AUTOBOT_INDEXING_PROGRESS_TIMEOUT="",
         AUTOBOT_INDEXING_WATCHDOG_INTERVAL="",
-    ) == [1800, 300, 30]
+    ) == [86400, 300, 30]
 
 
 def test_interval_cannot_exceed_the_progress_limit():
