@@ -1,0 +1,14 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The one home of the defaults the transcriber store's playbooks share (#24151). The space margins are
+# named and defaulted as pre-migration-check.yml does.
+---
+transcriber_min_free_gb: "{{ min_free_gb | default(10) }}"
+transcriber_buffer_percent: "{{ buffer_percent | default(20) }}"
+transcriber_service_user: "{{ backend_user | default('autobot') }}"
+# Where the service user hands its copy of a database over to root: on a disk, not in memory.
+transcriber_handover_dir: "{{ handover_dir | default('/var/tmp') }}"
+transcriber_services:
+  - autobot-backend
+  - autobot-celery

@@ -27,8 +27,10 @@ import time
 from typing import Any, Dict, List
 from uuid import uuid4
 
+from autobot_shared.db_errors import sqlstate_of
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase, get_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
@@ -37,6 +39,9 @@ from llm_shared.types import LLMType
 from services.mysql_driver import load_mysql_driver
 
 logger = get_logger(__name__)
+
+_QUERY_FAILED = "The query could not be run on the database."
+_SCHEMA_FAILED = "The database schema could not be read."
 
 # Read-only SQL prefixes allowed
 _SAFE_SQL_PREFIXES = ("SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH")
@@ -146,7 +151,7 @@ def _get_local_db_schema() -> str:
             tables = cursor.fetchall()
             return "\n\n".join(row[0] for row in tables if row[0])
     except Exception as exc:
-        logger.error("Failed to read local DB schema: %s", exc)
+        logger.error("Failed to read local DB schema: %s", describe_failure(exc))
         return ""
 
 
@@ -229,7 +234,14 @@ async def _run_external_query(db_url: str, sql: str) -> List[Dict[str, Any]]:
         path = db_url.replace("sqlite:///", "").replace("sqlite://", "")
         return await _run_sqlite_query(path, sql)
 
-    raise ValueError(f"Unsupported database URL scheme: {db_url[:20]}")
+    raise ValueError("Unsupported database URL scheme")
+
+
+def _cause(exc: Exception) -> str:
+    """A failure for the log: ``describe_failure`` and the driver's own code, never its message."""
+    mysql = exc.args[0] if type(exc).__module__.startswith("pymysql") and exc.args else None
+    code = sqlstate_of(exc) or getattr(exc, "sqlite_errorname", None) or (mysql if isinstance(mysql, int) else None)
+    return f"{describe_failure(exc)} [driver code: {code}]" if code else describe_failure(exc)
 
 
 def _error_response(
@@ -397,17 +409,13 @@ class NLDatabaseService:
         db_url: str | None,
         db_id: str,
     ) -> tuple:
-        """
-        Execute query with error handling, returning (results, error_message).
-
-        Helper for query (Issue #723).
-        """
+        """Execute query, returning (results, error_message). Helper for query (Issue #723)."""
         try:
             results = await self._execute_query(sql, db_url, db_id)
             return results, None
         except Exception as exc:
-            logger.error("Query execution failed: %s", exc)
-            return [], f"Query execution failed: {exc}"
+            logger.error("Query execution failed: %s", _cause(exc))
+            return [], _QUERY_FAILED
 
     async def _audit_query(
         self,
@@ -452,7 +460,7 @@ class NLDatabaseService:
             try:
                 return await self._generate_sql_with_vanna(question, schema)
             except Exception as exc:
-                logger.warning("Vanna SQL generation failed, using LLM fallback: %s", exc)
+                logger.warning("Vanna SQL generation failed, using LLM fallback: %s", describe_failure(exc))
 
         return await self._generate_sql_with_llm(question, schema)
 
@@ -533,7 +541,7 @@ class NLDatabaseService:
                 return ""
             return _extract_sql_from_response(llm_response.content)
         except Exception as exc:
-            logger.error("LLM SQL generation failed: %s", exc)
+            logger.error("LLM SQL generation failed: %s", describe_failure(exc))
             return ""
 
     async def _execute_query(
@@ -542,19 +550,7 @@ class NLDatabaseService:
         db_url: str | None,
         db_id: str,
     ) -> List[Dict[str, Any]]:
-        """
-        Execute validated SQL against the appropriate database.
-
-        Helper for query (Issue #723).
-
-        Args:
-            sql: Validated read-only SQL query
-            db_url: External DB URL if provided, else use local DB
-            db_id: Database identifier
-
-        Returns:
-            List of result rows as dicts
-        """
+        """Run validated SQL on *db_url*, or on the local database without one. Helper for query (Issue #723)."""
         if db_url:
             return await _run_external_query(db_url, sql)
 
@@ -571,10 +567,7 @@ class NLDatabaseService:
         db_type: str = "postgresql",
     ) -> Dict[str, Any]:
         """
-        Train the NL service on an external database schema.
-
-        Retrieves the schema (DDL) from the database and stores it for
-        use in SQL generation context.
+        Retrieve an external database's schema (DDL) and keep it for SQL generation.
 
         Args:
             db_url: Database connection URL
@@ -589,8 +582,8 @@ class NLDatabaseService:
         try:
             ddl = await self._fetch_external_schema(db_url, db_type)
         except Exception as exc:
-            logger.error("Failed to fetch schema for %s: %s", db_id, exc)
-            return {"success": False, "error": str(exc), "db_id": db_id}
+            logger.error("Failed to fetch schema for %s: %s", db_id, _cause(exc))
+            return {"success": False, "error": _SCHEMA_FAILED, "db_id": db_id}
 
         await self._train_on_ddl(db_id, ddl)
         table_count = ddl.count("CREATE TABLE") + ddl.count("CREATE VIEW")

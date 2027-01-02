@@ -12,32 +12,124 @@
   become: true
   gather_facts: true
 
+  vars_files:
+    - _shared/vars/transcriber_store.yml
+
   vars:
-    backup_dir: "{{ backup_dir | default(autobot.base_dir ~ '/backups') }}"
-    backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
+    # No variable here refers to itself: Ansible stops with "recursive loop detected" when it is not sent.
+    # backup_dir, include_models and postgres_user come from -e (the catalog) or from here; -e wins.
+    backup_dir: "{{ autobot.base_dir }}/backups"
+    # Both from backup_clock, which the first task registers once: one value for the whole run.
+    backup_timestamp: "{{ backup_clock.stdout.split()[0] }}"
+    backup_taken_at: "{{ backup_clock.stdout.split()[1] }}"
     backup_name: "{{ target_host }}-{{ backup_timestamp }}"
     backup_path: "{{ backup_dir }}/{{ backup_name }}"
-    include_models: "{{ include_models | default(true) }}"
-    postgres_user: "{{ postgres_user | default('postgres') }}"
+    include_models: true
+    postgres_user: postgres
+    # The space check's estimate counts everything uncompressed and only warns; an operator lowers that share,
+    # or skips the whole check with 0.
+    space_estimate_percent: "{{ backup_space_estimate_percent | default(100) }}"
     # Canonical ChromaDB data dir — must match the redis role's chromadb_data_dir
     # default (roles/redis/defaults/main.yml). The legacy /var/lib/chromadb path
     # never existed on installed nodes, so the ChromaDB backup block was a silent
     # no-op and ChromaDB collections were never captured (#10016 member 2).
-    chromadb_data_dir: "{{ chromadb_data_dir | default(autobot.base_dir ~ '/autobot-db-stack/chromadb/data') }}"
+    backup_chromadb_dir: "{{ chromadb_data_dir | default(autobot.base_dir ~ '/autobot-db-stack/chromadb/data') }}"
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
-    # Retention: prune this host's backup dirs older than N days at the end of a
-    # run. The just-created backup (mtime=now) always survives. 0 disables.
-    backup_retention_days: "{{ backup_retention_days | default(30) }}"
+    # Retention (#24151): a backup folder of this host older than backup_retention_days (0 disables) is
+    # removed only when at least this many newer complete ones cover its recordings, whether it is complete or not.
+    backup_keep: "{{ backup_keep_complete | default(2) }}"
+    transcriber_backup_failed: false
+    transcriber_suspect: false
 
   tasks:
+    # Asked of the node in each run: ansible.cfg keeps gathered date facts for a day, and a folder named from
+    # one of those is the folder of an earlier run.
+    - name: Take the time of this run
+      ansible.builtin.command:
+        argv: [date, -u, '+%s %Y-%m-%dT%H:%M:%SZ']
+      register: backup_clock
+      changed_when: false
+      check_mode: false
+
+    # =========================================================================
+    # RETENTION AND SPACE, before anything is written (#24151)
+    # =========================================================================
+    # Pruning comes before the copy: it removes only what enough newer complete backups cover, and on a full
+    # disk it is what makes room.
+    - name: Prune backups older than retention period
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "-"
+          - prune
+          - "--backup-dir={{ backup_dir }}"
+          - "--node={{ target_host }}"
+          - "--days={{ backup_retention_days | default(30) }}"
+          - "--keep={{ backup_keep }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/_shared/files/node_backup_folders.py') }}"
+      register: backup_pruned
+      changed_when: "'PRUNED 0 ' not in backup_pruned.stdout"
+
+    - name: Report pruned backups
+      ansible.builtin.debug:
+        msg: "{{ backup_pruned.stdout_lines | default(['check mode: nothing pruned']) }}"
+
+    - name: Find the transcriber's data, to count it in the space needed
+      block:
+        - name: Ask where it is
+          ansible.builtin.include_tasks: _shared/tasks/transcriber_store_locate.yml
+      rescue:
+        - name: Say that it is not counted
+          ansible.builtin.debug:
+            msg: >-
+              The transcriber's store could not be located, so the space check leaves out what is
+              outside the usual folders. The transcriber step below reports the failure.
+
+    - name: Check the space for all parts before writing
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', '-', 'space', '--backup-dir=' ~ backup_dir,
+          '--min-free-gb=' ~ transcriber_min_free_gb, '--buffer-percent=' ~ transcriber_buffer_percent,
+          '--estimate-percent=' ~ space_estimate_percent,
+          '/var/lib/postgresql', '/var/lib/prometheus', '/var/lib/grafana', '/var/lib/redis-stack', '/var/lib/redis',
+          backup_chromadb_dir, '/etc/autobot', node_cert_dir,
+          autobot.base_dir ~ '/autobot-backend/data', autobot.base_dir ~ '/autobot-slm-backend/data']
+          + ([autobot.base_dir ~ '/llm-models'] if include_models | bool else [])
+          + ((transcriber_places | default({})).stores | default([]) | map(attribute='path') | list)
+          + ([(transcriber_places | default({})).uploads | default(''),
+             (transcriber_places | default({})).database | default('')] | select | list)
+          + ['--sqlite-root=' ~ autobot.base_dir ~ '/autobot-backend/data',
+          '--sqlite-root=' ~ autobot.base_dir ~ '/autobot-slm-backend/data',
+          '--plain-file=/var/lib/grafana/grafana.db', '--plain-file=/var/lib/redis/appendonly.aof']
+          + ((transcriber_places | default({})).stores | default([]) | map(attribute='path')
+             | map('regex_replace', '^', '--store=') | list)
+          + ([(transcriber_places | default({})).uploads | default('')]
+             | select | map('regex_replace', '^', '--store=') | list)
+          + ((transcriber_places | default({})).databases | default([])
+             | map('regex_replace', '^', '--not-plain=') | list) }}
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/_shared/files/node_backup_folders.py') }}"
+      register: backup_space
+      changed_when: false
+
+    - name: Report the space check
+      ansible.builtin.debug:
+        # One string: a warning has to be a message starting "WARNING: " (services/update_report.py).
+        msg: "{{ backup_space.stdout | default('check mode: space not checked') }}"
+
     # =========================================================================
     # BACKUP DIRECTORY SETUP
     # =========================================================================
-    - name: Create backup directory
+    - name: Create the folder the backups are kept in
       ansible.builtin.file:
-        path: "{{ backup_path }}"
+        path: "{{ backup_dir }}"
         state: directory
         mode: '0750'
+
+    # Each run writes a folder of its own: mkdir refuses one that is there, as a run started in the same second has.
+    - name: Create backup directory
+      ansible.builtin.command:
+        argv: [mkdir, -m, '0750', "{{ backup_path }}"]
+      changed_when: true
 
     - name: Create manifest file
       ansible.builtin.copy:
@@ -46,7 +138,7 @@
           # Backup Manifest
           hostname: {{ ansible_facts['hostname'] }}
           ip_address: {{ ansible_facts['default_ipv4'].address }}
-          timestamp: {{ ansible_facts['date_time'].iso8601 }}
+          timestamp: {{ backup_taken_at }}
           backup_name: {{ backup_name }}
           os: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
           components: []
@@ -70,6 +162,7 @@
           args:
             executable: /bin/bash
           register: pg_backup
+          failed_when: false  # the other parts still run; a failed dump leaves the backup incomplete
 
         - name: Get PostgreSQL backup size
           ansible.builtin.stat:
@@ -81,6 +174,7 @@
             path: "{{ backup_path }}/manifest.yml"
             insertafter: "components:"
             line: "  - name: postgresql\n    size: {{ pg_backup_stat.stat.size }}\n    path: postgresql-all.sql.gz"
+          when: pg_backup.rc | default(0) == 0  # failed_when above hides the failure from `is succeeded`
       when: postgres_dir.stat.exists
 
     # =========================================================================
@@ -148,6 +242,12 @@
       when: grafana_dir.stat.exists
 
     # =========================================================================
+    # TRANSCRIBER STORE (#24151)
+    # =========================================================================
+    - name: Back up the transcriber store
+      ansible.builtin.include_tasks: _shared/tasks/transcriber_store_backup.yml
+
+    # =========================================================================
     # SQLITE DATABASES (Backend)
     # =========================================================================
     - name: Find SQLite databases
@@ -159,13 +259,25 @@
         recurse: true
       register: sqlite_dbs
 
+    # Each copy keeps its place below the install root: two databases may have one file name.
+    - name: Create the folders of the SQLite copies
+      ansible.builtin.file:
+        path: "{{ backup_path }}/sqlite/{{ item | relpath(autobot.base_dir) }}"
+        state: directory
+        mode: '0750'
+      loop: "{{ sqlite_dbs.files | map(attribute='path') | map('dirname') | unique }}"
+
     - name: Backup SQLite databases
       ansible.builtin.copy:
         src: "{{ item.path }}"
-        dest: "{{ backup_path }}/{{ item.path | basename }}"
+        dest: "{{ backup_path }}/sqlite/{{ item.path | relpath(autobot.base_dir) }}"
         remote_src: true
-      loop: "{{ sqlite_dbs.files }}"
-      when: sqlite_dbs.files | length > 0
+      # The transcriber's databases are copied above, through the backup API, never as plain files (#24151).
+      # When the store could not be located, a transcriber.db is told by its path instead.
+      loop: >-
+        {{ sqlite_dbs.files
+        | rejectattr('path', 'in', (transcriber_places | default({})).databases | default([]))
+        | rejectattr('path', 'search', '^$' if transcriber_places is defined else '/transcriber[.]db$') | list }}
 
     # =========================================================================
     # REDIS BACKUP
@@ -198,6 +310,8 @@
             redis-cli -p {{ redis_port }} ${user:+--user "$user"} --rdb "{{ backup_path }}/dump.rdb"
           args:
             executable: /bin/bash
+          register: redis_save
+          ignore_errors: true  # the other parts still run; the backup is then not complete
 
         - name: Look for the append-only file of an older Redis
           ansible.builtin.stat:
@@ -210,12 +324,17 @@
             dest: "{{ backup_path }}/appendonly.aof"
             remote_src: true
           when: redis_aof.stat.exists
+          register: redis_copy
+          ignore_errors: true  # the other parts still run; the backup is then not complete
 
         - name: Update manifest with Redis info
           ansible.builtin.lineinfile:
             path: "{{ backup_path }}/manifest.yml"
             insertafter: "components:"
             line: "  - name: redis\n    path: dump.rdb{{ ',appendonly.aof' if redis_aof.stat.exists else '' }}"
+          when:
+            - redis_save is succeeded
+            - redis_copy is succeeded
       when: redis_dirs.results | selectattr('stat.exists') | list | length > 0
 
     # =========================================================================
@@ -223,14 +342,14 @@
     # =========================================================================
     - name: Check if ChromaDB data exists
       ansible.builtin.stat:
-        path: "{{ chromadb_data_dir }}"
+        path: "{{ backup_chromadb_dir }}"
       register: chromadb_dir
 
     - name: Backup ChromaDB collections
       block:
         - name: Tar ChromaDB data directory
           ansible.builtin.archive:
-            path: "{{ chromadb_data_dir }}"
+            path: "{{ backup_chromadb_dir }}"
             dest: "{{ backup_path }}/chromadb-data.tar.gz"
             format: gz
 
@@ -261,20 +380,23 @@
             find {{ autobot.base_dir }}/llm-models -type f -name "*.gguf" -o -name "*.bin" > {{ backup_path }}/model-list.txt
           changed_when: false
 
+        # Awaited: an archive still being written must not be checksummed or counted as complete.
         - name: Tar LLM models (may take a while!)
           ansible.builtin.archive:
             path: "{{ autobot.base_dir }}/llm-models"
             dest: "{{ backup_path }}/llm-models.tar.gz"
             format: gz
           async: 3600  # 1 hour timeout
-          poll: 0
+          poll: 30
           register: llm_backup_task
+          ignore_errors: true  # the other parts still run; the backup is then not complete
 
         - name: Update manifest with LLM models info
           ansible.builtin.lineinfile:
             path: "{{ backup_path }}/manifest.yml"
             insertafter: "components:"
-            line: "  - name: llm-models\n    path: llm-models.tar.gz\n    note: Large - backup in progress"
+            line: "  - name: llm-models\n    path: llm-models.tar.gz"
+          when: llm_backup_task is succeeded
       when:
         - llm_models_dir.stat.exists
         - include_models | bool
@@ -290,16 +412,24 @@
       loop:
         - /etc/autobot
         - /etc/systemd/system/autobot-*.service
+      register: config_archives
       ignore_errors: true
 
     # =========================================================================
     # TLS CERTIFICATES
     # =========================================================================
+    - name: Look for TLS certificates
+      ansible.builtin.stat:
+        path: "{{ node_cert_dir }}"
+      register: node_certs
+
     - name: Backup TLS certificates
+      when: node_certs.stat.exists
       ansible.builtin.archive:
         path: "{{ node_cert_dir }}"
         dest: "{{ backup_path }}/tls-certs.tar.gz"
         format: gz
+      register: tls_archive
       ignore_errors: true
 
     # =========================================================================
@@ -307,36 +437,44 @@
     # =========================================================================
     - name: Generate checksums for all backup files
       ansible.builtin.shell: |
+        set -o pipefail
         cd {{ backup_path }}
-        sha256sum * > checksums.sha256
+        find . -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
+      args:
+        executable: /bin/bash
       changed_when: false
 
     # =========================================================================
-    # RETENTION / PRUNE (runs after the new backup is fully written)
+    # COMPLETENESS (#24151): only a complete backup lets an older one be pruned
     # =========================================================================
-    - name: Prune backups older than retention period
-      when: backup_retention_days | int > 0
-      block:
-        - name: Find this host's backup dirs older than retention
-          ansible.builtin.find:
-            paths: "{{ backup_dir }}"
-            patterns: "{{ target_host }}-*"
-            file_type: directory
-            age: "{{ backup_retention_days }}d"
-            age_stamp: mtime
-          register: expired_backups
+    - name: Name the parts that did not succeed
+      ansible.builtin.set_fact:
+        backup_failed_parts: >-
+          {{ [
+          'transcriber' if transcriber_backup_failed or transcriber_suspect else '',
+          'postgresql' if pg_backup.rc | default(0) != 0 else '',
+          'prometheus snapshot' if prom_snapshot | default({}) is failed else '',
+          'redis save' if redis_save | default({}) is failed else '',
+          'redis files' if redis_copy | default({}) is failed else '',
+          'configuration' if config_archives is failed else '',
+          'tls certificates' if tls_archive is failed else '',
+          'llm models' if llm_backup_task | default({}) is failed else ''
+          ] | select | list }}
 
-        - name: Remove expired backup dirs
-          ansible.builtin.file:
-            path: "{{ item.path }}"
-            state: absent
-          loop: "{{ expired_backups.files }}"
-          loop_control:
-            label: "{{ item.path | basename }}"
+    - name: Mark the backup complete
+      ansible.builtin.copy:
+        dest: "{{ backup_path }}/BACKUP.COMPLETE"
+        content: "{{ backup_taken_at }}\n"
+        mode: '0640'
+      when: backup_failed_parts | length == 0
 
-        - name: Report pruned backups
-          ansible.builtin.debug:
-            msg: "Retention ({{ backup_retention_days }}d): pruned {{ expired_backups.files | length }} expired backup(s) for {{ target_host }}"
+    # What the next run names when it cannot prune.
+    - name: Record which parts did not succeed
+      ansible.builtin.copy:
+        dest: "{{ backup_path }}/BACKUP.INCOMPLETE"
+        content: "{{ backup_failed_parts | join(', ') }}\n"
+        mode: '0640'
+      when: backup_failed_parts | length > 0
 
     # =========================================================================
     # SUMMARY
@@ -351,7 +489,7 @@
       ansible.builtin.debug:
         msg: |
           ╔════════════════════════════════════════════════════════════╗
-          ║          BACKUP COMPLETE                                   ║
+          ║          BACKUP {{ 'INCOMPLETE' if backup_failed_parts else 'COMPLETE  ' }}                                 ║
           ╠════════════════════════════════════════════════════════════╣
           ║ Hostname:     {{ ansible_facts['hostname'] }}                       ║
           ║ Backup Name:  {{ backup_name }}                            ║
@@ -359,15 +497,16 @@
           ║ Total Size:   {{ backup_size.stdout }}                     ║
           ║                                                            ║
           ║ Components Backed Up:                                      ║
-          ║   {% if postgres_dir.stat.exists %}✅{% else %}⏹️{% endif %} PostgreSQL databases                             ║
-          ║   {% if prometheus_dir.stat.exists %}✅{% else %}⏹️{% endif %} Prometheus metrics                            ║
+          ║   {% if 'postgresql' in backup_failed_parts %}❌{% elif postgres_dir.stat.exists %}✅{% else %}⏹️{% endif %} PostgreSQL databases                             ║
+          ║   {% if 'prometheus snapshot' in backup_failed_parts %}❌{% elif prometheus_dir.stat.exists %}✅{% else %}⏹️{% endif %} Prometheus metrics                            ║
           ║   {% if grafana_dir.stat.exists %}✅{% else %}⏹️{% endif %} Grafana dashboards                             ║
           ║   {% if sqlite_dbs.files | length > 0 %}✅{% else %}⏹️{% endif %} SQLite databases ({{ sqlite_dbs.files | length }})             ║
-          ║   {% if redis_dirs.results | selectattr('stat.exists') | list %}✅{% else %}⏹️{% endif %} Redis data dumps                                ║
+          ║   {% if 'redis save' in backup_failed_parts or 'redis files' in backup_failed_parts %}❌{% elif redis_dirs.results | selectattr('stat.exists') | list %}✅{% else %}⏹️{% endif %} Redis data dumps                                ║
           ║   {% if chromadb_dir.stat.exists %}✅{% else %}⏹️{% endif %} ChromaDB collections                            ║
-          ║   {% if llm_models_dir.stat.exists and include_models %}✅{% else %}⏹️{% endif %} LLM models                                  ║
-          ║   ✅ Configuration files                                    ║
-          ║   ✅ TLS certificates                                       ║
+          ║   {% if llm_backup_task | default({}) is failed %}❌{% elif llm_models_dir.stat.exists and include_models | bool %}✅{% else %}⏹️{% endif %} LLM models                                  ║
+          ║   {% if transcriber_backup_failed %}❌{% elif transcriber_suspect %}⚠️{% elif 'BACKED UP:' in transcriber_backup.stdout | default('') %}✅{% else %}⏹️{% endif %} Transcriber database and recordings              ║
+          ║   {% if 'configuration' in backup_failed_parts %}❌{% else %}✅{% endif %} Configuration files                                    ║
+          ║   {% if 'tls certificates' in backup_failed_parts %}❌{% elif node_certs.stat.exists %}✅{% else %}⏹️{% endif %} TLS certificates                                       ║
           ║                                                            ║
           ║ Checksums:    ✅ checksums.sha256 generated                ║
           ╚════════════════════════════════════════════════════════════╝
@@ -377,3 +516,34 @@
         backup_location: "{{ backup_path }}"
       delegate_to: localhost
       delegate_facts: true
+
+    - name: Say that the backup is not complete
+      ansible.builtin.debug:
+        msg: >-
+          Not marked BACKUP.COMPLETE, so it pushes no older backup out. Parts that did not succeed:
+          {{ backup_failed_parts | join(', ') }}. Backups past retention stay until {{ backup_keep }} later
+          runs are complete, so the disk fills while this lasts.
+      when: backup_failed_parts | length > 0
+
+    # A dump that failed ends the run with an error (#24395), after every other part was written.
+    - name: Fail when a database dump is not in this backup
+      ansible.builtin.fail:
+        msg: >-
+          {{ backup_path }} lacks a database dump. Parts that did not succeed:
+          {{ backup_failed_parts | join(', ') }}. The other components were written.
+      when: backup_failed_parts | intersect(['postgresql', 'redis save', 'redis files']) | length > 0
+
+    - name: Fail when the transcriber's data is not in this backup
+      ansible.builtin.fail:
+        msg: >-
+          The transcriber's database and recordings are NOT in {{ backup_path }}; see transcriber.FAILED
+          there. The other components were written.
+      when: transcriber_backup_failed
+
+    - name: Fail when something of the transcriber's data may be lost
+      ansible.builtin.fail:
+        msg: >-
+          {{ backup_path }} is kept and marked transcriber.SUSPECT: it holds less of the transcriber's data
+          than expected (see the report above). If the store really was emptied, run again with
+          transcriber_store_emptied=true.
+      when: transcriber_suspect

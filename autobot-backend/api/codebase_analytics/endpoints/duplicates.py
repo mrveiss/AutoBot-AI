@@ -315,7 +315,7 @@ async def _handle_detection_failure(error: Exception, source_id: str) -> JSONRes
     # every other results route (#21003): the one ``run_response_fields`` shape, read BEFORE the
     # findings for the same reason ``with_run_state`` reads it first.
     run_fields = await run_response_fields(source_id)
-    fallback = await asyncio.to_thread(_get_chromadb_fallback, str(error), source_id)
+    fallback = await _get_chromadb_fallback(str(error), source_id)
     if fallback:
         return JSONResponse({**fallback, **run_fields})
 

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
+from utils import chroma_paging
 
 # Re-export async utilities for convenient imports
 from utils.async_chromadb_client import (
@@ -179,19 +180,18 @@ def get_all_paginated(
     collection,
     where=None,
     include=None,
-    page_size: int = 500,
+    page_size: int | None = None,
 ) -> dict:
     """Fetch all matching documents from a ChromaDB collection using pagination.
 
-    ChromaDB's SQLite backend hard-limits SQL variables to 999, which is
-    exceeded by unbounded collection.get() on large collections. This helper
-    pages through results with limit+offset to avoid that constraint. #1361.
+    No read is issued without a limit (#1361). The store evaluates ``where`` again for
+    every page, so many small pages cost far more than a few large ones (#24586).
 
     Args:
         collection: A ChromaDB Collection object.
         where: Optional metadata filter dict (same as Collection.get where).
         include: Fields to include (e.g. ["metadatas"]). Defaults to ["metadatas"].
-        page_size: Items per page. Default 500 (safely under the 999 limit).
+        page_size: Items per page. Default ``METADATA_PAGE_SIZE``, read at call time.
 
     Returns:
         Dict with merged results in the same shape as Collection.get():
@@ -199,7 +199,8 @@ def get_all_paginated(
     """
     include = ["metadatas"] if include is None else include
     merged = empty_result(include)
-    pages = iter_collection_pages_sync(collection.get, page_size=page_size, where=where, include=include)
+    size = page_size or chroma_paging.METADATA_PAGE_SIZE
+    pages = iter_collection_pages_sync(collection.get, page_size=size, where=where, include=include)
     for page in pages:
         merge_page(merged, page)
     return merged
