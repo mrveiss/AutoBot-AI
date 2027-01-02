@@ -214,6 +214,16 @@ def test_reachability_sees_both_write_shapes():
     assert has_reachable_vector(collection, "fact-a") is False  # only an empty row
 
 
+def test_rows_of_other_chunks_do_not_make_chunk_0_reachable():
+    """#24644: chunk 0's fact id is the document id, which the other chunks carry in ``document_id``."""
+    collection = InMemoryCollection("autobot_memory")
+    sibling = {"fact_id": "doc-1__chunk1", "document_id": "doc-1"}
+    collection.upsert(ids=["doc-1__chunk1"], embeddings=[EMBEDDING], documents=["next"], metadatas=[sibling])
+
+    assert has_reachable_vector(collection, "doc-1") is False
+    assert has_reachable_vector(collection, "doc-1__chunk1") is True
+
+
 # --------------------------------------------------------------------------
 # Dry-run is the default
 # --------------------------------------------------------------------------

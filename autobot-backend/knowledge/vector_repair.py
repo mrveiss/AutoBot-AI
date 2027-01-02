@@ -198,21 +198,33 @@ def group_by_fact(rows: Iterable[PoisonedRow]) -> tuple[Dict[str, List[PoisonedR
     return grouped, unlinked
 
 
+def row_may_be_of(metadata: dict | None, fact_id: str) -> bool:
+    """False for a row that carries another fact's ``fact_id``, whatever its document references say.
+
+    Chunk 0's fact id is the document id, which the other chunks carry in ``document_id`` (#24644).
+    """
+    return (metadata or {}).get("fact_id") in (None, "", fact_id)
+
+
+def _holds_text_of(found, fact_id: str) -> bool:
+    rows = zip(found.get("documents") or [], found.get("metadatas") or [])
+    return any(not is_empty_document(doc) and row_may_be_of(metadata, fact_id) for doc, metadata in rows)
+
+
 def has_reachable_vector(collection, fact_id: str) -> bool:
     """True when *some* non-empty row in the store represents this fact.
 
     Checks both write shapes: the inline path stores under the fact id, the
     reconciler path stores under a node UUID that references the fact id in
-    metadata.
+    metadata. A row with another ``fact_id`` does not count (:func:`row_may_be_of`).
     """
-    by_id = collection.get(ids=[fact_id], include=["documents"])
-    if any(not is_empty_document(doc) for doc in (by_id.get("documents") or [])):
+    if _holds_text_of(collection.get(ids=[fact_id], include=["documents", "metadatas"]), fact_id):
         return True
     for key in ("document_id", "ref_doc_id"):
         pages = iter_collection_pages_sync(
-            collection.get, page_size=SCAN_PAGE_SIZE, where={key: fact_id}, include=["documents"]
+            collection.get, page_size=SCAN_PAGE_SIZE, where={key: fact_id}, include=["documents", "metadatas"]
         )
-        if any(not is_empty_document(doc) for page in pages for doc in (page.get("documents") or [])):
+        if any(_holds_text_of(page, fact_id) for page in pages):
             return True
     return False
 

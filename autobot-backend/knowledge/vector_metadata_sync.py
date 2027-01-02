@@ -22,7 +22,7 @@ from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.reindex_source import CONTEXT_GROUP_FIELD, GROUP_FIELDS, context_group
 from knowledge.serving import VALIDITY_END_FIELDS, VALIDITY_START_FIELD
-from knowledge.vector_repair import FACT_ID_METADATA_KEYS
+from knowledge.vector_repair import FACT_ID_METADATA_KEYS, row_may_be_of
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 logger = get_logger(__name__)
@@ -107,7 +107,7 @@ def other_rows_of(collection: Any, fact_id: str) -> List[str]:
     document id, which the other chunks carry there.
     """
     rows = _rows_where(collection, {"$or": [{"fact_id": fact_id}, {"document_id": fact_id}]})
-    return [i for i, row in rows.items() if i != fact_id and (row or {}).get("fact_id") in (None, "", fact_id)]
+    return [i for i, row in rows.items() if i != fact_id and row_may_be_of(row, fact_id)]
 
 
 def _other_rows(collection: Any, fact_id: str) -> Optional[List[str]]:
