@@ -30,6 +30,9 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+# The limit of one analysis request; the file scan stops at it too (#22621).
+_ANALYZE_LIMIT_S = 60.0
+
 # Cache for analysis results.
 # Issue #12356: Keyed by source_id (never a shared sentinel, #20513) to prevent cross-project
 # leakage -- a single global "latest" entry returned one project's cross-language
@@ -62,6 +65,7 @@ def _get_detector(
         use_llm=use_llm,
         use_cache=use_cache,
         source_id=source_id,
+        scan_limit_s=_ANALYZE_LIMIT_S,
     )
 
 
@@ -76,7 +80,7 @@ async def _get_cached_analysis(source_id: str):
 
 
 @router.post("/cross-language/analyze")
-@bounded(60.0)
+@bounded(_ANALYZE_LIMIT_S)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="run_cross_language_analysis",

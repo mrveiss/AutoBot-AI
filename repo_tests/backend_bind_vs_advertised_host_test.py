@@ -62,10 +62,12 @@ def _rendered(**variables) -> dict[str, str]:
 
 def _advertised(backend_host: str, inventory_host: str | None) -> str:
     """Render ``backend_advertised_host`` from the role default with the real Jinja expression."""
-    expr = yaml.safe_load(ALL_VARS.read_text(encoding="utf-8"))["backend_advertised_host"]
+    all_vars = yaml.safe_load(ALL_VARS.read_text(encoding="utf-8"))
+    expr = all_vars["backend_advertised_host"]
     extra = {"infrastructure": {"hosts": {"backend": inventory_host}}} if inventory_host else {}
     env = Environment()
     env.filters["regex_search"] = lambda v, p: (lambda m: m.group(0) if m else None)(re.search(p, v))  # Ansible filter
+    extra["unspecified_host_pattern"] = all_vars["unspecified_host_pattern"]
     return env.from_string(expr).render(backend_host=backend_host, slm_loopback_ipv4="127.0.0.1", **extra).strip()
 
 
@@ -181,7 +183,8 @@ def test_updater_renders_the_env_before_it_restarts_the_backend() -> None:
 
 
 def _advertised_with(backend_host: str, inventory_host: str = "10.1.2.3") -> str:
-    expr = yaml.safe_load(ALL_VARS.read_text(encoding="utf-8"))["backend_advertised_host"]
+    all_vars = yaml.safe_load(ALL_VARS.read_text(encoding="utf-8"))
+    expr = all_vars["backend_advertised_host"]
     env = Environment()
     env.filters["regex_search"] = lambda v, p: (lambda m: m.group(0) if m else None)(re.search(p, v))  # Ansible filter
     return (
@@ -189,6 +192,7 @@ def _advertised_with(backend_host: str, inventory_host: str = "10.1.2.3") -> str
         .render(
             backend_host=backend_host,
             slm_loopback_ipv4="127.0.0.1",
+            unspecified_host_pattern=all_vars["unspecified_host_pattern"],
             infrastructure={"hosts": {"backend": inventory_host}},
         )
         .strip()

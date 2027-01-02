@@ -380,7 +380,7 @@ class SLMClient(SLMDeploymentsMixin, SLMNodeServicesMixin):
         if self._http_session is None or self._http_session.closed:
             # Accept self-signed certs for internal HTTPS (#1048, #6654)
             connector = aiohttp.TCPConnector(ssl=_create_permissive_ssl_context(self.slm_url))
-            self._http_session = aiohttp.ClientSession(connector=connector)
+            self._http_session = aiohttp.ClientSession(connector=connector)  # raw-session: held across calls, own TLS
         token = self._resolve_auth_token()
         self._http_session.headers.pop("Authorization", None)
         if token:
