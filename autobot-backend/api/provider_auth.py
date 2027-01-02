@@ -210,6 +210,7 @@ async def _post_form(url: str, payload: dict, what: str, handle: Callable[[Any],
         await assert_public_egress(url)  # public-only (#17576)
         connector = await _pinned_connector(url)  # finding #2: resolve-once + IP pin
         timeout = aiohttp.ClientTimeout(total=30.0)
+        # raw-session: connector pinned to the checked IP; the pooled session cannot take one per request
         async with aiohttp.ClientSession(timeout=timeout, connector=connector) as http:
             # SSRF: url passed _validate_outbound_url() in _resolve_client + assert_public_egress();
             # the connector pins the pre-resolved public IP; redirects disabled. (#12278, #17576)

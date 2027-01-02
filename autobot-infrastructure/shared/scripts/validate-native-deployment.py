@@ -97,6 +97,7 @@ class DeploymentValidator:
             # The deployment's own CA signs its certificates, so the system's trust store is not enough.
             tls = get_internal_tls_context(url, config.misc.tls_ca_path) if service.scheme == "https" else True
             timeout = aiohttp.ClientTimeout(total=service.timeout)
+            # raw-session: one-shot validator, one call per service; a pool gains nothing
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(url, ssl=tls) as response:
                     if response.status == 200:
@@ -318,6 +319,7 @@ async def _test_http_connectivity(name: str, url: str) -> Dict:
     try:
         tls = get_internal_tls_context(url, config.misc.tls_ca_path) if url.startswith("https:") else True
         timeout = aiohttp.ClientTimeout(total=10)
+        # raw-session: one-shot validator, one call per service; a pool gains nothing
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url, ssl=tls) as response:
                 if response.status == 200:
