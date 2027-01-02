@@ -59,9 +59,9 @@ const chartSeries = computed(() => [
   }
 ])
 
-/** One step of the scale: tiles of *from* to *to* uses in the colour of *token*. */
-function usageRange(from: number, to: number, token: string) {
-  return { from, to, color: getCssVar(token, '#1e293b'), foreColor: getCssVar('--text-primary', '#e2e8f0') }
+/** One step of the scale: tiles of *from* to *to* uses in *color*. */
+function usageRange(from: number, to: number, color: string) {
+  return { from, to, color, foreColor: getCssVar('--text-primary', '#e2e8f0') }
 }
 
 // Issue #704: Using design tokens with fallbacks for SSR compatibility
@@ -80,10 +80,10 @@ const chartOptions = computed<ApexOptions>(() => ({
       enableShades: false,
       colorScale: {
         ranges: [
-          usageRange(0, 10, '--surface2'),
-          usageRange(11, 25, '--i1t'),
-          usageRange(26, 50, '--i2t'),
-          usageRange(51, Number.MAX_SAFE_INTEGER, '--i3t')
+          usageRange(0, 10, getCssVar('--surface2', '#1e293b')),
+          usageRange(11, 25, getCssVar('--i1t', '#1e293b')),
+          usageRange(26, 50, getCssVar('--i2t', '#1e293b')),
+          usageRange(51, Number.MAX_SAFE_INTEGER, getCssVar('--i3t', '#1e293b'))
         ]
       }
     }
