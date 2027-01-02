@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 from knowledge.ingest_sanitize import sanitize_fact_content
 from services import fast_document_scanner
@@ -198,7 +199,10 @@ def test_a_failed_update_is_tried_again(monkeypatch, pages):
     pages[1].write_text("NAME printf, second edition", encoding="utf-8")
     kb.update_fails = True
 
-    assert scan()["items_failed"] == 1
+    with pytest.raises(HTTPException) as failed:  # the store refused every page of this run: the run fails
+        scan()
+    assert failed.value.status_code == 500
+    assert "second edition" not in kb.text_of("3")
     kb.update_fails = False
     kb.writes.clear()
     scan()
