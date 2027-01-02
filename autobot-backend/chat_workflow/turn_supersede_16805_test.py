@@ -21,8 +21,9 @@ from api import chat_turn
 from autobot_shared.coordination.work_claims import ClaimUnavailable
 from autobot_shared.eventually import eventually
 from chat_workflow import graph as graph_module
-from chat_workflow import thread_slot, turn_cancel_bus, turn_control, turn_marks
+from chat_workflow import module_tool_handler, thread_slot, turn_cancel_bus, turn_control, turn_marks
 from chat_workflow.approval_messages import runs_command
+from chat_workflow.tool_permission_gate import dispatch_bridge_call
 from testkit import turn_stand_ins
 from testkit.turn_stand_ins import Manager as _Manager
 from testkit.turn_stand_ins import StandInGraph as _Graph
@@ -316,3 +317,49 @@ async def test_the_fallback_path_keeps_a_message_it_had_not_stored(chat):
     assert chat[0] == "old path" and chat.count("old path") == 1
     assert chat[-1].startswith("This turn did not finish")
     graph_module.delete_thread_checkpoints.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_a_module_tool_lets_its_write_finish(monkeypatch):
+    started, gate = asyncio.Event(), asyncio.Event()
+    written: list = []
+
+    async def dispatch(tool_name, params, company_id, user_id):
+        started.set()
+        await gate.wait()
+        written.append(tool_name)
+        return {"entity_type": "item"}
+
+    monkeypatch.setattr(module_tool_handler.connections, "require", lambda _name: dispatch)
+    task = asyncio.create_task(module_tool_handler._run_module_tool("create_item", {}, "c", "u", []))
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    gate.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert written == ["create_item"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_an_mcp_bridge_call_lets_it_finish():
+    started, gate = asyncio.Event(), asyncio.Event()
+    written: list = []
+
+    class Dispatcher:
+        async def dispatch(self, tool_name, arguments, **_kwargs):
+            started.set()
+            await gate.wait()
+            written.append(tool_name)
+            return {"success": True}
+
+    task = asyncio.create_task(dispatch_bridge_call(Dispatcher(), "write_note", {}, "user", None, "s", {}))
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    gate.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert written == ["write_note"]

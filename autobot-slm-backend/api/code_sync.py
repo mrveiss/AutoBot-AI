@@ -124,7 +124,13 @@ from models.schemas import (
     ScheduleUpdate,
 )
 from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
-from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
+from services.ansible_utils import (
+    ansible_run_failure,
+    failed_tasks,
+    failure_line,
+    parse_unreachable_hosts,
+    summarize_playbook_failure,
+)
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor
 from services.code_tree_lock import REQUEST_WAIT_S, reader_argv
@@ -4888,20 +4894,14 @@ def _node_was_unreachable(node: Node, playbook_result: dict) -> bool:
 
 
 def _extract_ansible_fatal(output: str) -> str:
-    """Return the first meaningful ansible error line from playbook output (#11511).
-
-    Filters out [DEPRECATION WARNING] / [WARNING] noise so the reported
-    failure message reflects the real fatal: / FAILED! / msg: line rather
-    than an unrelated deprecation notice.  Falls back to the tail of the
-    output when no fatal line is found.
-    """
-    fatal_keywords = ("fatal:", "FAILED!", "msg:", "ERROR!")
-    skip_prefixes = ("[DEPRECATION WARNING]", "[WARNING]", "DEPRECATION WARNING")
+    """The first unhandled failure (#24416), else another error line, else the tail; warnings are noise (#11511)."""
+    if failed := failed_tasks(output):
+        return failure_line(failed[0])[:300]
+    fatal_keywords = ("fatal:", "FAILED!", "msg:", "ERROR!")  # a plain "fatal:" is git or another tool
+    skip_prefixes = ("[DEPRECATION WARNING]", "[WARNING]", "DEPRECATION WARNING", "fatal: [", "failed: [")
     for line in output.splitlines():
         stripped = line.strip()
-        if any(stripped.startswith(pfx) for pfx in skip_prefixes):
-            continue
-        if any(kw in stripped for kw in fatal_keywords):
+        if not stripped.startswith(skip_prefixes) and any(kw in stripped for kw in fatal_keywords):
             return stripped[:300]
     return output.strip()[-300:] if output.strip() else "playbook failed (no output)"
 
