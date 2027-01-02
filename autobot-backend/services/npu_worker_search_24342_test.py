@@ -43,7 +43,7 @@ def _connect(monkeypatch, worker) -> WorkerHttp:
     backend.npu_worker_url = "http://worker"
 
     async def _process_task(task):
-        return SimpleNamespace(result=await backend._process_on_npu(task))
+        return SimpleNamespace(success=True, error=None, result=await backend._process_on_npu(task))
 
     accelerator = SimpleNamespace(process_task=_process_task)
     monkeypatch.setattr(ai_hardware_accelerator, "get_ai_accelerator", AsyncMock(return_value=accelerator))

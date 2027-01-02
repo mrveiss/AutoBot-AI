@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import FastAPI
 
+from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.paths import project_root
 from testkit.npu_worker_app import WorkerApp
 
@@ -86,6 +87,7 @@ def windows_worker(manager=None):
     )
     worker = type("_Worker", bases, {})()
     worker.app = FastAPI()
+    register_validation_error_handlers(worker.app)
     worker.worker_id, worker.start_time = "w1", time.time()
     worker.pairing_status, worker.npu_optimization, worker.loaded_models = {}, {}, {}
     worker._preload_failed, worker.npu_available = False, False
