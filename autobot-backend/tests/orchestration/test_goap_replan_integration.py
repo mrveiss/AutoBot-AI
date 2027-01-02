@@ -95,6 +95,7 @@ async def test_goap_replan_on_step_failure():
         strategy=ExecutionStrategy.SEQUENTIAL,
         is_goap_plan=True,
         goap_goal=["pr_opened"],
+        metadata={"max_parallel_tasks": 1},
     )
 
     results = {
@@ -109,6 +110,7 @@ async def test_goap_replan_on_step_failure():
         if plan.plan_id != "goap-test":
             replan_called_with["plan_id"] = plan.plan_id
             replan_called_with["tasks"] = [t.action for t in plan.tasks]
+            replan_called_with["limit"] = plan.metadata.get("max_parallel_tasks")
             return {"plan_id": plan.plan_id, "success": True, "results": {}}
         raise RuntimeError("original plan failure")
 
@@ -120,6 +122,7 @@ async def test_goap_replan_on_step_failure():
 
     assert result["success"] is True, f"Expected successful replan, got: {result}"
     assert "plan_id" in replan_called_with, "Replan was not triggered"
+    assert replan_called_with["limit"] == 1  # the re-plan keeps the run's own limit (#24510)
     replanned_tasks = replan_called_with.get("tasks", [])
     # The replanned path must start differently from the failed step (run_tests).
     # It may still use run_tests later — but must take a different first action.

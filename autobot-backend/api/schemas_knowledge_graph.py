@@ -9,7 +9,7 @@ from typing import List
 from pydantic import BaseModel, Field
 
 from constants.rag_graph_constants import RAG_GRAPH_TRAVERSAL_DEPTH
-from knowledge.graph_limits import GRAPH_MAX_OFFSET
+from knowledge.graph_limits import GRAPH_MAX_NAMED_FACTS, GRAPH_MAX_OFFSET
 
 #: A facts-scan cursor: ``<raw position>:<readable facts already returned from that batch>``.
 CURSOR_PATTERN = r"^\d{1,9}:\d{1,6}$"
@@ -31,6 +31,14 @@ class GraphRequest(BaseModel):
         description=(
             "Facts only: the `cursor` of the previous response's facts section. The scan resumes there, so every "
             "readable fact is reachable however deep the listing is; `offset` then pages bucket records only (#20945)"
+        ),
+    )
+    fact_ids: List[str] | None = Field(
+        None,
+        max_length=GRAPH_MAX_NAMED_FACTS,
+        description=(
+            "Read these facts instead of a page, by the same read rule; one the caller may not read is left out, "
+            "like one that does not exist (#23560)"
         ),
     )
     include_buckets: bool = Field(True, description="Include one section per non-fact knowledge bucket (#20945)")

@@ -98,6 +98,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -117,7 +118,7 @@ def _production_files(root: Path) -> list[Path]:
         directory = root / tree
         if not directory.is_dir():
             continue
-        for path in directory.rglob("*.py"):
+        for path in tracked_paths_under(directory, "*.py"):
             rel = path.relative_to(root).as_posix()
             if rel.endswith("_test.py") or "/tests/" in rel:
                 continue

@@ -7,7 +7,7 @@
  * Node Services Composable
  *
  * Service management operations for a specific node.
- * Used by NodeServicesPanel and FleetToolsTab Log Viewer.
+ * Used by NodeServicesPanel and the ToolsView log viewer.
  *
  * Issue #737 Phase 2: Shared composables
  */

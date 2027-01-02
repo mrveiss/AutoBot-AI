@@ -22,6 +22,7 @@ from httpx import ASGITransport, AsyncClient
 
 from api.a2a import router
 from auth_middleware import check_admin_permission
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 
 # ---------------------------------------------------------------------------
 # App setup — import router first, then override auth dependency
@@ -192,17 +193,13 @@ async def test_event_generator_task_expires_after_subscribe():
 
 @pytest.mark.asyncio
 async def test_event_generator_reader_exception_unblocks_stream():
-    """pubsub.listen() raising causes _reader to put None sentinel, stream closes cleanly."""
+    """A failing wait on the subscription causes _reader to put None sentinel, stream closes cleanly."""
     mock_manager = MagicMock()
     # Both calls return a non-terminal task so we enter the pub/sub loop
     mock_manager.get_task.return_value = _make_task_mock("working")
 
-    async def _failing_listen():
-        raise Exception("Redis connection lost")
-        yield  # make it an async generator
-
-    mock_pubsub = AsyncMock()
-    mock_pubsub.listen = _failing_listen
+    mock_pubsub = QueuePubSub()
+    mock_pubsub.fail(Exception("Redis connection lost"))
     mock_redis = MagicMock()
     mock_redis.pubsub.return_value = mock_pubsub
 

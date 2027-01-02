@@ -21,6 +21,8 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from knowledge.schemas.operations import DocIndexRunStatus
+
 
 class DocsPagination(BaseModel):
     """Pagination envelope nested under :class:`DocsBrowseResponse`."""
@@ -107,6 +109,7 @@ class DocsStatsResponse(BaseModel):
 
     success: bool = True
     stats: DocsStatsEnvelope = Field(default_factory=DocsStatsEnvelope)
+    doc_index_run: DocIndexRunStatus | None = None
 
 
 class DocsWatcherStatusResponse(BaseModel):

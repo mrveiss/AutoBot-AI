@@ -18,8 +18,9 @@ import prompt_manager as prompt_module
 import prompt_reload
 from api.system import reload_prompts
 from autobot_shared.eventually import eventually
+from autobot_shared.redis_subscription import subscription_messages
 from initialization import lifespan
-from tests.helpers._fake_pubsub_redis import FakeRedis
+from tests.helpers._fake_pubsub_redis import FakePubSub, FakeRedis
 
 
 @pytest.fixture
@@ -89,14 +90,52 @@ async def test_without_a_listener_the_other_workers_are_not_claimed(prompts, red
 
 
 @pytest.mark.asyncio
-async def test_a_second_worker_that_fails_to_reload_fails_the_call(prompts, listener, redis):
+async def test_a_silent_worker_fails_the_call_and_the_log_counts_it(prompts, listener, redis, monkeypatch, caplog):
+    monkeypatch.setattr(prompt_reload, "PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", 0.05)
+    await redis.pubsub().subscribe(prompt_reload.RELOAD_CHANNEL)  # listening, but never answers
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 503
+    assert "1 of 2 workers acked in time" in caplog.text
+    assert not [record for record in caplog.records if record.exc_info], "a late worker is no error with a traceback"
+
+
+@pytest.mark.asyncio
+async def test_a_failure_while_closing_keeps_a_confirmed_reload(prompts, listener, redis, monkeypatch):
+    class _FailsToClose(FakePubSub):
+        async def aclose(self):
+            await super().aclose()
+            raise ConnectionError("close failed")
+
+    monkeypatch.setattr(redis, "pubsub", lambda: _FailsToClose(redis))
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_without_redis_the_other_workers_are_not_claimed(prompts, monkeypatch):
+    monkeypatch.setattr(prompt_reload, "get_async_redis_client", AsyncMock(return_value=None))
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ok", [False, "false"], ids=["failed", "not-a-yes"])
+async def test_a_second_worker_that_fails_to_reload_fails_the_call(prompts, listener, redis, ok):
     other = redis.pubsub()
     await other.subscribe(prompt_reload.RELOAD_CHANNEL)
 
     async def _refuse():
-        async for message in other.listen():
+        async for message in subscription_messages(other):
+            if message["type"] != "message":
+                continue
             request_id = json.loads(message["data"])["request_id"]
-            await redis.publish(prompt_reload.ACK_PREFIX + request_id, json.dumps({"ok": False}))
+            await redis.publish(prompt_reload.ACK_PREFIX + request_id, json.dumps({"ok": ok}))
 
     refusing = asyncio.create_task(_refuse())
     try:
@@ -158,13 +197,12 @@ def reloads(monkeypatch):
 
 
 def _confirm(redis):
-    """What redis-py yields for a subscription: once at start, again after it reconnected by itself."""
+    """A further confirmation, as redis-py yields after it connected again; the first comes with ``subscribe``."""
     redis.subscribers[prompt_reload.RELOAD_CHANNEL][0].put_nowait({"type": "subscribe"})
 
 
 @pytest.mark.asyncio
 async def test_the_first_subscription_does_not_reload(reloads, listener, redis):
-    _confirm(redis)
     await redis.publish(
         prompt_reload.RELOAD_CHANNEL, json.dumps({"origin": prompt_reload.WORKER_ID, "request_id": "r"})
     )
@@ -176,8 +214,7 @@ async def test_the_first_subscription_does_not_reload(reloads, listener, redis):
 @pytest.mark.asyncio
 async def test_a_flapping_subscription_reloads_one_at_a_time_and_keeps_listening(reloads, listener, redis):
     queue = redis.subscribers[prompt_reload.RELOAD_CHANNEL][0]
-    for _ in range(2):
-        _confirm(redis)
+    _confirm(redis)
     await eventually(lambda: reloads.count == 1, watch=listener)
     for _ in range(3):
         _confirm(redis)

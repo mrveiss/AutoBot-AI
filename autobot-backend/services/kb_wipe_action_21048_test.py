@@ -141,8 +141,23 @@ def _knowledge_data():
 
 @pytest.fixture(autouse=True)
 def kb_index(monkeypatch):
-    """The KB's own index name comes from ``knowledge.index_scope``; pin it so no real configuration is read."""
+    """The KB's own index name comes from ``knowledge.index_scope``; pin it so no real configuration is read.
+
+    The stored fact rows are a fake too: three are recorded, and each delete's ceiling is noted.
+    """
     monkeypatch.setattr(redis_mod, "kb_index_names", lambda: ("llama_index",))
+    ceilings: list = []
+
+    async def _delete(ceiling):
+        ceilings.append(ceiling)
+        return 3
+
+    planned_at = datetime(2026, 11, 8, 8, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("knowledge.fact_store.database_now", AsyncMock(return_value=planned_at))
+    monkeypatch.setattr("knowledge.fact_store.count_facts_through", AsyncMock(return_value=3))
+    monkeypatch.setattr("knowledge.fact_store.delete_facts_through", _delete)
+    monkeypatch.setattr("knowledge.embedding_switch.switch_status", AsyncMock(return_value={"state": "idle"}))
+    return ceilings
 
 
 @pytest.fixture
@@ -239,6 +254,8 @@ def test_registration_is_server_only_admin_only_reviewed_and_proposed_in_this_mo
 
 #: The plan an approver saw: the KB's index, every KB prefix and the two KB collections, as ``plan_kb_wipe`` lists them.
 PLAN = {
+    "fact_rows": 3,
+    "fact_rows_through": "2026-11-08T08:00:00+00:00",
     "databases": [
         {
             "database": "knowledge",
@@ -485,3 +502,47 @@ async def test_the_route_answers_403_for_a_non_user_requester_and_creates_nothin
         await admin_kb_wipe.propose_knowledge_wipe(current_user={"id": "alice", "role": "admin"}, session=session)
     assert caught.value.status_code == 403
     session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_wipe_deletes_the_rows_the_plan_covers_before_the_stores(monkeypatch, fleet, chroma, kb_index):
+    audit = _wire(monkeypatch, fleet)
+    chroma.fail = True  # a later step failing leaves the rows already gone, and says how many
+    approval = _approval()
+    set_verified_decider(approval, uuid.uuid4())
+
+    with pytest.raises(ConnectionError):
+        await action.execute_kb_wipe_action(approval, _session())
+
+    assert kb_index == [datetime.fromisoformat(PLAN["fact_rows_through"])]
+    assert audit.await_args.kwargs["details"]["fact_rows"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_made_before_rows_were_wiped_is_refused_with_nothing_deleted(
+    monkeypatch, fleet, chroma, kb_index
+):
+    audit = _wire(monkeypatch, fleet)
+    old = {k: v for k, v in PLAN.items() if not k.startswith("fact_rows")}
+    approval = _approval(plan=old)
+    set_verified_decider(approval, uuid.uuid4())
+
+    with pytest.raises(ValueError, match="ask for a new proposal"):
+        await action.execute_kb_wipe_action(approval, _session())
+
+    audit.assert_not_awaited()
+    assert kb_index == [] and set(fleet["knowledge"].data) == set(_knowledge_data())
+
+
+@pytest.mark.asyncio
+async def test_the_wipe_waits_for_a_running_model_switch(monkeypatch, fleet, chroma, kb_index):
+    audit = _wire(monkeypatch, fleet)
+    monkeypatch.setattr("knowledge.embedding_switch.switch_status", AsyncMock(return_value={"state": "building"}))
+    approval = _approval()
+    set_verified_decider(approval, uuid.uuid4())
+
+    with pytest.raises(ValueError, match="model switch is running"):
+        await action.execute_kb_wipe_action(approval, _session())
+
+    audit.assert_not_awaited()
+    assert kb_index == [] and set(fleet["knowledge"].data) == set(_knowledge_data())

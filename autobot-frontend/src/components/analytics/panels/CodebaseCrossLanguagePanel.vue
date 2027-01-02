@@ -9,7 +9,7 @@
       <Icon name="language" /> {{ $t('analytics.codebase.crossLanguage.title') }}
       <span v-if="analysis" class="total-count">({{ $t('analytics.codebase.shared.patterns', { count: analysis.total_patterns }, analysis.total_patterns) }})</span>
       <button
-        @click="emit('refresh')"
+        @click="emit('read-again')"
         :disabled="loading"
         class="refresh-btn"
         style="margin-left: 10px;"
@@ -57,31 +57,8 @@
       </button>
     </div>
 
-    <div v-else-if="analysis">
-      <div class="summary-cards">
-        <div class="summary-card total">
-          <div class="summary-value">
-            {{ analysis.python_files_analyzed + analysis.typescript_files_analyzed + analysis.vue_files_analyzed }}
-          </div>
-          <div class="summary-label">{{ $t('analytics.codebase.crossLanguage.filesAnalyzed') }}</div>
-        </div>
-        <div class="summary-card critical">
-          <div class="summary-value">{{ analysis.critical_issues }}</div>
-          <div class="summary-label">{{ $t('analytics.codebase.severity.critical') }}</div>
-        </div>
-        <div class="summary-card warning">
-          <div class="summary-value">{{ analysis.high_issues }}</div>
-          <div class="summary-label">{{ $t('analytics.codebase.severity.high') }}</div>
-        </div>
-        <div class="summary-card info">
-          <div class="summary-value">{{ analysis.dto_mismatches?.length || 0 }}</div>
-          <div class="summary-label">{{ $t('analytics.codebase.crossLanguage.dtoMismatches') }}</div>
-        </div>
-        <div class="summary-card success">
-          <div class="summary-value">{{ analysis.pattern_matches?.length || 0 }}</div>
-          <div class="summary-label">{{ $t('analytics.codebase.crossLanguage.semanticMatches') }}</div>
-        </div>
-      </div>
+    <div v-if="analysis && !loading">
+      <CrossLanguageOverview :analysis="analysis" @refresh="emit('read-again')" />
 
       <div class="language-breakdown">
         <span class="language-badge python">
@@ -293,7 +270,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="language"
       :message="$t('analytics.codebase.crossLanguage.noData')"
     />
@@ -307,6 +284,8 @@ import TruncationNotice from '../TruncationNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import type { CrossLanguageSection } from '@/composables/analytics/codeIntelTypes'
+import CrossLanguageOverview from './CrossLanguageOverview.vue'
 
 interface PatternLocation {
   file_path: string
@@ -365,6 +344,8 @@ interface CrossLanguageAnalysisResult {
   validation_duplications: ValidationDuplication[]
   api_contract_mismatches: APIContractMismatch[]
   pattern_matches: PatternMatch[]
+  incomplete?: string[]
+  unread_sections?: CrossLanguageSection[]
   analysis_time_ms: number
 }
 
@@ -379,7 +360,7 @@ const PAGE_SIZE = 20
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.analysis)
 
 const emit = defineEmits<{
-  refresh: []
+  refresh: []; 'read-again': []
   'run-full-scan': []
   export: [format: 'md' | 'json']
 }>()

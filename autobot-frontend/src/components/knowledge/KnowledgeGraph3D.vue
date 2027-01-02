@@ -36,8 +36,8 @@ import SpriteText from 'three-spritetext'
 // @ts-ignore – 'three' ships without bundled type declarations in this version; types are provided transitively via 3d-force-graph
 import * as THREE from 'three'
 import { getCssVar } from '@/composables/useCssVars'
+import { getNodeColor } from '@/composables/knowledge/knowledgeGraphCanvas'
 import { createLogger } from '@/utils/debugUtils'
-import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('KnowledgeGraph3D')
 
@@ -115,30 +115,6 @@ let resizeObserver: ResizeObserver | null = null
 let themeObserver: MutationObserver | null = null
 
 const isEmpty = computed(() => props.entities.length === 0)
-
-// ============================================================================
-// Color Mapping (mirrors KnowledgeGraph.vue palette)
-// Issue #704: All colors use CSS custom properties for theming support
-// ============================================================================
-
-function getNodeColor(type: string): string {
-  const colorMap: Record<string, string> = {
-    category: getCssVar('--color-primary', '#6366f1'),
-    fact: getCssVar('--color-success', '#10b981'),
-    conversation: getCssVar('--chart-blue', '#3b82f6'),
-    bug_fix: getCssVar('--color-error', '#ef4444'),
-    feature: getCssVar('--chart-green', '#22c55e'),
-    decision: getCssVar('--color-warning', '#f59e0b'),
-    task: getCssVar('--chart-purple', '#8b5cf6'),
-    user_preference: getCssVar('--chart-pink', '#ec4899'),
-    context: getCssVar('--color-primary', '#6366f1'),
-    learning: getCssVar('--chart-teal', '#14b8a6'),
-    research: getCssVar('--chart-orange', '#f97316'),
-    implementation: getCssVar('--chart-cyan', '#06b6d4'),
-    chat_session: getCssVar('--chart-blue', '#3b82f6')
-  }
-  return ownValue(colorMap, type, getCssVar('--text-tertiary', '#6b7280'))
-}
 
 // ============================================================================
 // Graph Data

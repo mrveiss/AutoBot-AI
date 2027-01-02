@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { createPinia } from 'pinia'
 import { ref } from 'vue'
 import en from '@/i18n/locales/en.json'
 import KnowledgeBrowserHeader from '../KnowledgeBrowserHeader.vue'
@@ -17,6 +18,7 @@ import KnowledgeSearchBar from '../KnowledgeSearchBar.vue'
 import TreeNodeComponent from '../TreeNodeComponent.vue'
 import KnowledgeTreePane from '../KnowledgeTreePane.vue'
 import VectorizationStatusBadge from '../VectorizationStatusBadge.vue'
+import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
 
 const stats = vi.hoisted(() => ({ value: null as unknown, rag: false, refresh: vi.fn() }))
 vi.mock('@/composables/knowledge/useVectorStats', async () => {
@@ -144,27 +146,36 @@ describe('KnowledgeBatchToolbar — the one selection bar', () => {
 })
 
 describe('KnowledgeHealthSummary', () => {
+  /** The strip over a knowledge store holding *held*; without it, the store as it starts. */
+  function strip(held?: Record<string, unknown>) {
+    const pinia = createPinia()
+    if (held) useKnowledgeStore(pinia).stats = held
+    return mount(KnowledgeHealthSummary, { global: { ...global, plugins: [i18n, pinia] } })
+  }
+  const dd = (w: ReturnType<typeof strip>, figure: string) => w.get(`[data-testid="${figure}"] dd`).text()
+
   it('shows the stats the backend serves, as an advanced region, and refreshes on mount', () => {
     stats.value = { total_facts: 15184, total_vectors: 184302, db_size: 2048, rag_available: true }
     stats.rag = true
-    const w = mount(KnowledgeHealthSummary, { global })
+    const w = strip({ total_facts: 15184, quality_status: 'ok', quality_score: 88, warnings_count: 3 })
     expect(w.classes()).toContain('adv')
     expect(w.text()).toContain('15,184')
     expect(w.text()).toContain('184,302')
     expect(w.text()).toContain(en.knowledge.healthSummary.ragAvailable)
+    expect([dd(w, 'quality-score'), dd(w, 'quality-warnings')]).toEqual(['88%', '3'])
     expect(stats.refresh).toHaveBeenCalledTimes(1)
   })
 
   it('shows RAG available for an empty knowledge base whose backend reports it', () => {
     stats.rag = true
-    const w = mount(KnowledgeHealthSummary, { global })
+    const w = strip({ total_facts: 0, rag_available: true })
     expect(w.text()).toContain(en.knowledge.healthSummary.ragAvailable)
   })
 
-  it('shows zeros and RAG unavailable before any stats exist, and draws no figure it has no source for', () => {
-    const w = mount(KnowledgeHealthSummary, { global })
+  it('shows zeros and RAG unavailable before any stats exist, and no number for a figure not yet answered', () => {
+    const w = strip()
     expect(w.text()).toContain(en.knowledge.healthSummary.ragUnavailable)
-    expect(w.text()).not.toMatch(/Quality|Warnings/)
+    expect([dd(w, 'quality-score'), dd(w, 'quality-warnings')]).toEqual(['—', '—'])
   })
 })
 

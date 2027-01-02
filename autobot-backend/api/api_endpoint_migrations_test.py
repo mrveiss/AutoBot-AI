@@ -15841,7 +15841,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         source_speak = inspect.getsource(voice.voice_speak_api)
         self.assertIn("audit_log", source_speak)
         self.assertIn("voice_speak", source_speak)
-        self.assertIn("text_preview", source_speak)
+        self.assertIn("text_length", source_speak)
 
     # ==============================================
     # BATCH 140: services.py - COMPLETE (100%)

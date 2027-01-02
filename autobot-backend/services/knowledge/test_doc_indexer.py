@@ -20,7 +20,6 @@ import json
 import sys
 import types
 from pathlib import Path
-from typing import Any, Dict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -113,6 +112,7 @@ def _make_service(
     svc._root_dir = root_dir
     svc._embed_model = MagicMock()
     svc._embed_model.get_text_embedding = MagicMock(return_value=[0.1] * 128)
+    svc._embed_model.get_text_embedding_batch = MagicMock(side_effect=lambda texts: [[0.1] * 128 for _ in texts])
 
     mock_collection = MagicMock()
     mock_collection.count = MagicMock(return_value=collection_count)
@@ -466,6 +466,11 @@ class TestIndexAll:
 
 class TestRebuildFromScratch:
     """Tests for DocIndexerService.rebuild_from_scratch() (#16934)."""
+
+    @pytest.fixture(autouse=True)
+    def _hash_file(self, tmp_path):
+        with patch(f"{_MODULE}.HASH_CACHE_FILE", tmp_path / "hashes.json"):  # tried before the delete (#24613)
+            yield
 
     @pytest.mark.asyncio
     async def test_deletes_the_collection_before_reindexing(self) -> None:
@@ -854,309 +859,6 @@ class TestHashCacheEdgeCases4382:
         # Circular symlink → hash is '' → cached hash preserved, not marked changed
         assert len(changed) == 0
         assert new_hashes.get("loop_a.md") == "cafebabe"
-
-
-class TestIndexChunkOversized4665:
-    """Tests for oversized-chunk detection and split-retry logic — Issue #4665."""
-
-    def _make_chunk(self, content: str = "x" * 200) -> Dict[str, Any]:
-        return {
-            "content": content,
-            "section": "Section",
-            "subsection": None,
-            "file_path": "docs/test.md",
-            "doc_type": "documentation",
-            "category": "general",
-            "title": "Test Doc",
-        }
-
-    def test_is_oversized_error_too_large(self) -> None:
-        """'too large' in error message → oversized."""
-        assert DocIndexerService._is_oversized_error(ValueError("input too large"))
-
-    def test_is_oversized_error_token(self) -> None:
-        """'token' in error message → oversized."""
-        assert DocIndexerService._is_oversized_error(RuntimeError("token limit exceeded"))
-
-    def test_is_oversized_error_sequence_length(self) -> None:
-        """'sequence length' in error message → oversized."""
-        assert DocIndexerService._is_oversized_error(Exception("sequence length 600 > 512"))
-
-    def test_is_oversized_error_context_length(self) -> None:
-        """'context length' in error message → oversized."""
-        assert DocIndexerService._is_oversized_error(Exception("context length exceeded"))
-
-    def test_is_oversized_error_exceeds(self) -> None:
-        """'exceeds' in error message → oversized."""
-        assert DocIndexerService._is_oversized_error(Exception("length exceeds maximum"))
-
-    def test_is_oversized_error_truncat(self) -> None:
-        """'truncat' in error message → oversized (truncated/truncation)."""
-        assert DocIndexerService._is_oversized_error(Exception("input truncated"))
-
-    def test_is_oversized_error_generic_error_not_oversized(self) -> None:
-        """Generic network error → not oversized."""
-        assert not DocIndexerService._is_oversized_error(ConnectionError("connection refused"))
-
-    def test_is_oversized_error_key_error_not_oversized(self) -> None:
-        """KeyError → not oversized."""
-        assert not DocIndexerService._is_oversized_error(KeyError("missing_key"))
-
-    def test_index_chunk_returns_true_on_success(self) -> None:
-        """_index_chunk returns True when embed+upsert succeed."""
-        svc = _make_service()
-        chunk = self._make_chunk("Short content for embedding.")
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-        assert ok is True
-        svc._embed_model.get_text_embedding.assert_called_once()
-
-    def test_index_chunk_returns_false_on_non_oversized_error(self) -> None:
-        """Non-oversized error → returns False, no split attempted."""
-        svc = _make_service()
-        svc._embed_model.get_text_embedding.side_effect = ConnectionError("connection refused")
-        chunk = self._make_chunk()
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-        assert ok is False
-        # upsert must NOT be called (error happened before it)
-        svc._collection.upsert.assert_not_called()
-
-    def test_index_chunk_splits_on_oversized_both_halves_succeed(self):
-        """Oversized embed error → content split in half, both halves stored, returns True."""
-        svc = _make_service()
-
-        content = "A" * 400
-        # First call (full chunk) raises oversized; subsequent calls succeed.
-        call_count = [0]
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise ValueError("input too large for model context length")
-            return [0.1] * 128
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        chunk = self._make_chunk(content)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        assert ok is True
-        # 1 failed call + 2 half calls = 3 total embed calls
-        assert call_count[0] == 3
-        # Two successful upserts (one per half)
-        assert svc._collection.upsert.call_count == 2
-
-    def test_index_chunk_splits_on_oversized_one_half_still_oversized(self):
-        """Oversized: first half OK, second half oversized → recursion splits second half further.
-
-        With multi-level splitting (#4702), a still-oversized half is split
-        recursively rather than dropped.  This test verifies that the second
-        half is split into quarters (depth 1) which then succeed.
-        """
-        svc = _make_service()
-
-        content = "B" * 400
-        call_count = [0]
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                # Full chunk too large
-                raise ValueError("token limit exceeded")
-            if call_count[0] == 3:
-                # Second half at depth 0 also too large → recursion continues
-                raise ValueError("token limit exceeded")
-            return [0.2] * 128
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        chunk = self._make_chunk(content)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        # Full success: first half (call 2) + two quarters of second half (calls 4+5)
-        assert ok is True
-        assert svc._collection.upsert.call_count == 3
-
-    def test_index_chunk_splits_on_oversized_both_halves_fail(self) -> None:
-        """Oversized: both halves fail → returns False (no silent drop — warning logged)."""
-        svc = _make_service()
-
-        svc._embed_model.get_text_embedding.side_effect = ValueError("token limit exceeded")
-        chunk = self._make_chunk("C" * 400)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        assert ok is False
-        svc._collection.upsert.assert_not_called()
-
-    def test_split_and_embed_returns_false_on_empty_string(self) -> None:
-        """_split_and_embed returns False immediately for empty content (#4921)."""
-        svc = _make_service()
-        ok = svc._split_and_embed("", "chunk_id", {}, "docs/test.md")
-        assert ok is False
-        # No embed call should happen — guard fires before any I/O
-        svc._embed_model.get_text_embedding.assert_not_called()
-
-    def test_split_and_embed_empty_half_after_bisect_does_not_embed(self):
-        """Bisect of whitespace-only content produces empty halves that are skipped (#4921).
-
-        A string like '   ' strips to '' on both sides — both recursive calls
-        must return False without calling the embedding model.
-        """
-        svc = _make_service()
-
-        # Force the initial call to fail with an oversized error so bisect runs
-        call_count = [0]
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise ValueError("input too large for model context length")
-            return [0.1] * 128
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        # Content that strips to empty on both bisected halves
-        ok = svc._split_and_embed("   ", "chunk_id", {}, "docs/test.md")
-        assert ok is False
-        # Only one embed attempt (the initial oversized call) — halves are empty, skipped
-        assert call_count[0] == 1
-
-    def test_index_chunk_logs_warning_on_oversized(self, caplog):
-        """Oversized chunk must emit a WARNING with doc path and char count (#4665)."""
-        import logging
-
-        svc = _make_service()
-        svc._embed_model.get_text_embedding.side_effect = [ValueError("input too large"), [0.3] * 128, [0.3] * 128]
-
-        with caplog.at_level(logging.WARNING, logger="services.knowledge.doc_indexer"):
-            chunk = self._make_chunk("D" * 400)
-            svc._index_chunk(chunk, 0, 1, "docs/oversized.md", [], 1)
-
-        assert any(
-            "oversized" in r.message.lower() or "oversized" in r.getMessage().lower() for r in caplog.records
-        ), "Expected WARNING with 'oversized' in message"
-        assert any(
-            "docs/oversized.md" in r.getMessage() for r in caplog.records
-        ), "WARNING must include the document path"
-
-
-class TestIndexChunkMultiLevelSplit4702:
-    """Tests for multi-level recursive oversized-chunk split — Issue #4702."""
-
-    def _make_chunk(self, content: str) -> Dict[str, Any]:
-        return {
-            "content": content,
-            "section": "Section",
-            "subsection": None,
-            "file_path": "docs/test.md",
-            "doc_type": "documentation",
-            "category": "general",
-            "title": "Test Doc",
-        }
-
-    def test_two_level_split_all_quarters_succeed(self):
-        """Chunk too large → halves too large → quarters succeed → returns True."""
-        svc = _make_service()
-
-        # Track calls to identify which content sizes fail
-        call_count = [0]
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            # First 3 calls (original + 2 halves) raise oversized;
-            # subsequent calls (4 quarters) succeed.
-            if call_count[0] <= 3:
-                raise ValueError("input too large for model context length")
-            return [0.1] * 128
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        chunk = self._make_chunk("A" * 800)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        assert ok is True
-        # 3 failed + 4 successful = 7 total embed calls
-        assert call_count[0] == 7
-        assert svc._collection.upsert.call_count == 4
-
-    def test_three_level_split_partial_success(self):
-        """Three-level split where some deepest pieces succeed → True (partial)."""
-        svc = _make_service()
-
-        call_count = [0]
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            # Calls 1–7 (original + 2 halves + 4 quarters) raise oversized;
-            # 8 of the 8 depth-3 pieces: first 4 succeed, last 4 fail.
-            if call_count[0] <= 7:
-                raise ValueError("token limit exceeded")
-            if call_count[0] <= 11:
-                return [0.1] * 128
-            raise ValueError("token limit exceeded")
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        chunk = self._make_chunk("B" * 1600)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        assert ok is True
-        # At least one piece stored
-        assert svc._collection.upsert.call_count >= 1
-
-    def test_always_oversized_drops_at_max_depth(self) -> None:
-        """If every embed call raises oversized, chunk is dropped at max_depth → False."""
-        svc = _make_service()
-        svc._embed_model.get_text_embedding.side_effect = ValueError("input too large for model context length")
-        chunk = self._make_chunk("C" * 3200)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        assert ok is False
-        svc._collection.upsert.assert_not_called()
-
-    def test_split_chunk_ids_carry_depth_suffix(self):
-        """Sub-chunk IDs at depth 1 must end with _L0 or _R0."""
-        svc = _make_service()
-
-        call_count = [0]
-        upserted_ids = []
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise ValueError("too large")
-            return [0.1] * 128
-
-        def _fake_upsert(ids, embeddings, documents, metadatas) -> None:
-            upserted_ids.extend(ids)
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        svc._collection.upsert.side_effect = _fake_upsert
-
-        chunk = self._make_chunk("D" * 400)
-        svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        # Both sub-IDs must end with the depth-0 suffix
-        assert any(uid.endswith("_L0") for uid in upserted_ids), f"Expected _L0 suffix in {upserted_ids}"
-        assert any(uid.endswith("_R0") for uid in upserted_ids), f"Expected _R0 suffix in {upserted_ids}"
-
-    def test_non_oversized_error_at_depth_1_drops_that_branch(self):
-        """Non-oversized error at depth 1 → that branch is dropped, no deeper recursion."""
-        svc = _make_service()
-
-        call_count = [0]
-
-        def _fake_embed(text):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                # Original chunk: oversized
-                raise ValueError("input too large")
-            if call_count[0] == 2:
-                # Left half: non-oversized error
-                raise ConnectionError("network error")
-            return [0.1] * 128
-
-        svc._embed_model.get_text_embedding.side_effect = _fake_embed
-        chunk = self._make_chunk("E" * 400)
-        ok = svc._index_chunk(chunk, 0, 1, "docs/test.md", [], 2)
-
-        # Right half succeeded → partial success
-        assert ok is True
-        assert svc._collection.upsert.call_count == 1
 
 
 class TestGetDocIndexerService:

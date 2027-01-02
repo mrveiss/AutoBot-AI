@@ -128,6 +128,55 @@ async def test_helper_disjoint_keys_falls_back():
 
 
 @pytest.mark.asyncio
+async def test_helper_null_for_one_chunk_extracts_only_that_chunk():
+    c0, c1 = _chunk("c0"), _chunk("c1")
+    llm = types.SimpleNamespace(chat=AsyncMock(return_value=_resp(json.dumps({"0": None, "1": [{"v": "b"}]}))))
+    called: list = []
+
+    async def extract_one(chunk):
+        called.append(chunk.id)
+        return ["alone"]
+
+    items = await llm_utils.batched_chunk_extract(
+        [c0, c1],
+        llm=llm,
+        batch_prompt_template="{chunks}",
+        llm_type="extraction",
+        max_chunk_chars=0,
+        convert=lambda raw, chunk: raw,
+        extract_one=extract_one,
+        batching_enabled=True,
+    )
+
+    assert llm.chat.call_count == 1
+    assert called == [c0.id]  # one extra call, for the chunk without a list
+    assert items == ["alone", {"v": "b"}]
+
+
+@pytest.mark.asyncio
+async def test_helper_batch_with_an_error_extracts_every_chunk_alone():
+    c0, c1 = _chunk("c0"), _chunk("c1")
+    reply = json.dumps({"error": "generation failed", "0": [], "1": []})
+    llm = types.SimpleNamespace(chat=AsyncMock(return_value=_resp(reply)))
+
+    async def extract_one(chunk):
+        return [chunk.id]
+
+    items = await llm_utils.batched_chunk_extract(
+        [c0, c1],
+        llm=llm,
+        batch_prompt_template="{chunks}",
+        llm_type="extraction",
+        max_chunk_chars=0,
+        convert=lambda raw, chunk: raw,
+        extract_one=extract_one,
+        batching_enabled=True,
+    )
+
+    assert items == [c0.id, c1.id]
+
+
+@pytest.mark.asyncio
 async def test_helper_single_chunk_skips_batching():
     c0 = _chunk("c0")
     llm = types.SimpleNamespace(chat=AsyncMock())  # must NOT be called for batch path
@@ -212,8 +261,8 @@ def test_indexed_blocks_truncate_and_label():
 
 
 def test_parse_indexed_batch_response_coerces_single_object():
-    parsed = llm_utils.parse_indexed_batch_response(json.dumps({"0": {"v": 1}, "1": [{"v": 2}]}), 2)
-    assert parsed == {0: [{"v": 1}], 1: [{"v": 2}]}
+    parsed = llm_utils.parse_indexed_batch_response(json.dumps({"0": {"v": "a"}, "1": [{"v": "b"}]}), 2, "v")
+    assert parsed == {0: [{"v": "a"}], 1: [{"v": "b"}]}
 
 
 # ---------------------------------------------------------------------------

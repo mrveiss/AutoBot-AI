@@ -71,7 +71,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/batch_jobs.py": 856,  # #21653: 909 -> 867
     "autobot-backend/api/browser_mcp.py": 1293,
     "autobot-backend/api/cache_management.py": 670,
-    "autobot-backend/api/chat.py": 2545,  # #20195, #20852; #21664: 2625->2624; #23259: 2607->2604; #23416: 2604->2545
+    "autobot-backend/api/chat.py": 2422,  # #20195, #20852; #23416: -> 2545; #14010, #24482: -> 2422
     "autobot-backend/api/chat_sessions.py": 1653,  # #21664: 1859 -> 1794; #18890: -> 1714; #21898: -> 1712
     "autobot-backend/api/code_intelligence.py": 2058,
     "autobot-backend/api/code_search.py": 736,
@@ -107,7 +107,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_vectorization_test.py": 601,
     "autobot-backend/api/llm.py": 1013,
     "autobot-backend/api/llm_optimization.py": 724,
-    "autobot-backend/api/log_forwarding.py": 756,  # #18734: one served-destination helper (777 -> 761)
     "autobot-backend/api/logs.py": 1027,
     "autobot-backend/api/mcp_registry.py": 1150,
     "autobot-backend/api/memory.py": 1512,
@@ -194,7 +193,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 607,
     "autobot-backend/initialization/lifespan.py": 2270,
-    "autobot-backend/initialization/router_registry/feature_routers.py": 758,
+    "autobot-backend/initialization/router_registry/feature_routers.py": 755,
     "autobot-backend/integrations/cloud_integration.py": 616,
     "autobot-backend/integrations/communication_integration.py": 602,
     "autobot-backend/integrations/project_management_integration.py": 743,
@@ -259,7 +258,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/middleware/audit_middleware.py": 652,
     "autobot-backend/middleware/extension_hooks_test.py": 802,
     "autobot-backend/migrations/versions/20260623_062_rbac_colon_to_dot_reconcile.py": 622,
-    "autobot-backend/modern_ai_integration.py": 1134,
     "autobot-backend/monitoring/alertmanager_webhook_test.py": 782,
     "autobot-backend/multimodal_processor/multimodal_integration_test.py": 633,
     "autobot-backend/multimodal_processor/processor.py": 774,
@@ -299,9 +297,9 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/agent_terminal/service.py": 852,
     "autobot-backend/services/ai_stack_client.py": 759,
     "autobot-backend/services/analytics_service.py": 835,
-    "autobot-backend/services/autoresearch/auto_research_agent.py": 1184,
+    "autobot-backend/services/autoresearch/auto_research_agent.py": 1053,
     "autobot-backend/services/autoresearch/auto_research_agent_test.py": 823,
-    "autobot-backend/services/autoresearch/routes.py": 719,
+    "autobot-backend/services/autoresearch/routes.py": 660,
     "autobot-backend/services/autoresearch/routes_test.py": 615,
     "autobot-backend/services/autoresearch/runner_test.py": 1155,
     "autobot-backend/services/autoresearch/store_chromadb_test.py": 664,

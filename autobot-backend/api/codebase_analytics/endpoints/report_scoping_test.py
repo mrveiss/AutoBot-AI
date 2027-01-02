@@ -66,8 +66,8 @@ class TestBuildAnalysisTaskListScoping:
             captured["duplicate"] = {"project_root": project_root}
             return None
 
-        def fake_cross_language(source_id=None, project_root=None):
-            captured["cross_language"] = {"source_id": source_id, "project_root": project_root}
+        def fake_cross_language(source_id=None):
+            captured["cross_language"] = {"source_id": source_id}
             return None
 
         def fake_pattern_analysis(project_root=None):
@@ -99,7 +99,6 @@ class TestBuildAnalysisTaskListScoping:
         assert captured["bug_prediction"]["source_id"] == "B"
         assert captured["api_endpoint"]["project_root"] == scan_root
         assert captured["duplicate"]["project_root"] == scan_root
-        assert captured["cross_language"]["project_root"] == scan_root
         assert captured["cross_language"]["source_id"] == "B"
         assert captured["pattern_analysis"]["project_root"] == scan_root
 
@@ -119,8 +118,8 @@ class TestReportPipelineSourceIsolation:
                 raise UnresolvedSourceError(sid)
             return source_roots[sid]
 
-        async def fake_get_cross_language_analysis(source_id=None, project_root=None):
-            captured.setdefault(source_id, {})["cross_language_root"] = project_root
+        async def fake_get_cross_language_analysis(source_id=None):
+            captured.setdefault(source_id, {})["cross_language_source"] = source_id
             return None
 
         async def fake_get_duplicate_analysis(project_root=None):
@@ -173,9 +172,8 @@ class TestReportPipelineSourceIsolation:
         await self._run_report_for_source("B", source_roots, captured)
 
         # Each source's sub-analyses see only that source's resolved root.
-        assert captured["A"]["cross_language_root"] == root_a
-        assert captured["B"]["cross_language_root"] == root_b
-        assert captured["A"]["cross_language_root"] != captured["B"]["cross_language_root"]
+        assert captured["A"]["cross_language_source"] == "A"
+        assert captured["B"]["cross_language_source"] == "B"
 
         for key in ("duplicate_root", "pattern_root", "api_root"):
             assert captured["A"][key] == root_a

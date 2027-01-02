@@ -192,30 +192,18 @@ def _container_manager(tmp_path) -> Any:
     return module.NPUModelManager(model_cache_dir=str(tmp_path))
 
 
-async def test_the_container_worker_counts_only_what_a_model_answered(tmp_path, monkeypatch):
+async def test_the_container_worker_counts_a_refused_request_and_times_nothing(tmp_path):
     manager = _container_manager(tmp_path)
-    entry = {"device": "NPU", "inference_count": 0}
-    manager.loaded_models = {"real": {**entry, "compiled_model": object()}, "stub": {**entry, "compiled_model": None}}
-
-    def _infer(_compiled, text: str, _kwargs) -> str:
-        if text == "broken":
-            raise RuntimeError("no such tensor")
-        return "answer"
-
-    monkeypatch.setattr(manager, "_infer_sync", _infer)
-    assert set(manager.measured()) <= set(FIGURES)
-    assert "average_inference_time_ms" not in manager.measured()
+    manager.loaded_models = {"real": {"device": "NPU", "inference_count": 0, "compiled_model": object()}}
     assert manager.device_in_use() == "NPU"
 
-    await manager.inference("real", "text")
-    await manager.inference("stub", "text")
-    with pytest.raises(RuntimeError):
-        await manager.inference("real", "broken")
-    assert "error" in await manager.inference("missing", "text")
+    assert "error" in await manager.inference("real")  # it turns no output into text (#24449)
+    assert "error" in await manager.inference("missing")
 
+    assert set(manager.measured()) <= set(FIGURES)
     figures = measured_figures({"measured": manager.measured()})
-    assert (figures["inference_count"], figures["failed_count"], figures["queue_depth"]) == (1, 2, 0)
-    assert figures["average_inference_time_ms"] is not None
+    assert (figures["inference_count"], figures["failed_count"]) == (0, 2)
+    assert figures["average_inference_time_ms"] is None
     assert {name: figures[name] for name in _NOT_MEASURABLE} == dict.fromkeys(_NOT_MEASURABLE)
 
 

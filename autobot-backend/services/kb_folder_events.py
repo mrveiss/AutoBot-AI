@@ -16,9 +16,8 @@ make the split a circular import for no benefit.
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict
+from typing import TYPE_CHECKING, Dict, List, Tuple
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 
@@ -30,8 +29,6 @@ if TYPE_CHECKING:
     from services.kb_folder_watcher import KBFolderWatcherService, WatchFolderConfig
 
 logger = get_logger(__name__)
-
-DEBOUNCE_SECONDS = 2.0  # Wait for file to stabilize before ingesting
 
 # What the document extractor ingests: its own document formats plus the members
 # of the canonical text set it can read (DocumentExtractor.SUPPORTED_FORMATS).
@@ -45,13 +42,28 @@ SUPPORTED_EXTENSIONS = frozenset(
 ) | (TEXT_FILE_EXTENSIONS & _EXTRACTOR_TEXT_SUFFIXES)
 
 
+def take_quiet(
+    pending: Dict[Path, Tuple[str, float]], now: float, window: float
+) -> Tuple[List[Tuple[Path, str]], float]:
+    """Take out of *pending* the files nothing has happened to for *window* seconds (#24407).
+
+    *pending* holds each file's latest change and when it was seen, so a later event replaces an earlier one and
+    starts the wait again: a save by rename, or a file still being written, is read once, as it was left.
+    Returns those changes and, when there is none yet, how long until the first file is due.
+    """
+    due = [(path, change) for path, (change, seen) in pending.items() if now - seen >= window]
+    for path, _change in due:
+        del pending[path]
+    wait = 0.0 if due else min(seen + window - now for _change, seen in pending.values())
+    return due, wait
+
+
 class KBFolderChangeHandler(FileSystemEventHandler):
     """Handles file system events for watched KB folders."""
 
     def __init__(self, watcher: "KBFolderWatcherService", config: WatchFolderConfig) -> None:
         self.watcher = watcher
         self.config = config
-        self._last_event_time: Dict[str, float] = {}
 
     def on_created(self, event: FileSystemEvent) -> None:
         """Handle file creation events."""
@@ -73,9 +85,8 @@ class KBFolderChangeHandler(FileSystemEventHandler):
         # dict. "Files we are tracking" was standing in for "files the KB has
         # ingested", and those sets were never the same.
         #
-        # Nothing replaces the gate: the debounce in `_handle_change` already
-        # covers the burst it plausibly guarded against, and does so without
-        # needing to have seen the file before.
+        # Nothing replaces the gate: the service waits for a file to be quiet
+        # (`take_quiet`), which covers the burst it plausibly guarded against.
         self._handle_change(event.src_path, "modified")
 
     def on_deleted(self, event: FileSystemEvent) -> None:
@@ -120,13 +131,13 @@ class KBFolderChangeHandler(FileSystemEventHandler):
             return path.name
 
     def _handle_change(self, file_path: str, change_type: str) -> None:
-        """Process a file change event with debouncing.
+        """Hand one file change to the service, which waits for the file to be quiet.
 
         #17547 AC3: every ``return`` below drops a watch-folder event, and until
         this module logged, all of them were indistinguishable from "watchdog
         delivered no event at all". A user whose file silently fails to ingest had
         nothing to read. Each site now names the folder, the path, the change type
-        and the reason, so the three causes are told apart in the log rather than
+        and the reason, so the causes are told apart in the log rather than
         guessed at.
 
         Levels follow ``kb_folder_watcher.py``, which this module was split out of:
@@ -162,35 +173,15 @@ class KBFolderChangeHandler(FileSystemEventHandler):
             )
             return
 
-        # Debounce rapid changes
-        now = time.time()
-        last_seen = self._last_event_time.get(file_path)
-        if last_seen is not None and now - last_seen < DEBOUNCE_SECONDS:
-            logger.debug(
-                "Watch folder %s: coalescing %s of %s -- %.2fs since the last dispatch, " "under the %.1fs debounce",
-                folder_id,
-                change_type,
-                self._loggable(path),
-                now - last_seen,
-                DEBOUNCE_SECONDS,
-            )
-            return
-
         # #15636: this runs on the watchdog Observer thread, which has no running
         # event loop, so ``asyncio.create_task`` raised RuntimeError on every
-        # event and nothing was ever queued. The debounce stamp used to be
-        # written before that failing call, which made the handler look alive;
-        # it is now written only after the cross-thread hand-off succeeded.
+        # event and nothing was ever queued. Every event is handed over: one dropped
+        # here could be the file's last (#24407).
         if self.watcher.dispatch_change(folder_id, path, change_type) is None:
             logger.warning(
                 "Watch folder %s: DROPPED %s of %s -- the cross-thread hand-off to the service "
-                "loop scheduled nothing, so this change will not be ingested (#15636). The "
-                "debounce stamp is deliberately not written, so the next event for this file "
-                "is retried rather than coalesced.",
+                "loop scheduled nothing, so this change will not be ingested (#15636).",
                 folder_id,
                 change_type,
                 self._loggable(path),
             )
-            return
-
-        self._last_event_time[file_path] = now
