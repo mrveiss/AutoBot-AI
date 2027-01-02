@@ -314,6 +314,7 @@ def test_the_full_app_order_has_one_named_handler_per_path(method: str, path: st
 
 
 # -- the five routers that were mounted twice answer at one address each (#24397) -------------------------
+# Read from the registry; a mount made directly on the app is counted by router_mounted_once_24382_test.py.
 
 _ONE_ADDRESS = [
     (

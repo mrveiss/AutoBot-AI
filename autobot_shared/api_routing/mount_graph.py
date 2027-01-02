@@ -455,18 +455,16 @@ class ModuleScan:
 
     def _collect_include_calls(self) -> None:
         for node in self._nodes.calls:
-            if not isinstance(node.func, ast.Attribute):
-                continue
-            if node.func.attr != "include_router" or not node.args:
+            if not isinstance(node.func, ast.Attribute) or node.func.attr != "include_router":
                 continue
             site = f"{self.module}:{node.lineno}"
-            child_expr = _dotted(node.args[0])
-            if child_expr in self.loop_targets:
+            target = node.args[0] if node.args else _call_kwarg(node, "router") or ast.Name("<none>")
+            if _dotted(target) in self.loop_targets:
                 self.dynamic.append(site)
                 continue
-            child = self._resolve(node.args[0])
+            child = self._resolve(target)
             if child is None:
-                self.unresolved.append(f"{site} child={ast.dump(node.args[0])[:60]}")
+                self.unresolved.append(f"{site} child={ast.dump(target)[:60]}")
                 continue
             parent_expr = _dotted(node.func.value) or ""
             parent = self._resolve(node.func.value)
