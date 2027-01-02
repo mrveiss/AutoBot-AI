@@ -819,8 +819,6 @@
     "languageVoicesActive": "Voces específicas del idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Eliminar perfil de voz",
     "voiceNotOffered": "Esa voz no está disponible para usted, así que se usa la voz predeterminada.",
-    "textTooLong": "Parte del texto es más larga de lo que el servidor lee en una sola solicitud, por lo que no se ha leído.",
-    "replyShortened": "La respuesta es larga, así que solo se lee su comienzo.",
     "speechNotPermitted": "Su cuenta no tiene permiso para usar la voz.",
     "tapToEnableAudio": "Toca en cualquier lugar para habilitar la reproducción de audio",
     "speech": {
@@ -834,12 +832,6 @@
     "micProcessing": {
       "label": "Limpiar el audio del micrófono",
       "hint": "Cancelación de eco, supresión de ruido y ganancia automática, para que la voz del asistente en tus altavoces no se oiga como la tuya. Desactívalo con auriculares o un micrófono de estudio."
-    },
-    "tryOut": {
-      "label": "Texto de prueba",
-      "button": "Probar esta voz",
-      "running": "Generando…",
-      "failed": "No se pudo probar la voz. Inténtalo de nuevo."
     },
     "consent": {
       "title": "Consentimiento de la persona que habla",

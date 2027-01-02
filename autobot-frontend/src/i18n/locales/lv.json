@@ -822,8 +822,6 @@
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
     "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
-    "textTooLong": "Daļa teksta ir garāka, nekā serveris izrunā vienā pieprasījumā, tāpēc tā netika izrunāta.",
-    "replyShortened": "Atbilde ir gara, tāpēc tiek izrunāts tikai tās sākums.",
     "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
@@ -837,12 +835,6 @@
     "micProcessing": {
       "label": "Attīrīt mikrofona skaņu",
       "hint": "Atbalss slāpēšana, trokšņu slāpēšana un automātiska pastiprināšana, lai asistenta balss no jūsu skaļruņiem netiktu uztverta kā jūsējā. Izslēdziet, ja lietojat austiņas vai studijas mikrofonu."
-    },
-    "tryOut": {
-      "label": "Teksts izmēģināšanai",
-      "button": "Izmēģināt šo balsi",
-      "running": "Notiek ģenerēšana…",
-      "failed": "Balsi neizdevās izmēģināt. Mēģiniet vēlreiz."
     },
     "consent": {
       "title": "Runātāja piekrišana",
