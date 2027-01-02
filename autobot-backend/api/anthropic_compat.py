@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from api.compat_stream import ANTHROPIC_ERROR_EVENT, text_until_failure
+from api.compat_stream import ANTHROPIC_ERROR_EVENT, record_quietly, text_until_failure
 from api.openai_compat import (
     _AUTO_MODEL_NAMES,
     _enforce_virtual_key,
@@ -222,39 +222,41 @@ async def _stream_generator_anthropic(
     tracker = get_cost_tracker()
     cost_usd = tracker.calculate_cost(model_name, prompt_tokens, completion_tokens)
 
-    if failures:
-        yield ANTHROPIC_ERROR_EVENT
-        if not completion_text_parts:  # refused before any text: not spend, as in recorded_stream
-            return
-    else:
-        # message_delta — carries final stop_reason + output token count
-        yield _sse(
-            "message_delta",
-            {
-                "type": "message_delta",
-                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                "usage": {"output_tokens": completion_tokens},
-            },
+    async def record() -> None:
+        # Record per-key spend and publish usage event
+        if api_key_record is not None:
+            svc = get_llm_api_key_service()
+            await svc.record_spend(api_key_record, cost_usd)
+            await svc.publish_usage_event(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
+        # #16845: the per-key stream above is telemetry keyed by API key; budget policy
+        # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
+        # unconditionally -- gateway traffic without an API key record still spends.
+        await record_token_usage(
+            provider=getattr(provider, "provider_name", "") or "",
+            model=model_name,
+            input_tokens=prompt_tokens,
+            output_tokens=completion_tokens,
+            endpoint="/v1/messages",
+            metadata=dict(ESTIMATED_TOKENS),
         )
-        yield _sse("message_stop", {"type": "message_stop"})
 
-    # Record per-key spend and publish usage event after stream completes
-    if api_key_record is not None:
-        svc = get_llm_api_key_service()
-        await svc.record_spend(api_key_record, cost_usd)
-        await svc.publish_usage_event(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
+    if failures:
+        if completion_text_parts:  # before the error, on which clients hang up; no text is no spend
+            await record_quietly(record())
+        yield ANTHROPIC_ERROR_EVENT
+        return
 
-    # #16845: the per-key stream above is telemetry keyed by API key; budget policy
-    # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
-    # unconditionally -- gateway traffic without an API key record still spends.
-    await record_token_usage(
-        provider=getattr(provider, "provider_name", "") or "",
-        model=model_name,
-        input_tokens=prompt_tokens,
-        output_tokens=completion_tokens,
-        endpoint="/v1/messages",
-        metadata=dict(ESTIMATED_TOKENS),
+    # message_delta — carries final stop_reason + output token count
+    yield _sse(
+        "message_delta",
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": completion_tokens},
+        },
     )
+    yield _sse("message_stop", {"type": "message_stop"})
+    await record()
 
 
 # ---------------------------------------------------------------------------

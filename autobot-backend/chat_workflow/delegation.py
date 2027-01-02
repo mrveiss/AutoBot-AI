@@ -234,7 +234,10 @@ async def _run_internal_subagent(
         if isinstance(item, tuple) and len(item) == 3:
             responses = item[0] or responses
     if turn_stream_failed(ctx.workflow_messages):  # #24603: a broken-off answer is no finished result
-        raise RuntimeError("the subagent's answer is incomplete: its model stream reported an error")
+        raise RuntimeError(
+            "the subagent's answer is incomplete: its model stream reported an error. "
+            "Tools may already have run; check their effect before repeating the task"
+        )
     return "\n".join(r for r in responses if r)
 
 

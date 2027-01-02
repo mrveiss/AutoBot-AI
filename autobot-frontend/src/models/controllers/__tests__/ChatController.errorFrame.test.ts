@@ -44,6 +44,13 @@ describe('ChatController error frame (#24603)', () => {
     expect(messages[1].status).toBe('error')
   })
 
+  it('adds no further bubble for a second error frame', () => {
+    const error = { type: 'error', content: 'It broke' }
+    expect(feed({ type: 'response', content: 'Half', metadata: {} }, error, error)).toHaveLength(2)
+    useChatStore().createNewSession()
+    expect(feed(error, error)).toHaveLength(1)
+  })
+
   it('uses one bubble when nothing was streamed', () => {
     const messages = feed({ type: 'error', content: 'It broke' })
     expect(messages).toHaveLength(1)

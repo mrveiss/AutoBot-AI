@@ -10,8 +10,9 @@ Each protocol gets its own error event with one fixed sentence; the exception te
 from __future__ import annotations
 
 import json
-from typing import AsyncIterator, List
+from typing import AsyncIterator, Awaitable, List
 
+from api.schemas_code import ChatCompletionChunk, OAIDeltaMessage, OAIStreamChoice
 from autobot_shared.logging_manager import get_logger
 from llm_shared.models import INCOMPLETE_FINISH_REASON, UNKNOWN_FINISH_REASON
 
@@ -44,3 +45,24 @@ async def text_until_failure(chunks: AsyncIterator[str], failures: List[Exceptio
     except Exception as exc:
         logger.error("The model's stream failed: %s", exc, exc_info=True)
         failures.append(exc)
+
+
+def delta_chunk_sse(
+    completion_id: str, created: int, model_name: str, delta: OAIDeltaMessage, finish_reason: str | None
+) -> str:
+    """Render one delta chunk as an SSE line (helper for _stream_generator)."""
+    chunk = ChatCompletionChunk(
+        id=completion_id,
+        created=created,
+        model=model_name,
+        choices=[OAIStreamChoice(index=0, delta=delta, finish_reason=finish_reason)],
+    )
+    return f"data: {chunk.model_dump_json()}\n\n"
+
+
+async def record_quietly(recording: Awaitable[None]) -> None:
+    """Await the spend recording of a broken answer; its own failure must not keep the error event back."""
+    try:
+        await recording
+    except Exception as exc:
+        logger.error("Recording the usage of a broken answer failed: %s", exc, exc_info=True)

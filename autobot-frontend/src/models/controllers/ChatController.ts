@@ -429,7 +429,7 @@ export class ChatController {
           content: streamErrorText(data),
           status: 'error'
         }, sid)
-        return fallbackMessageId
+        return errorMsgId
       }
 
       if (!data.content && data.type !== 'command_approval_request') {

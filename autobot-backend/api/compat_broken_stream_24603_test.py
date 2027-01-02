@@ -77,3 +77,25 @@ def test_our_own_finish_reasons_are_mapped_into_each_protocols_set():
     ]
     assert anthropic_compat._map_finish_reason("incomplete") == "max_tokens"
     assert anthropic_compat._map_finish_reason("unknown") == "end_turn"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+async def test_a_client_that_stops_reading_at_the_error_event_still_leaves_a_record(monkeypatch, protocol):
+    stream, usage = _stream(monkeypatch, protocol, ("Hello ",))
+
+    async for event in stream:
+        if BROKEN_ANSWER_MESSAGE in event:
+            break
+    await stream.aclose()
+
+    usage.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+async def test_a_failed_recording_does_not_keep_the_error_event_back(monkeypatch, protocol):
+    stream, usage = _stream(monkeypatch, protocol, ("Hello ",))
+    usage.side_effect = OSError("store down")
+
+    assert any(BROKEN_ANSWER_MESSAGE in event for event in [e async for e in stream])
