@@ -22,7 +22,7 @@ from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import utc_timestamp
 from chat_history.message_schema import message_text
 from slash_command_handler import CommandType, get_slash_command_handler
-from slash_secrets_command import masked_chat_text, secrets_command_args
+from slash_secrets_command import secrets_command_args, stored_chat_text
 
 logger = get_logger(__name__)
 
@@ -81,7 +81,7 @@ def _hide_secret(turn: Any) -> bool:
     found = next(((i, tail) for i, tail in enumerate(tails) if secrets_command_args(tail) is not None), None)
     if found is None:
         return False
-    start, line = found[0], masked_chat_text(found[1])
+    start, line = found[0], stored_chat_text(found[1])
     if blocks is None:
         turn.content = line
         return True
@@ -106,7 +106,7 @@ def guard_client_turns(turns: Sequence[Any]) -> None:
 def masked_model_input(value: Any) -> Any:
     """*value* with every ``/secrets`` command among its strings masked."""
     if isinstance(value, str):
-        return masked_chat_text(value)
+        return stored_chat_text(value)
     if isinstance(value, list):
         return [masked_model_input(item) for item in value]
     if isinstance(value, dict):
@@ -138,8 +138,8 @@ def _masked(message: Any, kept: set) -> Any:
     if not _typed_secret(message) or message_text(message) in kept:
         return message
     text = message_text(message)
-    named = masked_chat_text(text, named=True)  # the turn stores this one when the name was a secret's
-    line = named if named in kept else masked_chat_text(text)
+    named = stored_chat_text(text, named=True)  # the turn stores this one when the name was a secret's
+    line = named if named in kept else stored_chat_text(text)
     return {**message, **{key: line for key in ("text", "content") if key in message}}
 
 

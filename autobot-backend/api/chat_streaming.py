@@ -28,7 +28,7 @@ from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
 from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY
 from llm_shared.models import INCOMPLETE_FINISH_REASON
 from services.chat_budget_gate import ChatBudgetExceeded
-from slash_secrets_command import masked_chat_text
+from slash_secrets_command import stored_chat_text
 
 logger = get_logger(__name__)
 
@@ -185,7 +185,7 @@ async def _stream_chat_workflow_messages(
         evt = {"type": "start", "session_id": chat_id, "request_id": request_id}
         yield f"data: {json.dumps(evt)}\n\n"
 
-        logger.debug("[%s] Processing message: %s...", request_id, masked_chat_text(message)[:50])
+        logger.debug("[%s] Processing message: %s...", request_id, stored_chat_text(message)[:50])
         message_count = 0
         delta = stream_format == STREAM_FORMAT_DELTA
         frames = _workflow_frames(chat_workflow_manager, chat_id, message, context, (auth_role, auth_scope), delta)

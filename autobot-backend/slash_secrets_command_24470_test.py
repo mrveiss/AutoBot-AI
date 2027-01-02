@@ -33,7 +33,7 @@ from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY
 from security.chat_message_safety import scan_chat_message
 from services.audit.outcome import attempt_unrecorded
 from slash_command_handler import SlashCommandHandler
-from slash_secrets_command import NO_CALLER, NOT_ADMIN, SecretsCommand, masked_chat_text
+from slash_secrets_command import NO_CALLER, NOT_ADMIN, SecretsCommand, stored_chat_text
 from tests.conftest import load_real_auth_middleware
 
 _ADMIN = {"username": "root", "user_id": "u-root", "role": "admin"}
@@ -214,7 +214,7 @@ async def test_two_secrets_of_one_name_are_not_chosen_between(world, monkeypatch
     ],
 )
 def test_the_stored_form_of_a_command_carries_no_value(typed, named, stored):
-    assert masked_chat_text(typed, named) == stored
+    assert stored_chat_text(typed, named) == stored
 
 
 async def _chat_turn(message, auth_scope):

@@ -7,7 +7,7 @@
 The commands hold no rule of their own. The caller is the chat request's signed-in person, admitted by the routes'
 ``check_admin_permission``; each action is then the route function of ``api.secrets`` called with that request, so the
 rate limit, ownership stamp, name rules, audit records and delete rule are the page's. A turn with no request has no
-caller and is refused. No reply carries a secret value, and :func:`masked_chat_text` is the form in which the typed
+caller and is refused. No reply carries a secret value, and :func:`stored_chat_text` is the form in which the typed
 command may be stored or logged: a word typed where a name goes is kept only when it is a secret's name.
 """
 
@@ -59,7 +59,7 @@ def secrets_command_args(message: str) -> str | None:
 def scanned_chat_message(message: str, chat_id: str, scan: Callable[[str, str], str]) -> str:
     """*message* as a chat route passes it on: a ``/secrets`` command as typed, anything else through *scan*.
 
-    The command's turn goes to no model and stores only :func:`masked_chat_text`, while the scan would alter or refuse
+    The command's turn goes to no model and stores only :func:`stored_chat_text`, while the scan would alter or refuse
     the value being saved.
     """
     return message if secrets_command_args(message) is not None else scan(message, chat_id)
@@ -79,7 +79,7 @@ def _plain_words(words: list[str], named: bool) -> int:
     return 2
 
 
-def masked_chat_text(message: str, named: bool = False) -> str:
+def stored_chat_text(message: str, named: bool = False) -> str:
     """*message* with whatever a ``/secrets`` command may carry as a value replaced; any other text unchanged."""
     words = (secrets_command_args(message) or "").split()
     if not words:
@@ -340,7 +340,7 @@ _ACTIONS = {
 class SecretsCommand(Command):
     """``/secrets``: admits the caller once, then runs the subcommand as that request."""
 
-    #: True once the command's name word turned out to be a secret's, for :func:`masked_chat_text`.
+    #: True once the command's name word turned out to be a secret's, for :func:`stored_chat_text`.
     named_secret = False
 
     def __init__(self, args: str | None, chat_id: str | None = None, request: Request | None = None):

@@ -20,7 +20,7 @@ from async_chat_workflow import WorkflowMessage
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from slash_command_handler import SlashCommandResult, assessment_caller, get_slash_command_handler
-from slash_secrets_command import SecretsCommand, masked_chat_text, secrets_command_args
+from slash_secrets_command import SecretsCommand, secrets_command_args, stored_chat_text
 
 logger = get_logger(__name__)
 
@@ -61,7 +61,7 @@ async def _reply(
 
 async def handle_slash_command(session_id: str, message: str, workflow_messages: List[WorkflowMessage]):
     """Handle slash command execution. Yields command response and persists."""
-    logger.info("[ChatWorkflowManager] Processing slash command: %s", masked_chat_text(message)[:50])
+    logger.info("[ChatWorkflowManager] Processing slash command: %s", stored_chat_text(message)[:50])
     result = await get_slash_command_handler().execute(message, chat_id=session_id)
     async for item in _reply(session_id, result, workflow_messages):
         yield item
@@ -84,7 +84,7 @@ async def secrets_turn(manager, session_id: str, message: str, auth_scope: dict 
     try:
         result = await command.execute()  # first: only then is it known whether the typed name is a secret's
     finally:  # also when the client goes away mid-command, as the store may have changed by then
-        line = masked_chat_text(message, command.named_secret)
+        line = stored_chat_text(message, command.named_secret)
         write = fire_and_forget(manager._persist_user_message(session_id, line), name="secrets-command-history")
         await asyncio.shield(write)  # a cancelled turn leaves the write running
     async for item in _reply(session_id, result, [], line):
