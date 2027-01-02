@@ -1558,9 +1558,27 @@
   "auth": {
     "login": {
       "appName": "أوتوبوت",
+      "subtitle": "بوابة الدخول الآمن",
+      "usernameLabel": "اسم المستخدم",
+      "usernamePlaceholder": "أدخل اسم المستخدم",
       "passwordLabel": "كلمة المرور",
+      "passwordPlaceholder": "أدخل كلمة المرور",
+      "signIn": "تسجيل الدخول",
+      "footerText": "بوابة أمان AutoBot - يلزم تسجيل الدخول للوصول",
+      "usernameRequired": "اسم المستخدم مطلوب",
+      "usernameMinLength": "يجب ألا يقل اسم المستخدم عن حرفين",
+      "usernameTooLong": "اسم المستخدم طويل جدًا",
+      "usernameInvalidChars": "يحتوي اسم المستخدم على أحرف غير صالحة",
+      "passwordRequired": "كلمة المرور مطلوبة",
+      "passwordTooLong": "كلمة المرور طويلة جدًا",
+      "loginFailed": "فشل تسجيل الدخول. يُرجى التحقق من بيانات الدخول.",
+      "invalidCredentials": "اسم المستخدم أو كلمة المرور غير صحيحة",
+      "accountLocked": "تم قفل الحساب مؤقتًا بسبب تكرار محاولات الدخول الفاشلة",
+      "tooManyAttempts": "محاولات دخول كثيرة جدًا. يُرجى المحاولة لاحقًا.",
+      "serverError": "خطأ في الخادم. يُرجى المحاولة لاحقًا.",
       "unexpectedError": "حدث خطأ غير متوقع",
-      "footer": "© 2026 AutoBot. جميع الحقوق محفوظة."
+      "footer": "© 2026 AutoBot. جميع الحقوق محفوظة.",
+      "usernameTooShort": "يجب ألا يقل اسم المستخدم عن 3 أحرف"
     }
   },
   "browser": {
