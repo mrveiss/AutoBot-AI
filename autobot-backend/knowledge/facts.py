@@ -47,7 +47,13 @@ from knowledge.organization_write import own_organization
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
-from knowledge.vector_metadata_sync import ROWS_KEPT, carry_update_to_vectors, content_to_embed, holds_only_text
+from knowledge.vector_metadata_sync import (
+    ROWS_KEPT,
+    carry_update_to_vectors,
+    content_to_embed,
+    holds_only_text,
+    refresh_row,
+)
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
@@ -982,8 +988,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
     async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> Any:
         """Re-vectorize a fact (#398); False when its vector was not written, ``ROWS_KEPT`` when the old one stays.
 
-        The vector is made before any row is removed (#23802). Without one, rows that all hold *content* stay;
-        a row with another text is removed, so search does not serve a text the fact no longer has.
+        The vector is made before any row is touched (#23802). Rows that all hold *content* are never removed for
+        want of one, and the row under the fact id takes it in place. Rows with another text are replaced or, with
+        no vector, removed, so search does not serve a text the fact no longer has.
 
         Issue #165: Uses NPU worker for hardware-accelerated embedding generation.
         Issue #8405: Routes add through VectorWriteBuffer when available.
@@ -1004,14 +1011,23 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             await self._record_failed_vectorization(
                 fact_id, "embedding generation returned an empty result (re-vectorize)"
             )
-            if await asyncio.to_thread(holds_only_text, space.vector_store._collection, fact_id, content):
+        if space.write_buffer is not None:
+            await space.write_buffer.discard(fact_id)  # #23881: a waiting write holds the old text or metadata
+        collection = space.vector_store._collection
+        written = None
+        if await asyncio.to_thread(holds_only_text, collection, fact_id, content):
+            if not embedding:
                 return ROWS_KEPT
-        await delete_fact_vector(space.vector_store, fact_id)
-        if not embedding:
-            return False
+            written = await refresh_row(self, collection, fact_id, content, embedding, current_metadata)
+            if written is ROWS_KEPT:
+                return ROWS_KEPT
 
-        if not await self._write_vector(space, fact_id, embedding, content, sanitized_metadata, " (re-vectorize)"):
-            return False
+        if written is None:  # no row to refresh: another text, or none under the fact id
+            await delete_fact_vector(space.vector_store, fact_id)
+            if not embedding:
+                return False
+            if not await self._write_vector(space, fact_id, embedding, content, sanitized_metadata, " (re-vectorize)"):
+                return False
         await self._mark_vectorization_succeeded(fact_id)
         logger.info("Re-vectorized updated fact %s", fact_id)
         return True

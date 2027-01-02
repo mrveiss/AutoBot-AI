@@ -18,7 +18,7 @@ _MARKER = {"embedding_window_chars": 1, "embedding_windows": 9}
 
 @pytest.fixture
 def setup(monkeypatch):
-    space = MagicMock(model="m")
+    space = MagicMock(model="m", write_buffer=None)
     monkeypatch.setattr(facts_module, "current_space", AsyncMock(return_value=space))
     calls = []
 

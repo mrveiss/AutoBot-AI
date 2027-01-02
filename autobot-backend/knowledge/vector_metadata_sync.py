@@ -13,10 +13,11 @@ metadata in ``_node_content``, which is what a node read back through llama-inde
 
 import asyncio
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
+from knowledge.long_fact_embedding import window_metadata
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.reindex_source import CONTEXT_GROUP_FIELD, GROUP_FIELDS, context_group
@@ -82,13 +83,57 @@ def _holds_outdated_context(collection: Any, fact_id: str, current: Dict[str, An
 
 
 def holds_only_text(collection: Any, fact_id: str, text: str) -> bool:
-    """Whether the fact has rows and every one of them holds *text*."""
-    pages = iter_collection_pages_sync(
-        collection.get, page_size=METADATA_PAGE_SIZE, where={"fact_id": fact_id}, include=["documents"]
-    )
-    found = [*pages, collection.get(ids=[fact_id], include=["documents"])]
+    """Whether the fact has rows and every one of them holds *text*; ``False`` when they cannot be read.
+
+    ``False`` removes them: a lost vector is made again by the reconciler, an old text left in search is not.
+    """
+    try:
+        pages = iter_collection_pages_sync(
+            collection.get, page_size=METADATA_PAGE_SIZE, where={"fact_id": fact_id}, include=["documents"]
+        )
+        found = [*pages, collection.get(ids=[fact_id], include=["documents"])]
+    except Exception as exc:
+        logger.warning("Fact %s: its vector rows could not be read: %s", fact_id, describe_failure(exc))
+        return False
     documents = [document for page in found for document in page.get("documents") or []]
     return bool(documents) and all(document == text for document in documents)
+
+
+def _other_rows(collection: Any, fact_id: str) -> Optional[List[str]]:
+    """Ids of the fact's other rows; ``None`` without a row under its own id.
+
+    A row with another ``fact_id`` is left even when its ``document_id`` is this fact: chunk 0's fact id is the
+    document id, which the other chunks carry there.
+    """
+    if fact_id not in _rows(collection.get(ids=[fact_id], include=["metadatas"])):
+        return None
+    rows = _rows_where(collection, {"$or": [{"fact_id": fact_id}, {"document_id": fact_id}]})
+    return [i for i, row in rows.items() if i != fact_id and (row or {}).get("fact_id") in (None, "", fact_id)]
+
+
+async def refresh_row(
+    kb: Any, collection: Any, fact_id: str, text: str, embedding: List[float], metadata: Dict[str, Any]
+) -> Any:
+    """Give the row under the fact id its new vector in place; ``None`` when there is none.
+
+    The metadata goes first, and ``has_context`` is cleared only in the write that brings the vector, so after a
+    failure (``ROWS_KEPT``) the row still says its context is outdated. Never ``vector_store.delete``: it goes by
+    ``document_id``, which the metadata sync may have set to the row's own id.
+    """
+    others = await asyncio.to_thread(_other_rows, collection, fact_id)
+    if others is None:
+        return None
+    if others:
+        await asyncio.to_thread(collection.delete, ids=others)
+    marks = {"has_context": False, **window_metadata(text)}
+    if await kb._sync_fact_metadata_in_chromadb(fact_id, metadata):
+        try:
+            await asyncio.to_thread(collection.update, ids=[fact_id], embeddings=[embedding], metadatas=[marks])
+            return True
+        except Exception as exc:
+            logger.warning("Fact %s: its vector could not be replaced: %s", fact_id, describe_failure(exc))
+    await kb._record_failed_vectorization(fact_id, "the vector row could not be updated (re-vectorize)")
+    return ROWS_KEPT
 
 
 async def _answer_for_kept_rows(
@@ -191,6 +236,8 @@ def update_fact_rows(collection: Any, fact_id: str, changes: Dict[str, Any]) -> 
     ``False`` when a row without a ``fact_id`` names it: that row was not written. It can stand beside a proven
     one, because an earlier background writer stored facts under fresh ids and the fact was then vectorized again.
     """
+    # Only the write that brings a context's vector may set its group: set earlier, a resend would not embed.
+    changes = {key: value for key, value in changes.items() if key != CONTEXT_GROUP_FIELD}
     by_id = _rows_where(collection, {"fact_id": fact_id})
     by_id.update(_rows(collection.get(ids=[fact_id], include=["metadatas"])))
     unproven = _log_unproven_rows(collection, fact_id, by_id)
