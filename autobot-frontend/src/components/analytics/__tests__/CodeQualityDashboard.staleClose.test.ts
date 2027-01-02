@@ -140,5 +140,12 @@ describe('CodeQualityDashboard when its socket closes (#21548)', () => {
 
     expect(wrapper.find('.score-value').text()).toBe('81')
     expect(wrapper.text()).toContain('Improve tests')
+
+    const empty = { type: 'snapshot', data: { health_score: { overall: 82, recommendations: null, breakdown: null } } }
+    socketOptions.onMessage!(JSON.stringify(empty))
+    await nextTick()
+
+    expect(wrapper.find('.score-value').text()).toBe('82')
+    expect(wrapper.text()).toContain('Improve tests')
   })
 })
