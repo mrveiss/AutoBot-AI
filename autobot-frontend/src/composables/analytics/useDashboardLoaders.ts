@@ -141,10 +141,8 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     // The endpoints keep their last data on failure, which may be another source's.
     const current = (e: (typeof qualityEndpoints)[number]) => (e.error.value ? null : e.data.value)
 
-    if (qualityEndpoints.every((e) => e.error.value)) {
-      codeQuality.value = null
-      return
-    }
+    // #24631: nothing answered, so the card keeps what it shows; the page remounts per source.
+    if (qualityEndpoints.every((e) => e.error.value)) return
     if (healthData?.status === 'no_data' && debtData?.status === 'no_data') {
       codeQuality.value = null
       logger.debug('No code quality data - run indexing first')

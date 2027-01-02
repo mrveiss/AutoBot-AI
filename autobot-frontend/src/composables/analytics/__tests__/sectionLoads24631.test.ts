@@ -238,3 +238,30 @@ describe('#24631: a section is not emptied while it loads again', () => {
     expect(bugs.bugPredictionError.value).toBeNull()
   })
 })
+
+describe('#24631: a failed read replaces nothing', () => {
+  beforeEach(() => { fetchWithAuth.mockReset() })
+
+  it('keeps the code quality figures when none of its reads answers', async () => {
+    serve({ '/api/quality/health-score': { status: 'success', overall: 70, breakdown: {} } })
+    const page = loaders()
+    await page.loadCodeQuality()
+    const shown = page.codeQuality.value
+    serve({})
+    await page.loadCodeQuality()
+    expect(shown).not.toBeNull()
+    expect(page.codeQuality.value).toEqual(shown)
+  })
+
+  it('keeps a cross-language list it could not read again, and names it unread', async () => {
+    const summary = { status: 'success', summary: { issues: { total: 1 } } }
+    const rows = { status: 'success', mismatches: [{ id: 'm1' }] }
+    serve({ '/cross-language/summary': summary, '/cross-language/dto-mismatches': rows })
+    const cross = useCrossLanguageAnalysis(deps())
+    await cross.loadStoredCrossLanguage()
+    serve({ '/cross-language/summary': summary })
+    await cross.loadStoredCrossLanguage()
+    expect(cross.crossLanguageAnalysis.value?.dto_mismatches).toHaveLength(1)
+    expect(cross.crossLanguageAnalysis.value?.unread_sections).toContain('dto_mismatches')
+  })
+})

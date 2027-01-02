@@ -46,8 +46,7 @@
       </button>
     </div>
 
-    <!-- Error State -->
-    <SectionStatus v-else-if="!loading && error" :error="error" :has-content="!!analysis?.files.length" @retry="emit('refresh')" />
+    <SectionStatus v-else-if="!loading && error" :error="error" :has-content="!!analysis?.files.length" @retry="scanFailed ? emit('scan') : emit('refresh')" />
 
     <!-- Analysis Results -->
     <div v-if="analysis && analysis.files.length > 0">
@@ -325,8 +324,9 @@ const props = defineProps<{
   wasInterrupted: boolean
   taskCurrentStep?: string | null
   taskProgress?: number
-  /** Why a new scan cannot start (no source); empty when it can. */
+  /** Why a new scan cannot start (no source), or empty. `scanFailed`: the shown failure is a scan's. */
   scanReason?: string
+  scanFailed?: boolean
 }>()
 
 const emit = defineEmits<{

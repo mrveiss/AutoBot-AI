@@ -48,7 +48,7 @@
       </span>
     </div>
 
-    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="(analysis?.total_hardcoded_values ?? -1) >= 0" @retry="emit('refresh')" />
 
     <div
       v-if="analysis && analysis.total_hardcoded_values > 0"

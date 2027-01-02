@@ -40,3 +40,15 @@ describe('CodebaseBugPredictionPanel coverage notice', () => {
     expect(panel(false).find('.partial-coverage').exists()).toBe(false)
   })
 })
+
+describe('CodebaseBugPredictionPanel retry (#24631)', () => {
+  it.each([[true, 'scan'], [false, 'refresh']])('repeats what failed (scanFailed=%s)', async (scanFailed, event) => {
+    const w = mount(CodebaseBugPredictionPanel, {
+      global: { plugins: [i18n] },
+      props: { analysis: null, loading: false, error: 'boom', wasInterrupted: false, scanFailed },
+    })
+    await w.get('[data-testid="section-retry"]').trigger('click')
+    expect(Object.keys(w.emitted())).toContain(event)
+    expect(w.emitted(event === 'scan' ? 'refresh' : 'scan')).toBeUndefined()
+  })
+})

@@ -369,6 +369,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     // The stored read counts as loading too, so its refresh button spins (#24631).
     loadingSecurityScore: computed(() => loadingSecurityScore.value || cachedSecurityScoreEndpoint.loading.value),
     securityScoreError,
+    securityScanFailed: computed(() => !!liveSecurityScoreError.value),
     performanceScore: performanceScoreEndpoint.data,
     loadingPerformanceScore: performanceScoreEndpoint.loading,
     performanceScoreError: performanceScoreEndpoint.error,

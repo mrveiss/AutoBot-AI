@@ -235,7 +235,7 @@
       <CodebaseBugPredictionPanel
         :analysis="bugPredictionAnalysis"
         :loading="loadingBugPrediction || refreshing.bugPrediction"
-        :error="bugPredictionError"
+        :error="bugPredictionError" :scan-failed="bugPredictionScanFailed"
         :was-interrupted="bugPredictionTask.wasInterrupted.value"
         :task-current-step="bugPredictionTask.taskStatus.value?.current_step"
         :task-progress="bugPredictionTask.taskStatus.value?.progress"
@@ -248,7 +248,7 @@
         :root-path="rootPath"
         :security-score="securityScore"
         :security-loading="loadingSecurityScore || refreshing.security"
-        :security-error="securityScoreError ?? ''"
+        :security-error="securityScoreError ?? ''" :security-scan-failed="securityScanFailed"
         :security-findings="securityFindings"
         :security-findings-loading="loadingSecurityFindings"
         :performance-score="performanceScore"
@@ -617,7 +617,7 @@ const {
   getCodeHealthScore,
   securityScore,
   loadingSecurityScore,
-  securityScoreError,
+  securityScoreError, securityScanFailed,
   performanceScore,
   loadingPerformanceScore,
   performanceScoreError,
@@ -648,7 +648,7 @@ const {
   bugPredictionTask,
   bugPredictionAnalysis,
   loadingBugPrediction,
-  bugPredictionError,
+  bugPredictionError, bugPredictionScanFailed,
   loadBugPrediction,
   loadCachedBugPrediction,
   loadCachedSecurityScore,

@@ -174,10 +174,6 @@ const formatSeverityGroup = (severity: string): string => {
 
 <style scoped>
 
-.section-loading i {
-  color: var(--warn-fg);
-}
-
 .severity-badge {
   text-transform: capitalize;
 }

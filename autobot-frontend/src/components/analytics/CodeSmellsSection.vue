@@ -4,7 +4,7 @@
       icon="bug"
       :title="$t('analytics.codeSmells.title')"
       :count="hasRows ? `(${smells.length.toLocaleString()} ${$t('analytics.codeSmells.found')})` : ''"
-      :loading="loading"
+      :loading="loading || running"
       :export-reason="loading ? $t('analytics.codebase.sectionHeader.stillLoading') : hasRows ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"

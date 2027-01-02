@@ -64,19 +64,6 @@
   border-radius: var(--radius-lg);
 }
 
-/* States */
-.section-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-6);
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
 .loading-state,
 .error-state,
 .success-state {

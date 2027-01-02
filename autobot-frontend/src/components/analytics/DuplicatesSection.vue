@@ -13,7 +13,7 @@
         <SectionButton class="section-scan-btn" icon="search" :label="$t('analytics.codebase.sectionHeader.newScan')" :disabled="loading" @click="emit('scan')" />
       </template>
     </AnalyticsSectionHeader>
-    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!duplicates?.length" @retry="emit('refresh')" />
+    <SectionStatus v-if="loading" loading :has-content="!!duplicates?.length" />
     <div v-if="duplicates && duplicates.length > 0" class="section-content">
       <StaleResultNotice kind="duplicates" />
       <!-- Similarity Summary Cards -->
@@ -99,7 +99,7 @@
     </div>
     <!-- #17983: a failed or never-run scan is not "no duplicates found" -->
     <EmptyState
-      v-else-if="!loading && !error && scanState === 'failed'"
+      v-else-if="!loading && scanState === 'failed'"
       icon="exclamation-triangle"
       :message="$t('analytics.duplicates.scanFailed')"
     >
@@ -108,12 +108,12 @@
       </template>
     </EmptyState>
     <EmptyState
-      v-else-if="!loading && !error && scanState === 'not_scanned'"
+      v-else-if="!loading && scanState === 'not_scanned'"
       icon="search"
       :message="$t('analytics.duplicates.notScanned')"
     />
     <!-- #17982: "none found" from a cached result older than the last sync says so too -->
-    <template v-else-if="!loading && !error">
+    <template v-else-if="!loading">
       <StaleResultNotice kind="duplicates" />
       <EmptyState
         icon="check-circle"
@@ -171,8 +171,6 @@ interface Props {
   duplicates: Duplicate[]
   /** #5368: render a spinner during the scan instead of empty-state. */
   loading?: boolean
-  /** The load failed: said above the rows on hand, or in their place. */
-  error?: string
   /** #17983: done | not_scanned | failed -- only "done" may show "none found". */
   scanState?: DuplicateScanState
 }
@@ -225,9 +223,4 @@ const formatSimilarityGroup = (similarity: string): string => {
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
-/** Issue #704: Migrated to design tokens */
-
-.section-loading .icon {
-  color: var(--info-fg);
-}
 </style>

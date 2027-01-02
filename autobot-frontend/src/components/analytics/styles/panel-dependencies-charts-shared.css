@@ -8,11 +8,6 @@
  * order-independent and identical to inlining.
  */
 
-.charts-loading i {
-  font-size: 32px;
-  color: var(--info-fg);
-}
-
 .charts-error i {
   font-size: 32px;
   color: var(--alert-text);
@@ -194,26 +189,6 @@
   border: 1px solid var(--border-default);
 }
 
-.import-tree-section .section-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-3);
-  background: var(--bad-bg);
-  border: var(--pill-b);
-  border-radius: var(--radius-lg);
-  color: var(--bad-fg);
-}
-
-.import-tree-section .section-error i {
-  color: inherit;
-}
-
-.import-tree-section .section-error button,
-.import-tree-section .section-error button:hover {
-  color: inherit;
-}
-
 .import-tree-content {
   margin-top: var(--spacing-4);
 }
@@ -225,26 +200,6 @@
   background: var(--bg-card);
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
-}
-
-.call-graph-section .section-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-3);
-  background: var(--bad-bg);
-  border: var(--pill-b);
-  border-radius: var(--radius-lg);
-  color: var(--bad-fg);
-}
-
-.call-graph-section .section-error i {
-  color: inherit;
-}
-
-.call-graph-section .section-error button,
-.call-graph-section .section-error button:hover {
-  color: inherit;
 }
 
 .call-graph-content {

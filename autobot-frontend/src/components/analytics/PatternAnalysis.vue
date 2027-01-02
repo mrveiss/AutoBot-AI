@@ -42,7 +42,7 @@
       <BaseButton variant="primary" size="sm" :disabled="!rootPath" @click="runAnalysis">
         <Icon name="redo" /> {{ $t('analytics.patterns.rerunAnalysis') }}
       </BaseButton>
-      <button @click="reset" class="dismiss-btn">
+      <button @click="dismissError" class="dismiss-btn">
         <Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}
       </button>
     </div>
@@ -55,9 +55,8 @@
     >
       <template #icon><Icon name="exclamation-triangle" /></template>
       <template #actions>
-        <button @click="reset" class="retry-btn">
-          <Icon name="redo" /> {{ $t('analytics.patterns.reset') }}
-        </button>
+        <button @click="retryFailed" class="retry-btn"><Icon name="redo" /> {{ $t('analytics.codebase.actions.retry') }}</button>
+        <button @click="dismissError" class="dismiss-btn"><Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}</button>
       </template>
     </EmptyState>
 
@@ -278,7 +277,8 @@ import TruncationNotice from './TruncationNotice.vue'
 import { watch, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { usePatternAnalysis, type PatternAnalysisReport, type CodeLocation } from '@/composables/usePatternAnalysis'
+import { type PatternAnalysisReport, type CodeLocation } from '@/composables/usePatternAnalysis'
+import { useRetryablePatternAnalysis } from '@/composables/analytics/useRetryablePatternAnalysis'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()
@@ -322,8 +322,8 @@ const {
   getStorageStats,
   clearStorage: clearStorageApi,
   reset,
-  loadCachedData
-} = usePatternAnalysis((url: string) => props.withSourceId(url))
+  loadCachedData, retryable, retryFailed, dismissError
+} = useRetryablePatternAnalysis((url: string) => props.withSourceId(url))
 
 // #12741: a capped list is expandable; the notice below it is the control.
 const PAGE_SIZE = 20
@@ -339,7 +339,7 @@ const sectionsLoaded = reactive({
 })
 
 // Run full analysis
-const runAnalysis = async () => {
+const runAnalysis = retryable(async () => {
   if (!props.rootPath) return
 
   const success = await analyzePatterns(undefined, {
@@ -352,7 +352,7 @@ const runAnalysis = async () => {
   if (success && analysisReport.value) {
     emit('analysis-complete', analysisReport.value)
   }
-}
+})
 
 // Clear storage handler
 const clearStorage = async () => {

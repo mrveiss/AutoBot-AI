@@ -16,7 +16,7 @@
       @export="(fmt) => emit('export', fmt)"
     />
 
-    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="(analysis?.duplicates_found ?? -1) >= 0" @retry="emit('refresh')" />
 
     <div
       v-if="analysis && analysis.duplicates_found > 0"

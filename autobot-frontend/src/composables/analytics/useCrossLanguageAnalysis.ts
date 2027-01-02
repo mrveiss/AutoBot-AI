@@ -23,6 +23,7 @@ import { createLogger } from '@/utils/debugUtils'
 import type {
   UseCodeIntelAnalysisDeps,
   CrossLanguageAnalysisResult,
+  CrossLanguageSection,
   DTOMismatch,
   APIContractMismatch,
   ValidationDuplication,
@@ -74,14 +75,13 @@ function _mapCrossLanguageSummary(
  * a per-call path, so the endpoint instance is built inside the wrapper
  * (same pattern as useWorkflowTemplates.fetchTemplateDetail).
  *
- * Returns `[]` on any failure — the caller is best-effort and logs once
- * for the whole details batch rather than per-section.
+ * Returns `null` when the read failed, which is not the same as `[]`.
  */
 async function _fetchCrossLanguageSection(
   endpointPath: string,
   withSourceId: (url: string) => string,
   extractFn: (data: Record<string, unknown>) => unknown[],
-): Promise<unknown[]> {
+): Promise<unknown[] | null> {
   const ep = useFetchEndpoint<Record<string, unknown>, unknown[]>(
     {
       path: `/api/analytics/codebase/cross-language/${endpointPath}`,
@@ -94,7 +94,7 @@ async function _fetchCrossLanguageSection(
     { withSourceId },
   )
   await ep.load()
-  return ep.data.value ?? []
+  return ep.error.value ? null : (ep.data.value ?? [])
 }
 
 export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
@@ -139,15 +139,28 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   const fillDetails = async (analysis: CrossLanguageAnalysisResult) => {
     try {
-      analysis.dto_mismatches = (await _fetchCrossLanguageSection(
+      const previous = crossLanguageAnalysis.value
+      const unread: CrossLanguageSection[] = []
+      // A list that could not be read keeps the one on screen, and is named as unread.
+      const read = async (
+        section: CrossLanguageSection,
+        path: string,
+        extract: (data: Record<string, unknown>) => unknown[],
+      ): Promise<unknown[]> => {
+        const rows = await _fetchCrossLanguageSection(path, withSourceId, extract)
+        if (rows === null) unread.push(section)
+        return rows ?? previous?.[section] ?? []
+      }
+
+      analysis.dto_mismatches = (await read(
+        'dto_mismatches',
         'dto-mismatches',
-        withSourceId,
         (d) => (d.mismatches as unknown[]) || [],
       )) as DTOMismatch[]
 
-      analysis.api_contract_mismatches = (await _fetchCrossLanguageSection(
+      analysis.api_contract_mismatches = (await read(
+        'api_contract_mismatches',
         'api-mismatches',
-        withSourceId,
         (d) => {
           const orphaned = ((d.orphaned as unknown[]) || []).map((m) => ({
             ...(m as Record<string, unknown>),
@@ -161,17 +174,18 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         },
       )) as APIContractMismatch[]
 
-      analysis.validation_duplications = (await _fetchCrossLanguageSection(
+      analysis.validation_duplications = (await read(
+        'validation_duplications',
         'validation-duplications',
-        withSourceId,
         (d) => (d.duplications as unknown[]) || [],
       )) as ValidationDuplication[]
 
-      analysis.pattern_matches = (await _fetchCrossLanguageSection(
+      analysis.pattern_matches = (await read(
+        'pattern_matches',
         'semantic-matches?min_similarity=0.7&limit=20',
-        withSourceId,
         (d) => (d.matches as unknown[]) || [],
       )) as PatternMatch[]
+      analysis.unread_sections = unread
     } catch (error: unknown) {
       logger.warn('Failed to load some cross-language details:', error)
     }

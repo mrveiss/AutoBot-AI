@@ -39,7 +39,7 @@
             />
           </template>
         </AnalyticsSectionHeader>
-        <SectionStatus v-if="securityLoading || securityError" :loading="securityLoading" :error="securityError" :has-content="!!securityScore" @retry="emit('refresh-security')" />
+        <SectionStatus v-if="securityLoading || securityError" :loading="securityLoading" :error="securityError" :has-content="!!securityScore" @retry="securityScanFailed ? emit('scan-security') : emit('refresh-security')" />
         <div v-if="securityScore" class="score-content">
           <HealthScoreGauge
             :score="securityScore.security_score"
@@ -464,6 +464,8 @@ const props = defineProps<{
   redisOptimizationsError?: string
   /** Why a new security scan cannot start (no source); empty when it can. */
   scanReason?: string
+  /** The shown security failure is a scan's, so its Retry scans. */
+  securityScanFailed?: boolean
   /** The lists that hold one scanned file's findings, and that file. */
   fileScopes?: Partial<Record<FindingsList, string>>
 }>()
@@ -560,27 +562,6 @@ function getHealthGrade(score: number): string {
 .score-card:hover {
   background: var(--bg-tertiary);
 }
-
-.score-card .score-loading {
-  display: flex;
-  justify-content: center;
-  padding: var(--spacing-8);
-  color: var(--info-fg);
-  font-size: 1.5em;
-}
-
-.score-card .score-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-3);
-  background: var(--bad-bg);
-  border-radius: var(--radius-lg);
-  color: var(--bad-fg);
-  font-size: 0.85em;
-}
-
-.score-card .score-error .icon { color: inherit; }
 
 .score-card .score-content {
   display: flex;

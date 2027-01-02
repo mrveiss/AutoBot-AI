@@ -363,18 +363,6 @@ const emit = defineEmits<{
 <style scoped src="@/components/analytics/styles/panel-dependencies-charts-shared.css"></style>
 
 <style scoped>
-/* Charts loading / error shared states */
-.charts-loading,
-.charts-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 200px;
-  gap: var(--spacing-3);
-  color: var(--text-muted);
-}
-
 /* Chart summary grid */
 .chart-summary {
   display: grid;

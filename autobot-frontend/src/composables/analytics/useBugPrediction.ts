@@ -56,6 +56,8 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
   const storedError = ref('')
   const loadingBugPrediction = computed(() => bugPredictionTask.running.value || storedLoading.value)
   const bugPredictionError = computed(() => bugPredictionTask.error.value || storedError.value || null)
+  /** The shown failure is a scan's, so a retry scans; otherwise it reads the stored result. */
+  const bugPredictionScanFailed = computed(() => !!bugPredictionTask.error.value)
 
   // --- UI state ---
 
@@ -237,6 +239,7 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
     bugPredictionAnalysis,
     loadingBugPrediction,
     bugPredictionError,
+    bugPredictionScanFailed,
     bugRiskFilter,
     bugRiskVisibleCount,
     expandedBugRiskFiles,

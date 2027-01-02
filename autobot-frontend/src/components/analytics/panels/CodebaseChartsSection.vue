@@ -15,7 +15,7 @@
         @refresh="emit('refresh-stats')"
         @export="(fmt) => emit('export-section', 'statistics', fmt)"
       />
-      <SectionStatus v-if="statsLoading || statsError" :loading="statsLoading" :error="statsError" :has-content="!!codebaseStats" @retry="emit('refresh-stats')" />
+      <SectionStatus v-if="statsLoading" loading :has-content="!!codebaseStats" />
       <div v-if="codebaseStats" class="stats-grid">
         <BaseCard scrollable variant="elevated" size="sm">
           <div class="stat-value">{{ codebaseStats.total_files || 0 }}</div>
@@ -35,7 +35,7 @@
         </BaseCard>
       </div>
       <EmptyState
-        v-else-if="!statsLoading && !statsError"
+        v-else-if="!statsLoading"
         icon="chart-bar"
         :message="$t('analytics.codebase.stats.noData')"
       />
@@ -244,7 +244,6 @@ interface AvailableCategory {
 const props = defineProps<{
   codebaseStats: Record<string, unknown> | null
   statsLoading?: boolean
-  statsError?: string
   chartData: ChartData | null
   chartDataLoading: boolean
   chartDataError: string
@@ -403,7 +402,6 @@ function getCategoryIcon(categoryId: string): IconName {
   color: inherit;
 }
 
-.charts-loading,
 .charts-error {
   display: flex;
   flex-direction: column;

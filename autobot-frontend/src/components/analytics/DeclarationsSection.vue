@@ -165,10 +165,6 @@ const formatDeclarationType = (type: string): string => {
 
 <style scoped>
 
-.section-loading i {
-  color: var(--info-fg);
-}
-
 .export-badge {
   padding: var(--spacing-0-5) var(--spacing-2);
   border-radius: var(--radius-default);
