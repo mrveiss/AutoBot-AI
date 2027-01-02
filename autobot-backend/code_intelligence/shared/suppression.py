@@ -27,6 +27,8 @@ class ScanResults(list):
 
     suppressed_findings: int = 0
     files_not_analysed: int = 0
+    #: Set when a file was read and parsed and a rule then failed on it.
+    rule_failed: bool = False
 
     def absorb(self, other: List[Any]) -> None:
         """Add the findings and the counts of *other*."""

@@ -25,7 +25,7 @@ def _blocking_match(name: str) -> Tuple[str, float] | None:
     if name in BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE:
         recommendation, confidence, _ = BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE[name]
         return recommendation, confidence
-    if name == "open":
+    if name in {"open", "io.open"}:
         recommendation, confidence, _ = BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE["builtins.open"]
         return recommendation, confidence
     parts = name.split(".")

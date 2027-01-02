@@ -122,6 +122,7 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
         """Analyze a single file for this analyzer's domain-specific findings."""
         findings = ScanResults()
         analysed = False
+        tree = None
         path = Path(file_path)
 
         if not path.exists() or not path.suffix == ".py":
@@ -152,6 +153,7 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
         except Exception as e:
             logger.error("Error analyzing %s: %s", file_path, e)
             analysed = False
+            findings.rule_failed = tree is not None
 
         findings.files_not_analysed = 0 if analysed else 1
         return findings

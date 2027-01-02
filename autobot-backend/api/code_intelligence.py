@@ -955,8 +955,10 @@ async def analyze_redis_usage_endpoint(
 
 
 async def _judged_file_findings(analyzer: Any, file_path: str) -> list:
-    """One file's findings. A file not read or parsed is refused: an empty answer would read as clean (#24524)."""
+    """One file's findings; a file that was not judged is refused, as an empty answer would read as clean (#24524)."""
     results = await asyncio.to_thread(analyzer.analyze_file, file_path)
+    if getattr(results, "rule_failed", False):
+        raise_internal_error("a rule failed on this file, so it was not judged")
     if getattr(results, "files_not_analysed", 0):
         raise_invalid_input("file_path", "the file could not be read as Python, so it was not judged")
     return results

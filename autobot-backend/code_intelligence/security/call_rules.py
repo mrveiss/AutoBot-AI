@@ -7,7 +7,7 @@
 import ast
 from typing import Dict, Iterator, List, Set, Tuple
 
-from code_intelligence.shared.ast_names import get_call_name
+from code_intelligence.shared.ast_names import get_call_name, is_enum_class
 from code_intelligence.shared.scope_walk import NodeContext, dotted_name, iter_in_context, walk_own_scope
 
 from .constants import (
@@ -21,6 +21,15 @@ from .finding import SecurityFinding, build_security_finding
 
 _CIPHERS = {"DES3": "3des", "DES": "des", "ARC4": "rc4", "Blowfish": "blowfish"}
 _SENSITIVE_WORDS = frozenset({"token", "secret", "password", "key", "nonce", "salt", "otp", "session"})
+# Calls that hand their arguments on in another shape; another call's arguments are inputs, not its value.
+_CONVERSIONS = frozenset(
+    "str int bytes bytearray repr hex oct bin format format_map join map encode b16encode b32encode b64encode "
+    "urlsafe_b64encode hexlify sha1 sha224 sha256 sha384 sha512 sha3_256 sha3_512 blake2b blake2s md5".split()
+)
+# ``cache_key``, ``sort_key`` and the like find an entry; they are no secret.
+_LOOKUP_KEYS = frozenset(
+    "cache sort dict map lookup primary foreign partition shard redis row group queue lock".split()
+)
 _PATH_CLEANERS = frozenset({"abspath", "basename", "realpath", "secure_filename"})
 _OPENERS = frozenset(f"{module}.open" for module in ("io", "aiofiles", "gzip", "bz2", "lzma", "codecs", "os"))
 
@@ -112,10 +121,10 @@ def find_weak_encryption(file_path: str, lines: List[str], tree: ast.AST) -> Ite
 
 
 def _settings_statements(node: ast.AST) -> Iterator[ast.AST]:
-    """Module level and class bodies, where settings live; not function locals."""
+    """Module level and class bodies, where settings live; not function locals or enum members."""
     for child in walk_own_scope(node):
         yield child
-        if isinstance(child, ast.ClassDef):
+        if isinstance(child, ast.ClassDef) and not is_enum_class(child):
             yield from _settings_statements(child)
 
 
@@ -173,7 +182,10 @@ def _names_carried(node: ast.AST) -> Iterator[str]:
     """Names whose value goes into *node*; one that only picks an element by position does not."""
     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
         yield node.id
-    for child in ast.iter_child_nodes(node):
+    children = list(ast.iter_child_nodes(node))
+    if isinstance(node, ast.Call) and (get_call_name(node) or "").rsplit(".", 1)[-1] not in _CONVERSIONS:
+        children = [node.func]  # ``connect(server)`` is not ``server``; ``value.upper()`` is still ``value``
+    for child in children:
         if not (isinstance(node, ast.Subscript) and child is node.slice):
             yield from _names_carried(child)
 
@@ -189,6 +201,12 @@ def _calls_behind(holder: ast.AST, scope: int, values: Dict[Tuple[int, str], Lis
             pending.extend(values.get((scope, name), []))
 
 
+def _names_a_secret(name: str) -> bool:
+    words = set(name.lower().split("_"))
+    found = _SENSITIVE_WORDS & words
+    return bool(found) and not (found == {"key"} and words & _LOOKUP_KEYS)
+
+
 def _sensitive_values(tree: ast.AST) -> Set[int]:
     """Ids of the calls whose result is stored or returned as something secret."""
     found: Set[int] = set()
@@ -199,7 +217,7 @@ def _sensitive_values(tree: ast.AST) -> Set[int]:
         if isinstance(each.node, ast.Dict):
             pairs = [(str(getattr(k, "value", "")), v) for k, v in zip(each.node.keys, each.node.values)]
         for name, holder in pairs:
-            if _SENSITIVE_WORDS & set(name.lower().split("_")):
+            if _names_a_secret(name):
                 found.update(_calls_behind(holder, id(each.function), values))
     return found
 

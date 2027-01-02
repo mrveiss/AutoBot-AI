@@ -98,9 +98,11 @@ class RedisOptimizer:
         Returns:
             Optimization results found in the file, less those a ``# noqa`` suppresses
         """
+        tree = None
         try:
             source = read_source_text(file_path)
-            findings = self._run_all_detectors(file_path, ast.parse(source), source.split("\n"))
+            tree = ast.parse(source)
+            findings = self._run_all_detectors(file_path, tree, source.split("\n"))
             return drop_suppressed(
                 findings, source, lambda _: frozenset(), lambda found: (found.line_start, found.line_end)
             )
@@ -112,6 +114,7 @@ class RedisOptimizer:
 
         failed = ScanResults()
         failed.files_not_analysed = 1
+        failed.rule_failed = tree is not None
         return failed
 
     def _get_default_exclude_patterns(self) -> List[str]:

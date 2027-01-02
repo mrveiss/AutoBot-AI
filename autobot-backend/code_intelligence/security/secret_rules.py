@@ -13,6 +13,8 @@ import ast
 import re
 from typing import Iterator, List, Set, Tuple
 
+from code_intelligence.shared.ast_names import is_enum_class
+
 from .constants import PLACEHOLDER_PATTERNS, SecuritySeverity, VulnerabilityType
 from .finding import SecurityFinding, build_security_finding
 from .patterns import SECRET_PATTERNS
@@ -70,9 +72,7 @@ def _enum_values(tree: ast.AST) -> Set[int]:
     """One-lowercase-word values of enum members: they name a kind, they are not secrets."""
     found: Set[int] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        if not any((_named(base) or "").endswith("Enum") for base in node.bases):
+        if not isinstance(node, ast.ClassDef) or not is_enum_class(node):
             continue
         for member in node.body:
             value = member.value if isinstance(member, ast.Assign) else None

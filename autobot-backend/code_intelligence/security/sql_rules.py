@@ -19,13 +19,52 @@ from .constants import SecuritySeverity, VulnerabilityType
 from .finding import SecurityFinding, build_security_finding
 
 _SQL_CALLS = frozenset({"execute", "executemany", "executescript", "raw", "rawquery"})
-_SQL_WORDS = (
-    "select insert update delete drop alter create pragma from where truncate grant revoke set vacuum show "
-    "replace merge upsert copy explain analyze reindex attach detach savepoint rollback release lock call "
-    "refresh listen notify reset exec declare fetch prepare deallocate cluster checkpoint discard describe "
-    "rename comment"
+# These words read as SQL anywhere in the text.
+_SQL_WORD_RE = re.compile(r"(?i)\b(select|insert|update|delete|drop|alter|create|pragma|from|where)\b")
+
+# The other statement words are ordinary English too. They count only when the text opens with them and
+# goes on the way the statement does. ``{}`` is a value put into the text, _N a name written or put in.
+_N = r'(?:\{\}|[\w."\[\]]+)'
+_SETTINGS = (
+    "search_path|statement_timeout|lock_timeout|work_mem|timezone|client_encoding|sql_mode|autocommit|"
+    "foreign_keys|foreign_key_checks"
 )
-_SQL_WORD_RE = re.compile(rf"(?i)\b({'|'.join(_SQL_WORDS.split())})\b")
+_END = r"\s*(?:;|$)"
+_STATEMENT_FORMS = (
+    rf"truncate\s+(?:table\s+)?(?:only\s+)?{_N}\s*(?:,|;|$|cascade\b|restart\b|continue\b)",
+    r"(?:grant|revoke)\s+(?:all|usage|execute|connect|temporary|\{\})\b[\w, {}]*\b(?:on|to|from)\s",
+    rf"set\s+(?:(?:session|local|global)\s+)?(?:{_N}\s*=|(?:\{{\}}|{_SETTINGS})\s+to\b|"
+    r"(?:role|transaction|constraints|names|time\s+zone|search_path|session\s+authorization)\b)",
+    r"show\s+(?:full\s+)?(?:tables|databases|columns|indexes|create|grants|variables|processlist|schemas|"
+    rf"{_SETTINGS}|server_version)\b",
+    rf"vacuum(?:\s+(?:full|freeze|verbose|analyze))*\s+{_N}\s*(?:;|$|\()",
+    r"(?:replace|merge|upsert)\s+into\s",
+    rf"copy\s+{_N}(?:\s*\([^)]*\))?\s+(?:from|to)\s+(?:stdin|stdout|program|')",
+    r"explain\s+(?:analy[sz]e\b|query\s+plan\b|verbose\b|\()",
+    rf"analyze\s+(?:table|verbose)\s+{_N}{_END}",
+    r"reindex\s+(?:table|index|database|schema|system)\b",
+    r"(?:attach|detach)\s+database\s",
+    rf"savepoint\s+{_N}{_END}",
+    r"rollback\s+(?:to\s+savepoint|transaction\s+to)\b",
+    r"release\s+savepoint\b",
+    r"lock\s+tables?\b",
+    rf"call\s+{_N}\s*\(",
+    r"refresh\s+materialized\s+view\b",
+    rf"(?:listen|unlisten|notify)\s+{_N}\s*(?:;|$|,\s*')",
+    r"reset\s+(?:all|role|session|search_path)\b",
+    r"exec(?:ute)?\s+(?:sp_|xp_|\[?dbo\]?\.)",
+    rf"declare\s+(?:@|{_N}\s+(?:cursor|table)\b)",
+    r"fetch\s+(?:next|forward|all|\d+)\s+(?:from|in)\s",
+    rf"prepare\s+{_N}(?:\s*\([^)]*\))?\s+as\s",
+    rf"deallocate\s+(?:prepare\s+)?{_N}{_END}",
+    rf"cluster\s+(?:verbose\s+)?{_N}\s+using\s",
+    rf"checkpoint{_END}",
+    r"discard\s+(?:all|plans|sequences|temp)\b",
+    r"describe\s+table\s",
+    r"rename\s+(?:table|column|index)\s",
+    r"comment\s+on\s+(?:table|column|index|view|schema|database|function|type)\s",
+)
+_STATEMENT_RE = re.compile(rf"(?is)^\s*(?:{'|'.join(_STATEMENT_FORMS)})")
 
 
 def _is_safe(node: ast.expr, safe: Set[str]) -> bool:
@@ -117,8 +156,22 @@ def _built_how(query: ast.expr, safe: Set[str]) -> str | None:
     return None
 
 
+def _statement_text(query: ast.expr) -> str:
+    """The text *query* writes out, from its start; a value put into it stands as ``{}``."""
+    if isinstance(query, ast.Constant):
+        return str(query.value)
+    if isinstance(query, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else "{}" for part in query.values)
+    if isinstance(query, ast.BinOp):
+        left = _statement_text(query.left)
+        return left if isinstance(query.op, ast.Mod) else left + _statement_text(query.right)
+    if isinstance(query, ast.Call) and isinstance(query.func, ast.Attribute) and query.func.attr == "format":
+        return _statement_text(query.func.value)
+    return "{}"
+
+
 def _reads_as_sql(query: ast.expr) -> bool:
-    return any(
+    return bool(_STATEMENT_RE.search(_statement_text(query))) or any(
         isinstance(node, ast.Constant) and isinstance(node.value, str) and _SQL_WORD_RE.search(node.value)
         for node in ast.walk(query)
     )
