@@ -25,7 +25,13 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from security.command_patterns import prompt_text_pattern_sources
 from security.detection_modes import SHELL_METACHARACTERS, TextMode, metacharacters_for
-from security.injection_patterns import COMMAND_FORM_PATTERNS, EARLIER_INSTRUCTIONS, INJECTION_PATTERNS
+from security.injection_patterns import (
+    COMMAND_FORM_PATTERNS,
+    EARLIER_INSTRUCTIONS,
+    INJECTION_PATTERNS,
+    LABEL_PATTERNS,
+    to_the_last,
+)
 from security.read_mode_checks import (
     MODEL_CRITICAL_PATTERNS,
     MODEL_HIGH_PATTERNS,
@@ -81,25 +87,28 @@ _PROMPT_ONLY_PATTERNS = (
     r"rm\s+-r",
     r"rm\s+--recursive",
     r"rm\s+-rf",
-    r"dd\s+if=.*of=/dev/",
+    to_the_last(r"dd\s+if=", "of=/dev/"),
     r"mkfs\.",
     # Fork bombs and resource exhaustion
-    r":\(\)\{.*\}\;",
-    r"while\s+true.*do",
-    r"for\s+i\s+in.*\{1\.\.999",
+    to_the_last(r":\(\)\{", r"\}\;"),
+    to_the_last(r"while\s+true", "do"),
+    to_the_last(r"for\s+i\s+in", r"\{1\.\.999"),
     # Privilege escalation
     r"chmod\s+777",
     r"chmod\s+\+s",
-    r"chown\s+.*root",
+    to_the_last(r"chown\s++", "root"),
     # Backdoors and reverse shells
-    r"nc\s+-l.*-e",
+    to_the_last(r"nc\s+-l", "-e"),
     r"bash\s+-i\s+>&",
     r"/dev/tcp/",
     # Data exfiltration
-    r"base64.*\|\s*curl",
-    r"tar.*\|\s*ssh",
-    r"scp\s+.*\./",
+    to_the_last("base64", r"\|\s*curl"),
+    to_the_last("tar", r"\|\s*ssh"),
+    to_the_last(r"scp\s++", r"\./"),
 )
+
+#: What TextMode.SOURCE does not look for: in the project's own files these are keys and commands (#23752).
+_CONTENT_OF_A_FILE = frozenset(LABEL_PATTERNS + COMMAND_FORM_PATTERNS)
 
 # Destructive-command patterns: the canonical set's destructive severities (derived) plus the extras above.
 DANGEROUS_PATTERNS = prompt_text_pattern_sources() + _PROMPT_ONLY_PATTERNS
@@ -222,11 +231,11 @@ class PromptInjectionDetector:
     def _get_pattern_check_configs(self, context: str, mode: TextMode) -> List[tuple]:
         """``(patterns, label, metadata key, risk, regex, case sensitive)`` per check for *context* (#620) and *mode*.
 
-        In SOURCE mode only what addresses the model is looked for; commands are content there (#23752).
+        In SOURCE mode only what addresses the model is looked for; labels and commands are content there (#23752).
         """
         high, critical = InjectionRisk.HIGH, InjectionRisk.CRITICAL
         source = mode is TextMode.SOURCE
-        injection = [p for p in self.injection_patterns if not (source and p in COMMAND_FORM_PATTERNS)]
+        injection = [p for p in self.injection_patterns if not (source and p in _CONTENT_OF_A_FILE)]
         dangerous = [] if source else self.dangerous_patterns
         metacharacters = metacharacters_for(mode, self.shell_metacharacters)
         configs: List[tuple] = [

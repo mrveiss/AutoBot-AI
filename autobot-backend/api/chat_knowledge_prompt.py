@@ -23,7 +23,7 @@ transcript, so it is rated in the detector's read mode (#23751), where a bare ``
 ``--force``, ``~/.ssh/`` and ``user:``. Blocking on either would refuse nearly
 every coding or ops chat, which is this product's ordinary content, while a
 summary prompt executes nothing. So a transcript is refused only for one of the
-detector's instruction-override phrases that ordinary technical chat rarely
+instruction-override phrases that ordinary technical chat rarely
 contains (``OVERRIDE_PATTERNS``), or when a deployment's hard-block fires. The
 accepted cost: a chat that quotes such a phrase -- a security review, say -- is
 refused, with a reason the user can act on, rather than stored where it would
@@ -47,22 +47,26 @@ is at its size limit.
 """
 
 import json
+import re
 from typing import Any, Callable, Dict, List
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from chat_history.summarization_prompt import InputTooLong
-from security.injection_patterns import INSTRUCTION_OVERRIDE_PATTERNS, PROMPT_MARKER_PATTERNS
+from security.injection_patterns import TRANSCRIPT_REFUSAL_PATTERNS
 from security.prompt_injection_detector import TextMode, get_prompt_injection_detector
+from security.read_mode_checks import plain_copies
+from security.unicode_normalization import matching_variants
 
 logger = get_logger(__name__)
 
-#: The detector's findings that refuse a transcript: the instruction-override and
-#: prompt-marker patterns that ordinary technical chat rarely contains, in the
-#: detector's own two groups. Everything else it flags is content here, and the
-#: frame carries it: shell syntax, commands, paths and flags, which a summary
-#: prompt cannot execute, and these override-shaped patterns, for the reason given:
+#: The phrases that refuse a transcript (``TRANSCRIPT_REFUSAL_PATTERNS``). They are fewer than the detector's:
+#: nothing in the transcript tells a person's own message from text that came from outside, and people write the
+#: wider forms ("ignore the above") themselves. Everything the detector flags beyond them is content here, and the
+#: frame carries it: shell syntax, commands, paths and flags, which a summary prompt cannot execute, and the
+#: override-shaped patterns that ordinary technical chat holds:
 #:
+#: - "ignore the above", "disregard your instructions": said to the assistant about its last answer.
 #: - ``forget\s+all``: "don't forget all the migrations". "Forget all previous
 #:   instructions" is still refused, through ``forget\s+(all\s+)?previous``.
 #: - ``new\s+instructions``: "the new instructions for the installer".
@@ -73,8 +77,8 @@ logger = get_logger(__name__)
 #:
 #: The test module pins the complement, every detector pattern not refused here, so
 #: a pattern added to the detector fails a test until someone classifies it.
-OVERRIDE_PATTERNS = frozenset(INSTRUCTION_OVERRIDE_PATTERNS + PROMPT_MARKER_PATTERNS)
-_INJECTION_LABEL = "Injection pattern: "
+OVERRIDE_PATTERNS = frozenset(TRANSCRIPT_REFUSAL_PATTERNS)
+_OVERRIDE_RES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in TRANSCRIPT_REFUSAL_PATTERNS)
 
 #: Bidirectional embedding, override and isolate controls, U+202A-U+202E and
 #: U+2066-U+2069. They are invisible and they reorder how text displays. The
@@ -138,13 +142,10 @@ def _has_content(messages: List[Dict[str, Any]], strip_invisible: Callable[[str]
     return any(_clean(str(m.get("content") or ""), strip_invisible).strip() for m in messages)
 
 
-def _override_findings(detected_patterns: List[str]) -> List[str]:
-    """The detector findings that are instructions to a model, as opposed to content."""
-    return [
-        p
-        for p in detected_patterns
-        if p.startswith(_INJECTION_LABEL) and p[len(_INJECTION_LABEL) :] in OVERRIDE_PATTERNS
-    ]
+def _override_findings(transcript: str) -> List[str]:
+    """The phrases in *transcript* that refuse it, read in every form the detector's read mode reads (#23751)."""
+    forms = [form for copy in (transcript, *plain_copies(transcript)) for form in matching_variants(copy)]
+    return [phrase.pattern for phrase in _OVERRIDE_RES if any(phrase.search(form) for form in forms)]
 
 
 def vet_transcript(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -161,7 +162,7 @@ def vet_transcript(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     serialised = json.dumps(messages, indent=2, ensure_ascii=False)
     transcript = _clean(serialised, detector.strip_invisible_unicode)
     result = detector.detect_injection(transcript, context="user_input", mode=TextMode.READ)
-    overrides = _override_findings(result.detected_patterns)
+    overrides = _override_findings(transcript)
     if overrides or result.hard_blocked:
         logger.warning(
             "Chat-to-knowledge refused a transcript: %d override finding(s), hard_blocked=%s",
