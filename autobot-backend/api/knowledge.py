@@ -2454,7 +2454,6 @@ def _resolve_target_org_id(current_user: dict, override_org_id: str | None) -> s
     mode — the service uses the ``__default__`` sentinel.
     """
     if override_org_id:
-
         role = (current_user or {}).get("role", "")
         # #12786: the same two sets this file already depends on, unioned
         # explicitly rather than re-spelled as a third literal tuple that
