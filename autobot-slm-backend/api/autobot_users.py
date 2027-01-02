@@ -71,7 +71,7 @@ async def create_autobot_user(
     user_service = AutobotDatabaseUserService(db, context)
 
     try:
-        created = await user_service.create_user(
+        user = await user_service.create_user(
             email=user_data.email,
             username=user_data.username,
             password=user_data.password,
@@ -82,8 +82,7 @@ async def create_autobot_user(
         reraise_database_fault(e)
         logger.error("Failed to create AutoBot user: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
-    # The new row has no roles loaded, so it is read again.
-    return UserResponse.model_validate(await user_service.get_user(created.id))
+    return UserResponse.model_validate(user)
 
 
 @router.get("", response_model=AutobotUserListResponse)
