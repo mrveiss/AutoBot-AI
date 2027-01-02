@@ -73,6 +73,20 @@ _ALLOWED_ROWS = (
         "the watchdog's polling tick; a worker that stops making progress is killed through kill_and_reap",
     ),
     (
+        "autobot-backend/events/live_relay.py",
+        "_settle_owed",
+        "await asyncio.wait_for(self._wake.wait(), delay)",
+        1,
+        _EVENT,
+    ),
+    (
+        "autobot-backend/events/live_relay.py",
+        "_watch",
+        "await asyncio.wait_for(self._answered.wait(), LIVE_RELAY_PING_WAIT_SECONDS)",
+        1,
+        _EVENT,
+    ),
+    (
         "autobot-backend/knowledge/search_components/keyword_search.py",
         "_wait_for_next_refresh",
         "await asyncio.wait_for(self._flush.wait(), delay)",

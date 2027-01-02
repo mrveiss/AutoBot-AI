@@ -146,6 +146,27 @@ describe('NPU figures nobody reported (#24126)', () => {
     expect(wrapper.text()).not.toContain('0%')
   })
 
+  it.each([
+    ['takes tasks', ['embedding_generation'], false],
+    ['takes none', [], true],
+    ['sends no list', null, false],
+  ])('says beside the state of a worker that %s whether it takes none (#24465)', async (_case, taskTypes, said) => {
+    const detected = status({ node_id: 'sparse', capabilities: { deviceType: 'CPU', models: [], taskTypes } })
+    store.statuses = new Map([['sparse', detected]])
+    store.npuNodes = [node('sparse')]
+    const views = [
+      mount(NPUNodeCard, { props: { node: node('sparse'), npuStatus: detected }, global }),
+      mount(NPUDetailsPanel, { props: { node: node('sparse'), npuStatus: detected, open: true }, global }),
+      mount(NPUWorkerMonitor, { global }),
+    ]
+    await flushPromises()
+
+    for (const view of views) {
+      expect(view.text().includes(en.fleet.takesNoTasks)).toBe(said)
+      view.unmount()
+    }
+  })
+
   it('asks the worker again when the details are refreshed', async () => {
     const wrapper = mount(NPUDetailsPanel, {
       props: { node: node('sparse'), npuStatus: status({}), open: true },

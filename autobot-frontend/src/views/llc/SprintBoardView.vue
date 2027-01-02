@@ -151,14 +151,15 @@ import WorkItemDetail from './WorkItemDetail.vue'
 import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useEventBus } from '@/composables/useEventBus'
+import { coalescedRead } from '@/utils/coalescedRead'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const logger = createLogger('SprintBoardView')
 const api = useApiClient()
 const route = useRoute()
 const router = useRouter()
-const live = useLiveEvents()
+const live = useEventBus()
 const { sprintStatusLabel } = useWorkItemLabels()
 
 const companyId = computed(() => route.params.companyId as string)
@@ -313,26 +314,25 @@ function subscribeBoard() {
     if (!wid || !col) return
     const item = items.value.find(i => i.id === wid)
     if (item) item.column_id = col
-  })
+  }, coalescedRead(fetchBoard)) // resync: read again (#24556)
 }
 
 async function fetchBoard() {
   isLoading.value = true
   loadError.value = null
+  const bid = boardId.value // an answer for a former board is dropped (#24556)
   try {
-    // #14074: the board endpoint returns id/company_id/project_id/sprint_id/
-    // type/name/created_at/updated_at/columns — it has never carried `sprint`
-    // or `burndown`, so both reads always fell to their null/[] branch and the
-    // panels rendered permanently empty. Fetch them from the endpoints that do
-    // serve them: sprints.py:850 and sprints.py:1082.
+    // #14074: the board endpoint never carried `sprint` or `burndown`, so both are
+    // read from the endpoints that serve them (sprints.py).
     const board = await api.get<{ columns: BoardColumn[]; sprint_id: string | null }>(
-      `/api/llc/boards/${boardId.value}`,
+      `/api/llc/boards/${bid}`,
     )
+    if (bid !== boardId.value) return
     columns.value = board.columns ?? []
 
     // #14075: the endpoint sends an 11-field summary, not a WorkItem.
     const itemsPromise = api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(
-      `/api/llc/boards/${boardId.value}/items`,
+      `/api/llc/boards/${bid}/items`,
     )
 
     const sprintId = board.sprint_id
@@ -344,6 +344,7 @@ async function fetchBoard() {
         : Promise.resolve(null),
     ])
 
+    if (bid !== boardId.value) return
     sprint.value = sprintDetail
     burndown.value = burndownData?.series ?? []
     items.value = (itemsData.columns ?? []).flatMap(col => col.items ?? [])
@@ -360,7 +361,6 @@ onMounted(async () => {
   await fetchBoard()
   subscribeBoard()
 })
-// useLiveEvents auto-unsubscribes on unmount — no manual teardown needed.
 </script>
 
 <style scoped>

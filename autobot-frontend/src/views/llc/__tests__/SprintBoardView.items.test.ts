@@ -27,9 +27,8 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
-vi.mock('@/composables/useLiveEvents', () => ({
-  useLiveEvents: () => ({ subscribe: vi.fn(() => vi.fn()) }),
-}))
+const subscribe = vi.fn((..._args: unknown[]) => vi.fn())
+vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe }) }))
 
 import SprintBoardView from '../SprintBoardView.vue'
 
@@ -193,5 +192,22 @@ describe('SprintBoardView items wiring (GH#13993)', () => {
     const urls = get.mock.calls.map((call: unknown[]) => String(call[0]))
     expect(urls.some(u => u.includes('/sprints/'))).toBe(false)
     expect(wrapper.find('.chart-empty').exists()).toBe(true)
+  })
+})
+
+describe('SprintBoardView after lost events (#24556)', () => {
+  it('reads the board again on a resync', async () => {
+    get.mockReset()
+    subscribe.mockClear()
+    await mountView()
+    get.mockClear()
+
+    const onResync = subscribe.mock.calls[0][2] as () => void
+    onResync()
+    await flushPromises()
+
+    const urls = get.mock.calls.map((call: unknown[]) => String(call[0]))
+    expect(urls).toContain('/api/llc/boards/b1')
+    expect(urls).toContain('/api/llc/boards/b1/items')
   })
 })

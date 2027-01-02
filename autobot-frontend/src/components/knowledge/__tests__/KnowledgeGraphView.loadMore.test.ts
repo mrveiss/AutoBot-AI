@@ -29,6 +29,10 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
 vi.mock('@/utils/ApiClient', () => ({ default: { get: vi.fn(), post: vi.fn(), call: vi.fn() } }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
+vi.mock('@/composables/knowledge/extractedGraphSource', () => ({
+  EXTRACTED_ENTITY_LIMIT: 100,
+  readExtractedGraph: async () => ({ entities: [], relations: [], relationsFailed: 0, more: false }),
+}))
 vi.mock('@/composables/useKnowledgeGraph', () => ({
   useKnowledgeGraph: () => ({ stats: { entityCount: 0, eventCount: 0, summaryCount: 0 } }),
 }))

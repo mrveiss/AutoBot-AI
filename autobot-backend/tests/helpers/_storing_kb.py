@@ -7,6 +7,7 @@
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
+from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
 from knowledge import fact_store
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
@@ -30,12 +31,20 @@ class _DictRedis:
     def hset(self, key, mapping):
         self.hashes.setdefault(key, {}).update(mapping)
 
+    def hsetnx(self, key, field, value):
+        self.hashes.setdefault(key, {}).setdefault(field, value)
+
     def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
 
     def delete(self, key):
         self.strings.pop(key, None)
         self.hashes.pop(key, None)
+
+    def eval(self, script, _numkeys, key, expected):
+        assert script == COMPARE_AND_DELETE_LUA, "the fake models only the compare-and-delete of a mapping"
+        if self.strings.get(key) == expected:
+            del self.strings[key]
 
     def exists(self, key):
         return key in self.hashes or key in self.strings
@@ -103,6 +112,6 @@ class StoringFakeKB(FactsFakeKB):
             patch.object(fact_store, "load_fact", load),
             patch.object(fact_store, "facts_for_content_hash", by_hash),
             patch.object(fact_store, "fact_ids_for_unique_key", by_unique_key),
-            patch("knowledge.facts.index_ownership", AsyncMock()),
+            patch("knowledge.fact_entries.index_ownership", AsyncMock()),
         ):
             yield self

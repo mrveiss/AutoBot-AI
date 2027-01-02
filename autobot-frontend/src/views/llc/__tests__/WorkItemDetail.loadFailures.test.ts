@@ -13,9 +13,11 @@ import en from '@/i18n/locales/en.json'
 const get = vi.fn()
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post: vi.fn(), patch: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }))
-vi.mock('@/composables/llc/useCompanyPeople', () => ({
-  useCompanyPeople: () => ({ agents: { value: [] }, humans: { value: [] }, isLoading: { value: false }, load: vi.fn() }),
+const people = vi.hoisted(() => ({
+  agents: { value: [] as unknown[] }, humans: { value: [] as unknown[] }, isLoading: { value: false },
+  loadFailed: { value: false }, optionText: () => '', load: vi.fn(),
 }))
+vi.mock('@/composables/llc/useCompanyPeople', () => ({ useCompanyPeople: () => people }))
 
 import WorkItemDetail from '../WorkItemDetail.vue'
 
@@ -84,6 +86,21 @@ describe('comments paging', () => {
     get.mockResolvedValue({ comments: [comment('c1')], has_more: false })
     const w = await openTab(E.tabComments)
     expect(w.findAll('button').some((b) => b.text() === E.loadMoreComments)).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('assignee picker after half of the people failed to load (#21143)', () => {
+  it.each([[true, 1], [false, 0]])('opening it with loadFailed=%s loads %i time(s)', async (failed, loads) => {
+    get.mockResolvedValue({ comments: [], has_more: false })
+    people.load.mockClear()
+    people.agents.value = [{ id: 'a1', name: 'Planner' }]
+    people.loadFailed.value = failed
+    const w = await openTab(E.tabComments)
+    await w.get('.assignee-edit').trigger('click')
+    expect(people.load).toHaveBeenCalledTimes(loads)
+    people.agents.value = []
+    people.loadFailed.value = false
     w.unmount()
   })
 })

@@ -16,8 +16,10 @@ import { createMemoryHistory, createRouter, type RouteRecordRaw, type Router } f
 import en from '@/i18n/locales/en.json'
 
 vi.mock('@/views/WorkflowBuilderView.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get: () => Promise.resolve([]) }) }))
-vi.mock('@/composables/useLiveEvents', () => ({ useLiveEvents: () => ({ subscribe: () => () => undefined }) }))
+const get = vi.hoisted(() => vi.fn(() => Promise.resolve([])))
+const subscribe = vi.hoisted(() => vi.fn(() => () => undefined))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get }) }))
+vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe }) }))
 
 import LlcSidebar from '../LlcSidebar.vue'
 import { llcCompanyChildren } from '@/router/llcRoutes'
@@ -114,6 +116,22 @@ describe('the sidebar company switch (#21512)', () => {
     const hrefs = wrapper.findAll('a').map((a) => a.attributes('href') ?? '')
     expect(hrefs.length).toBeGreaterThan(0)
     expect(hrefs.filter((href) => href.includes(`/${placeholder}`))).toEqual([])
+    wrapper.unmount()
+  })
+})
+
+describe('the sidebar after lost events (#24556)', () => {
+  it('reads the pending approvals again on a resync', async () => {
+    subscribe.mockClear()
+    const wrapper = await mountOn('llc-ledger', {})
+    get.mockClear()
+
+    const [channel, , onResync] = subscribe.mock.calls.at(-1) as unknown as [string, unknown, () => void]
+    onResync()
+    await flushPromises()
+
+    expect(channel).toBe('company:c1')
+    expect(get).toHaveBeenCalledWith('/api/llc/approvals?company_id=c1')
     wrapper.unmount()
   })
 })

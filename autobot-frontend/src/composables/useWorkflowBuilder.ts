@@ -932,54 +932,52 @@ export function useWorkflowBuilder() {
     });
   }
 
-  /** Start workflow execution */
-  async function startWorkflow(workflowId: string): Promise<boolean> {
+  /** Start workflow execution. 'unconfirmed': the answer and the workflow's status do not settle it. */
+  async function startWorkflow(workflowId: string): Promise<'confirmed' | 'unconfirmed' | 'failed'> {
     errors.value = [];
     return wrapExecuting(async () => {
       const response = await apiClient.startWorkflow(workflowId);
-      if (response.success) {
-        logger.info('Workflow started:', workflowId);
-        await getWorkflowStatus(workflowId);
-        return true;
-      } else {
-        errors.value = [...errors.value, response.error || 'Failed to start workflow'];
-        logger.error('Workflow start failed:', response.error);
-        return false;
+      if (stepSendResult(response) !== false) { // a lost answer is no refusal: the workflow says whether it started
+        const status = await getWorkflowStatus(workflowId).catch(() => null);
+        const answered = ![0, 408, 504].includes(response.httpStatus ?? 0);
+        if (status?.started_at && !response.success && answered) { // the start time is written before the first step runs
+          logger.error('Workflow start answered with an error, though the workflow has a start time:', workflowId, response.error);
+          return 'unconfirmed';
+        }
+        if (response.success || status?.started_at) {
+          logger.info(response.success ? 'Workflow start accepted:' : 'Workflow start got no answer, its status says started:', workflowId);
+          return status?.started_at ? 'confirmed' : 'unconfirmed';
+        }
+        if (!status) throw new Error('the start got no answer and the status could not be read');
       }
+      errors.value = [...errors.value, response.error || 'Failed to start workflow'];
+      logger.error('Workflow start failed:', response.error);
+      return 'failed';
     });
   }
 
-  /** Pause workflow */
-  async function pauseWorkflow(workflowId: string): Promise<boolean> {
-    const response = await apiClient.controlWorkflow(workflowId, 'pause');
-    if (response.success) {
-      logger.info('Workflow paused:', workflowId);
-      await getWorkflowStatus(workflowId);
-      return true;
-    }
-    return false;
+  /**
+   * Send a run control, then re-read the workflow (latest wins). `accepted` is what the server now holds: it is shown
+   * when that read fails and nothing newer replaced the display, so the same control is not offered again.
+   */
+  async function controlRun(workflowId: string, action: 'pause' | 'resume' | 'cancel', accepted: Partial<ActiveWorkflow>): Promise<boolean> {
+    const response = await apiClient.controlWorkflow(workflowId, action);
+    if (!response.success) return false;
+    logger.info('Workflow control accepted:', action, workflowId);
+    const before = currentWorkflow.value;
+    const read = await statusRefresh.refreshAfterAnswer(workflowId);
+    if (!read && before?.workflow_id === workflowId && currentWorkflow.value === before) currentWorkflow.value = { ...before, ...accepted };
+    return true;
   }
 
-  /** Resume workflow */
-  async function resumeWorkflow(workflowId: string): Promise<boolean> {
-    const response = await apiClient.controlWorkflow(workflowId, 'resume');
-    if (response.success) {
-      logger.info('Workflow resumed:', workflowId);
-      await getWorkflowStatus(workflowId);
-      return true;
-    }
-    return false;
-  }
+  const pauseWorkflow = (workflowId: string) => controlRun(workflowId, 'pause', { is_paused: true });
+  const resumeWorkflow = (workflowId: string) => controlRun(workflowId, 'resume', { is_paused: false });
 
-  /** Cancel workflow */
+  /** Cancel, then reload the list. The re-read goes first: the reload drops a removed workflow and supersedes later reads. */
   async function cancelWorkflow(workflowId: string): Promise<boolean> {
-    const response = await apiClient.controlWorkflow(workflowId, 'cancel');
-    if (response.success) {
-      logger.info('Workflow cancelled:', workflowId);
-      await loadActiveWorkflows();
-      return true;
-    }
-    return false;
+    if (!(await controlRun(workflowId, 'cancel', { is_cancelled: true }))) return false;
+    await loadActiveWorkflows();
+    return true;
   }
 
   /** Answer a waiting step (approve or skip), then re-read its server status; see `useStepAnswerState.answer`. */
@@ -1086,20 +1084,18 @@ export function useWorkflowBuilder() {
   /**
    * Apply a workflow progress event to the active list in place (#17643).
    *
-   * The dashboard's progress events carry exactly the fields its card renders
-   * -- the step index, the total, and the step's own id -- so the matching
-   * workflow is patched instead of the whole list being refetched. This is the
-   * handler `@workflow-update` was written for and never bound to (#17364's
-   * fourth criterion); binding it is what makes per-step events affordable,
-   * so the dashboard can listen to them without the refetch cost #17477
-   * objected to.
+   * The dashboard's progress events carry exactly the fields its card renders -- the step index, the
+   * total, and the step's own id -- so the matching workflow is patched instead of the whole list being
+   * refetched. This is the handler `@workflow-update` was written for and never bound to (#17364's
+   * fourth criterion); binding it is what makes per-step events affordable, so the dashboard can listen
+   * to them without the refetch cost #17477 objected to.
    *
-   * A workflow that is not in the list is ignored on purpose: membership only
-   * changes on a terminal event, and those refetch.
+   * A workflow not in the list is ignored: membership changes only on a terminal event, which refetches.
    */
   function applyWorkflowProgress(payload: Record<string, unknown>): void {
     const workflowId = payload.workflow_id;
     if (typeof workflowId !== 'string') return;
+    if (payload.event_type === 'resync') return void refreshIfDisplayed(currentWorkflow, workflowId, (id) => apiClient.getWorkflowStatus(id)); // #24508
     const workflow = activeWorkflows.value.find(
       (wf) => wf.workflow_id === workflowId,
     );
@@ -1123,8 +1119,10 @@ export function useWorkflowBuilder() {
         : 'executing';
   }
 
-  /** Tell the user, then refresh the workflow the step belongs to (#17677). */
+  const shownNotices = new Set<string>(); // two processes may pass a notice on (#24508)
+  /** Tell the user once, then refresh the workflow the step belongs to (#17677). */
   function onWorkflowNotice(data: Record<string, unknown>): void {
+    if (typeof data.notice_id === 'string' && shownNotices.size === shownNotices.add(data.notice_id).size) return;
     const workflowId = showWorkflowNotice(data);
     if (data.type === 'automation_control_refused') return;
     if (workflowId) void refreshIfDisplayed(currentWorkflow, workflowId, (id) => apiClient.getWorkflowStatus(id)); // the step's new status lives on the workflow

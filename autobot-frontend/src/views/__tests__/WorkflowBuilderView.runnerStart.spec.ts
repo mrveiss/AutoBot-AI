@@ -23,17 +23,22 @@ const startWorkflow = vi.fn()
 const createWorkflowFromTemplate = vi.fn()
 const showToast = vi.fn()
 const executingWorkflow = ref(false)
+const loading = ref(false)
+const loadError = ref<string | null>(null)
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
-  useRouter: () => ({ push: (p: string) => { route.params.section = p.split('/').pop()! }, replace: vi.fn() }),
+  useRouter: () => ({
+    push: (p: string) => { route.params.section = p.split('/').pop()! },
+    replace: async (to: { query?: Record<string, string> }) => { if (to?.query) route.query = to.query },
+  }),
 }))
 
 vi.mock('@/composables/useWorkflowBuilder', async () => {
   const { ref: r, computed: c } = await import('vue')
   return {
     useWorkflowBuilder: () => new Proxy({
-      loading: r(false), executingWorkflow, loadingCapabilities: r(false), error: r(null),
+      loading, executingWorkflow, loadingCapabilities: r(false), error: loadError,
       activeWorkflows: r([]), completedWorkflows: r([]), currentWorkflow,
       stepsAwaitingApproval: c(() => currentWorkflow.value?.steps.filter((s) => s.status === 'waiting_approval') ?? []),
       pendingApproval: r(null), orchestrationStatus: r(null), executionStrategies: r([]), agentCapabilities: r([]),
@@ -62,9 +67,12 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     route.params.section = 'canvas'
     currentWorkflow.value = null
     executingWorkflow.value = false
+    loading.value = false
+    route.query = {}
+    loadError.value = null
     createWorkflowFromTemplate.mockResolvedValue('wf-new')
     getWorkflowStatus.mockImplementation(async () => { currentWorkflow.value = SAVED; return SAVED })
-    startWorkflow.mockImplementation(async () => { currentWorkflow.value = STARTED; return true })
+    startWorkflow.mockImplementation(async () => { currentWorkflow.value = STARTED; return 'confirmed' })
   })
 
   it('selects the saved workflow after a canvas save', async () => {
@@ -101,7 +109,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
 
   it('a failed start shows the start-failed error and no success toast', async () => {
     route.params.section = 'runner'
-    startWorkflow.mockResolvedValue(false)
+    startWorkflow.mockResolvedValue('failed')
     const w = runner()
     w.findComponent({ name: 'WorkflowRunner' }).vm.$emit('start-workflow', 'wf-1')
     await flushPromises()
@@ -141,7 +149,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
       executingWorkflow.value = true
       await new Promise((r) => setTimeout(r, 0))
       executingWorkflow.value = false
-      return true
+      return 'confirmed'
     })
     const w = runner()
     const r = w.findComponent({ name: 'WorkflowRunner' })
@@ -149,5 +157,80 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     r.vm.$emit('start-workflow', 'wf-1')
     await flushPromises()
     expect(startWorkflow).toHaveBeenCalledTimes(1)
+  })
+
+  // #21142: Re-run starts through the same handler as Start: one toast, and an accepted start is remembered.
+  it.each([
+    ['confirmed', 'success'],
+    ['unconfirmed', 'warning'],
+    ['failed', 'error'],
+  ] as const)('a re-run whose start is %s shows one %s toast', async (outcome, type) => {
+    route.params.section = 'history'
+    startWorkflow.mockResolvedValue(outcome)
+    getWorkflowStatus.mockResolvedValue({ ...SAVED, workflow_id: 'wf-old', name: 'Old flow' })
+    const w = runner()
+    w.findComponent({ name: 'WorkflowHistory' }).vm.$emit('re-run', 'wf-old')
+    await flushPromises()
+    expect(startWorkflow).toHaveBeenCalledTimes(1)
+    expect(showToast.mock.calls.map((c) => c[1])).toEqual([type])
+    if (outcome === 'confirmed') expect(toasts('success')[0]).toContain('Old flow')
+    const accepted = w.findComponent({ name: 'WorkflowRunner' }).props('acceptedStarts') as Set<string>
+    expect(accepted.has('wf-new')).toBe(outcome !== 'failed')
+  })
+
+  it('says a re-run was created but not started while another start is in flight', async () => {
+    route.params.section = 'history'
+    executingWorkflow.value = true
+    getWorkflowStatus.mockResolvedValue({ ...SAVED, workflow_id: 'wf-old', name: 'Old flow' })
+    const w = runner()
+    w.findComponent({ name: 'WorkflowHistory' }).vm.$emit('re-run', 'wf-old')
+    await flushPromises()
+    expect(startWorkflow).not.toHaveBeenCalled()
+    expect(toasts('warning')).toEqual([en.workflow.builder.rerunNotStarted.replace('{name}', 'Old flow')])
+  })
+
+  // #14007: a chat workflow anchor arrives as `?workflow=<id>`.
+  it('opens a linked workflow that is not in the active list, once, and then a second link', async () => {
+    route.params.section = 'overview'
+    route.query = { workflow: 'wf-done' }
+    getWorkflowStatus.mockImplementation(async (id: string) => {
+      currentWorkflow.value = { ...SAVED, workflow_id: id }
+      return currentWorkflow.value
+    })
+    runner()
+    await flushPromises()
+    expect(route.params.section).toBe('runner')
+    expect(currentWorkflow.value?.workflow_id).toBe('wf-done')
+    expect(route.query).toEqual({})
+    expect(getWorkflowStatus).toHaveBeenCalledTimes(1)
+
+    route.query = { workflow: 'wf-other' }
+    await flushPromises()
+    expect(currentWorkflow.value?.workflow_id).toBe('wf-other')
+  })
+
+  it('says a linked workflow could not be opened when it is gone or not the viewer\'s', async () => {
+    route.params.section = 'overview'
+    route.query = { workflow: 'wf-404' }
+    getWorkflowStatus.mockResolvedValue(null)
+    runner()
+    await flushPromises()
+    expect(toasts('error')).toEqual([en.workflow.builder.selectFailed])
+  })
+
+  // #21142: outside the runner tab the cards sit above the loading / error / content switch.
+  it.each([
+    ['waiting', false, null, '.content-body'],
+    ['loading', true, null, '.loading-container'],
+    ['error', false, 'services down', '.error-container'],
+  ] as const)('shows the approval card in the %s state', async (_state, isLoading, failure, region) => {
+    route.params.section = 'overview'
+    currentWorkflow.value = STARTED
+    loading.value = isLoading
+    loadError.value = failure
+    const w = runner()
+    await flushPromises()
+    expect(w.find(region).exists()).toBe(true)
+    expect(w.get('[data-testid="step-approval-list"]').findAllComponents(StepApprovalCard)).toHaveLength(1)
   })
 })

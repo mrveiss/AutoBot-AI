@@ -163,13 +163,14 @@ from api.schemas_code import (
     WriteFileRequest,
 )
 from api.schemas_filesystem_edit import EditFileRequest
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_config import config
 from security.protected_paths import PROTECTED_ROOTS, is_protected_path
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.mcp_resource_channels import mcp_resource_channel, register_file_watch_rule, subscriber_key
 from services.mcp_tool_routes import WRITE_REFUSAL, WRITE_SCOPE_NOTE
 from type_defs.common import Metadata
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
@@ -1543,6 +1544,7 @@ async def read_resource_mcp(
 async def subscribe_resource_mcp(
     request: SubscribeResourceRequest,
     admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
 ) -> Metadata:
     """
     Subscribe to resource change notifications.
@@ -1579,16 +1581,13 @@ async def subscribe_resource_mcp(
     canonical_uri = f"file://{safe_path}"
 
     # Subscribe via subscription manager
-    success = await get_mcp_subscription_manager().subscribe(request.session_id, canonical_uri)
+    register_file_watch_rule(is_path_allowed)  # asked again at each look
+    success = await get_mcp_subscription_manager().subscribe(subscriber_key(current_user, request), canonical_uri)
 
     if not success:
         raise_internal_error("Failed to create subscription")
 
-    # Generate channel name for WebSocket subscription
-    import hashlib
-
-    uri_hash = hashlib.sha256(canonical_uri.encode()).hexdigest()[:16]
-    channel = f"mcp:resource:{uri_hash}"
+    channel = mcp_resource_channel(canonical_uri)
 
     logger.info(
         "Created subscription: session=%s, uri=%s, channel=%s",
@@ -1615,6 +1614,7 @@ async def subscribe_resource_mcp(
 async def unsubscribe_resource_mcp(
     request: UnsubscribeResourceRequest,
     admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
 ) -> Metadata:
     """
     Unsubscribe from resource change notifications.
@@ -1645,7 +1645,7 @@ async def unsubscribe_resource_mcp(
     canonical_uri = f"file://{safe_path}"
 
     # Unsubscribe via subscription manager
-    success = await get_mcp_subscription_manager().unsubscribe(request.session_id, canonical_uri)
+    success = await get_mcp_subscription_manager().unsubscribe(subscriber_key(current_user, request), canonical_uri)
 
     if not success:
         raise_internal_error("Failed to remove subscription")

@@ -38,6 +38,12 @@ class _TaggedKB(TagsMixin):
     def stored(self):
         return json.loads(self.redis_client.hget(f"fact:{_FACT}", "metadata"))["tags"]
 
+    async def update_fact(self, fact_id, content=None, metadata=None, touch=True):
+        """What ``update_fact`` leaves in Redis: the named fields merged into the stored metadata."""
+        stored = json.loads(self.redis_client.hget(f"fact:{fact_id}", "metadata") or "{}")
+        self.redis_client.hset(f"fact:{fact_id}", "metadata", json.dumps({**stored, **metadata}))
+        return {"status": "success"}
+
 
 async def _call(kb, route, fact_id, **body):
     with patch.object(knowledge_tags, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):

@@ -19,7 +19,7 @@ const post = vi.fn(async () => ({ id: 'c2', body: 'second note' }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, patch: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }))
 vi.mock('@/composables/llc/useCompanyPeople', () => ({
-  useCompanyPeople: () => ({ agents: { value: [] }, humans: { value: [] }, isLoading: { value: false }, load: vi.fn() }),
+  useCompanyPeople: () => ({ agents: { value: [] }, humans: { value: [] }, isLoading: { value: false }, loadFailed: { value: false }, load: vi.fn() }),
 }))
 
 import WorkItemDetail from '../WorkItemDetail.vue'

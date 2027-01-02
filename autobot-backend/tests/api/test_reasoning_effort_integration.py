@@ -40,6 +40,12 @@ _re_spec.loader.exec_module(_re_mod)
 _map_effort_to_provider_params = _re_mod._map_effort_to_provider_params
 
 
+@pytest.fixture(autouse=True)
+def _own_chat(monkeypatch):
+    """The routes' ownership check (#24482) is not what these tests drive."""
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
+
+
 # ---------------------------------------------------------------------------
 # UserPreferences model validation
 # ---------------------------------------------------------------------------

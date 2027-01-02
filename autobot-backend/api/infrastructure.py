@@ -11,67 +11,25 @@ by the chat terminal and host-selection UI components.
 Issue #1310: Fleet/system VMs removed — they belong in SLM only.
 """
 
-from typing import Any, Dict, List
+import asyncio
+from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.schemas_system import InfrastructureHostsResponse
-from auth_middleware import check_admin_permission
+from api.secrets_audit import audit_secret_op
+from api.secrets_delete_outcome import audited_legacy_delete
+from api.user_ssh_hosts import HostViewer, host_of, host_viewer, hosts_of
+from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.failure_description import describe_failure
-from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from security.secrets_store_errors import SecretsStoreUnavailable
+from services.audit.audit import audit_record
 
-logger = get_logger(__name__)
 router = APIRouter(tags=["infrastructure"])
 
 # Issue #1310: Fleet hosts removed from main UI.
 # System infrastructure VMs should only appear in SLM.
 # This endpoint now returns only user-configured hosts from secrets.
-
-
-def _load_secrets_hosts() -> List[Dict[str, Any]]:
-    """Load infrastructure_host secrets and convert to host dicts."""
-    try:
-        from api.secrets import secrets_manager
-
-        secrets = secrets_manager.list_secrets()
-        hosts = []
-        for s in secrets:
-            if s.get("type") != "infrastructure_host":
-                continue
-            meta = s.get("metadata") or {}
-            hosts.append(
-                {
-                    "id": s["id"],
-                    "name": s.get("name", ""),
-                    "host": meta.get("host", ""),
-                    "ssh_port": meta.get("ssh_port", DEFAULT_SSH_PORT),
-                    "vnc_port": meta.get("vnc_port"),
-                    "username": meta.get("username") or "",
-                    "os": meta.get("os"),
-                    "description": s.get("description", ""),
-                    "capabilities": meta.get("capabilities") or [],
-                }
-            )
-        return hosts
-    except Exception as exc:
-        # #14126: returning [] here is indistinguishable from "the user has
-        # configured no hosts", so a broken or unreachable secrets store
-        # rendered as an empty, healthy-looking list. The operator saw nothing
-        # wrong and no host to connect to.
-        logger.error("Failed to load infrastructure host secrets: %s", describe_failure(exc))
-        raise SecretsStoreUnavailable("infrastructure host secrets") from exc
-
-
-def get_secrets_host(host_id: str) -> Dict[str, Any] | None:
-    """The one resolver for a /secrets host id (terminal_ssh and the chat Desktop share it).
-
-    Only ``infrastructure_host`` entries resolve; any other id (a fleet node, a
-    stale id) is None. Raises SecretsStoreUnavailable when the store is unreadable.
-    """
-    return next((h for h in _load_secrets_hosts() if h.get("id") == host_id), None)
 
 
 @router.get("/hosts", response_model=InfrastructureHostsResponse)
@@ -82,8 +40,11 @@ def get_secrets_host(host_id: str) -> Dict[str, Any] | None:
 )
 async def get_infrastructure_hosts(
     capability: str | None = Query(None, description="Filter by capability (ssh, vnc)"),
-    chat_id: str | None = Query(None, description="Associated chat session (unused, for context)"),
+    chat_id: str | None = Query(
+        None, description="Chat whose own hosts are listed too; counts for administrators only"
+    ),
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, Any]:
     """Return user-configured hosts from secrets, filtered by capability.
 
@@ -100,7 +61,7 @@ async def get_infrastructure_hosts(
     # schema. An endpoint description is client-facing documentation, so it is no
     # place to narrate the access-control defect this route used to have (#16827).
     try:
-        hosts = _load_secrets_hosts()
+        hosts = hosts_of(viewer.user, viewer.chat_id)
     except SecretsStoreUnavailable as exc:
         # #14126: a store failure is not an empty configuration.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -119,7 +80,9 @@ async def get_infrastructure_hosts(
 )
 async def delete_infrastructure_host(
     host_id: str,
+    http_request: Request,
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, Any]:
     """Delete a user-configured infrastructure host.
 
@@ -132,12 +95,16 @@ async def delete_infrastructure_host(
     # #16426: admin-only. The previous dependency was `get_current_user`, which
     # gated on being signed in and nothing else. See the GET route above for why
     # this rationale is a comment rather than docstring text (#16827).
-    if not any(h["id"] == host_id for h in _load_secrets_hosts()):
+    if host_of(viewer.user, host_id, viewer.chat_id) is None:
         raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
-    from api.secrets import secrets_manager
+    async def delete_entry(_owner_id: str) -> None:
+        from api.secrets import secrets_manager
 
-    if not secrets_manager.delete_secret(host_id):
-        raise HTTPException(status_code=404, detail="Infrastructure host not found")
+        if not await asyncio.to_thread(secrets_manager.delete_secret, host_id, chat_id=viewer.chat_id):
+            raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
+    await audited_legacy_delete(
+        host_id, http_request, delete_entry, audit=audit_secret_op, record=audit_record, auth=get_auth_middleware
+    )
     return {"status": "success", "id": host_id}

@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import Icon from '@/components/ui/Icon.vue'
 import WorkflowRunner from '../WorkflowRunner.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -58,6 +59,39 @@ describe('WorkflowRunner select and start (#21043)', () => {
     expect(l).toContain('Pause')
     expect(l).toContain('Cancel')
     expect(l).not.toContain('Start')
+  })
+
+  it('shows a not-started workflow as pending with no progress, not running', () => {
+    const w = mountRunner(SAVED)
+    expect(w.find('.wf-status').classes()).toContain('pending')
+    expect(w.find('.wf-status').findComponent(Icon).props('name')).toBe('clock')
+    expect(w.find('.wf-status').classes()).not.toContain('running')
+    expect(w.find('.progress-bar-large .progress-fill').attributes('style')).toContain('width: 0%')
+  })
+
+  it('after an accepted start with no status offers Cancel and no second Start', async () => {
+    const w = mountRunner(SAVED)
+    await w.setProps({ acceptedStarts: new Set(['wf-1']) })
+    const l = labels(w)
+    expect(l).toContain('Cancel')
+    expect(l).not.toContain('Start')
+    expect(w.find('.wf-status').classes()).toContain('running')
+  })
+
+  it.each([
+    ['completed', { completed_at: '2026-11-07T11:00:00Z' }],
+    ['cancelled', { is_cancelled: true, completed_at: '2026-11-07T11:00:00Z' }],
+    ['cancelled before its start', { is_cancelled: true, started_at: undefined }],
+  ])('offers no run control for a %s workflow', (_name, over) => {
+    const l = labels(mountRunner({ ...(STARTED as object), ...over }))
+    for (const hidden of ['Start', 'Pause', 'Resume', 'Cancel']) expect(l).not.toContain(hidden)
+  })
+
+  it('keeps Resume and Cancel for a workflow paused by a failed step', () => {
+    const failed = { ...(STARTED as object), is_paused: true, steps: [{ ...base.steps[0], status: 'failed' }] }
+    const l = labels(mountRunner(failed))
+    expect(l).toContain('Resume')
+    expect(l).toContain('Cancel')
   })
 
   it('disables Start while a start is in flight', () => {

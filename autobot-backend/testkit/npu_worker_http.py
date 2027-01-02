@@ -9,6 +9,7 @@ No socket is opened: requests go into the app in this process.
 
 import asyncio
 import importlib.util
+import json as jsonlib
 import sys
 import time
 from functools import cache
@@ -52,13 +53,14 @@ class WorkerHttp:
     async def get(self, url: str, **_options) -> _Answer:
         return await self._send("GET", url, None)
 
-    async def post(self, url: str, json=None, **_options) -> _Answer:
-        self.bodies.append(json)
-        return await self._send("POST", url, json)
+    async def post(self, url: str, json=None, data: bytes | None = None, headers=None, **_options) -> _Answer:
+        self.bodies.append(json if data is None else jsonlib.loads(data))
+        return await self._send("POST", url, json, data, headers)
 
-    async def _send(self, method: str, url: str, body) -> _Answer:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False)) as client:
-            response = await client.request(method, url, json=body)
+    async def _send(self, method: str, url: str, body, data: bytes | None = None, headers=None) -> _Answer:
+        transport = httpx.ASGITransport(app=self.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport) as client:
+            response = await client.request(method, url, json=body, content=data, headers=headers)
         self.calls.append((method, urlsplit(url).path, response.status_code))
         return _Answer(response)
 
@@ -96,6 +98,7 @@ def windows_worker(manager=None):
     worker._register_health_routes()
     worker._register_inference_routes()
     worker._register_model_routes()
+    worker._register_log_level_routes()
     return worker
 
 
@@ -125,11 +128,26 @@ def _load_from_container(monkeypatch, name: str, filename: str):
     return module
 
 
+class _Core:
+    """OpenVINO's runtime on a machine without a device; it "compiles" any model file that is there."""
+
+    available_devices: list[str] = []
+
+    def compile_model(self, _path: str, _device: str) -> object:
+        return object()
+
+
+def add_model_file(cache_dir, model_id: str) -> None:
+    """The file the container worker looks for before it loads *model_id*."""
+    (cache_dir / f"{model_id}.xml").write_text("<xml/>", encoding="utf-8")
+
+
 def container_worker(monkeypatch, cache_dir):
     """The container worker's server with its model manager, without a device: ``(server, manager module)``."""
     monkeypatch.setitem(sys.modules, "structlog", MagicMock())  # the image's logger; the server configures it
     manager = _load_from_container(monkeypatch, "npu_model_manager", "npu_model_manager.py")
-    monkeypatch.setattr(manager, "OPENVINO_AVAILABLE", False)  # stand-in models
+    monkeypatch.setattr(manager, "OPENVINO_AVAILABLE", True)
+    monkeypatch.setattr(manager, "Core", _Core, raising=False)
     server = _load_from_container(monkeypatch, "npu_inference_server_24342", "npu_inference_server.py")
     monkeypatch.setattr(server, "model_manager", manager.NPUModelManager(model_cache_dir=str(cache_dir)))
     return server, manager

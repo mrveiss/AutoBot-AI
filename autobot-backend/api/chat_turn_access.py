@@ -5,8 +5,9 @@
 """A turn's chat id is checked before it is used, and a chat the turn starts keeps its owner (#14010).
 
 The routes that name the chat in their path check it with a dependency. The turn routes that take it in the body
-call ``check_turn_session`` first, with the same validator, before the message is scanned, stored or answered.
-Every route whose turn can start a chat records the new chat's owner here, before the turn stores anything.
+go through ``api.chat_admission.admitted_content``, which checks it with the same validator before the message is
+scanned, stored or answered. Every route whose turn can start a chat records the new chat's owner here, once nothing
+is left that refuses the turn and before the turn stores anything.
 """
 
 import asyncio
@@ -14,6 +15,7 @@ import asyncio
 from fastapi import HTTPException, Request
 
 from autobot_shared.logging_manager import get_logger
+from chat_history.file_io import SESSION_FILE_LOCK_SUFFIX
 from chat_history.legacy_transcripts import legacy_transcript_file
 from chat_history.session_file import chat_is_stored, session_file_exists
 from chat_history.session_lease import session_lease
@@ -26,6 +28,16 @@ logger = get_logger(__name__)
 #: The validator's answers under which a chat that is not stored yet is the caller's new chat. A share, an
 #: organisation admin or a violation let through by ``log_only`` does not make the caller its owner.
 _CREATOR_REASONS = frozenset({"legacy_migration", "owner_match", "enforcement_disabled", "auth_disabled"})
+
+#: The longest file name, in bytes, the filesystems AutoBot keeps chats on take.
+_FILE_NAME_MAX = 255
+
+
+def require_storable_chat_id(session_id: str) -> None:
+    """422 for a chat id no chat file can be named by: empty, not an id, or too long with its lock file's suffix."""
+    longest = f"{session_id}_chat.json{SESSION_FILE_LOCK_SUFFIX}"
+    if not validate_chat_session_id(session_id) or len(longest.encode("utf-8")) > _FILE_NAME_MAX:
+        raise HTTPException(status_code=422, detail="Invalid session ID format")
 
 
 async def _drop_cached_claim(session_id: str, username: str) -> None:
@@ -50,7 +62,8 @@ async def _refuse_unless_recorded_for(manager, session_id: str, username: str) -
 async def record_new_chat_owner(session_id: str, request: Request, ownership: dict) -> None:
     """Write the durable owner of a chat this turn starts, as ``POST /chat/sessions`` does.
 
-    A stored chat is left as it is and takes no lease. So is an id that only a legacy transcript holds.
+    A stored chat is left as it is and takes no lease. So is an id that only a legacy transcript holds. A new chat
+    whose id can name no file is a 422; a stored one may have a name that would not be given today.
     """
     from api import chat as chat_api  # tests patch the manager there
 
@@ -66,6 +79,7 @@ async def record_new_chat_owner(session_id: str, request: Request, ownership: di
         if reason == "legacy_migration" and await session_file_exists(manager, session_id):
             await _refuse_unless_recorded_for(manager, session_id, owner["owner"])
         return
+    require_storable_chat_id(session_id)
     if await asyncio.to_thread(legacy_transcript_file, session_id) is not None:
         return
     async with session_lease(session_id, "record_chat_owner"):  # serialised with create and delete on this id
@@ -73,16 +87,3 @@ async def record_new_chat_owner(session_id: str, request: Request, ownership: di
             await _refuse_unless_recorded_for(manager, session_id, owner["owner"])
         else:
             await manager.save_session(session_id, messages=[], append=True, metadata=owner)
-
-
-async def check_turn_session(session_id: str | None, request: Request) -> None:
-    """Refuse a chat the caller may not use, and record who a new one belongs to.
-
-    A missing or badly formed id is left to the route, which answers it as it always has.
-    """
-    from api import chat as chat_api  # the one check lives there, and tests patch it there
-
-    if not session_id or not validate_chat_session_id(session_id):
-        return
-    ownership = await chat_api.validate_chat_ownership(session_id, request)
-    await record_new_chat_owner(session_id, request, ownership)

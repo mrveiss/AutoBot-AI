@@ -21,7 +21,12 @@ instead of quietly disabling the middleware again.
 
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
+from starlette.requests import Request
 
 from middleware.llm_awareness_middleware import LLMAwarenessMiddleware
 
@@ -99,3 +104,25 @@ def test_only_post_requests_are_considered():
     mw = _configure(_middleware())
 
     assert not mw._should_inject_context(_Request("/api/intelligent_agent/process", method="GET"))
+
+
+@pytest.mark.parametrize(
+    "message, prefixed",
+    [
+        ("/secrets add db password " + "x" * 12, False),
+        ("/secrets add key ssh_key line one\nline two", False),
+        ("/help", False),
+        ("what is in /etc/hosts", True),
+    ],
+)
+async def test_a_slash_command_is_left_as_typed(message, prefixed):
+    """#24470: a command is read from the start of the message."""
+    middleware = _configure(_middleware())
+    middleware.awareness = SimpleNamespace(inject_awareness_context=AsyncMock(return_value="context\n" + message))
+    scope = {"type": "http", "method": "POST", "path": "/api/chats/c/message", "headers": [], "query_string": b""}
+    request = Request(scope)
+    request._body = json.dumps({"message": message}).encode()
+
+    await middleware._try_inject_awareness(request)
+
+    assert json.loads(await request.body())["message"] == ("context\n" + message if prefixed else message)

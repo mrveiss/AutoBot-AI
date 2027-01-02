@@ -41,13 +41,30 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   const count = computed(() => pending.value.length)
   let unsubscribe: (() => void) | null = null
 
-  async function load(): Promise<void> {
+  // Only the newest read writes; `stop` revokes the one in flight, so a late answer cannot refill a signed-out list.
+  let loadSeq = 0
+  let latest: Promise<void> = Promise.resolve()
+  let reading = 0
+
+  /** Resolves when the newest read has settled, so a superseded caller still sees a current list. */
+  function load(): Promise<void> {
+    latest = read(++loadSeq)
+    return latest
+  }
+
+  async function read(mine: number): Promise<void> {
+    reading++
     try {
-      pending.value = await useApiClient().get<PendingApproval[]>(PENDING_ENDPOINT)
+      const rows = await useApiClient().get<PendingApproval[]>(PENDING_ENDPOINT)
+      if (mine !== loadSeq) return latest
+      pending.value = rows
       loadFailed.value = false
     } catch (err) {
+      if (mine !== loadSeq) return latest
       loadFailed.value = true
       logger.error('Failed to load pending approvals', err)
+    } finally {
+      reading--
     }
   }
 
@@ -71,7 +88,12 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   /** Put a changed row in place, or read the list again; nothing is ever decided again from here. */
   async function onRefusal(id: string, err: unknown): Promise<DecisionOutcome> {
     const failure = readDecisionFailure<PendingApproval>(err)
-    if (failure.outcome === 'changed') pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
+    if (failure.outcome === 'changed') {
+      pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
+      // A read still out was asked before this refusal and may carry the old row: a newer one supersedes it,
+      // and settles `loadFailed` and any caller waiting on the older one.
+      if (reading > 0) void load()
+    }
     if (failure.outcome === 'settled') await load()
     return failure.outcome
   }
@@ -89,7 +111,10 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   function stop(): void {
     unsubscribe?.()
     unsubscribe = null
+    loadSeq++
+    latest = Promise.resolve()
     pending.value = []
+    loadFailed.value = false
   }
 
   return { pending, count, loadFailed, deciding, load, decide, start, stop }

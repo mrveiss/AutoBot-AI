@@ -119,3 +119,28 @@ describe('useCompanyPeople optionText (#20507)', () => {
     expect(optionText(agents.value[0], 'Cannot run')).toBe('CEO (Cannot run)')
   })
 })
+
+describe('useCompanyPeople overlapping loads (#21143)', () => {
+  beforeEach(() => { get.mockReset() })
+
+  it('an older load that fails late neither marks the newer one failed nor empties it', async () => {
+    let failOld: (err: Error) => void = () => {}
+    const old = new Promise((_resolve, reject) => { failOld = reject })
+    let orgCalls = 0
+    get.mockImplementation((url?: string) => {
+      if (String(url).includes('/members')) {
+        return Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'lead' }], viewer_can_manage: false })
+      }
+      return ++orgCalls === 1 ? old : Promise.resolve({ nodes: [{ node_id: 'n1', name: 'CEO', is_human: false }] })
+    })
+    const { agents, loadFailed, isLoading, load } = useCompanyPeople('c1')
+    const first = load()
+    await load()
+    failOld(new Error('HTTP 503'))
+    await first
+
+    expect(loadFailed.value).toBe(false)
+    expect(isLoading.value).toBe(false)
+    expect(agents.value.map((a) => a.id)).toEqual(['n1'])
+  })
+})

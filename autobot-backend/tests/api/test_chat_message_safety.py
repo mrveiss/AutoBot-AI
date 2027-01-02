@@ -30,6 +30,13 @@ from fastapi import HTTPException
 
 from security.chat_message_safety import _flag_injection, _scrub_pii, scan_chat_message
 
+
+@pytest.fixture(autouse=True)
+def _own_chat(monkeypatch):
+    """The routes' ownership check (#24482) is not what these tests drive."""
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
+
+
 # ---------------------------------------------------------------------------
 # Fixtures -- obviously-fake shapes only, never real-looking secrets.
 # ---------------------------------------------------------------------------

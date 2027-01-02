@@ -5,6 +5,7 @@ NPU Inference Server
 FastAPI server for high-performance NPU inference
 """
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
@@ -13,8 +14,8 @@ import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from npu_model_manager import NPUModelManager
-from pydantic import BaseModel
+from npu_model_manager import ModelNotLoaded, ModelPathRefused, NPUModelManager
+from pydantic import BaseModel, Field
 
 # Configure structured logging
 structlog.configure(
@@ -37,8 +38,19 @@ structlog.configure(
 
 logger = structlog.get_logger()
 
+# The task types this worker takes: none. It makes no vectors (#24440) and no text (#24449).
+TASK_TYPES: List[str] = []
+
 # Global model manager
 model_manager: Optional[NPUModelManager] = None
+
+
+async def _load_at_start(model_id: str) -> None:
+    """A configured model that does not load is logged and left out; the worker starts."""
+    try:
+        await model_manager.load_model(model_id, {"auto_load": True})
+    except (ModelNotLoaded, ModelPathRefused) as e:
+        logger.error("A model was not loaded at start", model_id=model_id, reason=str(e))
 
 
 @asynccontextmanager
@@ -54,7 +66,7 @@ async def lifespan(app: FastAPI):
     default_models = os.getenv("NPU_DEFAULT_MODELS", "").split(",")
     for model_id in default_models:
         if model_id.strip():
-            await model_manager.load_model(model_id.strip(), {"auto_load": True})
+            await _load_at_start(model_id.strip())
 
     logger.info("NPU Inference Server started")
 
@@ -98,23 +110,17 @@ class InferenceRequest(BaseModel):
     top_p: Optional[float] = 0.9
 
 
-class InferenceResponse(BaseModel):
-    model_id: str
-    device: str
-    response: str
-    inference_time_ms: float
-    inference_count: int
-
-
 class ModelLoadRequest(BaseModel):
     model_id: str
-    model_config: Dict[str, Any] = {}
+    # Sent as "model_config", a name pydantic keeps for itself: a field of that name is dropped without a word
+    load_config: Dict[str, Any] = Field(default_factory=dict, alias="model_config")
 
 
 class HealthResponse(BaseModel):
     status: str
     npu_available: bool
     loaded_models: List[str]
+    task_types: List[str]
     optimal_device: str
     # The names are those of autobot_shared/npu_worker_report.py, which is not on this image.
     npu_present: Optional[bool]
@@ -135,6 +141,7 @@ async def health_check():
         status="healthy",
         npu_available=status["npu_available"],
         loaded_models=list(status["loaded_models"]),
+        task_types=TASK_TYPES,
         optimal_device=status["optimal_device"],
         npu_present=model_manager.npu_present,
         device=model_manager.device_in_use(),
@@ -157,12 +164,15 @@ async def load_model(request: ModelLoadRequest):
     if not model_manager:
         raise HTTPException(status_code=503, detail="Model manager not initialized")
 
-    success = await model_manager.load_model(request.model_id, request.model_config)
+    try:
+        await model_manager.load_model(request.model_id, request.load_config)
+    except ModelNotLoaded as e:
+        raise HTTPException(status_code=500, detail=e.reason) from e
+    except ModelPathRefused as e:
+        logger.warning("Refused a model load", model_id=request.model_id, reason=str(e))
+        raise HTTPException(status_code=400, detail="A model file is loaded from the model folder only") from e
 
-    if success:
-        return {"status": "success", "model_id": request.model_id}
-    else:
-        raise HTTPException(status_code=500, detail=f"Failed to load model {request.model_id}")
+    return {"status": "success", "model_id": request.model_id}
 
 
 @app.delete("/models/{model_id}")
@@ -179,24 +189,26 @@ async def unload_model(model_id: str):
         raise HTTPException(status_code=404, detail=f"Model {model_id} not found")
 
 
-@app.post("/inference", response_model=InferenceResponse)
+@app.post("/inference")
 async def run_inference(request: InferenceRequest):
-    """Run inference on NPU"""
+    """Always an error: this worker has no way to make text, and it invents none (#24449)."""
     if not model_manager:
         raise HTTPException(status_code=503, detail="Model manager not initialized")
 
-    result = await model_manager.inference(
-        model_id=request.model_id,
-        input_text=request.input_text,
-        max_tokens=request.max_tokens,
-        temperature=request.temperature,
-        top_p=request.top_p,
-    )
+    result = await model_manager.inference(request.model_id)
+    raise HTTPException(status_code=500, detail=result["error"])
 
-    if "error" in result:
-        raise HTTPException(status_code=500, detail=result["error"])
 
-    return InferenceResponse(**result)
+@app.get("/config/logging")
+async def read_log_level():
+    """The level this worker logs at."""
+    return {"level": logging.getLevelName(logging.getLogger().getEffectiveLevel())}
+
+
+@app.put("/config/logging")
+async def refuse_log_level_change():
+    """This worker checks no caller, so nobody changes its log level over the network (#24450)."""
+    raise HTTPException(status_code=403, detail="This worker checks no caller, so its log level cannot be changed")
 
 
 @app.get("/devices")
