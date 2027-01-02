@@ -566,7 +566,7 @@ class AIHardwareAccelerator:
         """Get optimal NPU model for task."""
         task_type = task.task_type
 
-        if task_type == "embedding_generation":
+        if task_type in ("embedding_generation", "semantic_search"):  # query and documents (#24342)
             from autobot_shared.embedding_model import active_npu_worker_model
 
             return active_npu_worker_model()  # no stored index here (#18143)

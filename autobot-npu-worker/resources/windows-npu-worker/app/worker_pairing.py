@@ -17,6 +17,7 @@ This module ships inside the standalone Windows package: PyInstaller's
 here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
+import asyncio
 import logging
 from typing import Any, Dict
 
@@ -94,7 +95,7 @@ class WorkerPairingMixin:
             device_info = None
             if self._model_manager:
                 try:
-                    device_info = self._model_manager.get_device_info()
+                    device_info = await asyncio.to_thread(self._model_manager.get_device_info)
                 except Exception:
                     logger.debug("Suppressed exception in try block", exc_info=True)
 

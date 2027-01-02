@@ -20,6 +20,9 @@ deletion, nothing ever claims them) exemplifies:
   A read inside a Lua script counts through its helper: where a function runs ``.eval(`` on a script
   of the same file that makes one of these reads (``redis.call('LMOVE', ...)``), the first argument
   of each call to that function, by its bare name or on ``self``/``cls``, is a key that is read.
+  A push inside a Lua script counts too: ``redis.call('LPUSH', KEYS[n], ...)`` pushes to what the file's ``.eval(``
+  of that script passes at ``KEYS[n]``, a literal or a constant of the file. A key the same file's scripts also take
+  entries off (``redis.call('LREM', KEYS[n], ...)``) is not judged by this: its consumer holds the entry it removes.
 
 WHAT THIS CANNOT SEE
 --------------------
@@ -65,6 +68,9 @@ _READ = r"lrange|lpop|rpop|blpop|brpop|lmove|blmove|brpoplpush|lindex|xread|xrea
 _CALL = r"\.(?:{ops})\(\s*(?P<arg>f?[\"'][^\"'\n]*[\"']|[\w.]+)"
 _PUSH_RE = re.compile(_CALL.format(ops=_PUSH))
 _READ_RE = re.compile(_CALL.format(ops=_READ))
+#: Pushes and removals as a Lua script makes them on a key it was given, with the key's position.
+_LUA_PUSH_RE = re.compile(rf"redis\.p?call\(\s*[\"'](?:{_PUSH})[\"']\s*,\s*KEYS\[(\d+)\]", re.IGNORECASE)
+_LUA_TAKE_RE = re.compile(r"redis\.p?call\(\s*[\"']lrem[\"']\s*,\s*KEYS\[(\d+)\]", re.IGNORECASE)
 #: The same reads as a Lua script makes them.
 _LUA_READ_RE = re.compile(rf"redis\.p?call\(\s*[\"'](?:{_READ})[\"']", re.IGNORECASE)
 _CONST_RE = re.compile(r"^[ \t]*(\w+)\s*(?::[^=\n]+)?=\s*f?[\"']([^\"'\n]+)[\"']", re.MULTILINE)
@@ -159,6 +165,32 @@ def _keys_read_by_script(source: str, constants: dict[str, str]) -> set[str]:
     return {key for a in plain if (key := _key(ast.unparse(a), constants))}
 
 
+def _keys_given_to_scripts(source: str, constants: dict[str, str], operation: re.Pattern[str]) -> set[str]:
+    """The keys passed to ``.eval(`` at the ``KEYS[n]`` positions where the script of that call does *operation*."""
+    nodes = list(ast.walk(parse(source)))
+    positions = {
+        target.id: {int(n) for n in operation.findall(ast.get_source_segment(source, node.value) or "")}
+        for node in nodes
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    keys: set[str] = set()
+    for call in nodes:
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "eval"):
+            continue
+        if not (call.args and isinstance(call.args[0], ast.Name)):
+            continue
+        for position in positions.get(call.args[0].id, ()):
+            given = call.args[: position + 2]  # the script, the number of keys, KEYS[1] up to KEYS[position]
+            if len(given) < position + 2 or any(isinstance(argument, ast.Starred) for argument in given):
+                continue
+            if isinstance(given[-1], (ast.Constant, ast.Name, ast.Attribute)):
+                key = _key(ast.unparse(given[-1]), constants)
+                keys.update([key] if key else [])
+    return keys
+
+
 def queue_keys(tree: Tree) -> tuple[dict[str, str], set[str], int]:
     """``({pushed key: first producing file}, read keys, producer calls whose key is not resolvable)``.
 
@@ -173,6 +205,11 @@ def queue_keys(tree: Tree) -> tuple[dict[str, str], set[str], int]:
         text = tree.text(rel)
         if _LUA_READ_RE.search(text):
             read |= _keys_read_by_script(text, _file_constants(tree, rel, cache))
+        if rel.startswith(_STORE_PREFIXES) and _LUA_PUSH_RE.search(text):
+            constants = _file_constants(tree, rel, cache)
+            taken = _keys_given_to_scripts(text, constants, _LUA_TAKE_RE)
+            for key in sorted(_keys_given_to_scripts(text, constants, _LUA_PUSH_RE) - taken):
+                pushed.setdefault(key, rel)
         judged = rel.startswith(_STORE_PREFIXES) and any(op in text for op in _QUEUE_OPS)
         pushes = _PUSH_RE.finditer(text) if judged else ()
         for kind, matches in ((True, pushes), (False, _READ_RE.finditer(text))):
@@ -197,5 +234,9 @@ def unread_queues(tree: Tree) -> list[str]:
 
 def store_files(tree: Tree) -> list[str]:
     """The files this detector judges: those pushing to a queue and those defining a table."""
-    pushing = [rel for rel in tree.select(".py", under=STORE_ROOTS) if any(op in tree.text(rel) for op in _QUEUE_OPS)]
+    pushing = [
+        rel
+        for rel in tree.select(".py", under=STORE_ROOTS)
+        if any(op in tree.text(rel) for op in _QUEUE_OPS) or _LUA_PUSH_RE.search(tree.text(rel))
+    ]
     return sorted({*pushing, *tables(tree).values()})

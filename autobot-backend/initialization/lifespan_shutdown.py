@@ -419,6 +419,8 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)
+    sweeper = _cancelled(lambda: [getattr(app.state, "realtime_call_sweeper_task", None)])
+    await report.run("Realtime call sweeper task cancel", sweeper)
     # #19010: stop the Telegram poller and any polled replies still being generated.
     await report.run("Telegram poller task cancel", _cancelled(lambda: _telegram_tasks(app)))
 
@@ -479,7 +481,7 @@ async def stop_log_forwarder(report: "_ShutdownReport") -> None:
         report.failed("Log forwarder shutdown", _lf_err)
 
 
-async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
+async def stop_redis_dependent_loops(app: FastAPI, report: "_ShutdownReport") -> None:
     """Stop the NPU worker manager loops and the desktop relay, before Redis closes."""
     # Issue #11638: Stop NPU worker manager health/failover/pulse tasks
     # (started by get_worker_manager() during _wire_npu_task_queue; these
@@ -506,6 +508,13 @@ async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
         await stop_desktop_relay()
     except Exception as _dsm_err:
         report.failed("Desktop streaming relay shutdown", _dsm_err)
+
+    try:
+        from prompt_reload import stop_prompt_reload_listener
+
+        await stop_prompt_reload_listener(app)
+    except Exception as _prompt_err:
+        report.failed("Prompt reload listener shutdown", _prompt_err)
 
 
 async def shutdown_extensions(app: FastAPI, report: "_ShutdownReport") -> None:

@@ -682,6 +682,7 @@ class KnowledgeMyFactsResponse(BaseModel):
     shared_count: int
     facts: List[Any]
     total_returned: int
+    total: int
 
 
 class KnowledgeSharedWithMeResponse(BaseModel):
@@ -3435,9 +3436,7 @@ class KnowledgeGraphDrillDownResponse(BaseModel):
     model_config = {"extra": "allow"}
 
 
-# ---------------------------------------------------------------------------
 # natural_language_search.py schemas (#5984)
-# ---------------------------------------------------------------------------
 
 
 class NLSuggestionItem(BaseModel):
@@ -3560,35 +3559,6 @@ class KnowledgeTagBulkResponse(BaseModel):
     processed_count: int
     failed_count: int
     results: List[Any]
-
-
-class KnowledgeTagRenameResponse(BaseModel):
-    """Response for PUT /tags/{tag_name}."""
-
-    status: str
-    old_tag: str
-    new_tag: str
-    affected_count: int
-    message: str
-
-
-class KnowledgeTagDeleteResponse(BaseModel):
-    """Response for DELETE /tags/{tag_name}."""
-
-    status: str
-    tag: str
-    affected_count: int
-    message: str
-
-
-class KnowledgeTagMergeResponse(BaseModel):
-    """Response for POST /tags/merge."""
-
-    status: str
-    source_tags: List[str]
-    target_tag: str
-    affected_count: int
-    message: str
 
 
 class KnowledgeTagFactsByTagResponse(BaseModel):
@@ -4115,17 +4085,19 @@ class CrossModalSearchResponse(BaseModel):
     processing_time: float
 
 
-# ---------------------------------------------------------------------------
 # natural_language_search.py schemas
-# ---------------------------------------------------------------------------
 
 
 class NLSearchRequest(BaseModel):
     """Request model for natural language search."""
 
     query: str = Field(..., description="Natural language query")
-    max_results: int = Field(default=QueryDefaults.DEFAULT_SEARCH_LIMIT, description="Maximum results to return")
-    include_explanations: bool = Field(default=True, description="Include LLM-generated explanations")
+    max_results: int = Field(default=QueryDefaults.DEFAULT_SEARCH_LIMIT, ge=1, le=QueryDefaults.MAX_SEARCH_LIMIT)
+    include_explanations: bool = Field(
+        default=False,
+        description="Explain the first results with a language model. Their code text and file path are sent "
+        "to the configured model provider, which may be outside this installation.",
+    )
     language_filter: str | None = Field(default=None, description="Filter by programming language")
 
 

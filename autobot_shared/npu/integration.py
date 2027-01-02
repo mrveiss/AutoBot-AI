@@ -22,7 +22,6 @@ module has no hard dependency on ``autobot-backend``:
 """
 
 import asyncio
-import json
 import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Set
@@ -34,6 +33,7 @@ if TYPE_CHECKING:  # backend-only type, annotation-only usage
 
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.worker_requests import GENERATE, embed_texts, inference_body, prompt_for
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults, TimingConstants
 
@@ -295,17 +295,12 @@ class NPUWorkerClient:
         max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
         temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
         top_p: float = LLMDefaults.DEFAULT_TOP_P,
+        task_type: str = GENERATE,
     ) -> Dict[str, Any]:
         """Run inference on NPU worker"""
         try:
             http_client = await self._get_http_client()
-            payload = {
-                "model_id": model_id,
-                "input_text": input_text,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "top_p": top_p,
-            }
+            payload = inference_body(model_id, input_text, max_tokens, temperature, top_p, task_type)
 
             async with await http_client.post(f"{self.npu_endpoint}/inference", json=payload) as response:
                 result = await response.json()
@@ -339,30 +334,17 @@ class NPUWorkerClient:
                     "fallback": True,
                 }
 
+            if task_type == "embedding_batch":
+                return await embed_texts(self.run_inference, data)
+
             # For now, use standard inference endpoint with task-specific prompts
-            if task_type == "text_analysis":
-                prompt = "Analyze the following text and extract key insights:\n\n" f"{data.get('text', '')}"
-                return await self.run_inference(
-                    model_id=data.get("model_id", "default"),
-                    input_text=prompt,
-                    max_tokens=data.get("max_tokens", LLMDefaults.ANALYSIS_MAX_TOKENS),
-                )
-
-            elif task_type == "knowledge_processing":
-                prompt = (
-                    "Process and summarize this knowledge data:\n\n" f"{json.dumps(data.get('knowledge_data', {}))}"
-                )
-                return await self.run_inference(
-                    model_id=data.get("model_id", "default"),
-                    input_text=prompt,
-                    max_tokens=data.get("max_tokens", LLMDefaults.KNOWLEDGE_MAX_TOKENS),
-                )
-
-            else:
-                return {
-                    "success": False,
-                    "error": f"Unsupported task type: {task_type}",
-                }
+            asked = prompt_for(task_type, data)
+            if asked is None:
+                return {"success": False, "error": f"Unsupported task type: {task_type}"}
+            prompt, max_tokens = asked
+            return await self.run_inference(
+                model_id=data.get("model_id", "default"), input_text=prompt, max_tokens=max_tokens
+            )
 
         except Exception as e:
             logger.error("Heavy processing offload failed: %s", e)
