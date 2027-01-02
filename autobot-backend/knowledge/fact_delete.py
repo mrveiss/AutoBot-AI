@@ -27,6 +27,7 @@ from knowledge.fact_aggregate import invalidate_fact_rows
 from knowledge.fact_projection import project_again_if_stored
 from knowledge.quarantine import not_quarantined
 from knowledge.serving import not_superseded
+from knowledge.vector_metadata_sync import other_rows_of
 
 logger = get_logger(__name__)
 
@@ -50,17 +51,20 @@ _NO_FACT_IDS = (None, "", "None")
 async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
     """Delete every vector of one fact; raises on failure (#21945).
 
-    The inline and buffered writers key the row by the fact id and record no ``document_id``, so LlamaIndex's
-    ``delete(ref_doc_id)`` alone matches nothing. Rows the reconciler wrote under fresh ids carry ``document_id``.
-    No fact writer stores a row under another id with the fact in ``fact_id`` alone.
-    Those id-less rows store ``document_id="None"``, so an empty or ``"None"`` id would match every one of them.
+    The inline and buffered writers key the row by the fact id. Rows the reconciler wrote under fresh ids carry
+    ``document_id``. Rows are removed by id, never with LlamaIndex's ``delete(ref_doc_id)``: that takes every row
+    whose ``document_id`` is the id, and the other chunks of a document carry chunk 0's fact id there (#24644).
+    Id-less rows store ``document_id="None"``, so an empty or ``"None"`` id would match every one of them.
     """
     if fact_id in _NO_FACT_IDS:
         raise ValueError("no fact id given; nothing deleted")
     collection = getattr(vector_store, "_collection", None)
-    if collection is not None:
-        await asyncio.to_thread(collection.delete, ids=[fact_id])
-    await asyncio.to_thread(vector_store.delete, fact_id)
+    if collection is None:  # not a Chroma store: its own delete is all there is
+        await asyncio.to_thread(vector_store.delete, fact_id)
+        return
+    await asyncio.to_thread(collection.delete, ids=[fact_id])  # first: it needs no read
+    if others := await asyncio.to_thread(other_rows_of, collection, fact_id):
+        await asyncio.to_thread(collection.delete, ids=others)
 
 
 def _as_the_row_holds_it(fact: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:

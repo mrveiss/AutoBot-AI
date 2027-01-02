@@ -11,6 +11,7 @@ Issue #1498: Contextual Retrieval - +35% RAG retrieval accuracy.
 import asyncio
 import json
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config
@@ -61,11 +62,7 @@ class ContextGeneratorCognifier(BaseCognifier):
     async def process(self, context: PipelineContext) -> PipelineContext:
         if not self.is_enabled() or not context.chunks:
             return context
-        doc_text = "\n\n".join(c.content for c in context.chunks)
-        doc_id = str(context.document_id or "")
-        doc_summary = await self._get_or_create_summary(doc_text, doc_id)
-        for chunk in context.chunks:
-            await self._enrich_chunk(chunk, doc_summary)
+        await self.enrich(context.chunks, await self.summarize(context))
         logger.info(
             "Enriched %d chunks with context (model=%s)",
             len(context.chunks),
@@ -73,8 +70,18 @@ class ContextGeneratorCognifier(BaseCognifier):
         )
         return context
 
+    async def summarize(self, context: PipelineContext) -> str:
+        """The cached or new summary of all of *context*'s chunks; empty when none could be made."""
+        doc_text = "\n\n".join(c.content for c in context.chunks)
+        return await self._get_or_create_summary(doc_text, str(context.document_id or ""))
+
+    async def enrich(self, chunks: list, doc_summary: str) -> None:
+        """Give each of *chunks* a context from a summary already made."""
+        for chunk in chunks:
+            await self._enrich_chunk(chunk, doc_summary)
+
     async def _get_or_create_summary(self, doc_text: str, doc_id: str) -> str:
-        cache_key = f"{_CACHE_KEY_PREFIX}{doc_id}"
+        cache_key = f"{_CACHE_KEY_PREFIX}{doc_id}:{content_digest(doc_text)}"
         redis = get_redis_client(async_client=False, database="knowledge")
         cached = await asyncio.to_thread(redis.get, cache_key)
         if cached:

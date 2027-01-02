@@ -9,10 +9,8 @@ import hashlib
 import json
 import time
 import uuid
-from collections import defaultdict
 from datetime import datetime, timezone
 from typing import List
-from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from redis.exceptions import RedisError
@@ -22,14 +20,20 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import utc_timestamp
 from background_vectorization import get_background_vectorizer
 from exceptions import InternalError
-from knowledge.backends import get_async_default_client
-from knowledge.pipeline.base import PipelineContext
 from knowledge.pipeline.cognifiers.context_generator import ContextGeneratorCognifier
-from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.quarantine import without_quarantine
+from knowledge.reindex_collection import (
+    bound_collection_name,
+    open_reindex_collection,
+    reindex_failure_text,
+    reindex_refusal,
+    reindex_step,
+)
+from knowledge.reindex_run import Pass, enrich_collection
 from knowledge.schemas.vectorization import (
     BackgroundVectorizationResponse,
     BatchVectorizeRequest,
@@ -1426,8 +1430,6 @@ async def get_vectorization_status(req: Request, _user: dict = Depends(get_curre
 
 # ===== CONTEXTUAL RETRIEVAL REINDEX (Issue #1513) =====
 
-_REINDEX_DEFAULT_COLLECTION = "knowledge_vectors"
-
 # Reindex task state (#1513, #1761)
 _reindex_state: dict = {
     "is_running": False,
@@ -1436,15 +1438,13 @@ _reindex_state: dict = {
     "started_at": None,
     "completed_at": None,
     "error": None,
+    "skipped": {},
 }
 
 
-async def _fetch_unenriched_ids(collection, batch_size: int) -> list:
-    """Fetch IDs of chunks without context using where filter.
-
-    Returns list of all unenriched chunk IDs. (#1513)
-    """
-    where = without_quarantine({"has_context": {"$ne": True}})  # #19163
+async def _fetch_unenriched_ids(collection, batch_size: int, *, enriched_too: bool = False) -> list:
+    """IDs of the chunks without context (#1513), or of every chunk a summary may read (#23802)."""
+    where = without_quarantine(None if enriched_too else {"has_context": {"$ne": True}})  # #19163
     found = await gather_pages(collection.get, page_size=batch_size, where=where, include=[])  # ids only
     return found["ids"]
 
@@ -1452,95 +1452,28 @@ async def _fetch_unenriched_ids(collection, batch_size: int) -> list:
 async def _fetch_chunks_by_ids(collection, chunk_ids: list) -> list:
     """Fetch full chunk data for a list of IDs.
 
-    Returns list of (id, document, metadata) tuples. (#1513)
+    Returns list of (id, document, metadata, vector length) tuples. (#1513)
     """
     results = await collection.get(
         ids=chunk_ids,
         where=without_quarantine(),  # #19163: the enricher sends chunk text to an LLM
-        include=["documents", "metadatas"],
+        include=["documents", "metadatas", "embeddings"],
     )
     ids = results.get("ids", [])
     documents = results.get("documents", [])
     metadatas = results.get("metadatas", [])
+    vectors = results.get("embeddings")
+    lengths = [] if vectors is None else [len(vector) for vector in vectors]  # an array has no truth value
 
     return [
-        (cid, documents[i] if i < len(documents) else "", metadatas[i] if i < len(metadatas) else {})
+        (
+            cid,
+            documents[i] if i < len(documents) else "",
+            metadatas[i] if i < len(metadatas) else {},
+            lengths[i] if i < len(lengths) else 0,
+        )
         for i, cid in enumerate(ids)
     ]
-
-
-async def _enrich_document_group(
-    collection,
-    cognifier: ContextGeneratorCognifier,
-    doc_id: str,
-    chunks: list,
-) -> int:
-    """Enrich chunks for a single document and upsert back.
-
-    Returns number of chunks enriched. (#1513)
-    """
-    context = _build_pipeline_context(doc_id, chunks)
-    context = await cognifier.process(context)
-    return await _upsert_enriched_chunks(collection, chunks, context)
-
-
-def _build_pipeline_context(doc_id: str, chunks: list) -> PipelineContext:
-    """Build PipelineContext from raw chunk tuples (#1513)."""
-    context = PipelineContext()
-    try:
-        context.document_id = UUID(doc_id)
-    except (ValueError, TypeError):
-        context.document_id = None
-
-    for idx, (_, doc_text, meta) in enumerate(chunks):
-        processed = ProcessedChunk(
-            content=doc_text or "",
-            document_id=context.document_id or UUID(int=0),
-            chunk_index=meta.get("chunk_index", idx),
-            metadata=dict(meta),
-            document_type=meta.get("document_type", "unknown"),
-        )
-        context.chunks.append(processed)
-    return context
-
-
-async def _upsert_enriched_chunks(collection, original_chunks: list, context: PipelineContext) -> int:
-    """Upsert enriched chunks back to ChromaDB (#1513)."""
-    update_ids = []
-    update_docs = []
-    update_metas = []
-    for i, (chunk_id, _, original_meta) in enumerate(original_chunks):
-        if i < len(context.chunks):
-            enriched = context.chunks[i]
-            updated_meta = {**original_meta, **enriched.metadata}
-            update_ids.append(chunk_id)
-            update_docs.append(enriched.content)
-            update_metas.append(updated_meta)
-
-    if update_ids:
-        await collection.upsert(
-            ids=update_ids,
-            documents=update_docs,
-            metadatas=update_metas,
-        )
-    return len(update_ids)
-
-
-async def _process_id_batch(collection, cognifier, chunk_ids: list) -> int:
-    """Process a batch of chunk IDs: fetch, group, enrich (#1513)."""
-    chunks = await _fetch_chunks_by_ids(collection, chunk_ids)
-    doc_groups = defaultdict(list)
-    for chunk_id, doc_text, meta in chunks:
-        did = meta.get("document_id", "unknown")
-        doc_groups[did].append((chunk_id, doc_text, meta))
-
-    enriched = 0
-    for did, group in doc_groups.items():
-        try:
-            enriched += await _enrich_document_group(collection, cognifier, did, group)
-        except Exception:
-            logger.exception("Failed to enrich doc '%s'", did)
-    return enriched
 
 
 async def _reindex_with_context_task(
@@ -1554,11 +1487,15 @@ async def _reindex_with_context_task(
     _reindex_state["started_at"] = utc_timestamp()
     _reindex_state["completed_at"] = None
     _reindex_state["error"] = None
+    _reindex_state["skipped"] = {}
     try:
         await _run_reindex(collection_name, batch_size)
+    except asyncio.CancelledError:
+        _reindex_state["error"] = "The reindex was cancelled."
+        raise
     except Exception as exc:
-        _reindex_state["error"] = str(exc)
-        logger.exception("Reindex task failed")
+        _reindex_state["error"] = reindex_failure_text(exc)
+        logger.error("Reindex task failed: %s", describe_failure(exc))
     finally:
         _reindex_state["is_running"] = False
         _reindex_state["completed_at"] = utc_timestamp()
@@ -1567,41 +1504,18 @@ async def _reindex_with_context_task(
 async def _run_reindex(collection_name: str, batch_size: int) -> None:
     """Core reindex logic, separated for testability (#1513)."""
     cognifier = ContextGeneratorCognifier()
-    client = await get_async_default_client()
-
-    try:
-        collection = await client.get_or_create_collection(name=collection_name)
-    except Exception:
-        logger.exception("Failed to get collection '%s'", collection_name)
-        return
-
-    try:
+    collection = await open_reindex_collection(collection_name)
+    with reindex_step(f"The chunk ids of collection '{collection_name}' could not be read."):
         all_ids = await _fetch_unenriched_ids(collection, batch_size)
-    except Exception:
-        logger.exception("Failed to fetch unenriched chunk IDs")
-        return
+        readable_ids = await _fetch_unenriched_ids(collection, batch_size, enriched_too=True) if all_ids else []
 
     if not all_ids:
         logger.info("No unenriched chunks in '%s'", collection_name)
         return
 
     _reindex_state["total_count"] = len(all_ids)
-    enriched_total = 0
-    for i in range(0, len(all_ids), batch_size):
-        batch_ids = all_ids[i : i + batch_size]
-        try:
-            count = await _process_id_batch(collection, cognifier, batch_ids)
-            enriched_total += count
-            _reindex_state["enriched_count"] = enriched_total
-        except Exception:
-            logger.exception("Failed batch at index %d", i)
-
-    logger.info(
-        "Reindex complete: enriched %d/%d chunks in '%s'",
-        enriched_total,
-        len(all_ids),
-        collection_name,
-    )
+    run = Pass(collection, cognifier, batch_size, _fetch_chunks_by_ids, _reindex_state)
+    await enrich_collection(run, readable_ids, all_ids)
 
 
 @router.post(
@@ -1630,19 +1544,23 @@ async def reindex_with_context(
             detail=("Contextual retrieval is disabled. " "Set CONTEXT_ENABLED=true to enable."),
         )
 
+    col = request.collection_name or await bound_collection_name()
+    refusal = await reindex_refusal(col)  # before the running check, so nothing awaits between that and the flag
+    if refusal is not None:
+        raise HTTPException(status_code=refusal.status, detail=str(refusal))
+
     if _reindex_state["is_running"]:
         raise HTTPException(
             status_code=409,
             detail="A reindex task is already running.",
         )
 
-    col = request.collection_name or _REINDEX_DEFAULT_COLLECTION
-
-    background_tasks.add_task(
-        _reindex_with_context_task,
-        collection_name=col,
-        batch_size=request.batch_size,
-    )
+    _reindex_state["is_running"] = True  # no await since the check, so a second request sees it
+    try:
+        background_tasks.add_task(_reindex_with_context_task, collection_name=col, batch_size=request.batch_size)
+    except Exception:
+        _reindex_state["is_running"] = False
+        raise
 
     return ReindexWithContextResponse(
         status="accepted",

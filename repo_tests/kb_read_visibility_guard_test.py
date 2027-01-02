@@ -139,7 +139,7 @@ KB_CONTENT_MODULES = frozenset(
     {
         "autobot-backend/api/knowledge_chroma.py",  # the raw explorer: any collection, by name
         "autobot-backend/api/knowledge_maintenance.py",
-        "autobot-backend/api/knowledge_vectorization.py",  # knowledge_vectors chunks
+        "autobot-backend/api/knowledge_vectorization.py",  # reindex chunks of the KB collection
         "autobot-backend/knowledge/summary_search.py",  # knowledge_summaries
         "autobot-backend/knowledge/vector_repair.py",
         "autobot-backend/memory/ownership_reassign.py",

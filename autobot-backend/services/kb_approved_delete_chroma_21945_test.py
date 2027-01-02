@@ -28,11 +28,17 @@ class _Raw:
 
     name = "kb_facts"
 
-    def __init__(self, error=None):
+    def __init__(self, error=None, read_error=None, older=(), fail_from=0):
         self.error, self.deleted = error, []
+        self.read_error, self.older, self.fail_from = read_error, list(older), fail_from
+
+    def get(self, **_kwargs):
+        if self.read_error:
+            raise self.read_error
+        return {"ids": self.older, "metadatas": [{} for _ in self.older]}
 
     def delete(self, **kwargs):
-        if self.error:
+        if self.error and len(self.deleted) >= self.fail_from:
             raise self.error
         self.deleted.append(kwargs)
 
@@ -104,6 +110,28 @@ async def test_a_chroma_delete_failure_in_an_approved_delete_is_audited_as_faile
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"read_error": ConnectionError("chroma is down")},
+        {"older": ["uuid-1"], "error": ConnectionError("chroma is down"), "fail_from": 1},
+    ],
+    ids=["the read of older rows", "the delete of older rows"],
+)
+async def test_an_approved_delete_that_stops_after_the_first_row_keeps_the_fact(
+    world, monkeypatch, chroma_delete_leases, raw
+):
+    store = _Raw(**raw)
+    host = _real_delete_path(world, monkeypatch, store)
+
+    with pytest.raises(RuntimeError, match="refused the deletion"):
+        await base._run(*_selected(["f1"]))
+
+    assert store.deleted == [{"ids": ["f1"]}]
+    assert world.audit.await_args.kwargs["result"] == "failed" and host.rows == {"f1"}
+
+
+@pytest.mark.asyncio
 async def test_an_approved_delete_removes_the_vector_by_id_under_its_delete_lease(world, monkeypatch):
     raw = _Raw()
     host = _real_delete_path(world, monkeypatch, raw)
@@ -142,4 +170,4 @@ async def test_a_missing_fact_id_never_reaches_the_store(no_id):
 
     await delete_fact_vector(store, "f1")
     assert raw.deleted == [{"ids": ["f1"]}]
-    store.delete.assert_called_once_with("f1")
+    assert not store.delete.called  # by ids only: delete(ref_doc_id) also takes other chunks' rows (#24644)
