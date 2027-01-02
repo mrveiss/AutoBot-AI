@@ -448,8 +448,12 @@ class WorkerNode:
         )
         stop = threading.Event()  # a cancelled await leaves its thread waiting; this ends that wait
         messages = subscription_messages_sync(pubsub, stopped=stop.is_set)
+        step = None
         try:
-            while (message := await asyncio.to_thread(next, messages, None)) is not None:
+            while True:
+                step = asyncio.ensure_future(asyncio.to_thread(next, messages, None))
+                if (message := await asyncio.shield(step)) is None:
+                    return
                 if message["type"] == "message":
                     task_payload = json.loads(message["data"])
                     task_id = task_payload.get("task_id", "N/A")
@@ -457,6 +461,9 @@ class WorkerNode:
                     fire_and_forget(self._process_and_respond(task_payload), name="worker-task-process")
         finally:
             stop.set()
+            if step is not None:  # the thread still reads: close only after it has ended, within one wait
+                await asyncio.gather(step, return_exceptions=True)
+            await asyncio.to_thread(pubsub.close)
 
     async def _process_and_respond(self, task_payload: Dict[str, Any]):
         """

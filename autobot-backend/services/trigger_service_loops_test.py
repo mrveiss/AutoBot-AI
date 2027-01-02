@@ -45,3 +45,15 @@ async def test_a_message_fires_the_trigger_and_the_loop_stays_free(monkeypatch, 
     payload = service.fire_trigger.await_args.args[1]
     assert payload["n"] == 1 and stamp.items() <= payload.items()
     assert not pubsub.subscribed, "the subscription is closed with the loop"
+
+
+@pytest.mark.parametrize(
+    "raw,data",
+    [("[1, 2]", [1, 2]), ("7", 7), ('"go"', "go")],
+    ids=["list", "number", "string"],
+)
+def test_json_that_is_not_an_object_is_the_payloads_data(raw, data):
+    assert trigger_service._message_payload(raw, {"trigger_type": "redis_pubsub"}) == {
+        "data": data,
+        "trigger_type": "redis_pubsub",
+    }

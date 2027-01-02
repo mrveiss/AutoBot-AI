@@ -534,7 +534,7 @@ class TestPubSubListener:
             await eventually(lambda: not _rbac_mod._permission_cache, watch=task)
 
     @pytest.mark.asyncio
-    async def test_a_renewed_subscription_clears_once(self):
+    async def test_a_further_confirmation_empties_the_cache(self):
         async with _listening() as (pubsub, task):
             _cache(str(_fresh_uuid()))
             pubsub.put(1, _rbac_mod._PUBSUB_CHANNEL, kind="subscribe")

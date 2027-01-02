@@ -28,7 +28,7 @@ from autobot_shared.field_encryption import FieldDecryptionError
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_subscription import subscription_messages
-from autobot_shared.redis_utils import expire_if_value
+from autobot_shared.redis_utils import decode_redis_value, expire_if_value
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
 
@@ -412,13 +412,13 @@ class LLCOutboundSyncService:
     async def _handle_message(self, message: Dict[str, Any]) -> None:
         if not self._is_leader:
             return  # non-leaders skip dispatch; leader handles for all workers
-        channel: str = (message.get("channel") or b"").decode("utf-8", errors="replace")
+        channel: str = decode_redis_value(message.get("channel") or "")
         # channel format: llc:work_item:<event>
         parts = channel.split(":")
         event = parts[2] if len(parts) >= 3 else "unknown"
 
         try:
-            data = json.loads(message.get("data") or b"{}")
+            data = json.loads(message.get("data") or "{}")
         except (json.JSONDecodeError, TypeError):
             logger.warning("LLCOutboundSyncService: malformed message on %s", channel)
             return

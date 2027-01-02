@@ -58,20 +58,51 @@ class _Quiet:
         return unanswered
 
 
+def _as_client_pong(message: dict) -> dict:
+    """The answer to our PING in the client's own "pong" shape.
+
+    Under RESP3 with ``decode_responses`` it arrives as the string "PONG", which the client takes apart into
+    letters: type "P", channel "O", data "N".
+    """
+    if message.get("type") == "P" and message.get("channel") == "O" and message.get("data") == "N":
+        return {"type": "pong", "pattern": None, "channel": None, "data": ""}
+    return message
+
+
+async def _after_quiet_stretch(pubsub: Any, quiet: _Quiet) -> dict | None:
+    """Send a PING, or drop a link whose last one brought nothing; a message found by the last look is returned."""
+    if not quiet.next_stretch():
+        await pubsub.ping()
+        return None
+    message = await pubsub.get_message(timeout=0)  # what a stalled process has not read yet
+    if message is None and pubsub.subscribed:  # closed meanwhile: take no new connection
+        logger.warning(_NO_ANSWER)
+        await pubsub.connection.disconnect(nowait=True)  # do not wait on a link that is gone
+    return message
+
+
+def _after_quiet_stretch_sync(pubsub: Any, quiet: _Quiet) -> dict | None:
+    """:func:`_after_quiet_stretch` for the synchronous client."""
+    if not quiet.next_stretch():
+        pubsub.ping()
+        return None
+    message = pubsub.get_message(timeout=0)
+    if message is None and pubsub.subscribed:
+        logger.warning(_NO_ANSWER)
+        pubsub.connection.disconnect()
+    return message
+
+
 async def subscription_messages(pubsub: Any, *, stopped: Callable[[], bool] | None = None) -> AsyncIterator[dict]:
     """Yield what *pubsub* (``redis.asyncio``) receives while it is subscribed and *stopped* says no."""
     quiet = _Quiet()
     while pubsub.subscribed and not (stopped is not None and stopped()):
         message = await pubsub.get_message(timeout=quiet.wait_seconds())
+        if message is None and quiet.ran_out() and pubsub.subscribed:
+            message = await _after_quiet_stretch(pubsub, quiet)
         if message is not None:
-            yield message
+            yield _as_client_pong(message)
             quiet.heard()  # after the yield: the caller's own time is not silence
-        elif quiet.ran_out():
-            if quiet.next_stretch():
-                logger.warning(_NO_ANSWER)
-                await pubsub.connection.disconnect(nowait=True)  # do not wait on a link that is gone
-            else:
-                await pubsub.ping()
 
 
 def subscription_messages_sync(pubsub: Any, *, stopped: Callable[[], bool] | None = None) -> Iterator[dict]:
@@ -79,15 +110,11 @@ def subscription_messages_sync(pubsub: Any, *, stopped: Callable[[], bool] | Non
     quiet = _Quiet()
     while pubsub.subscribed and not (stopped is not None and stopped()):
         message = pubsub.get_message(timeout=quiet.wait_seconds())
+        if message is None and quiet.ran_out() and pubsub.subscribed:
+            message = _after_quiet_stretch_sync(pubsub, quiet)
         if message is not None:
-            yield message
+            yield _as_client_pong(message)
             quiet.heard()
-        elif quiet.ran_out():
-            if quiet.next_stretch():
-                logger.warning(_NO_ANSWER)
-                pubsub.connection.disconnect()
-            else:
-                pubsub.ping()
 
 
 async def close_subscription(pubsub: Any, what: str) -> None:

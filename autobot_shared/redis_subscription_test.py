@@ -8,6 +8,8 @@ import asyncio
 import contextlib
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import redis
@@ -15,10 +17,12 @@ import redis.asyncio
 
 from autobot_shared import redis_subscription
 from autobot_shared.redis_subscription import subscription_messages, subscription_messages_sync
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 
 _CHANNEL = b"news"
-_SOCKET_TIMEOUT = 0.2
-_WAIT = 0.6  # several socket timeouts
+# Both over a second, so a stall of one on a loaded runner turns nothing red.
+_SOCKET_TIMEOUT = 1.1
+_WAIT = 1.2  # a quiet stretch outlasts the socket timeout
 _DEADLINE = 30.0
 
 
@@ -26,13 +30,26 @@ def _bulk(value: bytes) -> bytes:
     return b"$%d\r\n%s\r\n" % (len(value), value)
 
 
-_CONFIRMED = b"*3\r\n" + _bulk(b"subscribe") + _bulk(_CHANNEL) + b":1\r\n"
-_PONG = b"*2\r\n" + _bulk(b"pong") + _bulk(b"")
-_MESSAGE = b"*3\r\n" + _bulk(b"message") + _bulk(_CHANNEL) + _bulk(b"hello")
+def _frame(protocol: int, *words: bytes) -> bytes:
+    """A pub/sub frame: a RESP2 array, or a RESP3 push. A confirmation's count is an integer."""
+    head = b"%s%d\r\n" % (b">" if protocol == 3 else b"*", len(words))
+    return head + b"".join(b":%s\r\n" % word if word.isdigit() else _bulk(word) for word in words)
+
+
+def _confirmed(protocol: int) -> bytes:
+    return _frame(protocol, b"subscribe", _CHANNEL, b"1")
+
+
+def _message(protocol: int) -> bytes:
+    return _frame(protocol, b"message", _CHANNEL, b"hello")
+
+
+def _pong(protocol: int) -> bytes:
+    return b"+PONG\r\n" if protocol == 3 else _frame(protocol, b"pong", b"")
 
 
 class _Server:
-    """Confirms subscriptions and answers PING.
+    """Confirms subscriptions and answers PING, in the protocol the connection asked for with HELLO.
 
     *publish_after* PINGs it sends one message. With *mute_first* the first connection gets no PING answered,
     and the next one gets the message right after its confirmation.
@@ -43,26 +60,30 @@ class _Server:
         self.connections = self.pings = 0
 
     async def serve(self, reader, writer) -> None:
-        subscribed_at = None
+        subscribed_at, protocol = None, 2
         with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
             while True:
                 command = await self._command(reader)
                 if command == b"SUBSCRIBE":
                     self.connections += 1
                     subscribed_at = self.connections
-                    writer.write(_CONFIRMED + (_MESSAGE if self.mute_first and subscribed_at > 1 else b""))
+                    again = self.mute_first and subscribed_at > 1
+                    writer.write(_confirmed(protocol) + (_message(protocol) if again else b""))
                 elif command == b"PING":
-                    writer.write(self._answer_ping(subscribed_at))
+                    writer.write(self._answer_ping(subscribed_at, protocol))
+                elif command == b"HELLO":
+                    protocol = 3
+                    writer.write(b"%1\r\n" + _bulk(b"proto") + b":3\r\n")
                 else:
-                    writer.write(b"+OK\r\n")  # the client's own handshake
+                    writer.write(b"+OK\r\n")  # the rest of the client's handshake
                 await writer.drain()
         writer.close()
 
-    def _answer_ping(self, connection) -> bytes:
+    def _answer_ping(self, connection, protocol) -> bytes:
         if self.mute_first and connection == 1:
             return b""
         self.pings += 1
-        return _PONG + (_MESSAGE if self.pings == self.publish_after else b"")
+        return _pong(protocol) + (_message(protocol) if self.pings == self.publish_after else b"")
 
     @staticmethod
     async def _command(reader) -> bytes:
@@ -74,19 +95,30 @@ class _Server:
         return parts[0].upper()
 
 
-def _client_options(port: int) -> dict:
-    return {"host": "127.0.0.1", "port": port, "protocol": 2, "socket_timeout": _SOCKET_TIMEOUT}
+def _client_options(port: int, protocol: int) -> dict:
+    """RESP3 with decoded responses is how the application connects; RESP2 is what older clients speak."""
+    return {
+        "host": "127.0.0.1",
+        "port": port,
+        "protocol": protocol,
+        "decode_responses": protocol == 3,
+        "socket_timeout": _SOCKET_TIMEOUT,
+    }
 
 
-@pytest.fixture(autouse=True)
+def _text(value) -> str:
+    return value.decode() if isinstance(value, bytes) else value
+
+
+@pytest.fixture
 def short_wait(monkeypatch):
     monkeypatch.setattr(redis_subscription, "SUBSCRIPTION_WAIT_SECONDS", _WAIT)
 
 
-async def _read_until_message(server_options: dict) -> tuple[_Server, list[str]]:
+async def _read_until_message(protocol: int, **server_options) -> tuple[_Server, list[str]]:
     server = _Server(**server_options)
     listening = await asyncio.start_server(server.serve, "127.0.0.1", 0)
-    client = redis.asyncio.Redis(**_client_options(listening.sockets[0].getsockname()[1]))
+    client = redis.asyncio.Redis(**_client_options(listening.sockets[0].getsockname()[1], protocol))
     pubsub, seen = client.pubsub(), []
     try:
         await pubsub.subscribe(_CHANNEL)
@@ -94,7 +126,7 @@ async def _read_until_message(server_options: dict) -> tuple[_Server, list[str]]
             async for message in subscription_messages(pubsub):
                 seen.append(message["type"])
                 if message["type"] == "message":
-                    assert message["data"] == b"hello"
+                    assert _text(message["data"]) == "hello"
                     break
     finally:
         await pubsub.aclose()
@@ -104,31 +136,32 @@ async def _read_until_message(server_options: dict) -> tuple[_Server, list[str]]
 
 
 @pytest.mark.asyncio
-async def test_a_quiet_subscription_keeps_its_connection_and_receives():
-    server, seen = await _read_until_message({"publish_after": 2})
+@pytest.mark.parametrize("protocol", [2, 3], ids=["resp2", "resp3"])
+async def test_a_quiet_subscription_keeps_its_connection_and_receives(short_wait, protocol):
+    server, seen = await _read_until_message(protocol, publish_after=1)
 
     assert server.connections == 1
-    assert seen.count("subscribe") == 1 and "pong" in seen and seen[-1] == "message"
+    assert seen == ["subscribe", "pong", "message"]
 
 
 @pytest.mark.asyncio
-async def test_a_link_that_answers_nothing_is_dropped_and_subscribed_again():
-    server, seen = await _read_until_message({"mute_first": True})
+async def test_a_link_that_answers_nothing_is_dropped_and_subscribed_again(short_wait):
+    server, seen = await _read_until_message(2, mute_first=True)
 
     assert server.connections == 2
     assert seen == ["subscribe", "subscribe", "message"]
 
 
 @pytest.mark.asyncio
-async def test_stopped_ends_the_wait():
+async def test_stopped_ends_the_wait(short_wait):
     server = _Server()
     listening = await asyncio.start_server(server.serve, "127.0.0.1", 0)
-    client = redis.asyncio.Redis(**_client_options(listening.sockets[0].getsockname()[1]))
+    client = redis.asyncio.Redis(**_client_options(listening.sockets[0].getsockname()[1], 2))
     pubsub, stop = client.pubsub(), asyncio.Event()
     try:
         await pubsub.subscribe(_CHANNEL)
         async with asyncio.timeout(_DEADLINE):
-            async for _message in subscription_messages(pubsub, stopped=stop.is_set):
+            async for _received in subscription_messages(pubsub, stopped=stop.is_set):
                 stop.set()
     finally:
         await pubsub.aclose()
@@ -159,13 +192,17 @@ def threaded_server():
 
 
 @pytest.mark.parametrize(
-    "options,connections,confirmations",
-    [({"publish_after": 2}, 1, 1), ({"mute_first": True}, 2, 2)],
-    ids=["quiet", "dead-link"],
+    "protocol,options,seen_types",
+    [
+        (2, {"publish_after": 1}, ["subscribe", "pong", "message"]),
+        (3, {"publish_after": 1}, ["subscribe", "pong", "message"]),
+        (2, {"mute_first": True}, ["subscribe", "subscribe", "message"]),
+    ],
+    ids=["quiet-resp2", "quiet-resp3", "dead-link"],
 )
-def test_the_synchronous_client_behaves_the_same(threaded_server, options, connections, confirmations):
+def test_the_synchronous_client_behaves_the_same(short_wait, threaded_server, protocol, options, seen_types):
     server, port = threaded_server(**options)
-    client = redis.Redis(**_client_options(port))
+    client = redis.Redis(**_client_options(port, protocol))
     pubsub, seen = client.pubsub(), []
     deadline = time.monotonic() + _DEADLINE
     try:
@@ -178,5 +215,65 @@ def test_the_synchronous_client_behaves_the_same(threaded_server, options, conne
         pubsub.close()
         client.close()
 
-    assert seen[-1] == "message" and seen.count("subscribe") == confirmations
-    assert server.connections == connections
+    assert seen == seen_types
+    assert server.connections == seen_types.count("subscribe")
+
+
+class _Unread(QueuePubSub):
+    """A stalled process: a timed wait ends with nothing read, while answers pile up in the buffer.
+
+    With *close_on* the subscription is closed during that wait: "quiet" in the first, "last" in the last look.
+    """
+
+    def __init__(self, close_on: str = "") -> None:
+        super().__init__()
+        self.close_on = close_on
+        self.connection = SimpleNamespace(disconnect=AsyncMock())
+
+    async def get_message(self, ignore_subscribe_messages=False, timeout=0.0):
+        if timeout == 0:
+            if self.close_on == "last":
+                self.channels = []
+                return None
+            return await super().get_message(timeout=0)
+        await asyncio.sleep(timeout)
+        if self.close_on == "quiet":
+            self.channels = []
+        return None
+
+
+@pytest.fixture
+def instant_wait(monkeypatch):
+    monkeypatch.setattr(redis_subscription, "SUBSCRIPTION_WAIT_SECONDS", 0.01)
+
+
+async def _drain_unread(pubsub: _Unread, limit: int) -> list[str]:
+    await pubsub.subscribe("news")
+    seen = []
+    async with asyncio.timeout(_DEADLINE):
+        async for message in subscription_messages(pubsub):
+            seen.append(message["type"])
+            if len(seen) == limit:
+                break
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_what_is_already_in_the_buffer_keeps_the_link(instant_wait):
+    pubsub = _Unread()
+
+    seen = await _drain_unread(pubsub, 2)
+
+    assert seen == ["subscribe", "pong"]
+    pubsub.connection.disconnect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_on,pings", [("quiet", 0), ("last", 1)], ids=["before-ping", "before-drop"])
+async def test_a_subscription_closed_meanwhile_ends_without_a_new_connection(instant_wait, close_on, pings):
+    pubsub = _Unread(close_on)
+
+    await _drain_unread(pubsub, 99)
+
+    assert pubsub.pings == pings
+    pubsub.connection.disconnect.assert_not_awaited()

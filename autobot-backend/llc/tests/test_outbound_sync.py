@@ -415,3 +415,17 @@ async def test_the_subscriber_hands_on_published_messages_only():
             await asyncio.gather(running, return_exceptions=True)
 
     assert service._handle_message.await_args.args[0]["type"] == "pmessage"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", [str, str.encode], ids=["text", "bytes"])
+async def test_the_event_is_read_from_the_channel_name(wire):
+    """The client gives text with ``decode_responses``, which is the default, and bytes without."""
+    service = LLCOutboundSyncService()
+    service._is_leader = True
+    service._sync = AsyncMock()
+    body = json.dumps({"company_id": "c1", "work_item_id": "w1"})
+
+    await service._handle_message({"type": "pmessage", "channel": wire("llc:work_item:created"), "data": wire(body)})
+
+    service._sync.assert_awaited_once_with("c1", "w1", "created", json.loads(body))

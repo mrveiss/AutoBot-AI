@@ -205,6 +205,8 @@ def _message_payload(raw: Any, stamp: Dict[str, str]) -> Dict[str, Any]:
         payload = json.loads(raw) if isinstance(raw, (str, bytes)) else {"data": raw}
     except (json.JSONDecodeError, TypeError):
         payload = {"raw": str(raw)}
+    if not isinstance(payload, dict):  # valid JSON that is a list, a number or a string
+        payload = {"data": payload}
     for key, value in stamp.items():
         payload.setdefault(key, value)
     return payload

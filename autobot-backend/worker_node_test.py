@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared import redis_subscription
 from autobot_shared.eventually import eventually
 from autobot_shared.testkit.fake_pubsub import QueueSyncPubSub
 from llm_shared.models import LLMResponse
@@ -427,8 +428,9 @@ async def test_the_legacy_listener_does_not_claim_readiness():
 
 
 @pytest.mark.asyncio
-async def test_the_legacy_listener_waits_in_a_thread_and_takes_a_task():
+async def test_the_legacy_listener_waits_in_a_thread_and_takes_a_task(monkeypatch):
     """The event loop goes on while the synchronous client waits; a published task still reaches the worker."""
+    monkeypatch.setattr(redis_subscription, "SUBSCRIPTION_WAIT_SECONDS", 0.05)
     pubsub = QueueSyncPubSub()
     with patch("worker_node.get_redis_client", return_value=None):
         worker = WorkerNode()
@@ -446,3 +448,4 @@ async def test_the_legacy_listener_waits_in_a_thread_and_takes_a_task():
         await asyncio.gather(listening, return_exceptions=True)
 
     worker._process_and_respond.assert_awaited_once_with({"task_id": "t1"})
+    assert not pubsub.subscribed, "closed once its thread is done"
