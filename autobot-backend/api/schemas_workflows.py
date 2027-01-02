@@ -966,12 +966,6 @@ class SystemValidationBenchmarkResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SequentialThinkingMCPToolsResponse(BaseModel):
-    """Response for GET /mcp/tools — list of MCP tools (each has name/description/input_schema)."""
-
-    model_config = {"extra": "allow"}
-
-
 class SequentialThinkingResponse(BaseModel):
     """Response for POST /mcp/sequential_thinking."""
 

@@ -4,12 +4,14 @@
 # Author: mrveiss
 """Named points the base offers and an installed package fills (#23842).
 
-The base never imports a module. A package states what it provides in its own directory, in
-``connection_points.json``: ``{"<point>": "<dotted module>:<attribute>"}``. The files are read on the first
-lookup in whichever process asks (API, worker, script), so nothing has to be wired at startup and no import
-order matters. A declaration may name only modules inside its own package, and counts only when every
-directory from the source root down to that package is a Python package. Directories that hold data rather
-than code are never looked in, and a symlinked directory is never read from.
+The base never imports a module. A package states what it provides in the ``provides`` of its own
+``plugin.json``: ``{"<point>": {"target": "<dotted module>:<attribute>", "contract": "<MAJOR.MINOR>"}}``. The
+manifests are read on the first lookup in whichever process asks (API, worker, script), so nothing has to be
+wired at startup and no import order matters. A declaration may name only modules inside its own package, and
+counts only when every directory from the source root down to that package is a Python package. Directories
+that hold data rather than code are never looked in, and a symlinked directory is never read from. A package
+written for a contract version this base does not serve, or with any declaration that is refused, fills none of
+its points, and :meth:`refusals` says why.
 
 Two ways a point can be empty, and a caller that guards something must refuse in both:
 
@@ -26,15 +28,19 @@ import importlib
 import json
 import os
 import stat
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 
+from .base import PluginManifest, base_version_refusal
+from .point_catalog import CONTRACTS, PACKAGE_POINTS
+
 logger = get_logger(__name__)
 
-DECLARATION_FILE = "connection_points.json"
+DECLARATION_FILE = "plugin.json"
 #: A declaration that was read but cannot be honoured: the point stays declared and yields no provider.
 _REFUSED = ""
 #: Directory names that hold data, uploads or other written files: nothing under them declares anything.
@@ -52,6 +58,13 @@ class ConnectionPoints:
         self._root = root.resolve()
         self._targets: dict[str, str] | None = None
         self._unreadable = False
+        self._refusals: dict[str, str] = {}
+        self._lock = threading.Lock()  # the first read may be on a worker thread
+
+    def refusals(self) -> dict[str, str]:
+        """``{package: why}`` for every declaration that was read and is not honoured."""
+        self._load()
+        return dict(self._refusals)
 
     def declared(self, point: str) -> bool:
         """Whether a package offers *point*; also True when a declaration is unreadable, so absence is unknown."""
@@ -84,12 +97,15 @@ class ConnectionPoints:
         return found
 
     def _load(self) -> dict[str, str]:
-        if self._targets is None:
-            targets: dict[str, str] = {}
-            packages = [self._read(path, targets) for path in self._declaration_files(self._root, depth=2)]
-            self._targets = targets
-            logger.info("Connection point declarations read from %s: %s", packages, sorted(targets))
-        return self._targets
+        with self._lock:
+            if self._targets is None:
+                targets: dict[str, str] = {}
+                self._refusals = {}
+                read = [self._read(path, targets) for path in self._declaration_files(self._root, depth=2)]
+                packages = [package for package in read if package]
+                self._targets = targets
+                logger.info("Connection point declarations read from %s: %s", packages, sorted(targets))
+            return self._targets
 
     def _declaration_files(self, directory: Path, *, depth: int) -> Iterator[Path]:
         """The declaration files of the packages at most *depth* levels below *directory*."""
@@ -158,26 +174,62 @@ class ConnectionPoints:
             and all(self._is_file(folder / "__init__.py") for folder in chain)
         )
 
-    def _read(self, path: Path, targets: dict[str, str]) -> str:
-        """Add one package's declarations to *targets*; the package's name."""
+    def _read(self, path: Path, targets: dict[str, str]) -> str | None:
+        """Add what one package provides to *targets*; the package's dotted name, or None when it provides nothing."""
         package = ".".join(path.parent.relative_to(self._root).parts)
         try:
-            entries = dict(json.loads(path.read_text(encoding="utf-8")))
+            data = dict(json.loads(path.read_text(encoding="utf-8")))
+            provided = data.get("provides", {})
+            if not isinstance(provided, dict):  # null too: it says something about points, and nobody can say what
+                raise TypeError("provides is not a mapping")
         except (OSError, ValueError, TypeError):
             logger.error("Connection point declaration %s cannot be read", path, exc_info=True)
             self._unreadable = True
             return package
-        for point, target in entries.items():
-            targets[point] = _accepted(point, target, package, taken=point in targets)
+        if not provided:
+            return None
+        try:
+            manifest = PluginManifest.model_validate(data)
+        except ValueError:
+            logger.error("Manifest %s is not valid; what it provides stays closed", path, exc_info=True)
+            self._refusals[package] = "has an invalid plugin.json"
+            targets.update(dict.fromkeys(provided, _REFUSED))
+            return package
+        refusal = _package_refusal(manifest, package, targets)
+        if refusal:
+            logger.error("Package %s fills no connection point: it %s", manifest.name, refusal)
+            self._refusals[manifest.name] = refusal
+        for point, entry in manifest.provides.items():
+            targets[point] = _REFUSED if refusal else entry.target
         return package
 
 
-def _accepted(point: str, target: Any, package: str, *, taken: bool) -> str:
-    """*target* when it is a usable declaration of *package*, else ``_REFUSED`` (logged)."""
-    module, separator, attribute = str(target).partition(":")
+def _package_refusal(manifest: PluginManifest, package: str, targets: dict[str, str]) -> str | None:
+    """Why *package* fills none of its points: the first reason any one of its declarations is refused."""
+    base = base_version_refusal(manifest.base_version)
+    for point, entry in manifest.provides.items():
+        refusal = base or _contract_refusal(point, entry.contract)
+        refusal = refusal or _declaration_refusal(point, entry.target, package, taken=point in targets)
+        if refusal:
+            return refusal
+    return None
+
+
+def _contract_refusal(point: str, wanted: str) -> str | None:
+    contract = CONTRACTS.get(point)
+    if contract is None:
+        return f"names '{point}', which is not a connection point"
+    if contract.registry != PACKAGE_POINTS:  # nothing would ever read it from a manifest
+        return f"names '{point}', which is filled by registering in code, not by a manifest"
+    return contract.refusal(wanted)
+
+
+def _declaration_refusal(point: str, target: str, package: str, *, taken: bool) -> str | None:
+    """Why *target* does not fill *point* for *package*; the reason never repeats what the file holds."""
+    if taken:
+        return "declares a connection point that another package declares too"
+    module, separator, attribute = target.partition(":")
     inside = module == package or module.startswith(f"{package}.")
-    if taken or not (separator and attribute and inside):
-        reason = "a second package declares it" if taken else f"{target!r} is not a member of {package}"
-        logger.error("Connection point %s refused: %s", point, reason)
-        return _REFUSED
-    return str(target)
+    if separator and attribute and inside:
+        return None
+    return f"has a target for '{point}' that is not 'module:attribute' inside {package}"

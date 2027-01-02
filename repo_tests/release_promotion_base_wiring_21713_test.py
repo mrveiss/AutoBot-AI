@@ -48,6 +48,7 @@ KNOWN_IN_SCOPE = {
     ("marker-tests.yml", "marker-tests"),
     ("_gate-slm-frontend.yml", "slm-frontend-check"),
     ("actionlint.yml", "promotion-base-wiring"),
+    ("pr-precheck.yml", "fast-guards"),
 }
 
 
@@ -229,7 +230,7 @@ def _jobs_in_scope(root: Path) -> list[tuple[str, str, str | None]]:
 
 
 # Pinned while this guard is new: the base it would compute a floor from has no such declaration
-# (#19676). The live population is the seven jobs in KNOWN_IN_SCOPE.
+# (#19676). The live population is the eight jobs in KNOWN_IN_SCOPE.
 REACH = declare(
     "release-promotion-base-wiring-21713",
     discover=_jobs_in_scope,
