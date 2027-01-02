@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import services.npu_client as npu_client_module
+from autobot_shared import async_compat
 from autobot_shared.embedding_model import EmbeddingUnavailableError
 from autobot_shared.logging_once import reset_log_once
 from knowledge.index_embedding_space import PATTERN_INDEXES, index_embedding_space
@@ -133,6 +135,44 @@ async def test_the_stamp_proposal_is_reused_when_one_is_pending_and_never_writes
     ):
         assert await csp.propose_stamp("autobot_docs", "m", 768) is True
     service.return_value.create_approval.assert_not_called()
+
+
+@pytest.fixture
+def proposed_on(monkeypatch) -> list:
+    """The loop each proposal ran on, with what it proposed."""
+    from services.knowledge import collection_space_proposal as csp
+
+    ran: list = []
+
+    async def _propose(*what):
+        ran.append((asyncio.get_running_loop(), what))
+
+    monkeypatch.setattr(csp, "propose_stamp", _propose)
+    return ran
+
+
+async def test_a_proposal_raised_in_a_thread_runs_on_the_loop_that_serves_the_application(monkeypatch, proposed_on):
+    from services.knowledge.collection_space_proposal import schedule_stamp_proposal
+
+    serving = asyncio.get_running_loop()
+    monkeypatch.setattr(async_compat, "_MAIN_LOOP", serving)
+
+    await asyncio.to_thread(schedule_stamp_proposal, "autobot_docs", "m", 768)
+    async with asyncio.timeout(5):
+        while not proposed_on or async_compat.pending_threadsafe_dispatches():
+            await asyncio.sleep(0)
+
+    assert proposed_on == [(serving, ("autobot_docs", "m", 768))]
+
+
+def test_a_proposal_is_raised_although_no_loop_serves_the_process(monkeypatch, proposed_on):
+    from services.knowledge.collection_space_proposal import schedule_stamp_proposal
+
+    monkeypatch.setattr(async_compat, "_MAIN_LOOP", None)
+
+    schedule_stamp_proposal("autobot_docs", "m", 768)
+
+    assert [what for _loop, what in proposed_on] == [("autobot_docs", "m", 768)]
 
 
 def test_the_cognition_seeder_refuses_a_collection_recorded_in_another_space() -> None:
