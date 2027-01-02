@@ -15,6 +15,7 @@ model weights)'; HF card license: mit).
 
 import hashlib
 import logging
+import os
 import tempfile
 import threading
 import time
@@ -38,6 +39,11 @@ AUDIOSEAL_DIGESTS = {
 
 GENERATOR_FILE = "generator_base.pth"
 DETECTOR_FILE = "detector_base.pth"
+
+#: Message bits of both pinned models, passed to both loaders. Source: ``nbits: 16`` in audioseal 0.2.2's model cards
+#: ``audioseal_wm_16bits.yaml`` and ``audioseal_detector_16bits.yaml``. A load by card name reads the card; a load
+#: from a local file does not, and without it fails with ``MissingMandatoryValue: nbits``.
+MESSAGE_BITS = 16
 
 #: Shortest input given to the generator: the worker's regular stream chunk (_STREAM_CHUNK_MS = 250).
 _MIN_SECONDS = 0.25
@@ -83,8 +89,9 @@ def _take_verified(filename: str) -> bytes:
 def _verified_local_path(filename: str):
     """A private (0700 directory) copy of the verified bytes, for AudioSeal to load from a path.
 
-    Relies on audioseal 0.2.1 ``loader.py`` ``load_model_checkpoint``: ``if Path(model_path).is_file(): return
-    _safe_load_checkpoint(...)``, i.e. an existing local file is read with no download and no other lookup.
+    Relies on audioseal 0.2.2 ``loader.py`` ``load_model_checkpoint``: ``if Path(model_path).is_file(): return
+    _safe_load_checkpoint(...)``, i.e. an existing local file is read with no download and no other lookup. No model
+    card is read for a path, so the caller passes ``MESSAGE_BITS``.
     Loading from the shared cache path would leave a window between the hash and the load; this copy is
     written from the hashed bytes and removed afterwards.
     """
@@ -95,16 +102,27 @@ def _verified_local_path(filename: str):
         yield path
 
 
+def _audioseal():
+    """AudioSeal's entry class, imported with its ``torch.compile`` off; a ``NO_TORCH_COMPILE`` already set is kept.
+
+    audioseal 0.2.2 reads it at import and otherwise compiles on the first call, which took 23 s on a graphics card
+    and 51 s on the processor against under 1 s without (#23316): the first sentence after every start would wait.
+    """
+    os.environ.setdefault("NO_TORCH_COMPILE", "1")
+    from audioseal import AudioSeal
+
+    return AudioSeal
+
+
 def load_watermarker():
     """The AudioSeal generator, loaded once (thread-safe) from the verified weights."""
     global _generator
     if _generator is None:  # double-checked: the per-chunk path takes no lock once loaded
         with _lock:
             if _generator is None:
-                from audioseal import AudioSeal
-
+                audioseal = _audioseal()
                 with _verified_local_path(GENERATOR_FILE) as path:
-                    _generator = AudioSeal.load_generator(str(path))
+                    _generator = audioseal.load_generator(str(path), nbits=MESSAGE_BITS)
                 logger.info("AudioSeal generator loaded (revision %s)", AUDIOSEAL_REVISION[:12])
     return _generator
 
@@ -115,10 +133,9 @@ def load_detector():
     if _detector is None:
         with _lock:
             if _detector is None:
-                from audioseal import AudioSeal
-
+                audioseal = _audioseal()
                 with _verified_local_path(DETECTOR_FILE) as path:
-                    _detector = AudioSeal.load_detector(str(path))
+                    _detector = audioseal.load_detector(str(path), nbits=MESSAGE_BITS)
     return _detector
 
 
@@ -134,6 +151,10 @@ def watermark(samples: np.ndarray, sample_rate: int):
     the model works at 24 kHz. The worker's audio is 24 kHz, so it is watermarked at that rate directly.
     ``forward`` returns the input plus the watermark. A stream's tail chunk can be shorter than the
     generator's frame; it is zero-padded to the size of a regular chunk and trimmed back afterwards.
+
+    Chunks marked one by one and played in a row are recognised only when each is a whole number of the model's
+    320-sample steps (#23316): chunks of 18.75 steps scored 0.25 (share of samples judged marked), of 19 or 24 steps
+    1.000. The worker's stream batches whole 1920-sample frames; do not re-cut it to another size before marking.
     """
     if samples.shape[0] == 0:
         return samples.astype(np.float32), 0.0  # an empty chunk carries nothing to mark

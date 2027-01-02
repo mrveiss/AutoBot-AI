@@ -381,22 +381,20 @@ async def get_usage_statistics(current_user: Dict = Depends(get_current_user)):
 # Import new analytics modules (Issue #59 - Advanced Analytics & BI)
 # Import code analysis router (split to maintain <20 functions)
 # NOTE: analytics_monitoring.py removed in Issue #532 - monitoring endpoints consolidated in monitoring.py
-from api import (
-    analytics_agents,
-    analytics_behavior,
-    analytics_code,
-    analytics_cost,
-    analytics_export,
-)
+from api import analytics_code
+from api.analytics_agents import router as analytics_agents_router
+from api.analytics_behavior import router as analytics_behavior_router
+from api.analytics_cost import router as analytics_cost_router
+from api.analytics_export import router as analytics_export_router
 
 # Include sub-routers
 router.include_router(analytics_code.router)
 
 # Include Issue #59 sub-routers (Advanced Analytics & BI)
-router.include_router(analytics_cost.router)
-router.include_router(analytics_agents.router)
-router.include_router(analytics_export.router)
-router.include_router(analytics_behavior.router)
+router.include_router(analytics_cost_router)
+router.include_router(analytics_agents_router)
+router.include_router(analytics_export_router)
+router.include_router(analytics_behavior_router)
 
 # Set dependencies for sub-modules
 analytics_code.set_analytics_dependencies(analytics_controller, analytics_state)
