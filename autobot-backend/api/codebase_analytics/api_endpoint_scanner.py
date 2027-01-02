@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Dict, List, Set
 
 from api.codebase_analytics.comment_blanking import blank_comments
+from autobot_shared.api_routing import router_mounts as _router_mounts
 from autobot_shared.api_routing import router_prefixes as _routing
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.testfile_names import is_test_filename
@@ -48,7 +49,7 @@ CANCEL_CHECK_INTERVAL = 200
 
 # Backend patterns for FastAPI route decorators
 _ROUTER_DECORATOR_RE = re.compile(
-    r'@(?:router|app)\.(get|post|put|delete|patch)\s*\(\s*[\'"]([^\'"]+)[\'"]',
+    r'@(?:router|app)\.(get|post|put|delete|patch)\s*\(\s*[\'"]([^\'"]*)[\'"]',
     re.IGNORECASE,
 )
 
@@ -62,26 +63,12 @@ _file_router_prefix = _routing.file_router_prefix
 # Path parameter pattern for matching
 _PATH_PARAM_RE = re.compile(r"\{[^}]+\}")
 
-# Issue #1225: Router import detection patterns (hoisted from _compile_router_patterns)
+# Issue #1225: Router import detection pattern
 # from api.module import router as X_router
 _ROUTER_IMPORT_RE = re.compile(
     r"from\s+api\.(\w+)\s+import\s+router\s+as\s+(\w+_router)",
     re.MULTILINE,
 )
-# from api import module1, module2
-_IMPORT_MODULES_RE = re.compile(r"from\s+api\s+import\s+([^;\n]+)", re.MULTILINE)
-# router.include_router(X_router) or router.include_router(module.router)
-_INCLUDE_ROUTER_RE = re.compile(
-    r"router\.include_router\s*\(\s*(\w+(?:\.\w+)?)\s*\)",
-    re.MULTILINE,
-)
-# Issue #2652: Relative imports in subdirectory router files
-# from .subdir import module1, module2  OR  from . import module1
-_RELATIVE_IMPORT_RE = re.compile(
-    r"from\s+\.([\w.]*)\s+import\s+([^;\n\\]+)",
-    re.MULTILINE,
-)
-
 # Issue #1225: Tuple registry patterns (hoisted from _compile_config_tuple_patterns)
 _SIMPLE_TUPLE_RE = re.compile(
     r'\(\s*(\w+_router)\s*,\s*["\']([^"\']*)["\']',
@@ -187,6 +174,8 @@ class BackendEndpointScanner:
         self._module_prefix_map: Dict[str, str] = {}
         # #12945: resolved file -> prefix for registry-mounted routers outside api/
         self._external_router_prefixes: Dict[Path, str] = {}
+        # #12745: file -> every full prefix it is served at, directly or by include
+        self._mounted_prefixes: Dict[Path, List[str]] = {}
         # #14256: set by the caller when it stops waiting -- the run_full_analysis()
         # call this scan is part of used to run to completion in its executor
         # thread regardless, matching #12779's original duplicate-scan shape.
@@ -214,7 +203,9 @@ class BackendEndpointScanner:
 
         # #12945: routers the registries mount from outside api/ are scanned too,
         # otherwise their routes look missing to every frontend call that uses them.
-        self._external_router_prefixes = self._registry_router_files()
+        mounted = self._mounted_prefixes.items()
+        outside = {p: v[0] for p, v in mounted if not p.is_relative_to(self.backend_path)}
+        self._external_router_prefixes = {**self._registry_router_files(), **outside}
 
         # Second pass: scan all Python files
         scan_targets = list(self.backend_path.rglob("*.py")) + list(self._external_router_prefixes)
@@ -286,269 +277,20 @@ class BackendEndpointScanner:
             if file_path.exists():
                 self._parse_config_tuple_registry(file_path)
 
-        # Issue #552: Scan API files for include_router patterns to handle nested routers
-        # e.g., knowledge.py includes knowledge_vectorization and knowledge_boards
-        self._scan_include_router_patterns()
+        # Routers included by other routers carry every prefix on the way there (#552, #12745).
+        self._collect_mounted_prefixes(router_registry_path)
 
         logger.debug("Collected %d module prefix mappings", len(self._module_prefix_map))
 
-    def _compile_router_patterns(self):
-        """Return pre-compiled regex patterns for router import detection.
-
-        Issue #665: Extracted from _scan_include_router_patterns.
-        Issue #1225: Patterns hoisted to module level.
-        """
-        return _ROUTER_IMPORT_RE, _IMPORT_MODULES_RE, _INCLUDE_ROUTER_RE
-
-    def _extract_router_imports(
-        self,
-        content: str,
-        import_pattern: re.Pattern,
-        import_modules_pattern: re.Pattern,
-    ) -> tuple[dict[str, str], dict[str, str]]:
-        """
-        Extract router imports from file content.
-
-        Issue #665: Extracted from _scan_include_router_patterns to reduce function length.
-
-        Args:
-            content: File content to parse
-            import_pattern: Pattern for specific router imports
-            import_modules_pattern: Pattern for module imports
-
-        Returns:
-            Tuple of (imported_routers, imported_modules) dictionaries
-        """
-        # Find all imported routers from specific module imports
-        imported_routers: dict[str, str] = {}
-        for match in import_pattern.finditer(content):
-            module_name = match.group(1)  # e.g., "knowledge_vectorization"
-            router_var = match.group(2)  # e.g., "vectorization_router"
-            imported_routers[router_var] = module_name
-
-        # Find all module imports (e.g., from api import analytics_cost)
-        imported_modules: dict[str, str] = {}
-        for match in import_modules_pattern.finditer(content):
-            modules_str = match.group(1)
-            # Parse comma-separated module names
-            for mod in modules_str.split(","):
-                mod = mod.strip()
-                if mod:
-                    # module.router reference: analytics_cost.router -> analytics_cost
-                    imported_modules[f"{mod}.router"] = mod
-                    imported_modules[mod] = mod
-
-        return imported_routers, imported_modules
-
-    def _register_nested_router(
-        self,
-        child_module: str,
-        parent_prefix: str,
-        parent_module: str,
-        child_dir: str | None = None,
-    ) -> None:
-        """
-        Register nested router with parent's prefix if not already registered.
-
-        Issue #665: Extracted from _scan_include_router_patterns to reduce function length.
-        Issue #2652: Added child_dir for subdirectory router files (e.g., codebase_analytics/endpoints/).
-
-        Args:
-            child_module: Child module name to register
-            parent_prefix: Parent router's prefix to inherit
-            parent_module: Parent module name for logging
-            child_dir: Optional subdirectory path relative to api/ (e.g., "codebase_analytics/endpoints")
-        """
-        # Issue #552: Only inherit parent prefix if module doesn't have
-        # its own standalone registration (e.g., in feature_routers.py).
-        # This keeps a router that has its own registration from being
-        # mapped to a parent's prefix.
-        if child_module not in self._module_prefix_map:
-            # Child inherits parent's prefix
-            # Note: The child's own APIRouter(prefix=...) is handled separately
-            # in _get_file_router_prefix during scanning
-            self._module_prefix_map[child_module] = parent_prefix
-            self._module_prefix_map[f"api/{child_module}.py"] = parent_prefix
-            self._module_prefix_map[f"api.{child_module}"] = parent_prefix
-            # Issue #2652: Also register subdirectory path if provided
-            if child_dir:
-                subdir_key = f"api/{child_dir}/{child_module}.py"
-                self._module_prefix_map[subdir_key] = parent_prefix
-            logger.debug(
-                "Nested router: %s -> %s (from %s)",
-                child_module,
-                parent_prefix,
-                parent_module,
-            )
-        else:
-            # Issue #2652: Even if already registered by module name, ensure
-            # the subdirectory file path key is also registered so _get_module_prefix
-            # can resolve it via direct file path match.
-            if child_dir:
-                subdir_key = f"api/{child_dir}/{child_module}.py"
-                if subdir_key not in self._module_prefix_map:
-                    self._module_prefix_map[subdir_key] = self._module_prefix_map[child_module]
-            logger.debug(
-                "Skipping nested router %s (already registered at %s)",
-                child_module,
-                self._module_prefix_map[child_module],
-            )
-
-    def _extract_relative_imports(self, content: str, file_dir: Path) -> dict[str, str]:
-        """
-        Extract relative imports from subdirectory router files.
-
-        Issue #2652: Handles patterns like:
-        - from .endpoints import pattern_analysis, cache, call_graph
-        - from . import some_module
-
-        Args:
-            content: File content to parse
-            file_dir: Directory of the file being parsed (for resolving relative paths)
-
-        Returns:
-            Dict mapping router_ref -> child_module name
-        """
-        relative_modules: dict[str, str] = {}
-        for match in _RELATIVE_IMPORT_RE.finditer(content):
-            match.group(1).strip()  # e.g., "endpoints" or "" (unused)
-            names_str = match.group(2)
-            # Parse comma-separated names, ignoring parenthesised continuations
-            names = [n.strip().rstrip(")\\") for n in names_str.split(",")]
-            for name in names:
-                name = name.strip()
-                if not name or name.startswith("#"):
-                    continue
-                # Map both "name" and "name.router" so include_router(name.router) resolves
-                relative_modules[name] = name
-                relative_modules[f"{name}.router"] = name
-        return relative_modules
-
-    def _get_prefix_for_subdir_file(self, py_file: Path) -> tuple[str, str | None]:
-        """
-        Determine the parent prefix and child_dir for a subdirectory router file.
-
-        Issue #2652: For files like api/codebase_analytics/router.py, look up the
-        prefix for the parent package (api.codebase_analytics).
-
-        Args:
-            py_file: Path to the Python file being scanned
-
-        Returns:
-            Tuple of (parent_prefix, child_dir) where child_dir is the subdirectory
-            relative to api/ (e.g., "codebase_analytics/endpoints"), or None for top-level files.
-        """
+    def _collect_mounted_prefixes(self, router_registry_path: Path) -> None:
+        """Every prefix each served file is mounted at; none when the walk cannot read the tree."""
         try:
-            rel = py_file.relative_to(self.backend_path)
-        except ValueError:
-            return self.API_PREFIX, None
-
-        parts = rel.parts  # e.g., ("codebase_analytics", "router.py")
-        if len(parts) < 2:
-            # Top-level file — handled by existing logic
-            return self._module_prefix_map.get(py_file.stem, self.API_PREFIX), None
-
-        # Build module path keys to look up (most specific first)
-        # For api/codebase_analytics/endpoints/pattern_analysis.py:
-        #   try "api.codebase_analytics.endpoints", "api.codebase_analytics", "codebase_analytics"
-        package_parts = parts[:-1]  # directory components only
-        for depth in range(len(package_parts), 0, -1):
-            sub_module = ".".join(package_parts[:depth])
-            for key in (f"api.{sub_module}", sub_module):
-                if key in self._module_prefix_map:
-                    # child_dir is the subdirectory where child modules live
-                    child_dir = "/".join(package_parts)
-                    return self._module_prefix_map[key], child_dir
-
-        return self.API_PREFIX, "/".join(package_parts)
-
-    def _resolve_router_context(
-        self,
-        py_file: Path,
-        content: str,
-        import_pattern,
-        import_modules_pattern,
-    ) -> tuple:
-        """Resolve parent_module, parent_prefix, child_dir, and imported maps for one file.
-
-        Issue #2735: Extracted from _scan_include_router_patterns for length compliance.
-        Issue #2652: Handles both top-level and subdirectory router files.
-        Returns (parent_module, parent_prefix, child_dir, imported_routers, imported_modules).
-        """
-        is_subdirectory = py_file.parent != self.backend_path
-        parent_module = py_file.stem
-        if is_subdirectory:
-            parent_prefix, child_dir = self._get_prefix_for_subdir_file(py_file)
-            relative_modules = self._extract_relative_imports(content, py_file.parent)
-            imported_routers, imported_modules = self._extract_router_imports(
-                content, import_pattern, import_modules_pattern
-            )
-            imported_modules.update(relative_modules)
-        else:
-            parent_prefix = self._module_prefix_map.get(parent_module, self.API_PREFIX)
-            child_dir = None
-            imported_routers, imported_modules = self._extract_router_imports(
-                content, import_pattern, import_modules_pattern
-            )
-        return (
-            parent_module,
-            parent_prefix,
-            child_dir,
-            imported_routers,
-            imported_modules,
-        )
-
-    def _scan_include_router_patterns(self) -> None:
-        """
-        Scan API files for include_router patterns to map nested routers.
-
-        Issue #552: Handles cases like:
-        - knowledge.py includes knowledge_vectorization.py and knowledge_boards.py
-        - chat.py includes chat_sessions.py
-        - analytics.py includes analytics_cost.py (which has its own prefix="/cost")
-
-        Issue #2652: Extended to scan subdirectory router files so nested include_router
-        chains (e.g., codebase_analytics/router.py -> endpoints/pattern_analysis.py)
-        correctly populate _module_prefix_map with subdirectory file path keys.
-
-        These nested routers inherit the parent router's prefix, and may add their own.
-        """
-        if not self.backend_path.exists():
+            entries = _routing.registry_entries(router_registry_path)
+            mounts = _router_mounts.served_mounts(self.backend_dir, entries)
+        except Exception as e:
+            logger.warning("Nested router mounts not read, their parent prefixes are missing: %s", e)
             return
-
-        # Compile patterns (Issue #665: extracted)
-        import_pattern, import_modules_pattern, include_pattern = self._compile_router_patterns()
-
-        # Issue #2652: Use rglob to include subdirectory router files
-        for py_file in self.backend_path.rglob("*.py"):
-            if py_file.name.startswith("__"):
-                continue
-
-            try:
-                content = py_file.read_text(encoding="utf-8")
-                (
-                    parent_module,
-                    parent_prefix,
-                    child_dir,
-                    imported_routers,
-                    imported_modules,
-                ) = self._resolve_router_context(py_file, content, import_pattern, import_modules_pattern)
-
-                # Check which routers are included
-                for match in include_pattern.finditer(content):
-                    router_ref = match.group(1)  # e.g., "vectorization_router" or "pattern_analysis.router"
-                    child_module = imported_routers.get(router_ref) or imported_modules.get(router_ref)
-                    if child_module:
-                        # Register nested router (Issue #665: extracted, #2652: extended)
-                        self._register_nested_router(
-                            child_module,
-                            parent_prefix,
-                            parent_module,
-                            child_dir=child_dir,
-                        )
-
-            except Exception as e:
-                logger.debug("Error scanning include_router in %s: %s", py_file, e)
+        self._mounted_prefixes = {path: [self.API_PREFIX + p for p in found] for path, found in mounts.items()}
 
     def _parse_router_registry(self, file_path: Path) -> None:
         """Parse a router registry file to extract module -> prefix mappings.
@@ -795,41 +537,38 @@ class BackendEndpointScanner:
                 # Fall back to regex
                 endpoints.extend(self._scan_with_regex(content, file_path))
 
-            # Get the module prefix from router registry (includes /api)
-            module_prefix = self._get_module_prefix(file_path)
-
-            # Get file-level router prefix (from APIRouter(prefix=...))
-            file_prefix = self._get_file_router_prefix(content)
-
-            # Apply prefixes to build full API path
-            for ep in endpoints:
-                # Start with the endpoint path from decorator
-                endpoint_path = ep.path
-
-                # Apply file-level router prefix if present
-                if file_prefix and not endpoint_path.startswith(file_prefix):
-                    endpoint_path = file_prefix + endpoint_path
-                    ep.router_prefix = file_prefix
-
-                # Apply module prefix if path doesn't already have /api
-                if not endpoint_path.startswith("/api"):
-                    ep.path = module_prefix + endpoint_path
-                else:
-                    ep.path = endpoint_path
-
-                # Store the full router prefix for reference
-                if ep.router_prefix is None:
-                    ep.router_prefix = module_prefix
+            self._apply_prefixes(endpoints, file_path, content)
 
         except Exception as e:
             logger.debug("Error scanning file %s: %s", file_path, e)
 
         return endpoints
 
+    def _apply_prefixes(self, endpoints: List[APIEndpointItem], file_path: Path, content: str) -> None:
+        """Turn each declared route path into the paths it is served at, one per mount of its file."""
+        # Both come from the router registry and include /api.
+        mounts = self._mounted_prefixes.get(file_path) or [self._get_module_prefix(file_path)]
+        file_prefix = self._get_file_router_prefix(content)
+
+        served: Dict[tuple, APIEndpointItem] = {}
+        for ep in endpoints:
+            # The prefix of the route's own router; the file's only when the reader could not tell.
+            prefix = file_prefix if ep.router_prefix is None else ep.router_prefix
+            path = ep.path
+            if prefix and not path.startswith(prefix):
+                path = prefix + path
+            for mount in mounts:
+                # A whole segment: "/api-keys" is not under "/api".
+                full = path if path == "/api" or path.startswith("/api/") else mount + path
+                update = {"path": full, "router_prefix": prefix or mount}
+                served.setdefault((ep.method, full, ep.line_number), ep.model_copy(update=update))
+        endpoints[:] = served.values()
+
     def _scan_with_ast(self, tree: ast.AST, file_path: Path, lines: List[str]) -> List[APIEndpointItem]:
         """Scan using AST for accurate decorator detection."""
         endpoints: List[APIEndpointItem] = []
         relative_path = str(file_path.relative_to(self.project_root))
+        router_prefixes = _routing.declared_router_prefixes(tree)
 
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -838,7 +577,8 @@ class BackendEndpointScanner:
             for decorator in node.decorator_list:
                 endpoint = self._parse_decorator(decorator, node, relative_path)
                 if endpoint:
-                    endpoints.append(endpoint)
+                    own = router_prefixes.get(getattr(decorator.func.value, "id", None), [None])
+                    endpoints.extend(endpoint.model_copy(update={"router_prefix": prefix}) for prefix in own)
 
         return endpoints
 
@@ -862,10 +602,11 @@ class BackendEndpointScanner:
                 path = None
                 if decorator.args:
                     first_arg = decorator.args[0]
-                    if isinstance(first_arg, ast.Constant):
-                        path = str(first_arg.value)
+                    if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str):
+                        path = first_arg.value
 
-                if path:
+                # "" is a declared path (the router's prefix itself); None is one that cannot be read.
+                if path is not None:
                     return APIEndpointItem(
                         method=method,
                         path=path,

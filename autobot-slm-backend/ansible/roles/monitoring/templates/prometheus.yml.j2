@@ -57,14 +57,40 @@ scrape_configs:
   # (autobot-monitoring/alerts-cgroup-memory.yml) can only ever fire for units
   # on THOSE two hosts, never for a service that runs only on one of these
   # fleet nodes.
+  # #24628: one entry per distinct address (hosts sharing one are one machine), labelled with
+  # the names the SLM shows and the declared roles (else the roles it has); the
+  # multi-machine dashboard reads both.
   - job_name: "node"
     static_configs:
-      - targets:
+{% set machines = namespace(addresses=[]) %}
 {% for host in groups.get('slm_nodes', []) %}
-          - "{{ hostvars[host]['ansible_host'] }}:{{ node_exporter_port }}"
+{% if hostvars[host]['ansible_host'] not in machines.addresses %}
+{% set machines.addresses = machines.addresses + [hostvars[host]['ansible_host']] %}
+{% endif %}
+{% endfor %}
+{% for address in machines.addresses %}
+{% set machine = namespace(names=[], roles=[]) %}
+{% for host in groups.get('slm_nodes', []) if hostvars[host]['ansible_host'] == address %}
+{% set node = hostvars[host] %}
+{% set name = node.get('node_hostname') or host %}
+{% if name not in machine.names %}
+{% set machine.names = machine.names + [name] %}
+{% endif %}
+{% for role in node.get('node_roles_declared') or node.get('node_roles') or [] %}
+{% if role not in machine.roles %}
+{% set machine.roles = machine.roles + [role] %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+      - targets: ["{{ address }}:{{ node_exporter_port }}"]
+        labels:
+          node_name: {{ machine.names | join(', ') | to_json(ensure_ascii=False) }}
+{% if machine.roles %}
+          node_roles: {{ machine.roles | join(',') | to_json(ensure_ascii=False) }}
+{% endif %}
 {% endfor %}
 {% if groups.get('slm_nodes', []) | length == 0 %}
-          - "{{ monitoring_local_host }}:{{ node_exporter_port }}"
+      - targets: ["{{ monitoring_local_host }}:{{ node_exporter_port }}"]
 {% endif %}
 
   # AutoBot backend metrics — the target depends on TOPOLOGY (#14315).

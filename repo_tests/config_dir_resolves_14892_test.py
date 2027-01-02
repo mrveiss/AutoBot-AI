@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -143,27 +144,36 @@ _KNOWN_ABSENT_CONFIG_FILES = {
 
 
 @functools.lru_cache(maxsize=1)
-def _iter_named_config_files() -> list[tuple[Path, int, str]]:
-    """Every config filename a consumer names literally through the constant.
+def _sweep() -> tuple[list[tuple[Path, int, str]], set[tuple[str, str]]]:
+    """One pass over the swept trees: the config files named through the constant, and the start-folder literals.
+
+    Memoised (#20814): several tests read one pass. Only the findings are kept (#23051): holding every parsed
+    tree grew the pytest worker by about 2 GB, for the rest of its run.
+    """
+    named: list[tuple[Path, int, str]] = []
+    literals: set[tuple[str, str]] = set()
+    for source, tree_ast in _swept_modules():
+        named.extend(_named_in_module(source, tree_ast))
+        relative = source.relative_to(project_root())
+        if relative.parts[0] in ("autobot-backend", "autobot_shared") and not _is_test_module(relative):
+            literals.update((relative.as_posix(), literal) for literal in _start_folder_literals(tree_ast))
+    return named, literals
+
+
+def _named_in_module(source: Path, tree_ast: ast.AST) -> Iterator[tuple[Path, int, str]]:
+    """Every config filename a module names literally through the constant.
 
     Parsed rather than grepped: this module and several consumers discuss these
     call shapes in prose, and a line regex cannot tell a docstring from a call.
-
-    Memoised (#20814): 3 tests read the same sweep.
     """
-    found: list[tuple[Path, int, str]] = []
-    for source, tree_ast in _swept_modules():
-        for node in ast.walk(tree_ast):
-            named = _named_config_file(node)
-            if named is not None:
-                found.append((source, node.lineno, named))
-    return found
+    for node in ast.walk(tree_ast):
+        named = _named_config_file(node)
+        if named is not None:
+            yield source, node.lineno, named
 
 
-@functools.lru_cache(maxsize=1)
-def _swept_modules() -> list[tuple[Path, ast.Module]]:
-    """Every parsed module of the swept trees."""
-    modules: list[tuple[Path, ast.Module]] = []
+def _swept_modules() -> Iterator[tuple[Path, ast.Module]]:
+    """Every parsed module of the swept trees, one at a time."""
     for tree in _SWEPT_TREES:
         scan_root = project_root() / tree
         for source in sorted(scan_root.rglob("*.py")):
@@ -172,10 +182,10 @@ def _swept_modules() -> list[tuple[Path, ast.Module]]:
             if "node_modules" in source.relative_to(scan_root).parts:
                 continue
             try:
-                modules.append((source, parse_cache.parse(source.read_text(encoding="utf-8"))))
+                tree_ast = parse_cache.parse(source.read_text(encoding="utf-8"))
             except SyntaxError:  # pragma: no cover - a broken file is another gate's failure
                 continue
-    return modules
+            yield source, tree_ast
 
 
 def _is_path_attribute(node: ast.AST, attr: str) -> bool:
@@ -221,14 +231,14 @@ class TestEveryNamedConfigFileExists:
         renaming a swept tree — would leave the assertion below iterating an
         empty list and reporting success.
         """
-        found = _iter_named_config_files()
+        found, _ = _sweep()
         assert len(found) >= 5, f"the CONFIG_DIR consumer sweep found {len(found)} call sites; it has always found more"
         assert (
             len({relative for _, _, relative in found}) >= 5
         ), "distinct filenames, not one consumer matched five times"
 
     def test_no_consumer_names_a_config_file_that_is_absent(self) -> None:
-        found = _iter_named_config_files()
+        found, _ = _sweep()
         assert found, "empty sweep — see test_the_sweep_finds_consumers_at_all"
         missing = sorted(
             f"{source.relative_to(project_root())}:{lineno} names {relative!r}"
@@ -239,7 +249,7 @@ class TestEveryNamedConfigFileExists:
 
     def test_the_known_absent_files_are_still_absent_and_still_named(self) -> None:
         """The exemption shrinks or fails; it never quietly outlives its cause."""
-        named = {relative for _, _, relative in _iter_named_config_files()}
+        named = {relative for _, _, relative in _sweep()[0]}
         for relative in sorted(_KNOWN_ABSENT_CONFIG_FILES):
             assert relative in named, f"{relative} is no longer named by any consumer — drop it from the exemption"
             assert not PATH.get_config_path(
@@ -290,14 +300,7 @@ class TestNoConfigPathDependsOnTheStartFolder:
         assert _start_folder_literals(parse_cache.parse(source)) == {"config/a.yaml", "./config/c.json"}
 
     def test_no_new_start_folder_config_literal(self) -> None:
-        root = project_root()
-        found = {
-            (source.relative_to(root).as_posix(), literal)
-            for source, tree_ast in _swept_modules()
-            if source.relative_to(root).parts[0] in ("autobot-backend", "autobot_shared")
-            and not _is_test_module(source.relative_to(root))
-            for literal in _start_folder_literals(tree_ast)
-        }
+        _, found = _sweep()
         assert found == _KNOWN_START_FOLDER_LITERALS, (
             "a config path that depends on the folder the process started in (anchor it on PATH.BACKEND_DIR "
             "or PATH.get_config_path), or a known one that is gone (drop its entry)"
