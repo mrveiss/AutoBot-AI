@@ -19,7 +19,13 @@ from code_intelligence.shared.scope_walk import NodeContext, dotted_name, pipeli
 
 BLOCKING_CLIENT, ASYNC_CLIENT, UNTYPED_CLIENT = "sync", "async", "unknown"
 
-_CLIENT_NAME_RE = re.compile(r"(^|_)(redis|redis_client|redis_conn|redis_db)$")
+# ``redis`` alone or followed by what it is or which database it is for, never ``redis_url`` or ``redis_config``.
+_CLIENT_NAME_RE = re.compile(
+    r"(^|_)redis(_(client|conn|connection|db|main|analytics|cache|sessions|knowledge|metrics|vectors|logs|"
+    r"workflows|locks|prompts))?(_client)?$"
+)
+# A getter of this name from elsewhere hands out a client whose type the file does not show.
+_BARE_GETTERS = frozenset({"get_redis", "_get_redis"})
 _SYNC_GETTER_RE = re.compile(r"get_\w+_redis$")
 _NOT_A_CLIENT = (ast.Dict, ast.List, ast.Set, ast.Tuple, ast.DictComp, ast.ListComp)
 
@@ -92,6 +98,7 @@ class RedisClients:
         self._returns: Dict[Tuple[int, str], Set[str]] = {}
         self._not_clients: Set[Tuple[int, str]] = set()
         self._locals = _local_names(contexts)
+        self._defined = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         self.pipelines: Set[str] = pipeline_names(tree)
         self._sync_pipelines: Set[str] = set()
         assigned = [pair for each in contexts for pair in self._assigned(each)]
@@ -153,9 +160,13 @@ class RedisClients:
             return set().union(*(self._kinds_of(function, part) for part in parts))
         if isinstance(value, ast.Call):
             kind = _factory_kind(value)
-            return {kind} if kind else self._wrapper_kinds(function, value)
+            return {kind} if kind else self._wrapper_kinds(function, value) or self._outside_getter(value)
         name = dotted_name(value)
         return self._lookup(function, name) if name else set()
+
+    def _outside_getter(self, call: ast.Call) -> Set[str]:
+        last = (get_call_name(call) or "").rsplit(".", 1)[-1]
+        return {UNTYPED_CLIENT} if last in _BARE_GETTERS - self._defined else set()
 
     def _wrapper_kinds(self, function: ast.AST | None, call: ast.Call) -> Set[str]:
         """What a function of this file, or a method of this class, returns."""

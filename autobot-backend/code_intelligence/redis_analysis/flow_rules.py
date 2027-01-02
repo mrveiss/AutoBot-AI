@@ -70,41 +70,50 @@ def _takes_a_lock(nodes: List[ast.AST]) -> bool:
     return False
 
 
-def _result(
-    file_path: str, read: RedisOperation, write: RedisOperation, source_lines: List[str], stampede: bool
+def _finding(
+    file_path: str, read: RedisOperation, write: RedisOperation, source_lines: List[str], **said
 ) -> RedisOptimizationResult:
-    common = dict(
+    """A finding over the lines from the read to the write."""
+    return RedisOptimizationResult(
         severity=OptimizationSeverity.MEDIUM,
         file_path=file_path,
         line_start=read.line_number,
         line_end=write.line_number,
         current_code="\n".join(source_lines[read.line_number - 1 : write.line_number]),
         operations_affected=[read, write],
+        **said,
     )
+
+
+def _result(
+    file_path: str, read: RedisOperation, write: RedisOperation, source_lines: List[str], stampede: bool
+) -> RedisOptimizationResult:
     if stampede:
-        return RedisOptimizationResult(
+        return _finding(
+            file_path,
+            read,
+            write,
+            source_lines,
             optimization_type=RedisOptimizationType.CACHE_STAMPEDE_RISK,
             description="Potential cache stampede pattern: GET miss -> compute -> SET without lock",
-            suggestion=(
-                "Use distributed lock (SETNX) or probabilistic early expiration. "
-                "Consider redis-py's lock() context manager."
-            ),
+            suggestion="Use distributed lock (SETNX) or probabilistic early expiration. "
+            "Consider redis-py's lock() context manager.",
             estimated_improvement="Prevents thundering herd on cache miss",
             optimized_code=stampede_example(),
             metrics={"risk_type": "cache_stampede"},
-            **common,
         )
-    return RedisOptimizationResult(
+    return _finding(
+        file_path,
+        read,
+        write,
+        source_lines,
         optimization_type=RedisOptimizationType.READ_MODIFY_WRITE,
         description="Read-modify-write pattern detected (GET followed by SET)",
-        suggestion=(
-            "Consider using Lua script for atomic operation, or "
-            "WATCH/MULTI/EXEC transaction, or built-in atomic commands like INCR, GETSET"
-        ),
+        suggestion="Consider using Lua script for atomic operation, or "
+        "WATCH/MULTI/EXEC transaction, or built-in atomic commands like INCR, GETSET",
         estimated_improvement="Eliminates race condition window, atomic operation",
         optimized_code=lua_example(),
         metrics={"race_window_lines": write.line_number - read.line_number},
-        **common,
     )
 
 

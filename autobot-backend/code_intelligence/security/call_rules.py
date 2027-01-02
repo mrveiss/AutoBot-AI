@@ -5,10 +5,10 @@
 """Rules about a whole module: file paths, weak ciphers, debug flags, weak randomness (#24524)."""
 
 import ast
-from typing import Iterator, List, Set, Tuple
+from typing import Dict, Iterator, List, Set, Tuple
 
 from code_intelligence.shared.ast_names import get_call_name
-from code_intelligence.shared.scope_walk import dotted_name, iter_in_context, walk_own_scope
+from code_intelligence.shared.scope_walk import NodeContext, dotted_name, iter_in_context, walk_own_scope
 
 from .constants import (
     DEBUG_MODE_VARS,
@@ -22,6 +22,7 @@ from .finding import SecurityFinding, build_security_finding
 _CIPHERS = {"DES3": "3des", "DES": "des", "ARC4": "rc4", "Blowfish": "blowfish"}
 _SENSITIVE_WORDS = frozenset({"token", "secret", "password", "key", "nonce", "salt", "otp", "session"})
 _PATH_CLEANERS = frozenset({"abspath", "basename", "realpath", "secure_filename"})
+_OPENERS = frozenset(f"{module}.open" for module in ("io", "aiofiles", "gzip", "bz2", "lzma", "codecs", "os"))
 
 
 def _is_fixed(node: ast.expr) -> bool:
@@ -48,16 +49,16 @@ def _is_text_safe(node: ast.expr) -> bool:
 
 
 def _opened_path(call: ast.Call) -> ast.expr | None:
-    """The path given to ``open``, ``io.open``, ``aiofiles.open`` or ``Path(...).open``."""
+    """The path given to ``open``, a module's ``open`` (``_OPENERS``) or ``Path(...).open``."""
     func = call.func
     if isinstance(func, ast.Attribute) and func.attr == "open" and isinstance(func.value, ast.Call):
         owner = func.value
         return owner.args[0] if dotted_name(owner.func) in {"Path", "pathlib.Path"} and owner.args else None
-    if dotted_name(func) not in {"open", "io.open", "aiofiles.open"}:
+    if dotted_name(func) not in _OPENERS | {"open"}:
         return None
     if call.args:
         return call.args[0]
-    return next((keyword.value for keyword in call.keywords if keyword.arg == "file"), None)
+    return next((keyword.value for keyword in call.keywords if keyword.arg in {"file", "filename", "path"}), None)
 
 
 def find_path_traversal(file_path: str, lines: List[str], tree: ast.AST) -> Iterator[SecurityFinding]:
@@ -82,7 +83,10 @@ def find_path_traversal(file_path: str, lines: List[str], tree: ast.AST) -> Iter
 
 
 def _imported_ciphers(node: ast.AST) -> Iterator[str]:
-    if isinstance(node, ast.ImportFrom) and node.module == "Crypto.Cipher":
+    if isinstance(node, ast.Import):
+        dotted = (alias.name.rpartition(".") for alias in node.names)
+        yield from (name for package, _, name in dotted if package == "Crypto.Cipher" and name in _CIPHERS)
+    elif isinstance(node, ast.ImportFrom) and node.module == "Crypto.Cipher":
         yield from (alias.name for alias in node.names if alias.name in _CIPHERS)
     elif isinstance(node, ast.Attribute) and node.attr in _CIPHERS and dotted_name(node.value) == "Crypto.Cipher":
         yield node.attr
@@ -116,9 +120,13 @@ def _settings_statements(node: ast.AST) -> Iterator[ast.AST]:
 
 
 def find_debug_enabled(file_path: str, lines: List[str], tree: ast.AST) -> Iterator[SecurityFinding]:
-    """``DEBUG = True`` at module level or in a settings class."""
+    """``DEBUG = True`` or ``DEBUG = 1`` at module level or in a settings class."""
     for node in _settings_statements(tree):
-        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Constant) or node.value.value is not True:
+        if (
+            not isinstance(node, ast.Assign)
+            or not isinstance(node.value, ast.Constant)
+            or node.value.value not in (True, 1)
+        ):
             continue
         if any(isinstance(t, ast.Name) and t.id.upper() in DEBUG_MODE_VARS for t in node.targets):
             yield build_security_finding(
@@ -148,16 +156,50 @@ def _destinations(node: ast.AST, function: ast.AST | None) -> List[str]:
     return []
 
 
+def _plain_assignments(contexts: List[NodeContext]) -> Dict[Tuple[int, str], List[ast.expr]]:
+    """``(scope, name) -> values`` assigned to each plain name."""
+    values: Dict[Tuple[int, str], List[ast.expr]] = {}
+    for each in contexts:
+        node = each.node
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    values.setdefault((id(each.function), target.id), []).append(node.value)
+    return values
+
+
+def _names_carried(node: ast.AST) -> Iterator[str]:
+    """Names whose value goes into *node*; one that only picks an element by position does not."""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        yield node.id
+    for child in ast.iter_child_nodes(node):
+        if not (isinstance(node, ast.Subscript) and child is node.slice):
+            yield from _names_carried(child)
+
+
+def _calls_behind(holder: ast.AST, scope: int, values: Dict[Tuple[int, str], List[ast.expr]]) -> Iterator[int]:
+    """Ids of the calls in *holder*, and in what was assigned to the names it carries."""
+    pending, seen = [holder], set()
+    while pending:
+        node = pending.pop()
+        yield from (id(child) for child in ast.walk(node) if isinstance(child, ast.Call))
+        for name in set(_names_carried(node)) - seen:
+            seen.add(name)
+            pending.extend(values.get((scope, name), []))
+
+
 def _sensitive_values(tree: ast.AST) -> Set[int]:
     """Ids of the calls whose result is stored or returned as something secret."""
     found: Set[int] = set()
-    for each in iter_in_context(tree):
+    contexts = list(iter_in_context(tree))
+    values = _plain_assignments(contexts)
+    for each in contexts:
         pairs: List[Tuple[str, ast.AST]] = [(name, each.node) for name in _destinations(each.node, each.function)]
         if isinstance(each.node, ast.Dict):
             pairs = [(str(getattr(k, "value", "")), v) for k, v in zip(each.node.keys, each.node.values)]
         for name, holder in pairs:
             if _SENSITIVE_WORDS & set(name.lower().split("_")):
-                found.update(id(child) for child in ast.walk(holder) if isinstance(child, ast.Call))
+                found.update(_calls_behind(holder, id(each.function), values))
     return found
 
 

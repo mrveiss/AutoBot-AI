@@ -277,7 +277,10 @@ def _grows_across_iterations(name: str, loop: ast.AST) -> bool:
 
 def _starts_as_text(name: str, scope: ast.AST) -> bool:
     return any(
-        isinstance(node, ast.Assign) and name in bound_names(node) and _is_text(node.value)
+        isinstance(node, (ast.Assign, ast.AnnAssign))
+        and name in bound_names(node)
+        and node.value is not None
+        and _is_text(node.value)
         for node in walk_own_scope(scope)
     )
 

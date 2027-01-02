@@ -52,7 +52,7 @@ _FALSE = [
     ("path_traversal", 'open(path, "r+b")\n'),
     ("path_traversal", 'warn_fail_open(f"no {name}")\n'),
     ("path_traversal", 'webbrowser.open(f"http://{host}")\n'),
-    ("path_traversal", "os.open(lock_dir + name, 0)\n"),
+    ("path_traversal", "os.open(LOCK_PATH, 0)\n"),
     ("debug_mode_enabled", 'class Level(Enum):\n    DEBUG = "debug"\n'),
     ("debug_mode_enabled", "def f():\n    DEBUG = True\n"),
     (

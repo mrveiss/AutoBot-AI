@@ -55,6 +55,7 @@ BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE = {
     "subprocess.run": ("Use asyncio.create_subprocess_exec()", 0.92, True),
     "subprocess.call": ("Use asyncio.create_subprocess_exec()", 0.92, True),
     "subprocess.check_output": ("Use asyncio.create_subprocess_exec()", 0.92, True),
+    "subprocess.check_call": ("Use asyncio.create_subprocess_exec()", 0.92, True),
     "subprocess.Popen": ("Use asyncio.create_subprocess_exec()", 0.88, True),
     # Database - sync drivers
     "sqlite3.connect": ("Use aiosqlite for async SQLite", 0.90, True),

@@ -19,7 +19,13 @@ from .constants import SecuritySeverity, VulnerabilityType
 from .finding import SecurityFinding, build_security_finding
 
 _SQL_CALLS = frozenset({"execute", "executemany", "executescript", "raw", "rawquery"})
-_SQL_WORD_RE = re.compile(r"(?i)\b(select|insert|update|delete|drop|alter|create|pragma|from|where)\b")
+_SQL_WORDS = (
+    "select insert update delete drop alter create pragma from where truncate grant revoke set vacuum show "
+    "replace merge upsert copy explain analyze reindex attach detach savepoint rollback release lock call "
+    "refresh listen notify reset exec declare fetch prepare deallocate cluster checkpoint discard describe "
+    "rename comment"
+)
+_SQL_WORD_RE = re.compile(rf"(?i)\b({'|'.join(_SQL_WORDS.split())})\b")
 
 
 def _is_safe(node: ast.expr, safe: Set[str]) -> bool:

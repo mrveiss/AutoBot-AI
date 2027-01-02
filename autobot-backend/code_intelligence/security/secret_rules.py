@@ -4,8 +4,9 @@
 # Author: mrveiss
 """Credentials written into code, judged on the string values the code assigns (#24524).
 
-Comments, docstrings, interpolated strings and call results (``input()``,
-``getpass()``, ``os.getenv()``) are not values written into the code.
+Comments, docstrings and call results (``input()``, ``getpass()``,
+``os.getenv()``) are not values written into the code. An f-string is judged on
+its written text, each interpolated part standing as ``{}``.
 """
 
 import ast
@@ -81,7 +82,7 @@ def _enum_values(tree: ast.AST) -> Set[int]:
 
 
 def _skipped_strings(tree: ast.AST) -> Set[int]:
-    """Docstrings, bare strings and the literal parts of f-strings."""
+    """Docstrings, bare strings and the literal parts of f-strings, which are read as one text."""
     found: Set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr):
@@ -107,15 +108,23 @@ def _named_secrets(tree: ast.AST) -> Iterator[Tuple[ast.expr, VulnerabilityType,
                     yield value, vuln_type, cwe_id
 
 
+def _written_text(node: ast.AST) -> str | None:
+    """The string *node* writes out; an interpolated part of an f-string stands as ``{}``."""
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else "{}" for part in node.values)
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
 def _valued_secrets(tree: ast.AST) -> Iterator[Tuple[ast.expr, VulnerabilityType, str]]:
     """Strings that are a secret whatever their name: a key body, a URL with a password."""
     skipped = _skipped_strings(tree)
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Constant) or not isinstance(node.value, str) or id(node) in skipped:
+        text = _written_text(node)
+        if text is None or id(node) in skipped:
             continue
-        if _PRIVATE_KEY_RE.search(node.value):
+        if _PRIVATE_KEY_RE.search(text):
             yield node, VulnerabilityType.HARDCODED_SECRET, "CWE-321"
-        url = _DB_URL_RE.search(node.value)
+        url = _DB_URL_RE.search(text)
         if url and not _is_example(url.group("password")):
             if not any(mark in url.group().lower() for mark in PLACEHOLDER_PATTERNS):
                 yield node, VulnerabilityType.HARDCODED_PASSWORD, "CWE-259"

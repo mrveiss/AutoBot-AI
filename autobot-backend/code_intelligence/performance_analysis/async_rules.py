@@ -5,7 +5,7 @@
 """Rules about async functions: calls that block the event loop, awaits that could run together."""
 
 import ast
-from typing import Iterator, List, Set, Tuple
+from typing import Dict, Iterator, List, Set, Tuple
 
 from code_intelligence.shared.ast_names import get_call_name
 from code_intelligence.shared.scope_walk import NodeContext, Run, dotted_name, independent_runs, read_names
@@ -32,6 +32,23 @@ def _blocking_match(name: str) -> Tuple[str, float] | None:
     if len(parts) >= 2 and parts[-2] in _CURSOR_NAMES and parts[-1] in _CURSOR_METHODS:
         return "Use an async database driver", 0.6
     return None
+
+
+def _import_aliases(contexts: List[NodeContext]) -> Dict[str, str]:
+    """``local name -> imported name`` for ``import x as y`` and ``from x import y``."""
+    aliases: Dict[str, str] = {}
+    for each in contexts:
+        node = each.node
+        if isinstance(node, ast.Import):
+            aliases.update({alias.asname: alias.name for alias in node.names if alias.asname})
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            aliases.update({alias.asname or alias.name: f"{node.module}.{alias.name}" for alias in node.names})
+    return aliases
+
+
+def _imported_name(name: str, aliases: Dict[str, str]) -> str:
+    head, dot, rest = name.partition(".")
+    return aliases.get(head, head) + dot + rest
 
 
 def _sleep_issue(ctx: RuleContext, call: ast.Call) -> PerformanceIssue:
@@ -69,11 +86,13 @@ def _blocking_issue(ctx: RuleContext, call: ast.Call, name: str, match: Tuple[st
 def find_calls_blocking_the_loop(ctx: RuleContext, contexts: List[NodeContext]) -> Iterator[PerformanceIssue]:
     """Un-awaited blocking calls made by an async function itself, not by a function nested in it."""
     awaited: Set[int] = {id(each.node.value) for each in contexts if isinstance(each.node, ast.Await)}
+    aliases = _import_aliases(contexts)
     for each in contexts:
         call = each.node
         if not isinstance(each.function, ast.AsyncFunctionDef) or not isinstance(call, ast.Call) or id(call) in awaited:
             continue
         name = dotted_name(call.func)  # ``Path(p).open`` has none and is not the builtin
+        name = _imported_name(name, aliases) if name else None
         match = _blocking_match(name) if name else None
         if name == "time.sleep":
             yield _sleep_issue(ctx, call)
