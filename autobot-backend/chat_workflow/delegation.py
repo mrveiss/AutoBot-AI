@@ -62,6 +62,7 @@ from autobot_shared import tool_catalogue as _tc
 from autobot_shared.ai_lines import DECLARED_CATEGORIES_KEY
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from chat_workflow.run_authority import NO_INHERITANCE, Inheritance, gated_tools
 from chat_workflow.session_role import DEFAULT_AUTH_ROLE
 
@@ -317,14 +318,18 @@ def _delegation_choice(params: Dict[str, Any], ctx: Any) -> "tuple[str, str, int
     return params.get("agent_type", "research_agent"), params.get("engine", "claude_code"), depth
 
 
+#: What the model and the user read of a failed subtask: the exception's own text may name hosts, paths or keys.
+DELEGATION_FAILED_TEXT = "Delegation failed: the subtask could not be run. The server log names the failure."
+
+
 def _failed_delegation(task: str, exc: Exception, execution_results: list):
     """Record a failed subtask; the error message the user sees."""
     from async_chat_workflow import WorkflowMessage
 
-    logger.warning("[GH#11207] Delegation failed: %s", exc)
-    execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": str(exc)})
+    logger.warning("[GH#11207] Delegation failed: %s", describe_failure(exc))
+    execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": DELEGATION_FAILED_TEXT})
     metadata = {"message_type": "delegate_tool", "error": True}
-    return WorkflowMessage(type="error", content=f"Delegation failed: {exc}", metadata=metadata)
+    return WorkflowMessage(type="error", content=DELEGATION_FAILED_TEXT, metadata=metadata)
 
 
 def _completed_delegation(task: str, agent_type: str, engine: str, result: str, execution_results: list):

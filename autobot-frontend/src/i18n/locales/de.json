@@ -643,7 +643,8 @@
     },
     "knowledgeLookup": {
       "found": "Es ist kein Sprachmodell verfügbar. Diese Textstellen aus der Wissensdatenbank passen zu Ihrer Frage:",
-      "nothingFound": "Es ist kein Sprachmodell verfügbar, und die Wissensdatenbank enthält keine passende Textstelle, die angezeigt werden kann."
+      "nothingFound": "Es ist kein Sprachmodell verfügbar, und die Wissensdatenbank enthält keine passende Textstelle, die angezeigt werden kann.",
+      "partial": "Ein Teil der Suche ist fehlgeschlagen, daher sind dies möglicherweise nicht alle passenden Textstellen."
     },
     "attachmentNotice": {
       "unavailable": "Eine angehängte Datei wurde in dieser Unterhaltung nicht gefunden und wurde nicht verwendet.",

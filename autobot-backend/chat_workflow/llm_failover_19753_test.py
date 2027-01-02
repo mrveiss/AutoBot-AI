@@ -20,10 +20,12 @@ import aiohttp
 import pytest
 
 from async_chat_workflow import WorkflowMessage
+from chat_workflow.llm_failover import REFUSED_TEXT, IterationCall, _unanswered_items
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.models import LLMIterationContext
 from llm_shared.fallback_chain import FallbackChain, FallbackChainManager
 from llm_shared.models import LLMResponse
+from llm_shared.provider_error_category import ProviderErrorCategory, ProviderFailure
 from testkit.fake_http_client import FakeHttpClient, FakeReply, FakeStreamBody, ollama_chunk
 
 COORDINATOR = "llm_shared.model_fallback_coordinator"
@@ -251,8 +253,53 @@ async def test_an_error_nobody_can_fix_by_switching_model_is_surfaced():
     http, registry = FakeHttpClient(FakeReply(400)), _registry()
     with _world(registry):
         items = await _run(http, _ctx())
-    assert _texts(items) == ["LLM service error: 400"]
+    assert _texts(items) == [REFUSED_TEXT]
     assert registry.asked == []
+
+
+#: What a turn that has not acted shows for each kind of failure. A new category must be given a line here.
+_UNANSWERED = {
+    ProviderErrorCategory.NETWORK: "lookup",
+    ProviderErrorCategory.TIMEOUT: "lookup",
+    ProviderErrorCategory.PROVIDER_UNAVAILABLE: "lookup",
+    ProviderErrorCategory.AUTHENTICATION: "lookup",
+    ProviderErrorCategory.RATE_LIMIT: "lookup",
+    ProviderErrorCategory.BILLING: "lookup",
+    ProviderErrorCategory.PERMANENT: "refused",
+    ProviderErrorCategory.UNKNOWN: "original",
+}
+
+
+def test_every_failure_category_is_classified():
+    assert set(_UNANSWERED) == set(ProviderErrorCategory)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("category", "status", "shown"),
+    [pytest.param(category, None, shown, id=category.value) for category, shown in _UNANSWERED.items()]
+    + [
+        pytest.param(ProviderErrorCategory.PERMANENT, 404, "lookup", id="model-not-found"),
+        pytest.param(ProviderErrorCategory.PERMANENT, 413, "refused", id="too-large"),
+    ],
+)
+async def test_only_a_model_out_of_reach_gets_the_knowledge_lookup(category, status, shown):
+    call = IterationCall(manager=None, ctx=_ctx(), iteration=1, prompt="hello")
+    failure = ProviderFailure(category, "raw provider words", status=status)
+
+    with patch(f"{SEAM}.lookup_items", AsyncMock(return_value=["the lookup"])) as lookup:
+        items = await _unanswered_items(call, failure)
+
+    if shown == "lookup":
+        assert items == ["the lookup"]
+        return
+    lookup.assert_not_awaited()
+    if shown == "original":
+        assert items is None
+        return
+    message, end = items
+    assert (message.type, message.content, end) == ("error", REFUSED_TEXT, (None, None))
+    assert "raw provider words" not in str(message.metadata)
 
 
 @pytest.mark.asyncio

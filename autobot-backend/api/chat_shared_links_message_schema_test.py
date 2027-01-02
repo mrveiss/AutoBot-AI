@@ -25,8 +25,12 @@ import asyncio
 import types
 from typing import Any, Dict, List
 
+import pytest
+
 from api.chat_shared_links import _load_session_data
+from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE
 from chat_history.messages import MessagesMixin
+from chat_workflow.knowledge_lookup import FOUND_TEXT, NOTHING_FOUND_TEXT, PARTIAL_TEXT
 
 
 class _RecordingHistory(MessagesMixin):
@@ -112,3 +116,35 @@ def test_a_session_with_no_messages_still_renders_empty_without_error() -> None:
     result = asyncio.run(_load_session_data(_link("shared-empty"), _fake_request(manager)))
 
     assert result["data"]["messages"] == []
+
+
+@pytest.mark.parametrize(
+    ("passages", "lead"),
+    [
+        pytest.param(f"\n\n{PARTIAL_TEXT}\n\n**1. Secret runbook**\n\nthe private passage", FOUND_TEXT, id="found"),
+        pytest.param("", NOTHING_FOUND_TEXT, id="nothing-found"),
+    ],
+)
+@pytest.mark.parametrize("held_as", ["messageType", "type", "metadata"])
+def test_a_shared_lookup_shows_its_first_sentence_and_no_passage(passages: str, lead: str, held_as: str) -> None:
+    manager = _RecordingHistory()
+    metadata = {"message_type": KNOWLEDGE_LOOKUP_TYPE, "citations": [{"title": "Secret runbook"}]}
+    asyncio.run(
+        manager.add_message(
+            sender="assistant",
+            text=f"{lead}{passages}",
+            session_id="shared-3",
+            message_type=KNOWLEDGE_LOOKUP_TYPE,
+            raw_data=metadata,
+        )
+    )
+    stored = manager.sessions["shared-3"][0]
+    if held_as != "messageType":
+        del stored["messageType"]
+    if held_as == "type":
+        stored["type"], stored["metadata"] = KNOWLEDGE_LOOKUP_TYPE, {}
+
+    result = asyncio.run(_load_session_data(_link("shared-3"), _fake_request(manager)))
+
+    assert [m["content"] for m in result["data"]["messages"]] == [lead]
+    assert "private passage" not in str(result) and "Secret runbook" not in str(result)

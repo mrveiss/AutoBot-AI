@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Tuple
 from advanced_rag_optimizer import RankedResult
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
-from autobot_shared.partial_search import PartialSearch, settle_search, was_degraded, with_partial_note
+from autobot_shared.partial_search import PartialSearch, mark_degraded, settle_search, was_degraded, with_partial_note
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 from knowledge.serving import servable
@@ -624,6 +624,8 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         if doc_results:
             doc_block = self._label_doc_sources(doc_results, citations)
             context_string = doc_block + "\n\n" + context_string if context_string else doc_block
+        if partial.degraded:
+            mark_degraded(citations)  # #24536: the flag travels with the passages a later lookup shows
 
         # #16771: chat is a RAG path too; see rag_firewall.inspect_and_quarantine's
         # docstring for the BLOCK/ESCALATE/QUARANTINE contract.

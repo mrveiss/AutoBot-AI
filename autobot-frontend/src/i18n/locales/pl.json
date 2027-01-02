@@ -652,7 +652,8 @@
     },
     "knowledgeLookup": {
       "found": "Żaden model językowy nie jest dostępny. Te fragmenty z bazy wiedzy pasują do Twojego pytania:",
-      "nothingFound": "Żaden model językowy nie jest dostępny, a w bazie wiedzy nie ma pasującego fragmentu do pokazania."
+      "nothingFound": "Żaden model językowy nie jest dostępny, a w bazie wiedzy nie ma pasującego fragmentu do pokazania.",
+      "partial": "Część wyszukiwania się nie powiodła, więc mogą to nie być wszystkie pasujące fragmenty."
     },
     "attachmentNotice": {
       "unavailable": "Nie znaleziono załączonego pliku w tej rozmowie, więc nie został użyty.",

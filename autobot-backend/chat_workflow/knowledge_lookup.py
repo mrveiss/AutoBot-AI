@@ -21,8 +21,9 @@ from typing import Any, Dict, List
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import DEGRADED_KEY, was_degraded
 from autobot_shared.security.failure_description import describe_failure
-from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE
+from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE, message_text, message_type
 
 from .answer_sources import kb_source
 from .models import LLMIterationContext
@@ -33,6 +34,26 @@ logger = get_logger(__name__)
 #: The first paragraph of the message. The chat page shows it from ``chat.knowledgeLookup.*`` in the reader's language.
 FOUND_TEXT = "No language model is available. These passages from the knowledge base match your question:"
 NOTHING_FOUND_TEXT = "No language model is available, and the knowledge base has no matching passage to show."
+#: The second paragraph when part of the search failed; the page shows it from ``chat.knowledgeLookup.partial``.
+PARTIAL_TEXT = "Part of the search failed, so these may not be all the passages that match."
+
+
+def is_lookup(message: Dict[str, Any]) -> bool:
+    """Whether a stored message is a lookup, by either of the places that hold its type."""
+    metadata = message.get("metadata")
+    marked = isinstance(metadata, dict) and metadata.get("message_type") == KNOWLEDGE_LOOKUP_TYPE
+    return marked or message_type(message) == KNOWLEDGE_LOOKUP_TYPE
+
+
+def shareable_text(message: Dict[str, Any]) -> str:
+    """The text of a stored message for someone who may not be allowed to read what a lookup found.
+
+    A lookup gives its first sentence only, and never stored text: its passages and source names were read with the
+    rights of the person who asked. Every other message gives its text.
+    """
+    if not is_lookup(message):
+        return message_text(message)
+    return NOTHING_FOUND_TEXT if message_text(message) == NOTHING_FOUND_TEXT else FOUND_TEXT
 
 
 async def lookup_items(manager: Any, ctx: LLMIterationContext) -> List[Any] | None:
@@ -81,13 +102,17 @@ def _passage_text(number: int, citation: Dict[str, Any]) -> str:
 
 def _lookup_message(passages: List[Dict[str, Any]]) -> WorkflowMessage:
     """The turn's answer: the passages with their sources, or that there are none."""
-    lead = FOUND_TEXT if passages else NOTHING_FOUND_TEXT
+    lead = [FOUND_TEXT if passages else NOTHING_FOUND_TEXT]
+    partial = was_degraded(passages)
+    if partial:
+        lead.append(PARTIAL_TEXT)
     texts = [_passage_text(number, citation) for number, citation in enumerate(passages, 1)]
     return WorkflowMessage(
         type=KNOWLEDGE_LOOKUP_TYPE,
-        content="\n\n".join([lead, *texts]),
+        content="\n\n".join([*lead, *texts]),
         metadata={
             "message_type": KNOWLEDGE_LOOKUP_TYPE,
             "citations": [kb_source(citation) for citation in passages],
+            **({DEGRADED_KEY: True} if partial else {}),
         },
     )

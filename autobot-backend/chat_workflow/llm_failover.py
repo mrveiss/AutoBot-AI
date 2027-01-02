@@ -17,8 +17,9 @@ Where "acted" is decided, in order of when it becomes true:
 
 A model the user picked by hand (``model_override``) never fails over.
 
-When no model answers and the turn has not acted, the turn answers with the knowledge passages that match
-(``knowledge_lookup``, #24536). "Surfaced" below is what happens when there is no such answer either.
+When no model can be reached and the turn has not acted, the turn answers with the knowledge passages that match
+(``knowledge_lookup``, #24536). A request a model refused gets ``REFUSED_TEXT``, not the lookup. "Surfaced" below is
+what happens when there is no such answer either.
 
 Images: the only image on this path is the last tool screenshot (``_extract_latest_tool_screenshot``),
 read from ``execution_history``; a turn that has one has run a tool, so it is already "acted" and
@@ -51,6 +52,7 @@ from typing import Any, AsyncIterator, Callable, Optional
 
 import aiohttp
 
+from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CategoryDefaults
 from llm_shared import get_provider_registry
@@ -75,6 +77,20 @@ logger = get_logger(__name__)
 
 #: Raised by the transport while connecting or reading -- the "network" and "timeout" failures.
 TRANSPORT_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError)
+
+#: The failures that mean no model can be reached, so the turn answers with the knowledge lookup.
+NO_MODEL_CATEGORIES = frozenset(
+    {
+        ProviderErrorCategory.NETWORK,
+        ProviderErrorCategory.TIMEOUT,
+        ProviderErrorCategory.PROVIDER_UNAVAILABLE,
+        ProviderErrorCategory.AUTHENTICATION,
+        ProviderErrorCategory.RATE_LIMIT,
+        ProviderErrorCategory.BILLING,
+    }
+)
+#: The error of a turn whose request the model refused. It quotes nothing the provider said.
+REFUSED_TEXT = "The language model refused this request, so there is no answer. A shorter or different one may work."
 
 
 @dataclass(frozen=True)
@@ -191,8 +207,25 @@ async def _held_primary_items(call: IterationCall) -> Optional[list]:
     return None if response is None else [item async for item in _recovered_items(call, response)]
 
 
+def _refused_items(failure: ProviderFailure) -> list:
+    """The items of a refused request: the fixed error, no model text after it."""
+    metadata = {"error": True, "status_code": failure.status}
+    return [WorkflowMessage(type="error", content=REFUSED_TEXT, metadata=metadata), (None, None)]
+
+
+async def _unanswered_items(call: IterationCall, failure: ProviderFailure) -> Optional[list]:
+    """What a turn that has not acted shows when no model answered; ``None`` to surface the original error."""
+    logger.warning("No model answered the turn: %s failure, status %s", failure.category.value, failure.status)
+    # A 404 is the "model not found" of a provider: it is filed as permanent, but there is no model to ask.
+    if failure.category in NO_MODEL_CATEGORIES or failure.status == 404:
+        return await lookup_items(call.manager, call.ctx)  # #24536: the passages that match, instead of an error
+    if failure.category is ProviderErrorCategory.PERMANENT:
+        return _refused_items(failure)
+    return None
+
+
 async def _failure_items(call: IterationCall, failure: ProviderFailure, *, emitted: bool) -> Optional[list]:
-    """Items from the next model, else the knowledge lookup; ``None`` to surface the original error."""
+    """Items from the next model, else :func:`_unanswered_items`; ``None`` to surface the original error."""
     acted = emitted or turn_has_acted(call.ctx, call.iteration)
     response = None
     if not acted and await _hand_picked(call):
@@ -203,8 +236,7 @@ async def _failure_items(call: IterationCall, failure: ProviderFailure, *, emitt
         return [item async for item in _recovered_items(call, response)]
     if acted:
         return None
-    logger.warning("No model answered the turn: %s failure, status %s", failure.category.value, failure.status)
-    return await lookup_items(call.manager, call.ctx)  # #24536: the passages that match, instead of an error
+    return await _unanswered_items(call, failure)
 
 
 async def stream_with_failover(call: IterationCall, open_stream: Callable[[], AsyncIterator]) -> AsyncIterator:

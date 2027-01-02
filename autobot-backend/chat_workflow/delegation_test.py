@@ -425,3 +425,20 @@ async def test_delegate_through_dispatch_tool_call(enabled, status):
     msgs = await _dispatch_delegate(results, enabled)
     assert [m.type for m in msgs] == ["delegation"]
     assert [r["status"] for r in results] == [status]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_delegation_quotes_nothing_of_the_exception(caplog):
+    mixin = _mixin()
+    results: list = []
+    failing = AsyncMock(side_effect=RuntimeError("connect to db-host.internal failed"))
+    with (
+        patch.object(delegation, "DELEGATION_ENABLED", True),
+        patch.object(delegation, "run_delegated_subtask", new=failing),
+    ):
+        msgs = [m async for m in mixin._handle_delegate_tool({"params": {"task": "x"}}, results, None)]
+
+    assert [(m.type, m.content) for m in msgs] == [("error", delegation.DELEGATION_FAILED_TEXT)]
+    assert results[0]["status"] == "error" and results[0]["error"] == delegation.DELEGATION_FAILED_TEXT
+    assert "db-host" not in str(results) + str(msgs[0].metadata) + caplog.text
+    assert "Delegation failed: RuntimeError" in caplog.text

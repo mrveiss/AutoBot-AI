@@ -22,7 +22,7 @@ from autobot_shared.embedding_model import SEARCH_FAILED_NOTE, SearchFailedError
 from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE, as_llm_messages
 from chat_history.turn_projection import project_turn_pairs
 from chat_workflow.answer_sources import attach_answer_proof
-from chat_workflow.knowledge_lookup import FOUND_TEXT, NOTHING_FOUND_TEXT
+from chat_workflow.knowledge_lookup import FOUND_TEXT, NOTHING_FOUND_TEXT, PARTIAL_TEXT
 from chat_workflow.llm_failover_19753_test import _ctx, _registry, _texts, _world
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.provider_switch_graph_23730_test import _manager as _graph_manager
@@ -224,7 +224,32 @@ async def test_a_failed_documentation_search_keeps_the_passages_of_the_other_one
 
     items = await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service, docs=_broken_docs())
 
-    assert "Redis listens on its default port." in _lookup(items).content
+    message = _lookup(items)
+    assert "Redis listens on its default port." in message.content
+    assert message.content.split("\n\n")[:2] == [FOUND_TEXT, PARTIAL_TEXT]
+    assert message.metadata["degraded"] is True
+
+
+@pytest.mark.asyncio
+async def test_passages_the_turn_kept_from_a_partial_search_say_so(mock_rag_service, sample_search_results):
+    _finds(mock_rag_service, sample_search_results[0], "Redis listens on its default port.")
+    service = _manager(mock_rag_service, _broken_docs()).knowledge_service
+    _, kept, _, _ = await service.conversation_aware_retrieve(
+        query=QUESTION, conversation_history=[], force_retrieval=True, principal=SYSTEM_SCOPE
+    )
+
+    message = _lookup(await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service, rag_citations=kept))
+
+    assert message.content.split("\n\n")[1] == PARTIAL_TEXT
+    assert message.metadata["degraded"] is True
+
+
+@pytest.mark.asyncio
+async def test_passages_of_a_complete_search_say_nothing_about_a_failure(mock_rag_service):
+    message = _lookup(await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service, rag_citations=KEPT))
+
+    assert PARTIAL_TEXT not in message.content
+    assert "degraded" not in message.metadata
 
 
 @pytest.mark.asyncio

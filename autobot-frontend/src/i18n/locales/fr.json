@@ -642,7 +642,8 @@
     },
     "knowledgeLookup": {
       "found": "Aucun modèle de langage n'est disponible. Ces passages de la base de connaissances correspondent à votre question :",
-      "nothingFound": "Aucun modèle de langage n'est disponible et la base de connaissances ne contient aucun passage correspondant à afficher."
+      "nothingFound": "Aucun modèle de langage n'est disponible et la base de connaissances ne contient aucun passage correspondant à afficher.",
+      "partial": "Une partie de la recherche a échoué : il se peut que ces passages ne soient pas tous ceux qui correspondent."
     },
     "attachmentNotice": {
       "unavailable": "Un fichier joint est introuvable dans cette conversation et n'a pas été utilisé.",

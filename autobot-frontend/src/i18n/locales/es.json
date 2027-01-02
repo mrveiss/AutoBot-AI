@@ -653,7 +653,8 @@
     },
     "knowledgeLookup": {
       "found": "No hay ningún modelo de lenguaje disponible. Estos pasajes de la base de conocimientos coinciden con su pregunta:",
-      "nothingFound": "No hay ningún modelo de lenguaje disponible y la base de conocimientos no tiene ningún pasaje coincidente que mostrar."
+      "nothingFound": "No hay ningún modelo de lenguaje disponible y la base de conocimientos no tiene ningún pasaje coincidente que mostrar.",
+      "partial": "Parte de la búsqueda falló, por lo que quizá no sean todos los pasajes coincidentes."
     },
     "attachmentNotice": {
       "unavailable": "No se encontró un archivo adjunto en esta conversación, así que no se usó.",

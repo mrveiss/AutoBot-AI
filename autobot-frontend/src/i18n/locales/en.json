@@ -1001,7 +1001,8 @@
     },
     "knowledgeLookup": {
       "found": "No language model is available. These passages from the knowledge base match your question:",
-      "nothingFound": "No language model is available, and the knowledge base has no matching passage to show."
+      "nothingFound": "No language model is available, and the knowledge base has no matching passage to show.",
+      "partial": "Part of the search failed, so these may not be all the passages that match."
     },
     "attachmentNotice": {
       "unavailable": "An attached file could not be found in this conversation, so it was not used.",

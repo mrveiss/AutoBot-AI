@@ -266,9 +266,9 @@ class DistributedAgentManager:
         agent_info.health = health
         agent_info.last_health_check = now
 
-        is_healthy = health.status.value in ("healthy", "unknown")
-
-        if is_healthy:
+        if health.status.value == "unknown":  # not asked (#24547): no verdict, only free the half-open probe slot
+            agent_info.circuit_probe_dispatched_at = None
+        elif health.status.value == "healthy":
             self._on_agent_success(agent_id, agent_info)
         else:
             logger.warning("Distributed agent %s health issue: %s", agent_id, health.status.value)

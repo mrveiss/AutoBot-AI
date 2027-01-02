@@ -14,6 +14,13 @@ from llm_shared.providers.anthropic import ADAPTER_SUBMITTED, _apply_adapter_pre
 from utils.degradation_cache import NoSenderError, SendFailedError
 
 
+@pytest.fixture(autouse=True)
+def switch():
+    """The provider switch, which allows Anthropic unless a test says otherwise."""
+    with patch("llm_shared.anthropic_send.switch_allows", new=AsyncMock(return_value=True)) as allows:
+        yield allows
+
+
 def _registry(provider):
     registry = MagicMock()
     registry.get_provider = AsyncMock(return_value=provider)
@@ -61,3 +68,15 @@ async def test_the_call_reports_its_spend_once():
 
     request = provider.chat_completion.call_args.args[0]
     report.assert_awaited_once_with(provider.chat_completion.return_value, site=SPEND_SITE, metadata=request.metadata)
+
+
+@pytest.mark.asyncio
+async def test_a_switch_away_from_anthropic_sends_nothing(switch):
+    switch.return_value = False
+    provider = _provider(content="real answer")
+
+    with _registry(provider), pytest.raises(NoSenderError, match="switched away from Anthropic"):
+        await send_to_anthropic("hello")
+
+    switch.assert_awaited_once_with("anthropic")
+    provider.chat_completion.assert_not_awaited()

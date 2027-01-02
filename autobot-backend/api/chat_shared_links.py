@@ -47,7 +47,8 @@ from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import now_utc
-from chat_history.message_schema import CONVERSATION_ROLES, message_role, message_text
+from chat_history.message_schema import CONVERSATION_ROLES, message_role
+from chat_workflow.knowledge_lookup import shareable_text
 from models.chat_shared_link import ChatSharedLink
 from security.session_company import require_session_company
 from security.session_ownership import SessionOwnershipValidator
@@ -443,7 +444,7 @@ async def _load_session_data(link: ChatSharedLink, request: Request) -> Dict[str
         messages = [
             SharedMessageItem(
                 role=message_role(m, default=CategoryDefaults.ROLE_USER),
-                content=message_text(m),
+                content=shareable_text(m),
                 created_at=m.get("created_at") or m.get("timestamp"),
             )
             for m in (raw or [])

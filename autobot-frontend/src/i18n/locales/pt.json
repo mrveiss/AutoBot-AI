@@ -654,7 +654,8 @@
     },
     "knowledgeLookup": {
       "found": "Nenhum modelo de linguagem está disponível. Estes trechos da base de conhecimento correspondem à sua pergunta:",
-      "nothingFound": "Nenhum modelo de linguagem está disponível e a base de conhecimento não tem nenhum trecho correspondente para mostrar."
+      "nothingFound": "Nenhum modelo de linguagem está disponível e a base de conhecimento não tem nenhum trecho correspondente para mostrar.",
+      "partial": "Parte da pesquisa falhou, por isso estes podem não ser todos os trechos correspondentes."
     },
     "attachmentNotice": {
       "unavailable": "Não foi possível encontrar um arquivo anexado nesta conversa, por isso ele não foi usado.",

@@ -658,7 +658,8 @@
     },
     "knowledgeLookup": {
       "found": "Neviens valodas modelis nav pieejams. Šie zināšanu bāzes fragmenti atbilst jūsu jautājumam:",
-      "nothingFound": "Neviens valodas modelis nav pieejams, un zināšanu bāzē nav atbilstoša fragmenta, ko parādīt."
+      "nothingFound": "Neviens valodas modelis nav pieejams, un zināšanu bāzē nav atbilstoša fragmenta, ko parādīt.",
+      "partial": "Daļa meklēšanas neizdevās, tāpēc šie, iespējams, nav visi atbilstošie fragmenti."
     },
     "attachmentNotice": {
       "unavailable": "Pievienotais fails šajā sarunā netika atrasts, tāpēc tas netika izmantots.",

@@ -61,9 +61,13 @@ export function messageTypeOf(message: ChatMessage): string | undefined {
 /** The text a message shows. The backend starts a lookup with one English sentence: that one is translated (#24536). */
 export function shownText(message: ChatMessage, t: Translate): string {
   if (messageTypeOf(message) !== KNOWLEDGE_LOOKUP_TYPE) return message.content
-  const [, ...passages] = message.content.split('\n\n')
+  const [, ...rest] = message.content.split('\n\n')
+  // Part of the search failed: the second paragraph says so, in the backend's English.
+  const partial = message.metadata?.degraded === true
+  const passages = partial ? rest.slice(1) : rest
   const sentence = t(passages.length ? 'chat.knowledgeLookup.found' : 'chat.knowledgeLookup.nothingFound')
-  return [sentence, ...passages].join('\n\n')
+  const warning = partial ? [t('chat.knowledgeLookup.partial')] : []
+  return [sentence, ...warning, ...passages].join('\n\n')
 }
 
 export function getMessageWrapperClass(message: ChatMessage): string {

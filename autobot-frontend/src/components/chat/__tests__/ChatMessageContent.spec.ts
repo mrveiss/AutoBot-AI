@@ -141,6 +141,19 @@ describe('a knowledge lookup', () => {
     expect(nothing).not.toContain(LEAD)
   })
 
+  it.each([['en', en], ['lv', lv]] as const)('says in the language %s that part of the search failed', (locale, texts) => {
+    const partial = 'The failure sentence the backend wrote.'
+    const message = lookup(`${LEAD}\n\n${partial}\n\n${PASSAGES}`, 'response')
+    message.metadata = { ...message.metadata, degraded: true }
+
+    const shown = renderIn(locale, message)
+
+    expect(shown).toContain(texts.chat.knowledgeLookup.found)
+    expect(shown).toContain(texts.chat.knowledgeLookup.partial)
+    expect(shown).toContain('Redis listens on its default port.')
+    expect(shown).not.toContain(partial)
+  })
+
   it('leaves the text and the label of a model answer alone', () => {
     const answer = msg({ type: 'response', content: `${LEAD}\n\n${PASSAGES}`, metadata: { message_type: 'llm_response' } })
     expect(renderIn('en', answer)).toContain(LEAD)
