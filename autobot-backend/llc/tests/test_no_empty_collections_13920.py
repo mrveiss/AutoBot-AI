@@ -70,6 +70,7 @@ class _FakeChroma:
 class _FakeCollection:
     def __init__(self, name):
         self.name = name
+        self.id = uuid.uuid4()
         self.deleted_ids: list = []
 
     def delete(self, ids=None, where=None):
@@ -144,10 +145,10 @@ async def test_a_connection_failure_is_not_reported_as_absence(client):
     class of defect this issue is about, one layer down.
     """
 
-    async def boom(*a, **k):
+    def boom(*a, **k):
         raise RuntimeError("chromadb unreachable")
 
-    client.get_collection = boom
+    client._client.get_collection = boom
 
     with pytest.raises(RuntimeError):
         await client.get_collection_or_none("anything")
