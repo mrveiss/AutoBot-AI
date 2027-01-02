@@ -18,6 +18,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.agent_model_tiers import AGENT_TIERS
 from autobot_shared.env_unknown_keys import declared_env_names, is_agent_provider_override, is_retired_key
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import blank_jinja_comments
 
@@ -106,7 +107,7 @@ def _agent_ids() -> set[str]:
     found = set()
     for path in (repo_root() / "autobot-backend" / "agents").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        if "AGENT_ID" not in text or path.name.endswith("_test.py"):
+        if "AGENT_ID" not in text or is_test_filename(path.name, include_js=False, include_conftest=False):
             continue
         for node in (n for c in parse_cache.parse(text).body for n in getattr(c, "body", [])):
             targets = [getattr(t, "id", None) for t in getattr(node, "targets", [])]
