@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
+from api.schedules import router as schedules_router
 from api.schemas_agent import WebhookAcceptedResponse
 from api.schemas_workflows import (
     TriggerCreateRequest,
@@ -38,6 +39,8 @@ from services.trigger_service import (
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["triggers"])
+# Mounted here because the router registry file is over its size ceiling: /api/schedules/preview (#18432).
+router.include_router(schedules_router, prefix="/schedules", tags=["schedules"])
 
 # ---------------------------------------------------------------------------
 # Singleton service — initialised lazily; launcher wired by lifespan caller

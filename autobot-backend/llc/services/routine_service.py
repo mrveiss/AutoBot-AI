@@ -72,6 +72,7 @@ class RoutineService(LLCServiceBase):
         after = {
             "name": routine.name,
             "cron_schedule": routine.cron_schedule,
+            "schedule_spec": routine.schedule_spec,
             "produces": getattr(routine.produces, "value", routine.produces),
         }
         await self._audit(session, routine, ActivityEventType.ROUTINE_CREATED, actor_user_id, actor_agent_id, after)
@@ -93,6 +94,7 @@ class RoutineService(LLCServiceBase):
         description: Optional[str] = None,
         env: Optional[dict[str, Any]] = None,
         recurring_work_item_id: Optional[uuid.UUID] = None,
+        schedule_spec: Optional[dict[str, Any]] = None,
         actor_user_id: Optional[str] = None,
         actor_agent_id: Optional[str] = None,
     ) -> LLCRoutine:
@@ -100,6 +102,7 @@ class RoutineService(LLCServiceBase):
             company_id=company_id,
             name=name,
             cron_schedule=cron_schedule,
+            schedule_spec=schedule_spec,
             produces=produces,
             work_item_template=work_item_template,
             assignee_agent_id=assignee_agent_id,

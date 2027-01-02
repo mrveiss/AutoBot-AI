@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // #18432: RoutinesView uses the shared schedule picker. Existing cron strings
 // are read as {cron, UTC}, listed as a derived summary (never cron), saved back
-// unchanged, and the server preview being absent (404) never breaks the form.
+// unchanged, and a failing server preview never breaks the form.
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -54,7 +54,7 @@ describe('RoutinesView schedule picker (#18432)', () => {
     post.mockReset()
     patch.mockReset()
     routeGets()
-    post.mockRejectedValue(new Error('HTTP 404: Not Found')) // preview endpoint not deployed
+    post.mockRejectedValue(new Error('HTTP 404: Not Found')) // preview unavailable
     patch.mockResolvedValue(ROUTINE)
   })
 
@@ -65,7 +65,7 @@ describe('RoutinesView schedule picker (#18432)', () => {
     expect(row.text()).not.toContain('0 9 * * 1-5')
   })
 
-  it('opens the existing cron in the picker as {cron, UTC} and saves it back unchanged', async () => {
+  it('opens the existing cron in the picker as {cron, UTC} and saves the same schedule', async () => {
     const wrapper = await mountView()
     await chooseEdit(wrapper)
     await flushPromises()
@@ -76,23 +76,20 @@ describe('RoutinesView schedule picker (#18432)', () => {
     expect(patch).toHaveBeenCalledTimes(1)
     const [url, body] = patch.mock.calls[0]
     expect(url).toBe('/api/llc/routines/r1')
-    expect(body.cron_schedule).toBe('0 9 * * 1-5')
-    expect('schedule_spec' in body).toBe(false) // exactly one field, today's payload
+    expect(body.schedule_spec).toEqual({ kind: 'cron', timezone: 'UTC', cron: '0 9 * * 1-5' })
+    expect('cron_schedule' in body).toBe(false) // exactly one of the two
   })
 
-  it('offers only UTC, the zone the routine scheduler evaluates in', async () => {
-    const wrapper = await mountView()
-    await chooseEdit(wrapper)
-    await flushPromises()
-    expect(wrapper.findAll('select[id$="-zone"] option').map((o) => o.text())).toEqual(['UTC'])
-  })
-
-  it('calls no preview endpoint until the backend serves one (#18432 backend half)', async () => {
+  it('offers other zones and asks the server for the next runs (#18432)', async () => {
+    post.mockImplementation(async () => ({ valid: true, kind: 'cron', next_runs: ['2030-01-07T09:00:00+00:00'] }))
     const wrapper = await mountView()
     await chooseEdit(wrapper)
     await new Promise((r) => setTimeout(r, 400)) // longer than the picker debounce
     await flushPromises()
-    expect(post.mock.calls.some(([u]) => String(u).includes('/schedules/'))).toBe(false)
+    expect(wrapper.findAll('select[id$="-zone"] option').length).toBeGreaterThan(1)
+    expect(post).toHaveBeenCalledWith('/api/schedules/preview', {
+      spec: { kind: 'cron', timezone: 'UTC', cron: '0 9 * * 1-5' }, count: 3,
+    })
   })
 
   it('a new routine starts from a default schedule and posts a spec', async () => {
@@ -104,8 +101,8 @@ describe('RoutinesView schedule picker (#18432)', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     const call = post.mock.calls.find(([u]) => u === '/api/llc/companies/c1/routines')!
-    expect(call[1].cron_schedule).toBe('0 9 * * 1-5')
-    expect('schedule_spec' in call[1]).toBe(false)
+    expect(call[1].schedule_spec).toEqual({ kind: 'cron', timezone: 'UTC', cron: '0 9 * * 1-5' })
+    expect('cron_schedule' in call[1]).toBe(false)
   })
 
   it('a calendar routine saves schedule_spec only, never cron_schedule', async () => {

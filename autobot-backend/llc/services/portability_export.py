@@ -171,6 +171,7 @@ class PortabilityExportMixin:
                     "name": routine.name,
                     "description": routine.description,
                     "cron_schedule": routine.cron_schedule,
+                    "schedule_spec": routine.schedule_spec,
                     "assignee_agent_id": str(routine.assignee_agent_id) if routine.assignee_agent_id else None,
                     "produces": routine.produces,
                     "work_item_template": routine.work_item_template,

@@ -43,6 +43,9 @@ class LLCRoutine(Base):
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
     cron_schedule: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The schedule with its time zone (#18432). NULL: ``cron_schedule`` read in UTC. For a calendar or
+    #: one-off schedule ``cron_schedule`` is empty.
+    schedule_spec: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     assignee_agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     status: Mapped[str] = mapped_column(
         sa.String(32),

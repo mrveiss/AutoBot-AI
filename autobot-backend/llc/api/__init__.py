@@ -25,6 +25,7 @@ from .company_os_plan_edit import router as company_os_plan_edit_router
 from .company_os_plans import router as company_os_plans_router
 from .company_os_skills import router as company_os_skills_router
 from .company_teams import router as company_teams_router
+from .company_timezone import router as company_timezone_router
 from .contacts import router as contacts_router
 from .context import router as context_router
 from .controls import router as controls_router
@@ -71,6 +72,7 @@ router.include_router(companies_router)
 router.include_router(company_members_router)
 router.include_router(company_teams_router)
 router.include_router(company_ceo_router)
+router.include_router(company_timezone_router)
 router.include_router(contacts_router)
 router.include_router(agent_hires_router)
 router.include_router(goals_router)

@@ -1,8 +1,8 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 //
-// Advisory next-run preview (#18432). The server (POST /api/schedules/preview,
-// the same code the scheduler runs) is the source of truth; this exists so the
+// Advisory next-run preview (#18432). The preview route, POST /api/schedules/preview
+// (autobot-backend/api/schedules.py, the same code the scheduler runs), is the source of truth; this exists so the
 // picker shows something instantly and offline. It covers 5-field cron, the
 // MONTHLY calendar subset the picker emits, and `once`. Anything it cannot
 // compute EXACTLY returns null — never a guess. DST is handled with the spec's

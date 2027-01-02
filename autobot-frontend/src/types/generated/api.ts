@@ -33076,6 +33076,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/schedules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_schedule_api_schedules_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/triggers": {
         parameters: {
             query?: never;
@@ -34607,6 +34623,22 @@ export interface paths {
         put: operations["set_company_ceo_api_llc_companies__company_id__ceo_put"];
         post?: never;
         delete: operations["clear_company_ceo_api_llc_companies__company_id__ceo_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llc/companies/{company_id}/timezone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_company_timezone_api_llc_companies__company_id__timezone_get"];
+        put: operations["set_company_timezone_api_llc_companies__company_id__timezone_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -44751,6 +44783,20 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CalendarSpec */
+        CalendarSpec: {
+            /** Timezone */
+            timezone: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "calendar";
+            /** Rrule */
+            rrule: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CandidateItem */
         CandidateItem: {
             /** Rank */
@@ -47361,6 +47407,22 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CompanyTimezoneRead */
+        CompanyTimezoneRead: {
+            /** Timezone */
+            timezone: string;
+            /** Can Edit */
+            can_edit: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CompanyTimezoneWrite */
+        CompanyTimezoneWrite: {
+            /** Timezone */
+            timezone: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CompanyTreeNode */
         CompanyTreeNode: {
             /**
@@ -49332,6 +49394,20 @@ export interface components {
             status: string;
             /** Created */
             created: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CronSpec */
+        CronSpec: {
+            /** Timezone */
+            timezone: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "cron";
+            /** Cron */
+            cron: string;
         } & {
             [key: string]: unknown;
         };
@@ -66252,6 +66328,20 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** OnceSpec */
+        OnceSpec: {
+            /** Timezone */
+            timezone: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "once";
+            /** At */
+            at: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** OneNumber */
         OneNumber: {
             /**
@@ -71668,7 +71758,9 @@ export interface components {
             /** Description */
             description?: string | null;
             /** Cron Schedule */
-            cron_schedule: string;
+            cron_schedule?: string | null;
+            /** Schedule Spec */
+            schedule_spec?: (components["schemas"]["CronSpec"] | components["schemas"]["CalendarSpec"] | components["schemas"]["OnceSpec"]) | null;
             /** Assignee Agent Id */
             assignee_agent_id?: string | null;
             /** Env */
@@ -71709,6 +71801,10 @@ export interface components {
             description: string | null;
             /** Cron Schedule */
             cron_schedule: string;
+            /** Schedule Spec */
+            schedule_spec?: {
+                [key: string]: unknown;
+            } | null;
             /** Assignee Agent Id */
             assignee_agent_id: string | null;
             status: components["schemas"]["RoutineStatus"];
@@ -71796,6 +71892,8 @@ export interface components {
             description?: string | null;
             /** Cron Schedule */
             cron_schedule?: string | null;
+            /** Schedule Spec */
+            schedule_spec?: (components["schemas"]["CronSpec"] | components["schemas"]["CalendarSpec"] | components["schemas"]["OnceSpec"]) | null;
             /** Assignee Agent Id */
             assignee_agent_id?: string | null;
             status?: components["schemas"]["RoutineStatus"] | null;
@@ -72462,6 +72560,35 @@ export interface components {
              * @default 0
              */
             total_needs_reimport: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SchedulePreviewRequest */
+        SchedulePreviewRequest: {
+            /** Spec */
+            spec: components["schemas"]["CronSpec"] | components["schemas"]["CalendarSpec"] | components["schemas"]["OnceSpec"];
+            /**
+             * Count
+             * @default 3
+             */
+            count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SchedulePreviewResponse */
+        SchedulePreviewResponse: {
+            /**
+             * Valid
+             * @default true
+             */
+            valid: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cron" | "calendar" | "once";
+            /** Next Runs */
+            next_runs: string[];
         } & {
             [key: string]: unknown;
         };
@@ -145215,6 +145342,37 @@ export interface operations {
             };
         };
     };
+    preview_schedule_api_schedules_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulePreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreviewResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_triggers_api_triggers_get: {
         parameters: {
             query?: {
@@ -148725,6 +148883,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_company_timezone_api_llc_companies__company_id__timezone_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyTimezoneRead"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_company_timezone_api_llc_companies__company_id__timezone_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyTimezoneWrite"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyTimezoneRead"];
+                };
             };
             422: {
                 headers: {

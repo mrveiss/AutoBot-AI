@@ -116,6 +116,18 @@ class CompanyRead(CompanyBase):
     model_config = {"from_attributes": True}
 
 
+class CompanyTimezoneWrite(BaseModel):
+    """Request body for PUT /companies/{id}/timezone (#18432)."""
+
+    timezone: str = Field(..., min_length=1, max_length=64)
+
+
+class CompanyTimezoneRead(CompanyTimezoneWrite):
+    """The company's default time zone, and whether the caller may change it."""
+
+    can_edit: bool
+
+
 class CompanyTreeNode(BaseModel):
     """Recursive node for GET /companies/{id}/tree."""
 
@@ -147,6 +159,8 @@ __all__ = [
     "CompanyCreate",
     "CompanyUpdate",
     "CompanyRead",
+    "CompanyTimezoneRead",
+    "CompanyTimezoneWrite",
     "CompanyTreeNode",
     "CompanyAncestor",
 ]

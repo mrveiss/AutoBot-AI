@@ -56,6 +56,7 @@ def _routine(
     row.company_id = _COMPANY_ID
     row.name = "nightly-sync"
     row.cron_schedule = cron
+    row.schedule_spec = None
     row.description = None
     row.env = env or {}
     row.status = status

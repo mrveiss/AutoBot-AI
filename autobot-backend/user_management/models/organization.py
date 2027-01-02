@@ -50,6 +50,9 @@ class Organization(OrganizationCore):
         index=True,
     )
 
+    # IANA zone a new schedule of the company starts with (#18432); a stored schedule carries its own
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC", nullable=False)
+
     # Per-company issue numbering (e.g. "ABO", "MVA")
     issue_prefix: Mapped[str | None] = mapped_column(
         Text,

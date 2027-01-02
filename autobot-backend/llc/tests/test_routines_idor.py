@@ -42,6 +42,7 @@ def _routine(company_id: str) -> MagicMock:
     row.work_item_template = {}
     row.assignee_agent_id = None
     row.recurring_work_item_id = None
+    row.schedule_spec = None
     row.last_fired_at = None
     row.created_at = datetime.now(tz=timezone.utc)
     row.updated_at = datetime.now(tz=timezone.utc)

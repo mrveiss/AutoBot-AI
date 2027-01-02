@@ -11554,6 +11554,13 @@
     "title": "Company settings",
     "subtitle": "Settings that apply to the whole company.",
     "noCompany": "Select a company to see its settings.",
+    "timezone": {
+      "title": "Default time zone",
+      "intro": "New schedules start in this zone. Schedules that already exist keep theirs.",
+      "loadFailed": "The time zone could not be loaded.",
+      "saveFailed": "The time zone could not be saved.",
+      "saved": "Saved."
+    },
     "ceo": {
       "title": "CEO",
       "intro": "The company's CEO can be an agent or a person in this company.",
@@ -11989,6 +11996,7 @@
     "once_in_past": "That date and time has already passed.",
     "invalid_rrule": "This calendar rule is not valid.",
     "invalid_cron": "Enter standard five-field cron, for example 0 9 * * 1-5.",
+    "invalid_once": "That date and time is not valid.",
     "invalid_generic": "This schedule is not valid.",
     "conflicting_fields": "A schedule is saved either as cron or as a calendar rule or one-off run, never both.",
     "gatedNote": "Last day, weekday of the month, days 29 to 31 and one-off runs become available once the scheduler is updated."

@@ -21,7 +21,7 @@ Two rules keep it from fighting the pollers:
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Any, List, NamedTuple, Set, Tuple
+from typing import Any, List, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import bindparam, select, text
 
@@ -37,6 +37,7 @@ from ..models.routine import LLCRoutine
 from ..services.controls_service import NEVER_SCHEDULED_STATUSES
 from .dispatch_gate import agent_pause_flag_key, company_pause_flag_key
 from .heartbeat_scheduler import _SCHEDULE_KEY, _next_fire
+from .routine_scheduler import next_fire_ts, routine_spec
 from .schedule_members import ROUTINE_MEMBER_PREFIX
 
 logger = get_logger(__name__)
@@ -59,6 +60,8 @@ class _Wanted(NamedTuple):
     kind: str
     cron: str
     pause_keys: Tuple[str, ...]
+    spec: Optional[dict] = None  # a routine's stored spec (#18432)
+    last_fired_at: Optional[datetime] = None
 
 
 def _pause_keys(agent_id: Any, company_id: Any) -> Tuple[str, ...]:
@@ -89,7 +92,7 @@ async def _enabled_agents() -> List[_Wanted]:
 
 
 async def _active_routines() -> List[_Wanted]:
-    """ACTIVE routines with a non-blank cron, read in id order so paging cannot skip any."""
+    """ACTIVE routines with a cron or a stored spec, read in id order so paging cannot skip any."""
     wanted: List[_Wanted] = []
     factory = get_async_session_factory()
     async with factory() as session:
@@ -105,9 +108,11 @@ async def _active_routines() -> List[_Wanted]:
                     "routine",
                     r.cron_schedule,
                     _pause_keys(r.assignee_agent_id, r.company_id),
+                    routine_spec(r),  # no stored spec: the cron in UTC, as the routine scheduler reads it
+                    r.last_fired_at,
                 )
                 for r in rows
-                if (r.cron_schedule or "").strip()
+                if (r.cron_schedule or "").strip() or r.schedule_spec
             ]
             if len(rows) < _ROUTINE_PAGE:
                 return wanted
@@ -132,11 +137,14 @@ async def _flagged_off(redis: Any, absent: List[_Wanted]) -> Set[str]:
 
 
 def _next_or_report(item: _Wanted) -> float | None:
-    """The next fire time, or None after reporting an unusable cron once per member and value."""
+    """The next fire time, or None: none left, or an unusable schedule reported once per member and value."""
     try:
-        return _next_fire(item.cron, datetime.now(tz=timezone.utc).timestamp())
+        now = datetime.now(tz=timezone.utc)
+        if item.spec:
+            return next_fire_ts(item.spec, now, item.last_fired_at)
+        return _next_fire(item.cron, now.timestamp())
     except Exception as exc:  # croniter raises several unrelated types for a bad cron
-        if not first_time(__name__, f"bad_cron:{item.member}:{item.cron}"):
+        if not first_time(__name__, f"bad_cron:{item.member}:{item.cron}:{item.spec}"):
             logger.debug("Schedule reconcile: %s %s still has an unusable cron", item.kind, item.member)
         else:
             logger.error("Schedule reconcile could not restore %s %s: %s", item.kind, item.member, exc)

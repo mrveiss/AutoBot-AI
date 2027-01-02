@@ -33,7 +33,10 @@ export type PickerRule =
 
 export type RepeatKind = PickerRule['repeat']
 
-/** Body of POST /api/schedules/preview — the server is the source of truth. */
+/**
+ * Answer of the preview route, POST /api/schedules/preview (autobot-backend/api/schedules.py),
+ * the source of truth. A refusal arrives there as a 422; the app maps it to `valid: false`.
+ */
 export interface PreviewResult {
   valid: boolean
   error_code?: string

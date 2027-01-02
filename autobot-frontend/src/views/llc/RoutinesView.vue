@@ -96,7 +96,7 @@
           <span>{{ $t('llc.routines.fieldDescription') }}</span>
           <input v-model="form.description" type="text" />
         </label>
-        <SchedulePickerField v-model="form.schedule" :timezones="ROUTINE_ZONES" @update:valid="scheduleValid = $event" />
+        <SchedulePickerField v-model="form.schedule" :company-id="companyId" @update:valid="scheduleValid = $event" />
         <label class="field">
           <span>{{ $t('llc.routines.fieldAssignee') }}</span>
           <select v-model="form.assignee_agent_id">
@@ -165,7 +165,7 @@ import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
 import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
-import { ROUTINE_ZONES, routineSpec, schedulePayload, useScheduleSummary } from '@/composables/useSchedule'
+import { routineSpec, schedulePayload, scheduleRefusalText, useScheduleSummary } from '@/composables/useSchedule'
 
 const props = defineProps<{ companyId?: string }>()
 
@@ -247,9 +247,7 @@ function producesLabel(produces: Routine['produces']) {
     : t('llc.routines.producesUpdatesRecurring')
 }
 
-// Backend run statuses: queued | running | succeeded | failed | completed
-// (llc/scheduler/routine_scheduler.py). Fall back to the raw value for any
-// status not yet mapped rather than showing an empty label.
+// Backend run statuses (llc/scheduler/routine_scheduler.py); an unmapped one shows raw, never empty.
 const RUN_STATUS_KEYS = ['queued', 'running', 'succeeded', 'failed', 'completed']
 function runStatusLabel(status: string) {
   return RUN_STATUS_KEYS.includes(status) ? t(`llc.routines.runStatus_${status}`) : status
@@ -335,7 +333,7 @@ function buildPayload() {
   const payload: Record<string, unknown> = {
     name: f.name,
     description: f.description || null,
-    // Exactly ONE of cron_schedule / schedule_spec (the server refuses both); cron is today's payload.
+    // Exactly ONE of cron_schedule / schedule_spec (the server refuses both); a bare cron means UTC.
     ...schedulePayload(f.schedule),
     assignee_agent_id: f.assignee_agent_id || null,
     produces: f.produces,
@@ -360,7 +358,7 @@ async function submitEditor() {
     await loadRoutines()
   } catch (err) {
     logger.error('Failed to save routine', err)
-    editorError.value = t('llc.routines.saveFailed')
+    editorError.value = scheduleRefusalText(err, (key, params) => t(key, params ?? {})) ?? t('llc.routines.saveFailed')
   } finally {
     saving.value = false
   }
@@ -391,6 +389,8 @@ async function toggleStatus(routine: Routine) {
     await loadRoutines()
   } catch (err) {
     logger.error('Failed to toggle routine status', err)
+    const reason = scheduleRefusalText(err, (key, params) => t(key, params ?? {}))
+    if (reason) (openEdit(routine), (editorError.value = reason)) // a spent one-off: pick a new time
   } finally {
     const done = new Set(mutating.value)
     done.delete(routine.id)

@@ -134,10 +134,10 @@ async def test_a_working_post_commit_schedule_write_puts_on_and_takes_off() -> N
 
 
 @pytest.mark.asyncio
-async def test_no_croniter_after_commit_is_a_warning() -> None:
-    """An update with no new cron reaches the schedule write without the route's croniter check."""
+async def test_a_failed_fire_time_after_commit_is_a_warning() -> None:
+    """A fire time that cannot be computed (croniter missing, say) leaves the saved change standing."""
     log = MagicMock()
-    with patch.object(routines_api, "croniter", None):
+    with patch.object(routines_api, "next_fire_ts", MagicMock(side_effect=ImportError("croniter"))):
         await _sync(_Schedule(), "*/5 * * * *", log)
     log.warning.assert_called_once()
 

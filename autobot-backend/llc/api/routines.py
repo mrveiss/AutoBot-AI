@@ -27,25 +27,23 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
-try:
-    from croniter import croniter as croniter
-except ImportError:
-    croniter = None  # type: ignore[assignment,misc]  # croniter not installed
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.schemas_schedule import ScheduleSpec
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.schedule_spec import ScheduleError, check_schedule_spec
 from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
 
 from ..models.enums import RoutineProduces, RoutineStatus
-from ..scheduler.routine_scheduler import _SCHEDULE_KEY
+from ..scheduler.routine_scheduler import _SCHEDULE_KEY, next_fire_ts, routine_spec
 from ..services.routine_service import RoutineService
 from ._common import acting_user_id
 from ._named_agent import require_member_targets
@@ -63,7 +61,9 @@ _service = service_dep(RoutineService)
 class RoutineCreate(BaseModel):
     name: str
     description: Optional[str] = None
-    cron_schedule: str
+    # Exactly one of the two (#18432): a bare cron string is read in UTC.
+    cron_schedule: Optional[str] = None
+    schedule_spec: Optional[ScheduleSpec] = None
     assignee_agent_id: Optional[uuid.UUID] = None
     env: Optional[dict] = None
     produces: RoutineProduces = RoutineProduces.NEW_WORK_ITEM
@@ -75,6 +75,7 @@ class RoutineUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     cron_schedule: Optional[str] = None
+    schedule_spec: Optional[ScheduleSpec] = None
     assignee_agent_id: Optional[uuid.UUID] = None
     status: Optional[RoutineStatus] = None
     env: Optional[dict] = None
@@ -90,7 +91,8 @@ class RoutineRead(BaseModel):
     company_id: uuid.UUID
     name: str
     description: Optional[str]
-    cron_schedule: str
+    cron_schedule: str  # empty for a calendar or one-off schedule
+    schedule_spec: Optional[dict] = None
     assignee_agent_id: Optional[uuid.UUID]
     status: RoutineStatus
     env: Optional[dict]
@@ -134,6 +136,44 @@ async def _load_owned_routine(session: AsyncSession, routine_id: uuid.UUID, ctx:
     return routine
 
 
+def _refused_schedule(code: str, params: Optional[dict] = None) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error_code": code, "error_params": params or {}})
+
+
+def _schedule_columns(cron: Optional[str], spec: Optional[dict], stored=None) -> dict:
+    """The two schedule columns to write for a request; empty when it names no schedule.
+
+    A value equal to what *stored* already has is not validated again, so editing a routine with an
+    older cron or a past one-off keeps working. An echoed cron writes nothing: the stored zone stays.
+    """
+    if cron is not None and spec is not None:
+        raise _refused_schedule("schedule.conflicting_fields")
+    if spec is None and cron is None:
+        return {}
+    if spec is None and stored is not None and cron and cron == stored.cron_schedule:
+        return {}
+    if stored is None or spec is None or spec != routine_spec(stored):
+        try:
+            check_schedule_spec(
+                spec or {"kind": "cron", "timezone": "UTC", "cron": cron}, datetime.now(tz=timezone.utc)
+            )
+        except ScheduleError as refused:
+            raise _refused_schedule(refused.code, refused.params) from None
+    if spec is None:
+        return {"cron_schedule": cron, "schedule_spec": None}
+    return {"cron_schedule": spec.get("cron", ""), "schedule_spec": spec}
+
+
+def _refuse_spent_resume(stored, schedule: dict, status_wanted: Optional[RoutineStatus]) -> None:
+    """A one-off that already ran cannot be made active again: it would never run."""
+    if status_wanted != RoutineStatus.ACTIVE:
+        return
+    spec = schedule["schedule_spec"] if schedule else routine_spec(stored)
+    if spec and spec["kind"] == "once":
+        if next_fire_ts(spec, datetime.now(tz=timezone.utc), stored.last_fired_at) is None:
+            raise _refused_schedule("schedule.once_in_past")
+
+
 # ------------------------------------------------------------------
 # Company-scoped routes
 # ------------------------------------------------------------------
@@ -174,26 +214,27 @@ async def create_routine(
 ) -> RoutineRead:
     assert_company_access(ctx, company_id)
     await require_member_targets(session, company_id, None, body.assignee_agent_id)
-    if croniter is None:
-        raise HTTPException(status_code=503, detail="Routine scheduling unavailable — croniter not installed")
-    if not croniter.is_valid(body.cron_schedule):
-        raise HTTPException(status_code=422, detail=f"Invalid cron expression: {body.cron_schedule!r}")
+    spec = body.schedule_spec.model_dump() if body.schedule_spec else None
+    schedule = _schedule_columns(body.cron_schedule, spec)
+    if not schedule:
+        raise _refused_schedule("schedule.conflicting_fields")
     routine = await _service().create(
         session,
         company_id,
         body.name,
-        body.cron_schedule,
+        schedule["cron_schedule"],
         body.produces,
         body.work_item_template or {},
         assignee_agent_id=body.assignee_agent_id,
         description=body.description,
         env=body.env,
         recurring_work_item_id=body.recurring_work_item_id,
+        schedule_spec=schedule["schedule_spec"],
         actor_user_id=acting_user_id(_current_user),
     )
     await session.commit()
     await session.refresh(routine)
-    await _sync_schedule(routine.id, body.cron_schedule, nx=True)
+    await _sync_schedule(routine.id, schedule["schedule_spec"] or schedule["cron_schedule"], nx=True)
     return RoutineRead.model_validate(routine)
 
 
@@ -224,11 +265,9 @@ async def update_routine(
     owned = await _load_owned_routine(session, routine_id, ctx)
     updates = body.model_dump(exclude_unset=True)
     await require_member_targets(session, owned.company_id, None, updates.get("assignee_agent_id"))
-    new_cron = updates.get("cron_schedule")
-    if croniter is None and new_cron is not None:
-        raise HTTPException(status_code=503, detail="Routine scheduling unavailable — croniter not installed")
-    if new_cron is not None and not croniter.is_valid(new_cron):
-        raise HTTPException(status_code=422, detail=f"Invalid cron expression: {new_cron!r}")
+    schedule = _schedule_columns(updates.pop("cron_schedule", None), updates.pop("schedule_spec", None), owned)
+    updates.update(schedule)
+    _refuse_spent_resume(owned, schedule, updates.get("status"))
     try:
         routine = await _service().update(session, routine_id, actor_user_id=acting_user_id(_current_user), **updates)
     except ValueError:
@@ -238,13 +277,17 @@ async def update_routine(
     new_status = updates.get("status")
     if new_status is not None and new_status != RoutineStatus.ACTIVE:
         await _sync_schedule(routine_id, None, nx=False)  # deactivated: off the schedule
-    elif new_status == RoutineStatus.ACTIVE or new_cron is not None:
-        await _sync_schedule(routine_id, new_cron or routine.cron_schedule, nx=False)  # re-activated or new cron
+    elif new_status == RoutineStatus.ACTIVE or schedule:  # re-activated or new schedule
+        await _sync_schedule(routine_id, routine_spec(routine), nx=False, last_fired_at=routine.last_fired_at)
     return RoutineRead.model_validate(routine)
 
 
-async def _sync_schedule(routine_id: uuid.UUID, cron_expr: Optional[str], *, nx: bool) -> None:
-    """Put the routine on the schedule at its next fire time, or take it off when *cron_expr* is None.
+async def _sync_schedule(
+    routine_id: uuid.UUID, schedule: "str | dict | None", *, nx: bool, last_fired_at: Optional[datetime] = None
+) -> None:
+    """Put the routine on the schedule at its next fire time; take it off when it has none.
+
+    *schedule* is a stored spec, a bare cron string (UTC), or None to deactivate.
 
     Runs after the routine is committed, so it is post-commit work: a failure is logged as a WARNING and the
     route still answers success, because the change is saved (owner decision 2026-11-22, #21332).
@@ -255,10 +298,11 @@ async def _sync_schedule(routine_id: uuid.UUID, cron_expr: Optional[str], *, nx:
         if redis is None:
             logger.warning("Routine %s saved but its schedule was not updated: no Redis client", routine_id)
             return
-        if cron_expr is None:
+        spec = {"kind": "cron", "timezone": "UTC", "cron": schedule} if isinstance(schedule, str) else schedule
+        next_ts = None if spec is None else next_fire_ts(spec, datetime.now(tz=timezone.utc), last_fired_at)
+        if next_ts is None:
             await redis.zrem(_SCHEDULE_KEY, member)
             return
-        next_ts: float = croniter(cron_expr, datetime.now(tz=timezone.utc)).get_next(float)
         await redis.zadd(_SCHEDULE_KEY, {member: next_ts}, nx=nx)
     except Exception as exc:  # noqa: BLE001 - the routine is committed; the schedule write is follow-up work
         logger.warning("Routine %s saved but its schedule write failed: %s", routine_id, safe_log_text(repr(exc)))

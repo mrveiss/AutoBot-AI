@@ -11,6 +11,7 @@
 # Core
 apscheduler  # Issue #6590: hourly LLM key rotation job
 croniter                        # GH#9027: required by LLC RoutineScheduler and routines API; version from constraints/shared.txt
+python-dateutil                 # GH#18432: RFC 5545 schedules (autobot_shared/schedule_rrule.py); version from constraints/shared.txt
 fastapi  # version from constraints/shared.txt (#18060)
 starlette  # security floor from constraints/shared.txt
 uvicorn
