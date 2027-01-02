@@ -42,6 +42,9 @@ WATCH_FOLDER_CONFIG_PREFIX = "kb:watch_folder:"
 # A file is read or removed once nothing has happened to it for this long.
 BATCH_WINDOW_SECONDS = 5.0
 
+# How long a stop waits for an Observer thread to end.
+_OBSERVER_JOIN_SECONDS = 5.0
+
 # What a write that did not finish leaves behind. A long text is written over the old one chunk by chunk.
 _EARLIER_VERSION = {
     "partial": "the stored document now mixes earlier and new text",
@@ -73,6 +76,7 @@ class WatchFolderConfig:
         self.category = category
         self.tags = tags or []
         self.created_at = utc_timestamp()
+        self.watching_stopped = False  # of this process only: what an ended Observer still hands over is dropped
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -290,6 +294,7 @@ class KBFolderWatcherService:
     async def _start_watching_folder(self, config: WatchFolderConfig) -> bool:
         """Start watching a specific folder."""
         try:
+            config.watching_stopped = False
             if config.folder_id in self._observers:
                 logger.info("Already watching folder: %s", config.folder_id)
                 return True
@@ -324,28 +329,41 @@ class KBFolderWatcherService:
             return False
 
     async def _stop_watching_folder(self, folder_id: str) -> None:
-        """Stop watching a specific folder."""
+        """Stop watching a specific folder, and drop what it still had to process.
+
+        Everything is taken out before the first await, so a start or a second stop meanwhile finds a clean slate.
+        """
         try:
-            if folder_id in self._observers:
-                observer = self._observers[folder_id]
+            config = self._configs.get(folder_id)
+            if config is not None:
+                config.watching_stopped = True
+            observer = self._observers.pop(folder_id, None)
+            self._handlers.pop(folder_id, None)
+            self._pending_changes.pop(folder_id, None)
+            task = self._processing_tasks.pop(folder_id, None)
+            if task is not None and not task.done():
+                task.cancel()
+
+            if observer is not None:
                 observer.stop()
-                observer.join(timeout=5.0)
-                del self._observers[folder_id]
-                del self._handlers[folder_id]
+                await asyncio.to_thread(observer.join, _OBSERVER_JOIN_SECONDS)
                 logger.info("Stopped watching folder: %s", folder_id)
 
-            # Cancel processing task if running; popped first, as a task that finishes removes itself
-            task = self._processing_tasks.pop(folder_id, None)
             if task is not None:
-                if not task.done():
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        pass
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
         except Exception as e:
             logger.error("Error stopping watch folder %s: %s", folder_id, e)
+
+    def _watched_config(self, folder_id: str) -> WatchFolderConfig | None:
+        """The folder's configuration while it may be acted on: known, enabled and not stopped (#24415)."""
+        config = self._configs.get(folder_id)
+        if config is None or not config.enabled or config.watching_stopped:
+            return None
+        return config
 
     def dispatch_change(self, folder_id: str, file_path: Path, change_type: str) -> concurrent.futures.Future | None:
         """Hand a file event from an Observer thread to this service's loop.
@@ -369,6 +387,8 @@ class KBFolderWatcherService:
             change_type: Type of change (created, modified)
         """
         async with self._change_lock:
+            if self._watched_config(folder_id) is None:
+                return
             seen = asyncio.get_running_loop().time()
             self._pending_changes.setdefault(folder_id, {})[file_path] = (change_type, seen)
             # Under the lock the task ends under, so a change is never left without one.
@@ -407,7 +427,9 @@ class KBFolderWatcherService:
     async def _process_single_change(self, folder_id: str, file_path: Path, change_type: str) -> None:
         """Process a single file change by ingesting into KB."""
         try:
-            config = self._configs[folder_id]
+            config = self._watched_config(folder_id)
+            if config is None:
+                return
             logger.info(
                 "Processing KB file change: %s (%s) for folder %s",
                 file_path.name,
@@ -434,6 +456,8 @@ class KBFolderWatcherService:
     async def _store_file(self, folder_id: str, config: WatchFolderConfig, file_path: Path) -> None:
         """Store what the file holds now; one that holds no text any more takes its document with it."""
         content, pages = await read_watched_text(config.path, file_path)
+        if not config.enabled or config.watching_stopped:  # disabled while the file was read
+            return
         if not content:
             logger.info("No text in %s: removing what was stored from it", file_path.name)
             await self._remove_ingested_file(folder_id, file_path)

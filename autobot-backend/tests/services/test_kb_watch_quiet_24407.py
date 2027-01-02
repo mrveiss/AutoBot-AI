@@ -5,6 +5,7 @@
 """A watched file is read once it is quiet, as it was left on disk; only its own documents go (#24407)."""
 
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -254,7 +255,9 @@ class _Store(DocumentsMixin):
         self.facts = facts
         self.deleted: list[str] = []
 
-    async def delete_fact(self, fact_id):
+    async def delete_fact_if_unchanged(self, fact_id, checked):
+        if self.facts[fact_id] != checked["metadata"]:
+            return {"status": "changed"}
         self.deleted.append(fact_id)
         return {"status": "success"}
 
@@ -269,8 +272,13 @@ def _store(monkeypatch: pytest.MonkeyPatch, facts: dict[str, dict]) -> _Store:
     async def _of_document(doc_id, chunk_prefix):
         return [about for i, about in facts.items() if i == doc_id or i.startswith(chunk_prefix)]
 
+    async def _load(fact_id):
+        return {"metadata": dict(facts[fact_id])} if fact_id in facts else None
+
     async def _kb() -> _Store:
         return store
+
+    monkeypatch.setattr(fact_store, "load_fact", _load)
 
     monkeypatch.setattr(fact_store, "facts_of_watched_file", _of_file)
     monkeypatch.setattr(fact_store, "metadata_of_document", _of_document)
@@ -311,3 +319,92 @@ async def test_when_only_a_persons_document_is_left_nothing_is_deleted(monkeypat
 
     assert result == {"status": "kept", "removed": 0}
     assert store.deleted == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("changed", "removed"), [(0, 0), (1, 1)])
+async def test_a_delete_checks_the_owner_at_the_delete(
+    monkeypatch: pytest.MonkeyPatch, changed: int, removed: int
+) -> None:
+    ids = ["d1", "d1_chunk_1", "d1_chunk_2"]
+    store = _store(monkeypatch, {i: _about("d1") for i in ids})
+    judged = store.watched_file_facts
+
+    async def _taken_over_after_the_judgement(folder_id, file_path):
+        answer = await judged(folder_id, file_path)
+        store.facts[ids[changed]] = _about("d1", owner_id="someone")
+        return answer
+
+    store.watched_file_facts = _taken_over_after_the_judgement
+
+    result = await ingest_module.remove_watched_file("f1", Path("/watched/a.txt"))
+
+    assert result == {"status": "removed" if removed else "kept", "removed": removed}
+    assert store.deleted == ids[:removed]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["disabled", "stopped"])
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_folder_not_watched_acts_on_nothing(tmp_path: Path, seen, how: str, there: bool) -> None:
+    document = tmp_path / "plan.txt"
+    if there:
+        await _write(document, "late")
+    service, _handler = _watch(tmp_path)
+    if how == "disabled":
+        service._configs["f1"].enabled = False
+    else:
+        await service._stop_watching_folder("f1")
+
+    await service.queue_change("f1", document, "created" if there else "deleted")
+    assert service._processing_tasks == {} and service._pending_changes == {}
+    await service._process_single_change("f1", document, "created" if there else "deleted")
+
+    assert seen.stored == [] and seen.removed == []
+
+
+@pytest.mark.asyncio
+async def test_a_folder_watched_again_stores_again(tmp_path: Path, seen) -> None:
+    document = tmp_path / "plan.txt"
+    await _write(document, "after re-enabling")
+    service, _handler = _watch(tmp_path)
+    await service._stop_watching_folder("f1")
+    try:
+        await service._start_watching_folder(service._configs["f1"])
+        await service.queue_change("f1", document, "created")
+        await _eventually(lambda: seen.stored)
+    finally:
+        await service._stop_watching_folder("f1")
+
+    assert seen.stored == ["after re-enabling"]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_disabled_while_its_file_is_read_stores_nothing(
+    tmp_path: Path, seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _write(tmp_path / "plan.txt", "text")
+    service, _handler = _watch(tmp_path)
+
+    async def _read(root, file_path):
+        service._configs["f1"].enabled = False
+        return "text", {}
+
+    monkeypatch.setattr(watcher_module, "read_watched_text", _read)
+
+    await service._process_single_change("f1", tmp_path / "plan.txt", "created")
+
+    assert seen.stored == []
+
+
+@pytest.mark.asyncio
+async def test_a_stop_waits_for_the_observer_off_the_event_loop(tmp_path: Path) -> None:
+    service, _handler = _watch(tmp_path)
+    loop_thread, joined_on = threading.get_ident(), []
+    observer = SimpleNamespace(stop=lambda: None, join=lambda timeout: joined_on.append(threading.get_ident()))
+    service._observers["f1"] = observer
+
+    await asyncio.gather(service._stop_watching_folder("f1"), service._stop_watching_folder("f1"))
+
+    assert len(joined_on) == 1 and joined_on[0] != loop_thread
+    assert service._observers == {}

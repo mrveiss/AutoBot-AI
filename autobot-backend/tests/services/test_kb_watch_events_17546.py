@@ -41,6 +41,8 @@ CONFIG = SimpleNamespace(
     category="uploads",
     tags=[],
     collection="notes",
+    enabled=True,
+    watching_stopped=False,
 )
 
 
@@ -176,9 +178,9 @@ class _KB:
         self.searched.append((folder_id, file_path))
         if self._lookup_raises:
             raise self._lookup_raises
-        return list(self._fact_ids), 0
+        return [[(fact_id, {}) for fact_id in self._fact_ids]] if self._fact_ids else [], 0
 
-    async def delete_fact(self, fact_id):
+    async def delete_fact_if_unchanged(self, fact_id, checked):
         if self._delete_raises:
             raise self._delete_raises
         self.deleted.append(fact_id)
@@ -217,12 +219,12 @@ async def test_a_delete_returning_error_status_is_not_counted_as_removed(remove)
     """#20183: delete_fact fails closed (status=error, row kept); the watcher must report it."""
 
     class _FailingKB(_KB):
-        async def delete_fact(self, fact_id):
+        async def delete_fact_if_unchanged(self, fact_id, checked):
             if fact_id == "b":
                 return {"status": "error", "message": "vector delete failed"}
             if fact_id == "c":
                 return {"status": "error", "message": FACT_NOT_FOUND}
-            return await super().delete_fact(fact_id)
+            return await super().delete_fact_if_unchanged(fact_id, checked)
 
     kb = _FailingKB(["a", "b", "c"])
     result = await remove(kb)(Path("/watched/gone.txt"))

@@ -118,6 +118,7 @@ class TestKBFolderWatcher:
         service._loop = asyncio.get_running_loop()
         service._process_pending_changes = _noop_batch_pass  # type: ignore[method-assign]
         config = WatchFolderConfig(folder_id="f1", path="/kb", collection="docs")
+        service._configs["f1"] = config
         handler = KBFolderChangeHandler(service, config)
 
         raised = _raise_on_observer_thread(handler.on_created, _Event("/kb/report.md"))

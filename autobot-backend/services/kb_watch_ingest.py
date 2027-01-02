@@ -280,15 +280,19 @@ def ingest_stored(result: Dict[str, Any]) -> bool:
     return result.get("status") in STORED_STATUSES
 
 
-async def _delete_one(kb: Any, fact_id: str) -> "str | None":
-    """Delete one fact; return None when it is gone, else a failure description (#20183).
+#: What :func:`_delete_one` answers for a fact whose row is no longer the one that was judged.
+_CHANGED = "changed"
 
-    ``delete_fact`` reports failure by ``status="error"`` rather than raising, and a failed
+
+async def _delete_one(kb: Any, fact_id: str, checked: Dict[str, Any]) -> "str | None":
+    """Delete one fact if its row is still *checked*: None when gone, ``_CHANGED`` when kept, else the failure.
+
+    ``delete_fact_if_unchanged`` reports failure by ``status="error"`` rather than raising, and a failed
     vector delete keeps the row (#21261) -- so only ``success`` or an already-absent fact
     counts as removed; anything else is logged and returned for the caller to report.
     """
     try:
-        result = await kb.delete_fact(fact_id)
+        result = await kb.delete_fact_if_unchanged(fact_id, checked)
     except Exception as exc:  # noqa: BLE001 - one failure must not strand the rest
         logger.error("watched-file removal: delete_fact raised for %s: %s", fact_id, exc)
         return f"{type(exc).__name__}: {exc}"
@@ -296,8 +300,27 @@ async def _delete_one(kb: Any, fact_id: str) -> "str | None":
     message = (result or {}).get("message")
     if status == "success" or message == FACT_NOT_FOUND:
         return None
+    if status == _CHANGED:
+        return _CHANGED
     logger.error("watched-file removal: delete_fact failed for %s: %s", fact_id, message or status)
     return f"delete_fact returned {status}: {message}"
+
+
+async def _delete_document(kb: Any, parts: "list[Tuple[str, Dict[str, Any]]]") -> "Tuple[int, int, list[str]]":
+    """Delete one document's facts: ``(removed, kept, failures)``.
+
+    A part that changed since it was judged keeps itself and every part not yet deleted.
+    """
+    removed, failures = 0, []
+    for position, (fact_id, checked) in enumerate(parts):
+        failure = await _delete_one(kb, fact_id, checked)
+        if failure == _CHANGED:
+            return removed, len(parts) - position, failures
+        if failure is None:
+            removed += 1
+        else:
+            failures.append(f"{fact_id}: {failure}")
+    return removed, 0, failures
 
 
 async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]:
@@ -316,29 +339,26 @@ async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]
 
     try:
         kb = await get_knowledge_base()
-        fact_ids, kept = await kb.watched_file_facts(folder_id, str(file_path))
+        documents, kept = await kb.watched_file_facts(folder_id, str(file_path))
     except Exception as exc:  # noqa: BLE001 - reported to the caller, which records it
         logger.error("watched-file removal: lookup failed for %s: %s", file_path.name, exc, exc_info=True)
         return {"status": "error", "message": f"lookup failed: {type(exc).__name__}: {exc}", "removed": 0}
 
-    if kept:
-        logger.info("%d fact(s) stored from %s are a person's by now and stay", kept, file_path.name)
-    if not fact_ids:
-        return {"status": "kept" if kept else "not_found", "removed": 0}
-
     removed = 0
     failures = []
-    for fact_id in fact_ids:
-        failure = await _delete_one(kb, fact_id)
-        if failure is None:
-            removed += 1
-        else:
-            failures.append(f"{fact_id}: {failure}")
+    for parts in documents:
+        gone, stayed, failed = await _delete_document(kb, parts)
+        removed, kept, failures = removed + gone, kept + stayed, failures + failed
 
+    if kept:
+        logger.info("%d fact(s) stored from %s are a person's or changed, and stay", kept, file_path.name)
     if failures:
+        total = sum(len(parts) for parts in documents)
         return {
             "status": "error",
-            "message": f"removed {removed} of {len(fact_ids)}; failed: {'; '.join(failures)}",
+            "message": f"removed {removed} of {total}; failed: {'; '.join(failures)}",
             "removed": removed,
         }
-    return {"status": "removed", "removed": removed}
+    if removed:
+        return {"status": "removed", "removed": removed}
+    return {"status": "kept" if kept else "not_found", "removed": 0}
