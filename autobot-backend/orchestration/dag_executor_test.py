@@ -6,7 +6,7 @@
 
 from types import SimpleNamespace
 from typing import Any, Dict, List
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -535,3 +535,27 @@ async def test_one_command_is_sent_without_a_language() -> None:
     result, send = await _run_shell_step("df -h /")
     assert result["success"] is True
     send.assert_awaited_once_with("https://slm.example", "t", "n1", "df -h /", 300)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "success"), [(200, True), (502, False)])
+async def test_a_node_request_goes_through_the_pooled_client(status: int, success: bool) -> None:
+    """#12979: no session of its own; the TLS context and the time limit travel with the request."""
+    response = SimpleNamespace(
+        status=status, json=AsyncMock(return_value={"exit_code": 0}), text=AsyncMock(return_value="bad gateway")
+    )
+    request = MagicMock()
+    request.return_value.__aenter__ = AsyncMock(return_value=response)
+    request.return_value.__aexit__ = AsyncMock(return_value=False)
+    context = object()
+    with (
+        patch("autobot_shared.http_client.get_http_client", return_value=SimpleNamespace(tracked_request=request)),
+        patch.object(dag_executor, "get_internal_tls_context", return_value=context),
+    ):
+        result = await dag_executor._execute_on_node("https://slm.example", "t", "n1", "uptime", 5)
+    assert result["success"] is success
+    sent = request.call_args
+    assert sent.args == ("POST", dag_executor.rest_url("https://slm.example", "/api/nodes/n1/execute"))
+    assert sent.kwargs["json"] == {"command": "uptime", "timeout": 5}
+    assert sent.kwargs["ssl"] is context
+    assert sent.kwargs["timeout"].total == 35

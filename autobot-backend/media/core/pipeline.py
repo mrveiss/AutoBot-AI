@@ -8,12 +8,26 @@
 
 """Base abstract class for media processing pipelines."""
 
+import base64
 import time
 from abc import ABC, abstractmethod
-from typing import ClassVar, List
+from typing import Any, ClassVar, List
 
 from autobot_shared.logging_manager import get_logger
 from media.core.types import MediaInput, MediaType, PipelineMetrics, ProcessingResult
+
+INVALID_MEDIA_TEXT = "Media content given as text must be valid, non-empty base64"
+
+
+def decode_base64_media(data: str) -> bytes:
+    """The bytes of media content given as text: strict base64, anything else raises ValueError (#24529)."""
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError as exc:  # binascii.Error, and text that is not ASCII
+        raise ValueError(INVALID_MEDIA_TEXT) from exc
+    if not raw:
+        raise ValueError(INVALID_MEDIA_TEXT)
+    return raw
 
 
 class MediaPipeline(ABC):
@@ -154,6 +168,14 @@ class BasePipeline(MediaPipeline):
     def supports(self, media_type: MediaType) -> bool:
         """Check if media type is in supported types list."""
         return media_type in self.supported_types
+
+    def _decode_input(self, data: Any) -> bytes:
+        """Bytes as they are, or base64 text decoded; one rule for every pipeline (#24529)."""
+        if isinstance(data, bytes):
+            return data
+        if isinstance(data, str):
+            return decode_base64_media(data)
+        raise ValueError(f"Unsupported {self.pipeline_name} data type: {type(data)}")
 
     async def process(self, media_input: MediaInput) -> ProcessingResult:
         """

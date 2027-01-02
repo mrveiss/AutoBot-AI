@@ -44,3 +44,11 @@ class TestClearThinkingSessionResponsePayload:
         assert body["thoughts_cleared"] == 3
         assert body["session_id"] == "sess-1"
         assert body["success"] is True
+
+
+def test_the_tool_listing_answers_with_the_tool():
+    """The route declared one object while the handler returns a list, so every request failed (#22474)."""
+    response = _make_client().get("/api/sequential-thinking/mcp/tools")
+
+    assert response.status_code == 200
+    assert [tool["name"] for tool in response.json()] == ["sequential_thinking"]

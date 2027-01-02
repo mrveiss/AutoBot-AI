@@ -9,6 +9,7 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import DependencyTreemap from '@/components/charts/DependencyTreemap.vue'
 import ModuleImportsChart from '@/components/charts/ModuleImportsChart.vue'
 import Icon from '@/components/ui/Icon.vue'
+import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
 
 // Lazy-load Cytoscape-based components to defer ~300KB library loading
 const ImportTreeChart = defineAsyncComponent(() => import('@/components/charts/ImportTreeChart.vue'))
@@ -95,6 +96,7 @@ const { visible, shown, showMore } = useShowMore(10, () => props.dependencyData)
 
 const emit = defineEmits<{
   'load-dependency-data': []
+  export: [format: 'md' | 'json']
   'load-import-tree': []
   'load-call-graph': []
   'file-navigate': [filePath: string]
@@ -107,6 +109,7 @@ const emit = defineEmits<{
   <div class="dependency-section">
     <div class="section-header">
       <h3><Icon name="project-diagram" /> {{ $t('analytics.codebase.dependencies.title') }}</h3>
+      <SectionExportButtons v-if="dependencyData" @export="(fmt) => emit('export', fmt)" />
       <button @click="emit('load-dependency-data')" class="refresh-btn" :disabled="dependencyLoading">
         <Icon :name="dependencyLoading ? 'spinner' : 'sync-alt'" :spin="dependencyLoading" />
       </button>

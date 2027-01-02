@@ -8,12 +8,14 @@ Approve and reject go through the real gate service; only the SLM call and the a
 from __future__ import annotations
 
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.slm_stale_file_actions import STALE_SYNC_FILES_CLEANUP
 from models.approval import ApprovalStatus
 from services import approval_execution
@@ -170,3 +172,39 @@ def test_a_capped_proposal_says_how_many_more_follow_and_a_complete_one_does_not
     one = [{"path": "a.py", "size_bytes": 1, "modified_at": "2026-11-23T00:00:00+00:00"}]
     assert "4 more are proposed" in texts.stale_files_proposal_text("n", "/t", one, 5)[1]
     assert "more are proposed" not in texts.stale_files_proposal_text("n", "/t", one, 1)[1]
+
+
+# --- the request itself, on the pooled client (#12979) ----------------------
+
+
+def _pooled(status: int, body: dict) -> tuple[MagicMock, list]:
+    """A stand-in for the pooled client: records each tracked request and answers it."""
+    calls: list = []
+    response = MagicMock(status=status, json=AsyncMock(return_value=body))
+
+    @asynccontextmanager
+    async def tracked_request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        yield response
+
+    return MagicMock(tracked_request=tracked_request), calls
+
+
+async def test_the_slm_call_carries_the_key_timeout_and_policy_on_this_request_only(monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k" * 32)
+    client, calls = _pooled(200, _REPORT)
+    with patch.object(action, "get_http_client", return_value=client):
+        assert await action._remove_in_slm("node-a", "approval-1") == _REPORT
+    ((method, url, kwargs),) = calls
+    assert method == "POST" and url.startswith(action.slm_direct_url()) and "node-a" in url
+    assert kwargs["headers"] == action.node_proxy.internal_headers() and "k" * 32 in kwargs["headers"].values()
+    assert kwargs["params"] == {action.APPROVAL_QUERY: "approval-1"}
+    assert kwargs["timeout"].total >= action.node_proxy.node_timeout()
+    assert kwargs["allow_redirects"] is False and kwargs["guard_egress"] is EGRESS_POLICY
+
+
+async def test_a_refusing_slm_is_raised(monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k" * 32)
+    client, _ = _pooled(500, {})
+    with patch.object(action, "get_http_client", return_value=client), pytest.raises(RuntimeError, match="HTTP 500"):
+        await action._remove_in_slm("node-a", "approval-1")

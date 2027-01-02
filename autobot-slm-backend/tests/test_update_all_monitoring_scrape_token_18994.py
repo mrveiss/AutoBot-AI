@@ -143,3 +143,61 @@ def test_the_monitoring_play_keeps_a_deployed_token_when_the_fetch_degrades():
         for t in _walk(play.get("tasks") or [])
     ]
     assert any("keep_prometheus_scrape_token.yml" in i for i in includes)
+
+
+_RULE_FILES = ("prometheus_rules", "prometheus_rules_loaded")
+
+
+def _role_tasks(name: str) -> list[dict]:
+    return yaml.safe_load((_MONITORING / "tasks" / f"{name}.yml").read_text(encoding="utf-8"))
+
+
+def _rules_play() -> dict:
+    return next(p for p in _plays() if "prometheus_rules" in _monitoring_tasks_from(p))
+
+
+def test_the_update_and_the_full_role_run_the_same_alert_rule_tasks():
+    """The update applied the config only, so the directory ``rule_files`` names never existed (#13767)."""
+    applied = _monitoring_tasks_applied_to({_MONITORING_GROUP})
+    full = [t.get("ansible.builtin.include_tasks") for t in _role_tasks("prometheus")]
+    for name in _RULE_FILES:
+        assert name in applied, f"update-all-nodes.yml does not run {name}"
+        assert f"{name}.yml" in full, f"the full role does not run {name}.yml"
+    assert "/rules" not in str(_role_tasks("prometheus")), "prometheus.yml holds a second copy of the rule tasks"
+
+
+def test_the_alert_rules_are_read_from_the_machine_that_runs_the_playbook():
+    """Only the SLM manager has the repo clone, and the monitoring node may be another host (#17243)."""
+    tasks = _role_tasks("prometheus_rules")
+    (find,) = [t for t in tasks if "ansible.builtin.find" in t]
+    assert find["delegate_to"] == "localhost" and find["become"] is False
+    (copy,) = [t for t in tasks if "_prometheus_alert_rules" in str(t.get("loop", ""))]
+    assert "remote_src" not in copy["ansible.builtin.copy"]
+    assert copy["notify"] == "Restart prometheus"
+
+
+def test_the_rules_are_applied_between_the_config_and_the_verification():
+    steps = [str(t) for t in _rules_play()["tasks"]]
+
+    def first(text: str) -> int:
+        return next(i for i, step in enumerate(steps) if text in step)
+
+    install, loaded = first("'prometheus_rules'"), first("'prometheus_rules_loaded'")
+    assert first("'prometheus_config'") < install < first("flush_handlers") < loaded
+
+
+def test_a_rules_failure_is_rescued_and_fails_the_run_in_the_last_play():
+    """A failed only monitoring host ends the run, which would skip Play 3's cleanup and reports."""
+    blocks = [t for t in _rules_play()["tasks"] if "block" in t]
+    assert len(blocks) == 2
+    assert all("monitoring_rules_problem" in str(t.get("rescue")) for t in blocks)
+    assert "ansible_failed_result.results" in str(blocks[0]["rescue"]), "a failed copy loop names no item"
+    (report,) = [t for t in _plays()[-1]["tasks"] if "ansible.builtin.fail" in t]
+    assert report["when"] == "monitoring_rules_problem is defined"
+
+
+def test_the_loaded_rules_are_not_asked_for_in_a_dry_run_or_where_none_are_required():
+    """Check mode skips the query, and the assert would then read the skipped answer as no rules."""
+    (verify,) = [t for t in _rules_play()["tasks"] if "'prometheus_rules_loaded'" in str(t.get("block"))]
+    assert "not ansible_check_mode" in verify["when"]
+    assert "prometheus_alert_rules_required | default(true) | bool" in verify["when"]

@@ -228,6 +228,27 @@ async def _iterate_files_sequential(
     return files_processed, files_skipped
 
 
+async def _aggregate_reporting(all_results: List, progress_callback) -> Dict:
+    """Aggregate off the event loop, reporting progress as it goes (#18055).
+
+    A large aggregation that says nothing is read as a stalled run by the progress watchdog.
+    """
+    if not progress_callback:
+        return await asyncio.to_thread(_aggregate_all_results, all_results)
+    loop = asyncio.get_running_loop()
+
+    def _report(done: int) -> None:
+        update = progress_callback(
+            operation="Aggregating results",
+            current=done,
+            total=len(all_results),
+            current_file="Aggregating analysis results...",
+        )
+        asyncio.run_coroutine_threadsafe(update, loop).result()
+
+    return await asyncio.to_thread(_aggregate_all_results, all_results, _report)
+
+
 async def _iterate_and_process_files_parallel(
     all_files: List[Path],
     root_path_obj: Path,
@@ -270,8 +291,7 @@ async def _iterate_and_process_files_parallel(
             current_file="Aggregating analysis results...",
         )
 
-    # #18055: off the event loop; it reads only the finished per-file results.
-    analysis_results = await asyncio.to_thread(_aggregate_all_results, all_results)
+    analysis_results = await _aggregate_reporting(all_results, progress_callback)
 
     if immediate_store_collection and analysis_results["all_problems"]:
         # #18055: pass the callback so each chunk ticks the subprocess
