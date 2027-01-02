@@ -307,13 +307,10 @@ class SystemMonitor:
         return metrics
 
     async def _check_http_service_health(self, url: str, service_name: str, service_metrics: Dict[str, Any]) -> None:
-        """
-        Check HTTP service health and update metrics.
-
-        Issue #665: Extracted from _collect_service_metrics to reduce function length.
-        """
+        """Check HTTP service health and update metrics."""
         start_time = time.time()
         try:
+            # raw-session: one probe per service per run; its recorded time includes the connect
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
                 async with session.get(url, ssl=_tls_for(url)) as response:
                     response_time = (time.time() - start_time) * 1000
@@ -550,7 +547,7 @@ class SystemMonitor:
             start_time = time.time()
 
             if check["url"]:
-                # HTTP health check
+                # raw-session: one probe per service per run; its recorded time includes the connect
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
                     async with session.get(check["url"], ssl=_tls_for(check["url"])) as response:
                         result["response_time_ms"] = (time.time() - start_time) * 1000

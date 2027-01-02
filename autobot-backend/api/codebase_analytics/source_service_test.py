@@ -20,8 +20,9 @@ async def test_create_github_source_builds_and_saves(monkeypatch):
         return True
 
     monkeypatch.setattr(source_service, "save_source", fake_save)
+    monkeypatch.setattr(source_service, "require_usable_source_credential", AsyncMock())  # its own test file
     src = await source_service.create_github_source(
-        name="acme/site", repo="acme/site", credential_id="cred1", branch="main", auto_sync=False
+        name="acme/site", repo="acme/site", credential_id="cred1", http_request=object(), auto_sync=False
     )
     assert src.source_type == SourceType.GITHUB
     assert src.repo == "acme/site"
