@@ -110,33 +110,41 @@ async def _record(
     secret_id: str | None = None,
     **details: Any,
 ) -> None:
-    """One audit record of a workflow-secret write: operation, caller and name, never the value (#22627)."""
+    """How a workflow-secret write ended, as an audit record: operation, caller and name, never the value (#22627)."""
     await audit_secret_op(operation, secret_id, http_request, result, actor=owner_id, name=name, **details)
 
 
 async def _audited_change(
-    operation: str, change: Callable[[], bool], http_request: Request, owner_id: str, name: str, **about: Any
+    operation: str,
+    change: Callable[[], bool],
+    http_request: Request,
+    owner_id: str,
+    name: str,
+    *,
+    secret_id: str | None = None,
 ) -> None:
     """Run an UPDATE or DELETE behind its ``attempted`` record, then record how it ended (#22627, #20557).
 
     The attempt answers 503 when it cannot be stored, so no secret is replaced or removed without a trail.
-    Create writes the same attempt in its own route. *about* goes into every record.
+    Create writes the same attempt in its own route. *secret_id* goes into every record.
     """
     verb = operation.lower()
-    await _record(operation, http_request, owner_id, name, "attempted", phase="before_write", **about)
+    await audit_secret_op(
+        operation, secret_id, http_request, "attempted", actor=owner_id, name=name, phase="before_write"
+    )
     try:
         changed = change()
     except SecretNameAmbiguous as exc:
-        await _record(operation, http_request, owner_id, name, "denied", reason="ambiguous_name", **about)
+        await _record(operation, http_request, owner_id, name, "denied", reason="ambiguous_name", secret_id=secret_id)
         raise http_refusal(409, exc, scope="workflow secret") from exc
     except Exception as exc:
         logger.error("Failed to %s a workflow secret owner=%s: %s", verb, owner_id, describe_failure(exc))
-        await _record(operation, http_request, owner_id, name, "failed", reason=type(exc).__name__, **about)
+        await _record(operation, http_request, owner_id, name, "failed", reason=type(exc).__name__, secret_id=secret_id)
         raise HTTPException(status_code=500, detail=f"Failed to {verb} secret") from exc
     if not changed:
-        await _record(operation, http_request, owner_id, name, "denied", reason="not_found", **about)
+        await _record(operation, http_request, owner_id, name, "denied", reason="not_found", secret_id=secret_id)
         raise fixed_refusal(404)
-    await _record(operation, http_request, owner_id, name, phase="completed", **about)
+    await _record(operation, http_request, owner_id, name, phase="completed", secret_id=secret_id)
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +172,9 @@ async def create_workflow_secret(
     Issue #2153, #2303.
     """
     owner_id = require_principal_id(current_user)
-    await _record("CREATE", http_request, owner_id, request.name, "attempted", phase="before_write")  # 503 if unstored
+    await audit_secret_op(  # answers 503 when it cannot be stored
+        "CREATE", None, http_request, "attempted", actor=owner_id, name=request.name, phase="before_write"
+    )
     try:
         result = _svc().create_secret(
             name=request.name,
