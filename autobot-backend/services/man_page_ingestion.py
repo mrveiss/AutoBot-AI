@@ -10,7 +10,7 @@ writes carries the host that owns the page (``utils.system_context.get_machine_i
 ``unique_key`` from ``generate_unique_key``, so the same command on two hosts is two facts
 and a re-run on one host overwrites its own. It also records the self-model ``command`` entity the fact
 describes (``services/man_page_self_model.py``), so the model's view of that command on that host (absent,
-stale) can mark the fact stale (#22299).
+stale) can mark the fact stale (#22299). How a page's text is stored is ``services/man_page_store.py``.
 
 Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh), and the
 ``/populate_man_pages`` (curated list), ``/scan_man_pages`` (:func:`get_all_available_commands`) and
@@ -19,18 +19,15 @@ Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh)
 
 import asyncio
 import os
+from collections import Counter
 from functools import partial
-from itertools import zip_longest
-from typing import Callable, NamedTuple, Optional, Tuple
+from typing import Callable, Optional, Tuple
 
-from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
-from knowledge.document_ingest import chunk_fact_id, chunk_texts, chunks_held
-from knowledge.ingest_sanitize import sanitize_fact_content
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
-from knowledge.judged_write import JudgedFact, only_as_judged, read_judged, serve_stored_row
 from services.man_page_self_model import MAN_PAGE_TYPE, host_node_id, link_fields
+from services.man_page_store import BatchOutcome, PageWrite, store_page_text
 from utils.system_context import generate_unique_key, get_compatible_os_list, get_system_context
 
 logger = get_logger(__name__)
@@ -53,10 +50,6 @@ MAN_RESOLVE_TIMEOUT_SECONDS = 5
 #: ``man``'s exit status when there is no such page (man-db); any other non-zero status is a failed call.
 MAN_NOT_FOUND_EXIT = 16
 
-#: Fact metadata: the digest of the text ingestion last wrote, and whether that write is still unfinished.
-TEXT_DIGEST = "man_page_text_digest"
-TEXT_PENDING = "man_page_text_pending"
-
 
 async def _communicate(process, timeout: float) -> Tuple[bytes, bytes]:
     """``process.communicate()`` bounded by ``timeout``; the child is killed and reaped on every abnormal exit.
@@ -69,13 +62,6 @@ async def _communicate(process, timeout: float) -> Tuple[bytes, bytes]:
     except (asyncio.TimeoutError, asyncio.CancelledError):
         await kill_and_reap(process, bounded=True)
         raise
-
-
-class BatchOutcome(NamedTuple):
-    """What one batch did: pages stored, and pages whose storage failed (not the same as no manual)."""
-
-    indexed: int = 0
-    storage_failed: int = 0
 
 
 def key_section(section: str) -> str:
@@ -332,129 +318,6 @@ def _format_man_content(command: str, section: str, description: str, man_conten
 """
 
 
-async def store_page_text(kb, content: str, metadata: dict) -> Optional[bool]:
-    """Make the knowledge base hold this text of a page (#24106).
-
-    A known ``unique_key`` is answered ``duplicate`` whatever the text says, so a changed page updates its fact,
-    unless a person edited it. None: no text written (already held, or the edit is kept); True: stored or
-    updated; False: failed, or its vectors are not written. Such a page is offered again.
-    """
-    text = sanitize_fact_content(content, dict(metadata))[0]
-    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: True}
-    result = await kb.store_fact(content=content, metadata={**metadata, **marks}) or {}
-    if result.get("status") != "duplicate":
-        return await _finish_text(kb, result, result.get("fact_id", ""), text)
-    fact = await read_judged(kb, result.get("fact_id", ""))
-    if fact is None:
-        return False
-    return await _refresh_page_fact(kb, fact, content, text)
-
-
-def may_replace_page_text(fact: JudgedFact, text: Optional[str]) -> bool:
-    """The one rule for a held man-page fact (#24106): writing *text* over it loses no person's edit.
-
-    True when it already says *text*, or says what ingestion last wrote. A fact stored before the digest may also
-    take a new text when no update ever stamped it (an edit does; so do some automatic writers, and those facts
-    are kept). A *text* of None drops the fact, which that last case never allows. Metadata that cannot be read
-    allows nothing.
-    """
-    held = fact.metadata
-    if held is None:
-        return False
-    if fact.content == text or held.get(TEXT_DIGEST) == content_digest(fact.content):
-        return True
-    return text is not None and TEXT_DIGEST not in held and "updated_at" not in held
-
-
-def _log_kept(fact_id: str) -> None:
-    logger.info("Man page fact %s keeps its text: edited since ingestion, or no record of what was", fact_id)
-
-
-async def _refresh_page_fact(kb, fact: JudgedFact, content: str, text: str) -> Optional[bool]:
-    """Bring a held page fact up to *text* (*content* sanitized); a text ingestion did not write is kept."""
-    held = fact.metadata or {}
-    if not may_replace_page_text(fact, text):
-        _log_kept(fact.fact_id)
-        return None
-    if fact.content != text or held.get(TEXT_PENDING):
-        return await _write_page_text(kb, fact, content, text)
-    if held.get(TEXT_DIGEST) == content_digest(text):
-        return None
-    # A fact stored before the digest, with this very text.
-    return None if await _record_text(kb, fact.fact_id, text) else False
-
-
-async def _write_page_text(kb, fact: JudgedFact, content: str, text: str) -> bool:
-    """Write the text, marked as pending, over nothing but the fact that was judged; else the page is offered again."""
-    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: True}
-    with only_as_judged({fact.fact_id: fact.row}):
-        updated = await kb.update_fact(fact.fact_id, content=content, metadata=marks, touch=False)
-    return await _finish_text(kb, updated, fact.fact_id, text)
-
-
-async def _finish_text(kb, written: dict, fact_id: str, text: str) -> bool:
-    """Clear the pending mark of a text that was *written* with its vectors; without them it stays (#24106)."""
-    if written.get("status") != "success" or written.get("search_stale"):
-        return False
-    return await _record_text(kb, fact_id, text)
-
-
-async def _record_text(kb, fact_id: str, text: str, pending: bool = False) -> bool:
-    """Record *text* as what ingestion wrote, and whether its vectors are still *pending*.
-
-    Only while the fact says it, before and after: a write that came in between has the last word and is served.
-    """
-    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: pending}
-    fact, marked = await read_judged(kb, fact_id), {}
-    if fact is not None and fact.content == text and fact.metadata is not None:
-        with only_as_judged({fact_id: fact.row}):
-            marked = await kb.update_fact(fact_id, metadata=marks, touch=False)
-        fact = await read_judged(kb, fact_id)
-    if fact is not None and fact.content != text:
-        await serve_stored_row(kb, fact_id)
-        return False
-    return marked.get("status") == "success"
-
-
-async def store_page_document(kb, content: str, metadata: dict, doc_id: str) -> dict:
-    """``add_document`` of a scanned page under the same rule: a document a person edited is kept (#24106).
-
-    ``status`` ``kept``: nothing was written.
-    """
-    chunks = chunk_texts(content)
-    texts = [sanitize_fact_content(chunk, dict(metadata))[0] for chunk in chunks]
-    ids = [chunk_fact_id(doc_id, index) for index in range(max(len(texts), await chunks_held(kb, doc_id)))]
-    before = {fact_id: await read_judged(kb, fact_id) for fact_id in ids}
-    for fact_id, text in zip_longest(ids, texts):
-        fact = before[fact_id]
-        if fact is not None and not may_replace_page_text(fact, text):
-            _log_kept(fact_id)
-            return {"status": "kept", "fact_id": fact_id}
-    with only_as_judged({fact_id: held and held.row for fact_id, held in before.items()}):
-        result = await kb.add_document(content=content, metadata={**metadata, TEXT_PENDING: True}, doc_id=doc_id)
-    unfound = bool(result.get("search_stale"))
-    finished = [
-        await _finish_chunk(kb, before[fact_id], fact_id, chunk, text, unfound)
-        for fact_id, chunk, text in zip(ids, chunks, texts)
-    ]
-    if unfound or not all(finished):
-        return {"status": "error", "message": "The page or its vectors are not stored completely"}
-    return result
-
-
-async def _finish_chunk(kb, before: Optional[JudgedFact], fact_id: str, chunk: str, text: str, unfound: bool) -> bool:
-    """:func:`_finish_text` for one chunk of a document; one that ``add_document`` did not get to is left alone."""
-    now = await read_judged(kb, fact_id)
-    if now is None or (now.content != text and before is not None and now.row == before.row):
-        return True  # the document's own status says that it is not complete
-    held = now.metadata or {}
-    if now.content == text and held.get(TEXT_PENDING) and before is not None and before.content == text:
-        return await _write_page_text(kb, now, chunk, text)  # an earlier run did not get to its vectors
-    if held.get(TEXT_DIGEST) == content_digest(text) and not held.get(TEXT_PENDING):
-        return True
-    return await _record_text(kb, fact_id, text, pending=unfound)
-
-
 async def _store_page(
     kb_v2,
     command: str,
@@ -462,10 +325,10 @@ async def _store_page(
     system_ctx: dict,
     node_id: Optional[str] = None,
     on_held: Optional[Callable[[], None]] = None,
-) -> Optional[bool]:
-    """Store one page. None: nothing to write (no manual, or this text is held); True: stored; False: failed.
+) -> Optional[PageWrite]:
+    """Store one page; None when ``man`` gave no text for it.
 
-    ``on_held`` is called when the knowledge base has this text of the page afterwards.
+    ``on_held`` is called when the page needs no further scan.
     """
     man_content = await _get_man_content(command, section)
     if not man_content:
@@ -482,8 +345,8 @@ async def _store_page(
         stored = await store_page_text(kb_v2, content, metadata)
     except Exception as e:
         logger.warning("Storage failed for %s(%s): %s", command, section, e)
-        return False
-    if on_held and stored is not False:
+        return PageWrite.REFUSED
+    if on_held and stored.is_done:
         on_held()
     return stored
 
@@ -493,9 +356,9 @@ async def index_command_batch(kb_v2, commands_batch, system_ctx=None, on_held=No
 
     A ``None`` section means "whichever section ``man`` resolves for the command"; the resolved
     section is what the fact's key, ``section`` and ``title`` record. ``on_held`` is given each pair, as passed in,
-    whose page the knowledge base has afterwards.
+    whose page needs no further scan.
     """
-    indexed = storage_failed = 0
+    writes: Counter = Counter()
     if system_ctx is None:
         system_ctx = get_system_context()
     node_id = await host_node_id(system_ctx["machine_ip"])  # one lookup per batch; None leaves the facts unlinked
@@ -508,45 +371,41 @@ async def index_command_batch(kb_v2, commands_batch, system_ctx=None, on_held=No
         except Exception as e:
             logger.warning("Error indexing %s: %s", command, e)
             continue
-        if stored is None:
-            continue
-        indexed += stored
-        storage_failed += not stored
+        if stored is not None:
+            writes[stored] += 1
 
-    return BatchOutcome(indexed, storage_failed)
+    return BatchOutcome.of(writes)
 
 
 async def index_commands_in_batches(kb_v2, all_commands, system_ctx: dict, on_held=None) -> BatchOutcome:
     """
-    Index commands in batches and return how many pages were stored and how many failed to store.
+    Index commands in batches and return what became of the pages (:class:`BatchOutcome`).
 
     Raises ``ManPageIndexingError`` when pages had a manual but storage rejected every one of them,
-    so a dead knowledge base is a failed run, not a successful run of zero. Partial storage failure
-    keeps the successful writes and their count and is logged.
+    so a dead knowledge base is a failed run, not a successful run of zero. A page that is held, kept for a
+    person, or stored without its vectors was not rejected; what is open of a run is logged.
 
     Args:
         kb_v2: KnowledgeBase instance
         all_commands: List of (command, section-or-None) tuples
         system_ctx: System context dict
-        on_held: Called with each pair whose page the knowledge base has afterwards
+        on_held: Called with each pair whose page needs no further scan
     """
     batch_size = MAN_PAGE_BATCH_SIZE
-    total_indexed = total_failed = 0
+    total = BatchOutcome()
 
     for i in range(0, len(all_commands), batch_size):
         batch = all_commands[i : i + batch_size]
-        outcome = await index_command_batch(kb_v2, batch, system_ctx, on_held)
-        total_indexed += outcome.indexed
-        total_failed += outcome.storage_failed
+        total = total.plus(await index_command_batch(kb_v2, batch, system_ctx, on_held))
 
         progress = min(i + batch_size, len(all_commands))
-        logger.info("Progress: %s/%s (%s indexed)", progress, len(all_commands), total_indexed)
+        logger.info("Progress: %s/%s, indexed %s", progress, len(all_commands), total)
 
-    if total_failed:
-        logger.warning("Man page storage failed for %d pages (%d stored)", total_failed, total_indexed)
-        if not total_indexed:
-            raise ManPageIndexingError(f"Knowledge base rejected all {total_failed} man pages")
-    return BatchOutcome(total_indexed, total_failed)
+    if any(total.open_items.values()):
+        logger.warning("Not every man page is finished; the run indexed %s", total)
+    if total.nothing_taken:
+        raise ManPageIndexingError(f"Knowledge base rejected all {total.storage_failed} man pages")
+    return total
 
 
 class ManPageIndexingError(RuntimeError):
@@ -577,7 +436,7 @@ async def index_all_man_pages() -> dict:
 
     The one entry for the CLI script and the Celery refresh: callers use this return value,
     never the output of a subprocess. Keys: ``commands_scanned``, ``commands_indexed``,
-    ``storage_failed``, ``total_facts``, ``total_vectors``.
+    ``storage_failed``, ``without_vectors`` (of those indexed), ``overtaken``, ``total_facts``, ``total_vectors``.
     """
     kb = await _ready_knowledge_base()
     try:
@@ -592,6 +451,8 @@ async def index_all_man_pages() -> dict:
             "commands_scanned": len(commands),
             "commands_indexed": outcome.indexed,
             "storage_failed": outcome.storage_failed,
+            "without_vectors": outcome.unfinished,
+            "overtaken": outcome.overtaken,
             "total_facts": stats.get("total_facts", 0),
             "total_vectors": stats.get("total_vectors", 0),
         }

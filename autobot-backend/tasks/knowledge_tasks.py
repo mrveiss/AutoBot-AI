@@ -13,6 +13,7 @@ Issue #424: Added periodic task for incremental man page updates.
 import asyncio
 import fnmatch
 import time
+from collections import Counter
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
@@ -20,6 +21,7 @@ from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 from knowledge.doc_orphans import ROOT_UNREADABLE_REASON, OrphanScan, scan_orphans, still_missing
 from knowledge.source_file import root_problem
+from services.man_page_store import BatchOutcome, PageWrite, store_page_text
 from tasks.man_page_indexing import run_man_page_indexing
 from type_defs.common import Metadata
 
@@ -207,27 +209,23 @@ async def _store_man_pages_to_kb(kb, man_pages: list, delay: float) -> tuple[int
     return items_added, items_failed
 
 
-async def _store_scan_results_to_kb(kb, scan_result: dict, scanner) -> tuple:
-    """Store the parsed pages; returns (items_added, items_failed). Ref: #1088.
+async def _store_scan_results_to_kb(kb, scan_result: dict, scanner) -> BatchOutcome:
+    """Store the parsed pages and count what became of them. Ref: #1088.
 
-    A page is recorded as seen only when the knowledge base holds its text (#24106).
+    A page is recorded as seen only when it needs no further scan (#24106).
     """
-    from services.man_page_ingestion import store_page_text
-
-    items_added = 0
-    items_failed = 0
+    writes: Counter = Counter()
     for parsed in scan_result.get("parsed_content", []):
         try:
             metadata = {**parsed.get("metadata", {}), "ingest_route": "man_page_scan_task"}
             stored = await store_page_text(kb, parsed.get("content", ""), metadata)
-            if stored is not False:
+            if stored.is_done:
                 await asyncio.to_thread(scanner.record_stored, [parsed])
-            items_added += stored is True
-            items_failed += stored is False
         except Exception as e:
             logger.error("Error storing parsed man page: %s", e)
-            items_failed += 1
-    return items_added, items_failed
+            stored = PageWrite.REFUSED
+        writes[stored] += 1
+    return BatchOutcome.of(writes)
 
 
 async def _scan_man_page_changes_async(machine_id: str, limit: int | None = None) -> dict:
@@ -266,15 +264,15 @@ async def _scan_man_page_changes_async(machine_id: str, limit: int | None = None
         )
 
         kb = await get_knowledge_base()
-        items_added, items_failed = await _store_scan_results_to_kb(kb, scan_result, scanner)
+        outcome = await _store_scan_results_to_kb(kb, scan_result, scanner)
 
         return {
             "status": "success",
             "machine_id": machine_id,
             "scan_duration_seconds": scan_result.get("scan_duration_seconds", 0),
             "summary": scan_result.get("summary", {}),
-            "items_stored": items_added,
-            "items_failed": items_failed,
+            "items_stored": outcome.indexed,
+            **outcome.open_items,
             "parsed_count": scan_result.get("parsed_count", 0),
         }
 
@@ -328,7 +326,8 @@ def scan_man_page_changes(self, limit: int | None = None) -> Metadata:
         if result.get("status") == "success":
             summary = result.get("summary", {})
             logger.info(
-                f"Man page scan complete: {result.get('items_stored', 0)} stored, "
+                f"Man page scan complete: {result.get('items_stored', 0)} stored "
+                f"({result.get('items_without_vectors', 0)} without vectors yet), "
                 f"added={summary.get('added', 0)}, updated={summary.get('updated', 0)}"
             )
         else:

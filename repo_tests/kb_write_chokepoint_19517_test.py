@@ -99,7 +99,7 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "knowledge/adapters/okf_adapter.py": (SYSTEM, "OKF import"),
     _B + "knowledge/claude_memory_importer.py": (SYSTEM, "owner chosen by the importing code"),
     _B + "tasks/knowledge_tasks.py": (SYSTEM, "man-page background tasks"),
-    _B + "services/man_page_ingestion.py": (SYSTEM, "man-page indexing: metadata built by build_man_page_metadata"),
+    _B + "services/man_page_store.py": (SYSTEM, "man pages: metadata built by the ingestion, the scan and the parser"),
     _B + "llc/kb/diary_writer.py": (SYSTEM, "company-OS agent diaries"),
     _B + "memory/agent_diary.py": (SYSTEM, "agent diaries: metadata built by code"),
     _B + "agents/kb_librarian/librarian.py": (SYSTEM, "librarian summaries"),
@@ -252,11 +252,11 @@ PASSTHROUGH_ACKNOWLEDGED: dict[tuple[str, str], str] = {
     (_B + "knowledge/bulk.py", "_store_restored_fact"): "backup restore: metadata is the stored fact's own",
     (_B + "services/codebase_indexing_service.py", "_store_single_chunk"): "indexer builds the chunk metadata",
     (
-        _B + "services/man_page_ingestion.py",
+        _B + "services/man_page_store.py",
         "store_page_text",
     ): "callers are system code: metadata from build_man_page_metadata and the man page parser",
     (
-        _B + "services/man_page_ingestion.py",
+        _B + "services/man_page_store.py",
         "store_page_document",
     ): "the admin host scan builds the metadata in _build_document_metadata",
     (
@@ -330,7 +330,6 @@ UNSCOPED_SYSTEM: dict[str, str] = {
     _B + "knowledge/bulk.py": "held by an open PR",
     _B + "knowledge/connectors/base.py": "held by an open PR",
     _B + "knowledge_sync_incremental.py": "held by an open PR",
-    _B + "services/man_page_ingestion.py": "held by an open PR",
     _B + "services/fact_extraction_service.py": "spreads its caller's metadata: needs the caller's scope",
 }
 for _script in (

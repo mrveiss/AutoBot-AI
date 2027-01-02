@@ -83,7 +83,7 @@ from knowledge_factory import get_or_create_knowledge_base
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
-from services.man_page_ingestion import store_page_document
+from services.man_page_store import store_page_document
 
 # Set up logging
 logger = get_logger(__name__)

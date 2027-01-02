@@ -18,6 +18,7 @@ import pytest
 from knowledge.ingest_sanitize import sanitize_fact_content
 from services import fast_document_scanner
 from services import man_page_ingestion as ingest
+from services import man_page_store
 from services.fast_document_scanner import FastDocumentScanner
 
 
@@ -48,6 +49,8 @@ class _Kb:
         return {"content": self.texts[fact_id], "metadata": json.dumps(metadata)}, metadata
 
     async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
+        if self.update_fails:
+            return {"status": "error", "message": "Knowledge operation failed"}
         self.metadata[fact_id].update(metadata or {})
         if touch:  # as the real one
             self.metadata[fact_id]["updated_at"] = "2027-01-01T00:00:00+00:00"
@@ -56,7 +59,7 @@ class _Kb:
             self.writes.append(fact_id)
             if self.cancel_vectors:
                 raise asyncio.CancelledError
-        return {"status": "error" if self.update_fails else "success", "fact_id": fact_id}
+        return {"status": "success", "fact_id": fact_id}
 
     def text_of(self, section: str) -> str:
         (text,) = [text for key, text in self.texts.items() if key.endswith(f":{section}")]
@@ -211,11 +214,11 @@ def test_a_persons_edit_is_kept_when_the_page_changes(monkeypatch, pages, record
     scan()
     (key,) = [key for key in kb.texts if key.endswith(":3")]
     if not recorded:
-        del kb.metadata[key][ingest.TEXT_DIGEST]
+        del kb.metadata[key][man_page_store.TEXT_DIGEST]
     asyncio.run(kb.update_fact(key, content="my own note"))  # a person's edit
     pages[1].write_text("NAME printf, second edition", encoding="utf-8")
     said = MagicMock()
-    monkeypatch.setattr(ingest.logger, "info", said)
+    monkeypatch.setattr(man_page_store.logger, "info", said)
 
     result = scan()
 
@@ -230,7 +233,7 @@ def test_a_page_stored_before_digests_and_never_updated_takes_the_new_text(monke
     scan = _changes_route(monkeypatch, scanner, kb, pages)
     scan()
     for metadata in kb.metadata.values():
-        del metadata[ingest.TEXT_DIGEST]
+        del metadata[man_page_store.TEXT_DIGEST]
     pages[1].write_text("NAME printf, second edition", encoding="utf-8")
 
     result = scan()
@@ -244,7 +247,7 @@ def test_an_unchanged_page_stored_before_digests_takes_a_later_change(monkeypatc
     scan = _changes_route(monkeypatch, scanner, kb, pages)
     scan()
     for metadata in kb.metadata.values():
-        del metadata[ingest.TEXT_DIGEST]
+        del metadata[man_page_store.TEXT_DIGEST]
     os.utime(pages[1], (1, 1))  # offered again, same text
     scan()
     pages[1].write_text("NAME printf, second edition", encoding="utf-8")
@@ -295,7 +298,7 @@ async def test_the_scan_task_records_only_what_was_stored(monkeypatch, pages):
     parsed = [{**entry, "content": entry["file_path"]} for entry in scan["changes"]["added"]]
 
     async def store_fact(content, metadata):
-        return {"status": "success" if content == str(pages[0]) else "error", "fact_id": "f"}
+        return {"status": "success", "fact_id": "f"} if content == str(pages[0]) else {"status": "error"}
 
     held = {"content": sanitize_fact_content(str(pages[0]), {})[0], "metadata": "{}"}
     kb = SimpleNamespace(
@@ -306,7 +309,7 @@ async def test_the_scan_task_records_only_what_was_stored(monkeypatch, pages):
 
     counts = await knowledge_tasks._store_scan_results_to_kb(kb, {"parsed_content": parsed}, scanner)
 
-    assert counts == (1, 1)
+    assert counts == man_page_store.BatchOutcome(indexed=1, storage_failed=1)
     assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(pages[1])]
 
 
@@ -445,8 +448,8 @@ class _DocKb:
 
     async def add_document(self, content, metadata, doc_id):
         self.facts = {
-            ingest.chunk_fact_id(doc_id, index): {"content": text, "metadata": dict(metadata)}
-            for index, text in enumerate(ingest.chunk_texts(content))
+            man_page_store.chunk_fact_id(doc_id, index): {"content": text, "metadata": dict(metadata)}
+            for index, text in enumerate(man_page_store.chunk_texts(content))
         }
         return {"status": "success", "fact_id": doc_id}
 
@@ -456,12 +459,12 @@ class _DocKb:
 
 
 async def _store_document(kb, content):
-    return await ingest.store_page_document(kb, content, {"category": "system/manpages"}, "man-printf.1")
+    return await man_page_store.store_page_document(kb, content, {"category": "system/manpages"}, "man-printf.1")
 
 
 @pytest.mark.asyncio
 async def test_the_host_scan_document_takes_a_change_of_its_own_text(monkeypatch):
-    monkeypatch.setattr(ingest, "chunk_texts", lambda content: content.split("|"))
+    monkeypatch.setattr(man_page_store, "chunk_texts", lambda content: content.split("|"))
     kb = _DocKb()
     await _store_document(kb, "one|two")
 
@@ -473,14 +476,14 @@ async def test_the_host_scan_document_takes_a_change_of_its_own_text(monkeypatch
 @pytest.mark.parametrize("recorded", [True, False], ids=["ingested", "stored-before-digests"])
 @pytest.mark.asyncio
 async def test_the_host_scan_keeps_a_persons_edit(monkeypatch, new, recorded):
-    monkeypatch.setattr(ingest, "chunk_texts", lambda content: content.split("|"))
+    monkeypatch.setattr(man_page_store, "chunk_texts", lambda content: content.split("|"))
     kb = _DocKb()
     await _store_document(kb, "one|two")
-    edited = kb.facts[ingest.chunk_fact_id("man-printf.1", 1)]
+    edited = kb.facts[man_page_store.chunk_fact_id("man-printf.1", 1)]
     edited["content"] = "my own note"
     edited["metadata"]["updated_at"] = "2027-01-01T00:00:00+00:00"  # as update_fact stamps an edit
     if not recorded:
-        del edited["metadata"][ingest.TEXT_DIGEST]
+        del edited["metadata"][man_page_store.TEXT_DIGEST]
 
     assert (await _store_document(kb, new))["status"] == "kept"
     assert [fact["content"] for fact in kb.facts.values()] == ["one", "my own note"]
@@ -489,11 +492,11 @@ async def test_the_host_scan_keeps_a_persons_edit(monkeypatch, new, recorded):
 @pytest.mark.parametrize("new,status", [("one|second edition", "success"), ("one", "kept")], ids=["rewrite", "drop"])
 @pytest.mark.asyncio
 async def test_an_untouched_document_stored_before_digests_is_rewritten_but_not_dropped(monkeypatch, new, status):
-    monkeypatch.setattr(ingest, "chunk_texts", lambda content: content.split("|"))
+    monkeypatch.setattr(man_page_store, "chunk_texts", lambda content: content.split("|"))
     kb = _DocKb()
     await _store_document(kb, "one|two")
     for fact in kb.facts.values():
-        del fact["metadata"][ingest.TEXT_DIGEST]
+        del fact["metadata"][man_page_store.TEXT_DIGEST]
 
     assert (await _store_document(kb, new))["status"] == status
 
