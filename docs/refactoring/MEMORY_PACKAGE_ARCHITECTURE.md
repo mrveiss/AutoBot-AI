@@ -120,10 +120,9 @@ from src.memory import (
 3. `src/markdown_reference_system.py`
 4. `src/computer_vision_system.py`
 5. `src/takeover_manager.py`
-6. `src/modern_ai_integration.py`
-7. `autobot-backend/api/enhanced_memory.py`
-8. `src/orchestrator.py`
-9. `analysis/refactoring/test_memory_path_utils.py`
+6. `autobot-backend/api/enhanced_memory.py`
+7. `src/orchestrator.py`
+8. `analysis/refactoring/test_memory_path_utils.py`
 
 ---
 
