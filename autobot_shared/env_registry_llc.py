@@ -156,6 +156,21 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_LLC_QUEUED_RUN_GRACE_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "Seconds an agent run may stay queued before it is taken for one whose process stopped (#24484). "
+            "A run is started right after it is stored, so a longer wait means that nothing will start it; it "
+            "is then interrupted and its agent is free again. Clamped to 60-3600."
+        ),
+        component="orchestrator",
+        range=(60, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_RECOVERY_LEASE_ATTEMPTS",
         type=int,
         default=6,

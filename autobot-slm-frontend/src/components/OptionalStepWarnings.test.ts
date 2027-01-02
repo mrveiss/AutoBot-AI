@@ -51,4 +51,14 @@ describe('OptionalStepWarnings', () => {
     await nextTick()
     expect(wrapper.findAll('[data-testid="optional-step-warning"]')).toHaveLength(0)
   })
+
+  it("shows the warnings of a single-node sync, and drops them on the next sync's record", async () => {
+    noteSyncActions({ success: true, warnings: ['WARNING: media libraries on n1'] })
+    const wrapper = mount(OptionalStepWarnings, { global: { plugins: [i18n] } })
+    expect(wrapper.get('[data-testid="sync-step-warning"]').text()).toContain('media libraries on n1')
+
+    noteSyncActions({ actions: [] })
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="sync-step-warning"]')).toHaveLength(0)
+  })
 })

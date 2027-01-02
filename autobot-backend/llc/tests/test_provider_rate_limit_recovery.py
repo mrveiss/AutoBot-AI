@@ -18,7 +18,7 @@ Covers:
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -319,6 +319,34 @@ async def test_handle_due_agent_resumes_rate_limited_run():
         run_adapter_call = mock_run_adapter.call_args
         passed_context = run_adapter_call[0][2]  # third positional arg is context
         assert passed_context == rate_limited_run.context_snapshot
+
+
+@pytest.mark.asyncio
+async def test_handle_due_agent_waits_for_the_end_the_provider_asked_for():
+    """Woken early, the agent is scheduled again for the end of the wait; the run is not touched (#24484)."""
+    scheduler = LLCHeartbeatScheduler()
+    redis = _make_redis()
+    until = datetime.now(tz=timezone.utc) + timedelta(hours=1)
+    session_mock = AsyncMock()
+    ctx_mgr = MagicMock()
+    ctx_mgr.__aenter__ = AsyncMock(return_value=session_mock)
+    ctx_mgr.__aexit__ = AsyncMock(return_value=False)
+    mock_run_adapter = AsyncMock()
+
+    with (
+        patch.object(scheduler, "_get_agent_config", AsyncMock(return_value=_make_agent())),
+        patch.object(scheduler, "_find_rate_limited_run", AsyncMock(return_value=_make_run(retry_after=until))),
+        patch.object(scheduler, "_run_adapter", mock_run_adapter),
+        patch("llc.scheduler.heartbeat_scheduler.get_async_session_factory", return_value=lambda: ctx_mgr),
+        patch("llc.scheduler.heartbeat_scheduler.dispatch_block_reason", AsyncMock(return_value=None)),
+    ):
+        await scheduler._handle_due_agent(_AGENT_ID, redis)
+
+    ((_key, scheduled),) = [call.args for call in redis.zadd.await_args_list]
+    assert scheduled == {_AGENT_ID: until.timestamp()}
+    mock_run_adapter.assert_not_called()
+    session_mock.execute.assert_not_called()
+    session_mock.commit.assert_not_called()
 
 
 @pytest.mark.asyncio

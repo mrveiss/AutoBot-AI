@@ -72,3 +72,14 @@ async def test_the_backend_probe(monkeypatch, answer, expected) -> None:
     monkeypatch.setattr(facts_module, "_generate_embedding_with_npu_fallback", answer)
     assert await BackgroundVectorizer()._embedding_backend_answers(MagicMock()) is expected
     assert answer.await_args.kwargs["max_attempts"] == 1
+
+
+@pytest.mark.parametrize("outcome", ["written", "no embedding", "refused"])
+@pytest.mark.asyncio
+async def test_an_edit_says_whether_its_vector_was_written(setup, monkeypatch, outcome) -> None:
+    kb, _calls = setup
+    if outcome == "no embedding":
+        monkeypatch.setattr(facts_module, "_generate_embedding_with_npu_fallback", AsyncMock(return_value=[]))
+    kb._write_vector = AsyncMock(return_value=outcome != "refused")
+
+    assert await FactsMixin._revectorize_fact(kb, "f", "short", {}) is (outcome == "written")

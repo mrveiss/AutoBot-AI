@@ -12,8 +12,8 @@
 | POST `/api/knowledge_base/add_text` | POST `/api/knowledge_base/add_text` | ✅ MATCH |
 | POST `/api/knowledge_base/add_url` | POST `/api/knowledge_base/add_url` | ✅ MATCH |
 | POST `/api/knowledge_base/add_file` | POST `/api/knowledge_base/add_file` | ✅ MATCH |
-| GET `/api/knowledge_base/export` | GET `/api/knowledge_base/export` | ✅ MATCH |
-| POST `/api/knowledge_base/cleanup` | POST `/api/knowledge_base/cleanup` | ✅ MATCH |
+| POST `/api/knowledge-maintenance/export` | POST `/api/knowledge-maintenance/export` | ✅ MATCH |
+| POST `/api/knowledge-maintenance/cleanup` | POST `/api/knowledge-maintenance/cleanup` | ✅ MATCH |
 | GET `/api/knowledge_base/stats` | GET `/api/knowledge_base/stats` | ✅ MATCH |
 | GET `/api/knowledge_base/detailed_stats` | GET `/api/knowledge_base/detailed_stats` | ✅ MATCH |
 | GET `/api/knowledge_base/entries` | GET `/api/knowledge_base/entries` | ✅ MATCH |

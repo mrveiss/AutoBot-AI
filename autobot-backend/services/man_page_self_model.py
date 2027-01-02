@@ -91,7 +91,7 @@ async def reconcile_staleness(kb) -> Dict[str, int]:
     async for batch in iter_facts(where=where):
         counts["checked"] += len(batch)
         for fact_id, update in (await _fact_changes(batch, bad)).items():
-            result = await kb.update_fact(fact_id, metadata=update)
+            result = await kb.update_fact(fact_id, metadata=update, touch=False)  # no edit
             counts["updated" if result.get("status") == "success" else "failed"] += 1
     return counts
 

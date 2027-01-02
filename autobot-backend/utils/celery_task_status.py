@@ -14,12 +14,19 @@ Celery states:   PENDING → "pending"
                  FAILURE → "failed" with error string
 """
 
+import asyncio
+from datetime import timedelta
 from typing import Any, Dict
 
+from celery import current_app
 from celery.result import AsyncResult
 from fastapi import HTTPException
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from utils.catalog_http_exceptions import get_catalog_http_exception
+
+logger = get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Helpers for latest-task-id tracking (replaces BackgroundTaskManager
@@ -29,46 +36,104 @@ from autobot_shared.redis_utils import decode_redis_value
 _LATEST_TASK_KEY_TTL = 86400  # 24 h
 
 
-async def store_latest_task_id(prefix: str, task_id: str) -> None:
-    """Persist *task_id* under ``{prefix}latest_task_id`` in analytics Redis."""
-    try:
-        from autobot_shared.redis_client import get_async_redis_client
+def _latest_task_key_ttl() -> int:
+    """Never longer than Celery keeps the result: an expired result reads as PENDING, like a queued task (#23729).
 
-        redis = await get_async_redis_client(database="analytics")
-        if redis:
-            await redis.set(f"{prefix}latest_task_id", task_id, ex=_LATEST_TASK_KEY_TTL)
-    except Exception:
-        pass  # non-fatal; cached endpoint returns no_data
+    Celery's Redis backend keeps results for ever when ``result_expires`` is 0. The id then still goes after the
+    default time, and the next read starts a new task. The default also stands in for a value that is negative or
+    no number.
+    """
+    expires = current_app.conf.result_expires
+    try:
+        seconds = int(expires.total_seconds() if isinstance(expires, timedelta) else expires)
+    except (TypeError, ValueError, OverflowError):
+        return _LATEST_TASK_KEY_TTL
+    return min(_LATEST_TASK_KEY_TTL, seconds) if seconds > 0 else _LATEST_TASK_KEY_TTL
+
+
+class LatestTaskUnreadable(RuntimeError):
+    """The latest task of a prefix could not be read: not the same as there being none (#23729)."""
+
+
+async def _analytics_redis() -> Any:
+    """The Redis that holds the latest task ids; raises when there is no connection."""
+    from autobot_shared.redis_client import get_async_redis_client
+
+    redis = await get_async_redis_client(database="analytics")
+    if not redis:
+        raise ConnectionError("no connection to the analytics Redis")
+    return redis
+
+
+async def store_latest_task_id(prefix: str, task_id: str) -> bool:
+    """Persist *task_id* under ``{prefix}latest_task_id``; False when it could not be: reads do not find the task."""
+    try:
+        redis = await _analytics_redis()
+        await redis.set(f"{prefix}latest_task_id", task_id, ex=_latest_task_key_ttl())
+        return True
+    except Exception as exc:
+        logger.warning("Could not store the id of task %s, so reads do not find it: %s", task_id, type(exc).__name__)
+        return False
+
+
+async def get_latest_task_status(prefix: str) -> Dict[str, Any] | None:
+    """Status of the task stored for *prefix*, or None when none is stored; raises :class:`LatestTaskUnreadable`."""
+    try:
+        raw = await (await _analytics_redis()).get(f"{prefix}latest_task_id")
+        if not raw:
+            return None
+        result = AsyncResult(decode_redis_value(raw))  # here: another thread has no current Celery app
+        return await asyncio.to_thread(celery_result_to_status, result)  # asks the result backend
+    except Exception as exc:
+        logger.warning("Could not read the latest task of %s: %s", prefix, type(exc).__name__)
+        raise LatestTaskUnreadable("the latest task could not be read") from exc
+
+
+async def latest_task_status_or_503(prefix: str) -> Dict[str, Any] | None:
+    """:func:`get_latest_task_status` for a route that starts a task when there is none: unreadable is HTTP 503."""
+    try:
+        return await get_latest_task_status(prefix)
+    except LatestTaskUnreadable:
+        raise get_catalog_http_exception("API_0005", "The state of the analysis cannot be read at the moment") from None
 
 
 async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
     """Return the latest completed task result for *prefix*, or *None*.
 
     Reads the stored Celery task_id and fetches its AsyncResult.
-    Returns *None* when no completed result is available.
+    Returns *None* when no completed result is available, or it cannot be read.
     """
     try:
-        from autobot_shared.redis_client import get_async_redis_client
+        return latest_result(await get_latest_task_status(prefix))
+    except LatestTaskUnreadable:  # logged there
+        return None
 
-        redis = await get_async_redis_client(database="analytics")
-        if not redis:
-            return None
-        raw = await redis.get(f"{prefix}latest_task_id")
-        if not raw:
-            return None
-        task_id = decode_redis_value(raw)
-        result = AsyncResult(task_id)
-        status = celery_result_to_status(result)
-        if status and status["status"] == "completed" and status["result"]:
-            return {"result": status["result"], "completed_at": status.get("completed_at")}
-        if status and status["status"] == "failed":
-            # #17982: a failed scan is not "no data". Callers that read only
-            # ``result`` see no result, as before; those that read ``error`` can
-            # now tell the two apart.
-            return {"error": status["error"], "completed_at": status.get("completed_at")}
-    except Exception:
-        pass
+
+def latest_result(status: Dict[str, Any] | None) -> Dict[str, Any] | None:
+    """What :func:`get_latest_task_result` answers for a *status* already read."""
+    if status and status["status"] == "completed" and status["result"]:
+        return {"result": status["result"], "completed_at": status.get("completed_at")}
+    if status and status["status"] == "failed":
+        # #17982: a failed scan is not "no data". Callers that read only
+        # ``result`` see no result, as before; those that read ``error`` can
+        # now tell the two apart.
+        return {"error": status["error"], "completed_at": status.get("completed_at")}
     return None
+
+
+def answer_for_unfinished_task(status: Dict[str, Any] | None) -> Dict[str, Any] | None:
+    """What a read answers instead of queueing again, or None when it may queue (#23729).
+
+    A pending or running task is answered with its own id; a failed one is reported, and
+    only an explicit start asks for another. The task's error text is not passed on.
+    """
+    if not status or status["status"] == "completed":
+        return None
+    if status["status"] == "failed":
+        message = "The last analysis failed; start a new one to try again."
+        return {"status": "failed", "task_id": status["task_id"], "message": message}
+    message = "Analysis is queued or running; poll this endpoint, or start a new one with the POST analyze route."
+    return {"status": "pending", "task_id": status["task_id"], "message": message}
 
 
 def _refusal_message(returned: Any) -> str | None:

@@ -26,8 +26,11 @@ WHAT A CALLER IS
   (``"target": "a.b:attr"``),
   when the module lies inside that package and production Python names the point. A declaration of a point nobody
   asks for, or of another package's module, connects nothing: the loader refuses the second as well;
-* an Ansible role, for a module in its ``files/``: a task of the role names the file (it copies it to a node) and
-  a ``.py.j2`` template of the same role imports it there by its bare name (#13766). Either one alone connects nothing.
+* an Ansible ``files/`` folder, whose modules are copied to a node and imported there by their bare name. A task
+  file in the ``tasks/`` beside it names the module, and an importer sits next to it. Either of two importers counts:
+  in a role, a ``.py.j2`` template of the same role (#13766); in any such folder, a script of that ``files/`` that the
+  same task file names too (#24151). The script needs a ``__main__`` guard, so two modules that nothing runs do not
+  connect each other. A task or an importer alone connects nothing.
 
 WHAT IS NOT CANDIDATE
 ---------------------
@@ -85,7 +88,8 @@ _FROM_RE = re.compile(r"from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(.*)", re.DOTAL
 _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
 _QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
-_ROLE_FILE_RE = re.compile(r"(.+/roles/[^/]+)/files/(\w+)\.py")
+#: A module in a ``files/`` folder; ``role`` is set when the folder that holds ``files/`` is a role.
+_DEPLOYED_FILE_RE = re.compile(r"(?P<base>(?P<role>.+/roles/[^/]+)|.+)/files/(?P<stem>\w+)\.py")
 
 
 def candidate_import_name(rel: str) -> str:
@@ -247,17 +251,34 @@ def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
     return out
 
 
+def _imports(tree: Tree, paths, stem: str) -> bool:
+    """Whether any file of *paths* imports the bare name *stem*."""
+    return any(stem in import_refs(path, tree.text(path)) for path in paths)
+
+
+def _scripts_sent(tree: Tree, base: str, sent: set[str]) -> list[str]:
+    """The ``__main__`` scripts of ``base/files`` whose file names are among the tokens *sent* of a task file."""
+    return [
+        path
+        for path in tree.select(".py", under=(f"{base}/files",))
+        if path.rsplit("/", 1)[1] in sent and source_has_main_guard(tree.text(path))
+    ]
+
+
 def _deployed_beside_importer(tree: Tree, wanted: dict[str, str]) -> set[str]:
-    """Candidate names in a role's ``files/`` that a task of the role names and a template of the role imports."""
+    """Candidate names in a ``files/`` folder that a task file names and that an importer beside them imports."""
     out = set()
     for name, rel in wanted.items():
-        if not (found := _ROLE_FILE_RE.fullmatch(rel)):
+        if not (found := _DEPLOYED_FILE_RE.fullmatch(rel)):
             continue
-        role, stem = found.groups()
-        tasks = tree.select(".yml", under=(f"{role}/tasks",))
-        templates = tree.select(".py.j2", under=(f"{role}/templates",))
-        if any(f"{stem}.py" in _TOKEN_RE.findall(tree.text(t)) for t in tasks) and any(
-            stem in import_refs(t, tree.text(t)) for t in templates
+        base, role, stem = found.group("base", "role", "stem")
+        tasks = (set(_TOKEN_RE.findall(tree.text(t))) for t in tree.select(".yml", under=(f"{base}/tasks",)))
+        naming = [sent for sent in tasks if f"{stem}.py" in sent]
+        if not naming:
+            continue
+        templates = tree.select(".py.j2", under=(f"{role}/templates",)) if role else []
+        if _imports(tree, templates, stem) or any(
+            _imports(tree, _scripts_sent(tree, base, sent), stem) for sent in naming
         ):
             out.add(name)
     return out

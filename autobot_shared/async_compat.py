@@ -96,6 +96,7 @@ __all__ = [
     "pending_background_tasks",
     "pending_threadsafe_dispatches",
     "retain_until_done",
+    "usable_main_loop",
 ]
 
 
@@ -114,7 +115,8 @@ def register_main_loop(loop: asyncio.AbstractEventLoop | None) -> None:
     _MAIN_LOOP = loop
 
 
-def _usable_main_loop() -> asyncio.AbstractEventLoop | None:
+def usable_main_loop() -> asyncio.AbstractEventLoop | None:
+    """The API process's serving loop while it runs, else None: what a thread hands its coroutine to."""
     loop = _MAIN_LOOP
     return loop if loop is not None and loop.is_running() and not loop.is_closed() else None
 
@@ -144,7 +146,7 @@ def _run_under_running_loop(coro: Coroutine[Any, Any, T], running: asyncio.Abstr
     """Delegate while the caller's thread is running ``running`` (#20887)."""
     from autobot_shared import worker_loop
 
-    target = worker_loop.get_worker_loop() if worker_loop.in_worker_process() else _usable_main_loop()
+    target = worker_loop.get_worker_loop() if worker_loop.in_worker_process() else usable_main_loop()
     if target is None or target is running:
         # Blocking this thread on its own loop would deadlock, and there is no
         # other shared loop: keep the pre-#20887 detour rather than hang.

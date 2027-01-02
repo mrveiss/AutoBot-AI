@@ -15,12 +15,11 @@ Endpoints:
 - POST /validate-command - Validate command safety
 - GET /package-managers - Get available package managers
 
-These endpoints are imported into terminal.py via router inclusion, and are
-also registered as a standalone top-level router
-(``initialization/router_registry/terminal_routers.py``). Gating must not
-depend on which parent mounts this router (#15084): install/check/validate
-run system commands and package installs, so the dependency lives here,
-on the router itself.
+The router has one mount, the terminal registry's
+(``initialization/router_registry/terminal_routers.py``, #24397). Gating must
+not depend on who mounts it (#15084): install/check/validate run system
+commands and package installs, so the dependency lives here, on the router
+itself.
 """
 
 from typing import Any, Dict
@@ -35,15 +34,10 @@ from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
-# Create router for tool management endpoints. Carries its own admin gate
-# (#15084) so every mount point is protected by declaration, not by whichever
-# parent router happens to include it -- terminal.py's admin router also
-# carries this dependency, and FastAPI's dependency cache (same callable, same
-# security scopes, default use_cache=True) resolves it once per request even
-# when it appears on both routers, so declaring it here costs nothing extra
-# on that path while closing the direct, dependency-free top-level mount.
-# The guard for WebSocket routes stands here for the same reason (#14963): the parent in terminal.py carries it, the
-# direct mount has no parent. It passes HTTP requests, which are all this router serves today.
+# Create router for tool management endpoints. The registry is its one mount
+# (terminal_routers.py, #24397; api/terminal.py no longer includes it), so the
+# admin gate and the WebSocket guard stand here, on the router itself (#15084,
+# #14963). The guard passes HTTP requests, which are all this router serves today.
 router = APIRouter(
     tags=["terminal-tools"], dependencies=[Depends(check_admin_permission), Depends(require_ws_terminal)]
 )
