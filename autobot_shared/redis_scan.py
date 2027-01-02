@@ -31,6 +31,13 @@ async def scan_keys(client: Any, pattern: str) -> List[Any]:
     return list(seen)
 
 
+async def any_key(client: Any, pattern: str) -> bool:
+    """Whether a key matches ``pattern``; the SCAN stops at the first one."""
+    async for _ in client.scan_iter(match=pattern, count=REDIS_SCAN_COUNT):
+        return True
+    return False
+
+
 async def count_keys(client: Any, pattern: str) -> int:
     """Count distinct keys matching ``pattern``.
 

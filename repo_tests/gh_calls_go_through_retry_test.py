@@ -395,7 +395,13 @@ def test_the_transient_pattern_has_one_home() -> None:
 def test_retry_gh_is_defined_beside_the_pattern() -> None:
     text = (_ROOT / "scripts" / "lib" / "retry.sh").read_text(encoding="utf-8")
     assert "GH_TRANSIENT_ERE=" in text
-    assert re.search(r"^retry_gh\(\) \{ retry_transient .* \"\$\{GH_TRANSIENT_ERE\}\" gh \"\$@\"; \}$", text, re.M)
+    assert "GH_RATE_LIMITED_ERE=" in text
+    body = re.search(r"^retry_gh\(\) \{\n(.*?)^\}$", text, re.M | re.S)
+    assert body, "retry_gh is not defined in retry.sh"
+    call = (
+        r'^\s*RETRY_RATE_LIMITED_ERE="\$\{GH_RATE_LIMITED_ERE\}" retry_transient .* "\$\{GH_TRANSIENT_ERE\}" gh "\$@"$'
+    )
+    assert re.search(call, body.group(1), re.M)
 
 
 # Self-test: planted strings prove the detector flags what it must and passes what it must.

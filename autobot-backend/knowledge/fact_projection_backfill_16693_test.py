@@ -22,6 +22,7 @@ from sqlalchemy.dialects import postgresql
 from knowledge.facts import FactsMixin
 from knowledge.ingestion_visibility import BACKFILL_MARK
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _DOC = {"source": "autobot_docs_population", "category": "guides"}
 _DIARY = {"category": "AGENT_DIARY", "source": "planner", "source_type": "manual_upload"}
@@ -60,7 +61,7 @@ async def _run(kb, *rows):
 async def test_an_ownerless_document_is_made_system_through_update_fact():
     kb = _Backfill({"f1": ({}, dict(_DOC))})
     report, walk = await _run(kb, ("f1", _DOC))
-    kb.update_fact.assert_awaited_once_with("f1", metadata=BACKFILL_MARK)
+    kb.update_fact.assert_awaited_once_with("f1", metadata=BACKFILL_MARK, touch=False)
     assert (report["found"], report["updated"]) == (1, {"documentation": 1})
     # counted and walked on the same rows, and decided for good
     assert walk == {"where": _CANDIDATES, "counted": _CANDIDATES, "cleared": ["f1"]}

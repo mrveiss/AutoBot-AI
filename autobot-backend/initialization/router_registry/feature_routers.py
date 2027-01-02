@@ -475,12 +475,6 @@ FEATURE_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["knowledge-test"],
         "knowledge_eval",
     ),
-    (
-        "api.knowledge_maintenance",
-        "/knowledge-maintenance",
-        ["knowledge-maintenance"],
-        "knowledge_maintenance",
-    ),
     # Issue #1279: Fact-to-fact graph relations + hybrid search
     (
         "api.knowledge_relations",
@@ -602,12 +596,9 @@ FEATURE_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         "bi_reports",
     ),
     # Issue #2597: AutoResearch experiment runner (Milestone 1 of #1440)
-    (
-        "services.autoresearch.routes",
-        "/autoresearch",
-        ["autoresearch"],
-        "autoresearch",
-    ),
+    ("services.autoresearch.routes", "/autoresearch", ["autoresearch"], "autoresearch"),
+    # #13421: the experiment approval addresses need the api layer, which a service may not import (#22290)
+    ("api.autoresearch_approvals", "/autoresearch", ["autoresearch"], "autoresearch_approvals"),
     # Issue #12622: Research agent P0 — findings -> KB facts + grounded /research synthesis
     (
         "services.research.routes",
@@ -664,7 +655,7 @@ FEATURE_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
     # Issue #1803: Plugin and agent marketplace — community catalog
     ("api.marketplace", "/marketplace", ["marketplace", "plugins"], "marketplace"),
     # Issue #6481: User-extensible marketplace sources (custom marketplaces)
-    # #6523: prefix moved off `/plugins` (was shadowed by plugin_manager's
+    # #6523: prefix moved off `/plugins` (was shadowed by api/plugins'
     # `/plugins/{plugin_name}` wildcard). Routes now under `/marketplace-sources`.
     ("api.marketplace_sources", "/marketplace-sources", ["marketplace", "plugins"], "marketplace_sources"),
     # Issue #5070: verbatim conversational-memory lane

@@ -4,13 +4,6 @@
 # Author: mrveiss
 """Unit tests for GOAPPlanner A* search (GH#7354)."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent))
-sys.path.insert(0, str(Path(__file__).parent))
-
-
 from orchestration.goap_planner import GOAPAction, GOAPPlanner
 from orchestration.types import AgentCapability
 

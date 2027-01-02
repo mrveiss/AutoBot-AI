@@ -97,14 +97,6 @@ protobuf
 # 17 tests that import torch directly and pass in CI).
 torchvision
 
-# tree-sitter-javascript has no CI-scoped test gating on it directly (only
-# services/knowledge/code_indexer.py imports it, lazily, inside a method) —
-# genuinely no coverage today, unlike tree-sitter-python (mirrored into
-# requirements-ci/document.txt alongside the base tree-sitter package itself,
-# #14551 — see that file's comment for why both, not just the language
-# binding, had to be explicit).
-tree-sitter-javascript
-
 # --- LangChain / LlamaIndex extras ----------------------------------------
 # The pinned core packages (langchain, langchain-core, llama-index-core, ...)
 # are in requirements-ci/langchain.txt and requirements-ci/llama-index.txt;

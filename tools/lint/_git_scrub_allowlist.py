@@ -76,3 +76,15 @@ ALLOWLIST = {
     # under test is required to ALLOW exactly this shape.
     ".claude/hooks/block-dangerous-commands_test.sh",
 }
+
+_COMMIT_HOOKS = "autobot-infrastructure/shared/scripts/hooks"
+
+#: Raw shell ``git ls-files`` calls that read the index being committed: file -> the whole call, up to its end.
+#: For ``git commit -a`` or a commit of named paths that index is the temporary one GIT_INDEX_FILE
+#: names, so the call needs the hook environment intact. Only that call is allowed, once: one more
+#: argument, or a second raw call in the same file, is a finding.
+INDEX_READS = {
+    f"{_COMMIT_HOOKS}/pre-commit-no-doc-kind-in-architecture": 'git ls-files -- "$ARCH_DIR/*.md"',
+    f"{_COMMIT_HOOKS}/pre-commit-no-gitignore-shadow": "git ls-files",
+    f"{_COMMIT_HOOKS}/pre-commit-no-tracked-symlink": 'git ls-files -s -- "$file" 2>/dev/null',
+}

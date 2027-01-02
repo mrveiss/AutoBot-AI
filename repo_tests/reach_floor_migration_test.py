@@ -129,7 +129,6 @@ GRANDFATHERED = frozenset(
         "repo_tests/severity_literal_shape_guard_test.py",
         "repo_tests/slm_frontend_calls_reach_served_routes_test.py",
         "repo_tests/slm_frontend_publish_contract_test.py",
-        "repo_tests/slm_frontend_shell_publish_test.py",
         "repo_tests/store_authority_test.py",
         "repo_tests/stranded_recorder_entries_test.py",
         "repo_tests/test_module_path_anchors_15181_test.py",

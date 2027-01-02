@@ -4,7 +4,8 @@
 // Author: mrveiss
 /**
  * The progress stream of a recording's run. Read with `apiClient.callRaw`, because an EventSource cannot send the
- * login. The server reports each status change and writes a comment line while nothing changes.
+ * login. The server reports each change of status, stage or share done and writes a comment line while nothing
+ * changes. `percent` is null wherever the server does not know it.
  *
  * `live` is true only while events are arriving: whenever it is false the caller polls instead, so a refused,
  * buffered or dropped stream never leaves a page waiting.
@@ -28,11 +29,14 @@ const STALL_MS = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_PROGRESS_S
 interface ProgressEvent {
   percent?: number
   step?: string
+  stage?: string
   error?: boolean
 }
 
 export function useSseProgress(recordingId: number, onChange: () => void) {
   const step = ref('')
+  const stage = ref('')
+  const percent = ref<number | null>(null)
   const live = ref(false)
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -65,8 +69,12 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
     }
     delay = RETRY_MS
     live.value = true
+    // Progress within a run is shown here; only a change of state is worth reading the recording again.
+    const changed = event.error || (event.step ?? step.value) !== step.value
     step.value = event.step ?? step.value
-    onChange()
+    stage.value = event.stage ?? ''
+    percent.value = event.percent ?? null
+    if (changed) onChange()
     return !(event.error || event.percent === 100)
   }
 
@@ -158,5 +166,5 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
   }
 
   onUnmounted(disconnect)
-  return { step, live, connect, disconnect }
+  return { step, stage, percent, live, connect, disconnect }
 }

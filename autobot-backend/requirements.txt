@@ -100,7 +100,7 @@ vanna>=2.0.2  # Issue #723: Natural language to SQL via Vanna.ai
 networkx>=3.7
 tree-sitter
 tree-sitter-python
-tree-sitter-javascript>=0.25.0
+tree-sitter-javascript
 
 # Include existing requirements
 -r ../requirements.txt

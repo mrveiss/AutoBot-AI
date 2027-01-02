@@ -18,7 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
-    parse_llm_json_response,
+    parse_or_fallback,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
@@ -224,8 +224,7 @@ class HierarchicalSummarizer(BaseCognifier):
         )
         if response_failed(response, what="Summarization"):
             return None
-        raw = parse_llm_json_response(response.content, fallback_dict=True)
-        return raw if isinstance(raw, dict) else {"summary": "", "key_topics": [], "key_entities": []}
+        return self._parse_llm_response(response.content)
 
     async def _summarize_text(
         self,
@@ -275,10 +274,9 @@ class HierarchicalSummarizer(BaseCognifier):
         Returns:
             Parsed dict with 'summary', 'key_topics', 'key_entities' keys
         """
-        raw = parse_llm_json_response(content, fallback_dict=True)
-        if isinstance(raw, dict):
-            return raw
-        return {"summary": content, "key_topics": [], "key_entities": []}
+        fallback = {"summary": content, "key_topics": [], "key_entities": []}
+        raw = parse_or_fallback(content, fallback)
+        return raw if isinstance(raw, dict) else fallback  # a list is no better than unparsable text
 
     _resolve_entity_ids = staticmethod(resolve_entity_ids)
 

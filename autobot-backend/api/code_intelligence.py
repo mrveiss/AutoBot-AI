@@ -93,7 +93,14 @@ from code_intelligence.shared.scoring import get_grade_from_score
 from constants.ttl_constants import TTL_5_MINUTES
 from tasks.analytics_tasks import run_security_analysis
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
-from utils.celery_task_status import celery_result_to_status, get_latest_task_result, store_latest_task_id
+from utils.celery_task_status import (
+    answer_for_unfinished_task,
+    celery_result_to_status,
+    get_latest_task_result,
+    latest_result,
+    latest_task_status_or_503,
+    store_latest_task_id,
+)
 
 logger = get_logger(__name__)
 
@@ -1286,23 +1293,15 @@ async def get_security_score(
     """
     root = str(await resolve_scan_root(source_id))
     prefix = source_scoped_prefix(_REDIS_PREFIX, source_id)
+    latest = await latest_task_status_or_503(prefix)  # unread is not "no scan": nothing is queued (#23729)
 
     try:
-        # #12866: this used to run analyzer.analyze_directory() inline via
-        # asyncio.to_thread. That is not a substitute for a separate process
-        # here — the scan is pure-Python and GIL-bound, so the worker thread
-        # holds the GIL and starves the event loop for the whole scan. Every
-        # other request on this worker stalls with it, which is what pushed
-        # /service-monitor/vms/status past the GUI's probe budget and made a
-        # healthy backend report itself "Unreachable" (p90 12s, 27.5% of polls).
-        #
-        # The Celery path for exactly this work already exists
-        # (POST /security/score/analyze -> run_security_analysis). Serve the
-        # latest completed result and enqueue a refresh instead of scanning in
-        # the request. Same response shape either way, so callers are unchanged.
-        #
+        # #12866: never scan in the request. asyncio.to_thread is not enough: the
+        # scan is pure Python and GIL-bound, so it starved the event loop and a
+        # healthy backend reported itself "Unreachable". Serve the latest completed
+        # result; else the Celery task scans, and one scan only at a time (#23729).
         # A result stored before #23164 names no source and may be another checkout's: scan again.
-        cached = await get_latest_task_result(prefix)
+        cached = latest_result(latest)
         if cached and (cached.get("result") or {}).get("source_id") == source_id:
             return JSONResponse(
                 status_code=200,
@@ -1315,19 +1314,16 @@ async def get_security_score(
                 },
             )
 
-        queued = run_security_analysis.delay(root, source_id)
-        await store_latest_task_id(prefix, queued.id)  # #17758: same key as the read
-        logger.info("Security score not cached; queued analysis task %s for source %s", queued.id, source_id)
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "pending",
-                "task_id": queued.id,
-                "source_id": source_id,
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "message": "Security analysis queued; poll this endpoint for the completed score.",
-            },
-        )
+        answer = answer_for_unfinished_task(latest)
+        if answer is None:
+            queued = await asyncio.to_thread(run_security_analysis.delay, root, source_id)  # asks the broker
+            logger.info("Security score not cached; queued analysis task %s for source %s", queued.id, source_id)
+            message = "Security analysis queued; poll this endpoint for the completed score."
+            if not await store_latest_task_id(prefix, queued.id):  # #17758: same key as the read
+                message = "Security analysis queued, but its id could not be stored: this endpoint will not find it."
+            answer = {"status": "pending", "task_id": queued.id, "message": message}
+        now = datetime.now(tz=timezone.utc).isoformat()
+        return JSONResponse(status_code=200, content={**answer, "source_id": source_id, "timestamp": now})
 
     except Exception as e:
         logger.error("Security score calculation failed: %s", e)

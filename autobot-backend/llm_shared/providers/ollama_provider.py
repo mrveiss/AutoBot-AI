@@ -22,7 +22,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 from __future__ import annotations
 
 import dataclasses
-import json
+import sys
 from typing import Any, AsyncIterator, Dict, List
 
 import aiohttp
@@ -38,6 +38,7 @@ from llm_shared.types import ProviderType
 
 from ..base_provider import BaseProvider
 from ..provider_egress import assert_provider_call_allowed
+from ..vision_capability import resolve_model_supports_vision
 from .chat_template_loader import render_chat_template
 
 logger = get_logger(__name__)
@@ -60,6 +61,13 @@ class OllamaProvider(BaseProvider):
     # every structured Ollama call and record `structured_output_mode_applied:
     # none`, both false: the inverse of the AC4 gap this PR exists to surface.
     structured_output_mode = StructuredOutputMode.JSON_OBJECT
+    image_input = True  # a message's ``images`` list: providers/ollama.py
+
+    async def reads_images(self, request: LLMRequest) -> bool:
+        """The runtime's own answer for the model; never for a ``chat_template`` request, which is sent as text."""
+        if request.metadata.get("chat_template"):
+            return False
+        return await resolve_model_supports_vision(self._model_for(request), self._resolve_base_url())
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
@@ -193,8 +201,6 @@ class OllamaProvider(BaseProvider):
 
     async def _chat_completion_templated(self, request: LLMRequest, chat_template: str) -> LLMResponse:
         """Render ``chat_template`` and POST to /api/generate directly (#4525)."""
-        # Issue #4525: when a chat_template is set, render messages to a
-        # prompt string and POST to /api/generate directly.
         # GH#11488: breaker accounting (Issue #6770) now lives at the
         # BaseProvider._guarded_completion seam — wrapping the same
         # "ollama_service" breaker here again double-counted failures.
@@ -246,6 +252,7 @@ class OllamaProvider(BaseProvider):
             processing_time=data.get("total_duration", 0) / 1e9,
             request_id=request.request_id,
             usage=usage,
+            finish_reason=data.get("done_reason") or "stop",  # "length": cut by num_predict (#24603)
             provider_metadata=self._build_provider_metadata(
                 model_api_name=model,
                 api_kwargs_applied=payload,
@@ -274,7 +281,13 @@ class OllamaProvider(BaseProvider):
             raise
 
     async def _stream_templated(self, request: LLMRequest, model: str) -> AsyncIterator[str]:
-        """Render ``chat_template`` and stream ``/api/generate`` (#4525); the chat payload is not built here."""
+        """Render ``chat_template`` and stream ``/api/generate`` (#4525); the chat payload is not built here.
+
+        The chunks are read as a chat stream's are (``iter_llm_stream``), so an answer that breaks off ends the same
+        way and ``request.usage_sink`` gets the same report (#24603). This stream has no chunk limit.
+        """
+        from utils.async_stream_processor import iter_llm_stream  # noqa: PLC0415  # lazy, as in ollama.py
+
         raw_messages = [
             (
                 {"role": m["role"], "content": m["content"]}
@@ -300,15 +313,10 @@ class OllamaProvider(BaseProvider):
         ) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Ollama stream returned HTTP {resp.status}: {await resp.text()}")
-            async for line in resp.content:
-                decoded = line.decode("utf-8").strip()
-                if not decoded:
-                    continue
-                chunk = json.loads(decoded)
-                if text := chunk.get("message", {}).get("content", "") or chunk.get("response", ""):
-                    yield text
-                if chunk.get("done"):
-                    break
+            if request.usage_sink is not None:
+                request.usage_sink["model"] = model
+            async for text in iter_llm_stream(resp, max_chunks=sys.maxsize, usage_sink=request.usage_sink):
+                yield text
 
     async def is_available(self) -> bool:
         """Return True if the Ollama /api/tags endpoint responds with HTTP 200."""

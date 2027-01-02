@@ -29,6 +29,7 @@ from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.supported_languages import SUPPORTED_LANGUAGES
 
 logger = get_logger(__name__)
 
@@ -89,6 +90,11 @@ class UserPreferences(BaseModel):
         pattern=r"^[a-z0-9][a-z0-9_-]{0,62}\z",  # same charset as theme_install._ID
         description="Theme variant id: 'default', a built-in, or an installed theme id",
     )
+    ui_language: str | None = Field(
+        None,
+        pattern=rf"^({'|'.join(SUPPORTED_LANGUAGES)})\z",
+        description="Interface language; null when the person never chose one (#24362). Sending null forgets it.",
+    )
     # Additional preferences can be added here in the future
 
 
@@ -103,7 +109,7 @@ _APPEARANCE_FIELDS = (
     "ui_start",
     "theme_variant",
 )
-_ALL_FIELDS = ("reasoning_effort", *_APPEARANCE_FIELDS)
+_ALL_FIELDS = ("reasoning_effort", *_APPEARANCE_FIELDS, "ui_language")
 
 
 class UserPreferencesData(BaseModel):
@@ -133,10 +139,13 @@ async def _get_user_preferences_from_redis(user_id: str) -> UserPreferences:
             return decode_redis_value(raw)
 
         defaults = UserPreferences()
-        values: Dict[str, str] = {}
+        values: Dict[str, str | None] = {}
         for field in _ALL_FIELDS:
             stored = await _read(field)
             values[field] = stored if stored is not None else getattr(defaults, field)
+        # A language this app no longer knows reads as never chosen, not as a failed request (#24362).
+        if values["ui_language"] not in SUPPORTED_LANGUAGES:
+            values["ui_language"] = None
 
         return UserPreferences(**values)
 
@@ -164,7 +173,12 @@ async def _store_user_preferences_to_redis(
 
     # Store each preference under its own key (no expiration - permanent preference)
     for field in fields if fields is not None else _ALL_FIELDS:
-        await redis_client.set(f"user:{user_id}:preferences:{field}", getattr(preferences, field))
+        key = f"user:{user_id}:preferences:{field}"
+        value = getattr(preferences, field)
+        if value is not None:
+            await redis_client.set(key, value)
+        elif fields is not None:
+            await redis_client.delete(key)  # sent as null: back to never chosen (#24362)
 
     logger.info(
         "Stored user preferences for user %s: reasoning_effort=%s theme=%s accent=%s density=%s",

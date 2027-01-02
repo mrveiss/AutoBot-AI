@@ -296,17 +296,6 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
             "port": cls.BACKEND_PORT,
         }
 
-    @classmethod
-    def get_websocket_url(cls) -> str:
-        """Get WebSocket URL for frontend (Issue #372).
-
-        Delegates to ``AutoBotConfig.websocket_url`` (#18731), the one
-        implementation of the TLS-aware URL (#6303/#6302).
-        """
-        from autobot_shared.ssot_config import config  # lazy to avoid circular import
-
-        return config.websocket_url
-
 
 def _vnc_page_url(host: str) -> str:
     from autobot_shared.ssot_value import ssot_value  # lazy; section-scoped like VNC_PORT, built on access (#12773)

@@ -27,6 +27,7 @@ from autobot_shared.circuit_breaker import (
 from autobot_shared.coordination.run_progress import record_progress
 from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import messages_without_images
 from constants import CircuitBreakerDefaults
 
 from .admission import ADMISSION_TIMEOUT_KEY, AdmissionGate, AdmissionTimeout
@@ -37,12 +38,19 @@ from .notify_delivery import AttemptState, deliver, deliver_terminal
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
-from .provider_egress import assert_provider_egress_allowed, guard_health_check, guard_stream, provider_base_url
+from .provider_egress import (
+    IMAGE_REFUSED_KEY,
+    ImageInputRefused,
+    assert_request_allowed,
+    guard_health_check,
+    guard_stream,
+)
 from .quota_headroom import get_quota_headroom_store
 from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
 from .structured_output import StructuredOutputMode, effective_mode, note_structured_output
 from .token_budget import get_token_budget_gate
+from .vision_capability import model_name_suggests_vision
 
 logger = get_logger(__name__)
 
@@ -97,6 +105,9 @@ class BaseProvider(AnswerIdentity, ABC):
     #: #17305: True where the native mode REQUIRES a schema, so a request
     #: without one has nothing to map onto (Anthropic's output_config.format).
     structured_output_requires_schema: bool = False
+
+    #: True where this provider puts an image part into its own wire format; a model that reads it is still needed.
+    image_input: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Put the privacy-switch gate (#19822) on every subclass's own stream and health check."""
@@ -165,9 +176,12 @@ class BaseProvider(AnswerIdentity, ABC):
         provider_key = self.provider_name or "default"
         try:
             # #19822: before any SDK call, against the URL the provider will really call
-            await assert_provider_egress_allowed(provider_key, provider_base_url(self))
+            await assert_request_allowed(self, request)
         except EgressBlockedError as exc:
-            return self._breaker_error_response(request, str(exc), time.monotonic())
+            refused = self._breaker_error_response(request, str(exc), time.monotonic())
+            if isinstance(exc, ImageInputRefused):
+                refused.metadata[IMAGE_REFUSED_KEY] = True
+            return refused
         # Issue #14211: the request may reach chat_completion without going
         # through ProviderRegistry.get_provider_for_request (which sets this
         # too) — e.g. direct provider usage in structured_ops/tests. Setting
@@ -278,6 +292,10 @@ class BaseProvider(AnswerIdentity, ABC):
         # the one terminal event; the provider never ran, so latency is 0
         await deliver_terminal(attempt, self._notify_response(response, 0.0))
         return response
+
+    async def reads_images(self, request: LLMRequest) -> bool:
+        """Whether the model *request* is sent to can read an image; by name, since a hosted API does not say."""
+        return self.image_input and model_name_suggests_vision(self.model_sent_for(request))
 
     def applied_structured_output_mode(self, request: LLMRequest) -> StructuredOutputMode:
         """Return the structured-output mode this provider applies to *request* (#17305).
@@ -564,7 +582,10 @@ class BaseProvider(AnswerIdentity, ABC):
         metadata: Dict[str, Any] = {
             "provider": self.provider_name,
             "model_api_name": model_api_name,
-            "api_kwargs_applied": api_kwargs_applied,
+            "api_kwargs_applied": {
+                name: messages_without_images(value) if name == "messages" else value
+                for name, value in api_kwargs_applied.items()
+            },
         }
         if total_tokens is not None:
             metadata["total_tokens"] = total_tokens

@@ -18,6 +18,7 @@ import memory.ownership_reassign as mr
 from auth_middleware import get_current_user
 from knowledge.acl_epoch import ACL_EPOCH_DATABASE, ACL_EPOCH_KEY, AclEpochBumpError, bump_acl_epoch_async
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 
 @pytest.mark.asyncio

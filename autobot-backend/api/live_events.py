@@ -202,8 +202,8 @@ async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
       workflow (``WorkflowPermissionService.check_permission``, viewer+).
     - ``heartbeat:{id}`` — resolve ``LLCHeartbeatRun.company_id`` and require
       company membership (mirrors the ``board:`` resolver).
-    - ``task:{id}`` — no ownership store exists for task ids (and no publisher
-      or frontend consumer today), so non-admins are DENIED until one does.
+    - ``task:{id}`` — no ownership store exists for task ids, so non-admins are
+      DENIED until one does. ``security/content_firewall.py`` publishes there.
     """
     if _is_admin(user_payload):
         return True
@@ -467,7 +467,7 @@ async def live_events_endpoint(websocket: WebSocket):
     # #23205: with auth off an anonymous socket is admitted, so a same-origin match alone must not be enough then
     if not await enforce_ws_origin(websocket, same_origin=_auth_required()):
         return
-    # #9963: use the canonical WS auth (JWT), same as /api/ws — the local
+    # #9963: use the canonical WS auth (JWT) — the local
     # raw-JWT check was too strict and rejected valid deployments.
     from auth_middleware import authenticate_websocket
     from autobot_shared.websocket_subprotocol import accept_websocket
