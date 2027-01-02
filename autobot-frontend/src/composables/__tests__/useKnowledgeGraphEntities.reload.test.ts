@@ -10,6 +10,10 @@ import { useKnowledgeGraphEntities } from '@/composables/knowledge/useKnowledgeG
 
 const api = vi.hoisted(() => ({ get: vi.fn(), call: vi.fn(), post: vi.fn() }))
 vi.mock('@/utils/ApiClient', () => ({ default: api }))
+vi.mock('@/composables/knowledge/extractedGraphSource', () => ({
+  EXTRACTED_ENTITY_LIMIT: 100,
+  readExtractedGraph: async () => ({ entities: [], relations: [], relationsFailed: 0, more: false }),
+}))
 
 const fact = (id: string) => ({ id, name: id, type: 'fact', observations: [] })
 const page = (ids: string[], cursor: string | null) => ({

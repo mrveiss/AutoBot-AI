@@ -31,6 +31,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.change_events import note_unlisted_change
 from knowledge.search_filters import authorize_fact_write, caller_reader
 from knowledge.summary_visibility import document_is_visible, visible_entities, visible_events, visible_summaries
 from knowledge_factory import get_or_create_knowledge_base
@@ -93,6 +94,7 @@ async def run_pipeline(
             context.metadata[SUMMARY_COLLECTION_KEY] = source_collection
 
         result = await runner.run(text, context)
+        note_unlisted_change()  # open graph views read again (#23560, #17612)
 
         return PipelineRunResponse(
             document_id=document_id,
@@ -384,7 +386,7 @@ async def drill_down_summary(
     summary_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    """Navigate from summary to children or source chunks; nothing unless the caller may read the source (#16665)."""
+    """Navigate from summary to children; only summaries of facts the caller may read (#16665)."""
     reader = caller_reader(current_user)  # 401 before the try below swallows it
     try:
         from knowledge import get_knowledge_base
@@ -395,11 +397,12 @@ async def drill_down_summary(
         summary_svc = SummarySearchService(chromadb_client)
 
         result = await summary_svc.drill_down(UUID(summary_id))
-        if result.get("summary") and not await visible_summaries(
-            [result["summary"]], await get_knowledge_base(), reader
-        ):
+        if not result.get("summary"):
+            return result
+        kb = await get_knowledge_base()
+        if not await visible_summaries([result["summary"]], kb, reader):
             return {"summary": None, "children": []}
-        return result
+        return {**result, "children": await visible_summaries(result.get("children") or [], kb, reader)}
 
     except HTTPException:
         raise  # a 401/503 from the visibility pass is the answer, not a 500
@@ -454,21 +457,17 @@ async def _list_entities_from_redis(redis_client, entity_type, query, limit) -> 
 async def _get_relationships_from_redis(redis_client, entity_id, relationship_type, limit) -> list:
     """Get relationships for an entity from Redis.
 
-    Helper for get_entity_relationships endpoint (#759).
+    Helper for get_entity_relationships endpoint (#759). A failed read raises, so the
+    route never answers "no relationships" for a store it could not read (#17612).
     """
     relationships = []
-    rel_key = f"entity:{entity_id}:relationships"
-
-    try:
-        rel_ids = await redis_client.smembers(rel_key)
-        for rel_id in list(rel_ids)[:limit]:
-            rel_data = await redis_client.json().get(f"relationship:{rel_id}")
-            if not rel_data:
-                continue
-            if relationship_type and rel_data.get("relationship_type") != relationship_type:
-                continue
-            relationships.append(rel_data)
-    except Exception as e:
-        logger.warning("Relationship lookup failed: %s", e)
+    rel_ids = await redis_client.smembers(f"entity:{entity_id}:relationships")
+    for rel_id in list(rel_ids)[:limit]:
+        rel_data = await redis_client.json().get(f"relationship:{decode_redis_value(rel_id)}")
+        if not rel_data:
+            continue
+        if relationship_type and rel_data.get("relationship_type") != relationship_type:
+            continue
+        relationships.append(rel_data)
 
     return relationships

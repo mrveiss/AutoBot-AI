@@ -106,6 +106,15 @@
         </select>
       </div>
 
+      <!-- Keyboard and screen-reader way to select a node (#17612) -->
+      <div class="control-group">
+        <label for="entity-pick">{{ $t('knowledge.graph.selectEntity') }}</label>
+        <select id="entity-pick" :value="selectedEntity?.id ?? ''" @change="selectById">
+          <option value="">{{ $t('knowledge.graph.noSelection') }}</option>
+          <option v-for="entity in filteredEntities" :key="entity.id" :value="entity.id">{{ entity.name }}</option>
+        </select>
+      </div>
+
       <!-- Depth Control -->
       <div class="control-group">
         <label for="depth-control">{{ $t('knowledge.graph.depthControl') }}</label>
@@ -141,6 +150,9 @@
     </div>
 
     <KnowledgeGraphMoreFacts v-if="hasMoreFacts" :loading="isLoadingMore" @more="loadMoreFacts().then(updateCytoscapeElements)" />
+    <div v-if="hasMoreExtracted" class="error-notification" role="status">
+      <span>{{ $t('knowledge.graph.moreExtracted', { count: EXTRACTED_ENTITY_LIMIT }) }}</span>
+    </div>
     <!-- Loading State -->
     <div v-if="isLoading" class="loading-state">
       <div class="spinner">
@@ -293,23 +305,12 @@
             </ul>
           </div>
 
-          <!-- Relations -->
-          <div class="relations-section" v-if="getEntityRelations(selectedEntity.id).length">
-            <h5><Icon name="link" /> {{ $t('knowledge.graph.relationsSection') }}</h5>
-            <ul class="relations-list">
-              <li
-                v-for="relation in getEntityRelations(selectedEntity.id)"
-                :key="JSON.stringify([relation.from, relation.to, relation.type])"
-                @click="navigateToEntity(relation)"
-              >
-                <span class="relation-type">{{ relation.type }}</span>
-                <span class="relation-target">
-                  <Icon name="arrow-right" />
-                  {{ getEntityName(relation.from === selectedEntity.id ? relation.to : relation.from) }}
-                </span>
-              </li>
-            </ul>
-          </div>
+          <KnowledgeGraphEntityPanel
+            :entity="selectedEntity"
+            :entities="entities"
+            :relations="getEntityRelations(selectedEntity.id)"
+            @navigate="navigateToEntity"
+          />
 
           <!-- Actions -->
           <div class="panel-actions">
@@ -444,7 +445,7 @@ import { useCytoscapeLibrary } from '@/composables/charts/useCytoscapeLibrary'
 import { useI18n } from 'vue-i18n'
 import { useKnowledgeGraphEntities } from '@/composables/knowledge/useKnowledgeGraphEntities'
 import type { GraphEntity as Entity, GraphRelation as Relation } from '@/composables/knowledge/useKnowledgeGraphEntities'
-import { buildGraphElements, patchGraphElements } from '@/composables/knowledge/knowledgeGraphCanvas'
+import { buildGraphElements, getNodeColor, patchGraphElements } from '@/composables/knowledge/knowledgeGraphCanvas'
 import { useKnowledgeChanges } from '@/composables/knowledge/useKnowledgeChanges'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
@@ -452,6 +453,8 @@ import { getCssVar } from '@/composables/useCssVars'
 import { useDebouncedFn } from '@/composables/useDebounce'
 import MemoryOrphanManager from '@/components/knowledge/MemoryOrphanManager.vue'
 import KnowledgeGraphMoreFacts from '@/components/knowledge/KnowledgeGraphMoreFacts.vue'
+import KnowledgeGraphEntityPanel from '@/components/knowledge/KnowledgeGraphEntityPanel.vue'
+import { EXTRACTED_ENTITY_LIMIT } from '@/composables/knowledge/extractedGraphSource'
 import { isReducedMotion } from '@/composables/useReducedMotion'
 import { createDateFormatter } from '@/utils/formatHelpers'
 const KnowledgeGraph3D = defineAsyncComponent(() =>
@@ -504,7 +507,7 @@ const {
   errorMessage: graphError,
   sources: graphSources,
   fetchGraphData, reloadGraph,
-  createGraphEntity, hasMoreFacts, loadMoreFacts,
+  createGraphEntity, hasMoreFacts, loadMoreFacts, hasMoreExtracted,
 } = useKnowledgeGraphEntities()
 
 // #23560: a change to knowledge this user may read is drawn into the open graph.
@@ -634,34 +637,6 @@ const relationCount = computed(() => graphEdges.value.length)
 // ============================================================================
 // Node Colors & Icons
 // ============================================================================
-
-/**
- * Returns the color associated with an entity type for graph visualization
- * Issue #704: Uses CSS design tokens for theming support
- * @param type - The entity type (e.g., 'conversation', 'bug_fix')
- * @returns Hex color code for the entity type, defaults to gray
- */
-function getNodeColor(type: string): string {
-  // Issue #704: Map entity types to design token colors
-  const colorMap: Record<string, string> = {
-    // Knowledge Base types
-    category: getCssVar('--color-primary', '#6366f1'),
-    fact: getCssVar('--color-success', '#10b981'),
-    // Memory entity types - using chart colors for variety
-    conversation: getCssVar('--chart-blue', '#3b82f6'),
-    bug_fix: getCssVar('--color-error', '#ef4444'),
-    feature: getCssVar('--chart-green', '#22c55e'),
-    decision: getCssVar('--color-warning', '#f59e0b'),
-    task: getCssVar('--chart-purple', '#8b5cf6'),
-    user_preference: getCssVar('--chart-pink', '#ec4899'),
-    context: getCssVar('--color-primary', '#6366f1'),
-    learning: getCssVar('--chart-teal', '#14b8a6'),
-    research: getCssVar('--chart-orange', '#f97316'),
-    implementation: getCssVar('--chart-cyan', '#06b6d4'),
-    chat_session: getCssVar('--chart-blue', '#3b82f6')
-  }
-  return ownValue(colorMap, type, '') || getCssVar('--text-tertiary', '#6b7280')
-}
 
 /**
  * Returns the emoji icon associated with an entity type
@@ -804,7 +779,7 @@ function getCytoscapeStyles(): cytoscape.StylesheetStyle[] {
       selector: 'node:selected',
       style: {
         'border-width': 4,
-        'border-color': '#ffffff'
+        'border-color': textPrimary
       }
     },
     {
@@ -1065,6 +1040,14 @@ function focusOnEntity(entity: Entity): void {
   }
 }
 
+/** Selects the node picked in the list, and centres the canvas on it. */
+function selectById(event: Event): void {
+  const id = (event.target as HTMLSelectElement).value
+  selectedEntity.value = entities.value.find(e => e.id === id) ?? null
+  emit('entity-selected', selectedEntity.value)
+  if (selectedEntity.value) focusOnEntity(selectedEntity.value)
+}
+
 /**
  * Gets all relations involving a specific entity
  * @param entityId - The entity ID to find relations for
@@ -1072,16 +1055,6 @@ function focusOnEntity(entity: Entity): void {
  */
 function getEntityRelations(entityId: string): Relation[] {
   return relations.value.filter(r => r.from === entityId || r.to === entityId)
-}
-
-/**
- * Gets the display name for an entity by ID
- * @param entityId - The entity ID to look up
- * @returns Entity name or the ID if entity not found
- */
-function getEntityName(entityId: string): string {
-  const entity = entities.value.find(e => e.id === entityId)
-  return entity?.name || entityId
 }
 
 /**
@@ -1770,13 +1743,11 @@ watch(layoutMode, () => {
   border-radius: var(--radius-sm);
 }
 
-.observations-section,
-.relations-section {
+.observations-section {
   margin-bottom: var(--spacing-md);
 }
 
-.observations-section h5,
-.relations-section h5 {
+.observations-section h5 {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--text-primary);
@@ -1799,50 +1770,6 @@ watch(layoutMode, () => {
   background: var(--bg-secondary);
   border-radius: var(--radius-sm);
   margin-bottom: var(--spacing-sm);
-}
-
-.relations-list {
-  list-style: none;
-  padding: var(--spacing-0);
-  margin: var(--spacing-0);
-}
-
-.relations-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  font-size: var(--text-sm);
-  padding: var(--spacing-sm);
-  background: var(--bg-secondary);
-  border-radius: var(--radius-sm);
-  margin-bottom: var(--spacing-sm);
-  cursor: pointer;
-  transition: background var(--duration-200);
-}
-
-.relations-list li:hover {
-  background: var(--bg-hover);
-}
-
-.relation-type {
-  background: var(--color-primary-bg);
-  color: var(--color-primary);
-  padding: 2px var(--spacing-sm);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.relation-target {
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-}
-
-.relation-target .icon {
-  width: var(--text-xs); height: var(--text-xs);
-  color: var(--text-tertiary);
 }
 
 .panel-actions {

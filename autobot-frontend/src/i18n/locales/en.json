@@ -3894,12 +3894,27 @@
       "retry": "Retry",
       "sourcesUnreadable": "Knowledge Graph Could Not Be Read",
       "sourcesUnreadableHint": "Nothing is shown because the stores below did not answer — not because the graph is empty.",
+      "selectEntity": "Select entity",
+      "noSelection": "None selected",
+      "moreExtracted": "Only the first {count} extracted entities are shown. More exist.",
+      "panel": {
+        "loadingRelations": "Loading relationships...",
+        "relationsUnreadable": "The relationships could not be read.",
+        "noRelations": "No relationships are stored for this entity.",
+        "summaries": "Summaries",
+        "loadingSummaries": "Loading summaries...",
+        "summariesUnreadable": "The summaries could not be read.",
+        "noSummaries": "No summaries are stored for the source of this entity.",
+        "noChildren": "No finer summaries are stored under this one.",
+        "back": "Back"
+      },
       "sourceHeld": "{source}: {held} entities",
       "sourceFailed": "{source}: could not be read — {reason}",
       "partialGraph": "This graph is incomplete: {sources} could not be read.",
       "source": {
         "unified": "Knowledge base graph",
-        "memory": "Memory entities"
+        "memory": "Memory entities",
+        "extracted": "Extracted entities"
       },
       "reasonUnknown": "reason not reported"
     },

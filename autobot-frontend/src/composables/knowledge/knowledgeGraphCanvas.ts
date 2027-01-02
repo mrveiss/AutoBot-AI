@@ -6,6 +6,8 @@
 /** The Cytoscape side of the knowledge graph: its elements, and how an open canvas is changed in place. */
 
 import type { Core, ElementDefinition } from 'cytoscape'
+import { ownValue } from '@autobot/ui'
+import { getCssVar } from '@/composables/useCssVars'
 import type { GraphEntity, GraphRelation } from '@/composables/knowledge/useKnowledgeGraphEntities'
 
 const LABEL_LENGTH = 15
@@ -13,6 +15,36 @@ const NEW_NODE_DISTANCE = 120
 const GOLDEN_ANGLE = 2.39996
 /** Cytoscape refuses to change these on an element it holds. */
 const FIXED_KEYS = new Set(['id', 'source', 'target'])
+
+/** The design-token colour of an entity type (#704), read at call time so a theme change is picked up. */
+export function getNodeColor(type: string): string {
+  const colorMap: Record<string, string> = {
+    // Knowledge Base types
+    category: getCssVar('--color-primary', '#6366f1'),
+    fact: getCssVar('--color-success', '#10b981'),
+    // Memory entity types - using chart colors for variety
+    conversation: getCssVar('--chart-blue', '#3b82f6'),
+    bug_fix: getCssVar('--color-error', '#ef4444'),
+    feature: getCssVar('--chart-green', '#22c55e'),
+    decision: getCssVar('--color-warning', '#f59e0b'),
+    task: getCssVar('--chart-purple', '#8b5cf6'),
+    user_preference: getCssVar('--chart-pink', '#ec4899'),
+    context: getCssVar('--color-primary', '#6366f1'),
+    learning: getCssVar('--chart-teal', '#14b8a6'),
+    research: getCssVar('--chart-orange', '#f97316'),
+    implementation: getCssVar('--chart-cyan', '#06b6d4'),
+    chat_session: getCssVar('--chart-blue', '#3b82f6'),
+    // Extracted entity types
+    person: getCssVar('--chart-pink', '#ec4899'),
+    organization: getCssVar('--chart-orange', '#f97316'),
+    concept: getCssVar('--chart-purple', '#8b5cf6'),
+    technology: getCssVar('--chart-cyan', '#06b6d4'),
+    location: getCssVar('--chart-teal', '#14b8a6'),
+    event: getCssVar('--color-warning', '#f59e0b'),
+    document: getCssVar('--chart-blue', '#3b82f6')
+  }
+  return ownValue(colorMap, type, '') || getCssVar('--text-tertiary', '#6b7280')
+}
 
 function truncateText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text

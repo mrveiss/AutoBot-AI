@@ -19,7 +19,16 @@ const bus = vi.hoisted(() => ({
 }))
 const api = vi.hoisted(() => ({ get: vi.fn(), call: vi.fn(), post: vi.fn() }))
 
+const extracted = vi.hoisted(() => ({ graph: vi.fn(), relationships: vi.fn(), summaries: vi.fn() }))
+
 vi.mock('@/utils/ApiClient', () => ({ default: api }))
+vi.mock('@/composables/knowledge/extractedGraphSource', () => ({
+  EXTRACTED_ENTITY_LIMIT: 100,
+  readExtractedGraph: extracted.graph,
+  readRelationships: extracted.relationships,
+  readDocumentSummaries: extracted.summaries,
+  readSummaryBranch: vi.fn(),
+}))
 vi.mock('@/composables/useEventBus', () => ({
   useEventBus: () => ({
     isConnected: ref(false),
@@ -69,6 +78,7 @@ const canvas = vi.hoisted(() => {
       return { run: vi.fn() }
     },
     fit: spies.fit,
+    animate: vi.fn(),
     destroy: vi.fn(),
   }
   return { held, spies, cy }
@@ -128,6 +138,9 @@ describe('KnowledgeGraph follows knowledge changes', () => {
     readable = new Map()
     links = []
     memory = []
+    extracted.graph.mockResolvedValue({ entities: [], relations: [], relationsFailed: 0, more: false })
+    extracted.relationships.mockResolvedValue([])
+    extracted.summaries.mockResolvedValue([])
     api.get.mockImplementation(async (url: string) => {
       if (url.includes('multi-source')) return { data: { entities: facts, relations: links } }
       if (url.includes('/relations')) return { data: { relations: [{ from: 'm1', to: 'kept', type: 'related_to' }] } }
@@ -223,6 +236,28 @@ describe('KnowledgeGraph follows knowledge changes', () => {
     })
     await pass(KNOWLEDGE_READ_DELAY_MS)
     expect(held()).toEqual(['gone', 'kept'])
+  })
+
+  it('draws what an extraction stored once the event arrives, and says when more exist', async () => {
+    const found = { id: 'e1', name: 'e1', type: 'concept', observations: [], metadata: { extracted: true } }
+    extracted.graph.mockResolvedValue({ entities: [found], relations: [], relationsFailed: 0, more: true })
+
+    await knowledgeChanged()
+
+    expect(canvas.held.has('e1')).toBe(true)
+    expect(wrapper.text()).toContain('knowledge.graph.moreExtracted')
+  })
+
+  it('selects a node from the list and reads its relationships', async () => {
+    const found = { id: 'e1', name: 'e1', type: 'concept', observations: [], metadata: { extracted: true } }
+    extracted.graph.mockResolvedValue({ entities: [found], relations: [], relationsFailed: 0, more: false })
+    await knowledgeChanged()
+
+    await wrapper.find('#entity-pick').setValue('e1')
+    await flushPromises()
+
+    expect(extracted.relationships).toHaveBeenCalledWith('e1')
+    expect(wrapper.text()).toContain('knowledge.graph.panel.noRelations')
   })
 
   it('starts two reads at least the minimum interval apart', async () => {

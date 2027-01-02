@@ -7,7 +7,7 @@
  * useKnowledgeGraphEntities
  *
  * Encapsulates all HTTP fetching for the KnowledgeGraph component (#6040):
- *   - fetchGraphData()  — parallel GET for unified graph + memory entities
+ *   - fetchGraphData()  — parallel read of unified graph, memory entities and extracted entities (#17612)
  *   - fetchMemoryRelations() — parallel per-entity GET for relations
  *   - createGraphEntity()   — POST to create a new memory entity
  *
@@ -21,6 +21,7 @@ import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { createLogger } from '@/utils/debugUtils'
 import i18n from '@/i18n'
+import { readExtractedGraph } from '@/composables/knowledge/extractedGraphSource'
 
 const logger = createLogger('useKnowledgeGraphEntities')
 
@@ -39,7 +40,7 @@ const logger = createLogger('useKnowledgeGraphEntities')
  */
 export interface GraphSourceOutcome {
   /** Stable key naming the store; the view maps it to a translated label. */
-  key: 'unified' | 'memory'
+  key: 'unified' | 'memory' | 'extracted'
   /** True when this store was read. A read that returned nothing is still ok. */
   ok: boolean
   /** Entities this store contributed. Meaningful only when `ok`. */
@@ -123,6 +124,8 @@ export interface UseKnowledgeGraphEntitiesReturn {
    * created entity (or null if the response shape is unexpected).
    */
   createGraphEntity: (payload: NewEntityPayload) => Promise<GraphEntity | null>
+  /** True when more extracted entities exist than the graph draws (#17612). */
+  hasMoreExtracted: Readonly<Ref<boolean>>
   /** True while the facts scan has a cursor to continue from (more readable facts may exist). */
   hasMoreFacts: Readonly<Ref<boolean>>
   /**
@@ -166,6 +169,7 @@ interface GraphSnapshot {
   cursor: string | null
   factsFailed: boolean
   relationsFailed: number
+  moreExtracted: boolean
 }
 
 /** Whether the facts section of a response reports its source as unreadable (the server's `failed` flag). */
@@ -181,6 +185,7 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
   const sources = ref<GraphSourceOutcome[]>([])
   /** The facts section's `cursor` of the last response (#20945); null once the listing is exhausted. */
   const factsCursor = ref<string | null>(null)
+  const moreExtracted = ref(false)
   const { isLoading, wrap } = useLoadingState()
   // A separate flag: `isLoading` swaps the drawn graph for a spinner, which a next page must not do (#20945).
   const isLoadingMore = ref(false)
@@ -334,25 +339,27 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
   }
 
   /**
-   * Read both stores. allSettled, not all: the graph is assembled from two independent stores, and
+   * Read every store. allSettled, not all: the graph is assembled from independent stores, and
    * `Promise.all` threw away a healthy store's entities whenever the other one failed -- then left the view
    * showing "no entities found", which is a claim about the data rather than about the request (#17612).
    * `_fetchMemoryRelations` settles its per-entity reads for the same reason.
    */
   async function _readSnapshot(): Promise<GraphSnapshot> {
-    const [unified, memory] = await Promise.allSettled([
+    const [unified, memory, extracted] = await Promise.allSettled([
       apiClient.get<Record<string, unknown>>(
         `${getApiBase()}/knowledge_base/multi-source/graph?max_facts=100&include_categories=true`,
       ),
       apiClient.get<Record<string, unknown>>(`${getApiBase()}/memory/entities/all`),
+      readExtractedGraph(),
     ])
+    const stored = extracted.status === 'fulfilled' ? extracted.value : undefined
 
     const unifiedEntities = unified.status === 'fulfilled' ? _entitiesOf(unified.value) : []
     const memoryEntities = memory.status === 'fulfilled' ? _entitiesOf(memory.value) : []
 
     // Merge entities, avoiding duplicates by ID
     const entityMap = new Map<string, GraphEntity>()
-    for (const entity of [...unifiedEntities, ...memoryEntities]) {
+    for (const entity of [...unifiedEntities, ...memoryEntities, ...(stored?.entities ?? [])]) {
       if (entity.id && !entityMap.has(entity.id)) {
         entityMap.set(entity.id, entity)
       }
@@ -365,11 +372,11 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
     let seed = (unifiedBody?.relations as GraphRelation[] | undefined) ?? []
 
     // Augment with per-entity memory relations when memory has entries
-    let relationsFailed = 0
+    let relationsFailed = stored?.relationsFailed ?? 0
     if (memoryEntities.length > 0) {
       const read = await _fetchMemoryRelations(memoryEntities, seed)
       seed = read.relations
-      relationsFailed = read.failed
+      relationsFailed += read.failed
     }
 
     return {
@@ -386,9 +393,16 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
           count: memoryEntities.length,
           error: memory.status === 'rejected' ? _reason(memory.reason) : '',
         },
+        {
+          key: 'extracted',
+          ok: extracted.status === 'fulfilled',
+          count: stored?.entities.length ?? 0,
+          error: extracted.status === 'rejected' ? _reason(extracted.reason) : '',
+        },
       ],
       entities: Array.from(entityMap.values()),
-      relations: seed,
+      relations: _dedupeRelations([...seed, ...(stored?.relations ?? [])]),
+      moreExtracted: stored?.more ?? false,
       cursor: unified.status === 'fulfilled' ? _factsCursorOf(unified.value) : null,
       factsFailed: unified.status === 'fulfilled' && _factsFailedOf(unified.value),
       relationsFailed,
@@ -397,6 +411,7 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
 
   function _show(snapshot: GraphSnapshot): void {
     factsCursor.value = snapshot.cursor
+    moreExtracted.value = snapshot.moreExtracted
     sources.value = snapshot.sources
     entities.value = snapshot.entities
     relations.value = snapshot.relations
@@ -573,6 +588,7 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
     fetchGraphData,
     reloadGraph,
     createGraphEntity,
+    hasMoreExtracted: readonly(moreExtracted),
     hasMoreFacts: computed(() => factsCursor.value !== null),
     loadMoreFacts,
   }
