@@ -78499,6 +78499,8 @@ export interface components {
              * @default default
              */
             theme_variant: string;
+            /** Ui Language */
+            ui_language?: string | null;
         } & {
             [key: string]: unknown;
         };

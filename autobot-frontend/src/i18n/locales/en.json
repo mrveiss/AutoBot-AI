@@ -1102,10 +1102,10 @@
     },
     "appearanceDesc": "Customize the look and feel of your workspace",
     "voiceDesc": "Configure text-to-speech voice and voice profiles",
-    "languageDesc": "Choose your preferred language for the interface and AI responses",
+    "languageDesc": "Choose your preferred language for the interface and voice conversations",
     "languageTitle": "Language Preferences",
     "languageSelect": "Interface Language",
-    "languageHint": "Select your preferred language. The interface will switch immediately if translations are available. AI responses will also use this language.",
+    "languageHint": "Select your preferred language. The interface switches immediately, and the choice is kept with your account. In voice conversations, except in realtime mode, the assistant is asked to answer in this language. Typed chat follows the language set in the assistant's personality.",
     "languageChanged": "Language updated successfully",
     "languageChangeFailed": "Failed to update language",
     "webResearch": {

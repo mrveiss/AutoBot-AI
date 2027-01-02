@@ -266,6 +266,7 @@ _HERE_DECLARED_SCOPES = {
     "ansible-status-queries-check-mode-sweep": ("autobot-slm-backend/ansible",),
     "ansible-include-passes-its-tags-20782": ("autobot-slm-backend/ansible",),
     "ansible-collections-file-lists-used-24034": ("autobot-slm-backend/ansible",),
+    "service-start-targets-24343": ("autobot-infrastructure", "autobot-slm-backend/ansible", "scripts"),
     "defined-twice-18094-scan": (
         "autobot-backend",
         "autobot-slm-backend",

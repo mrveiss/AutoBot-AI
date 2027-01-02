@@ -665,10 +665,10 @@
     "reset": "Auf Standardeinstellungen zurücksetzen",
     "appearanceDesc": "Passen Sie das Erscheinungsbild Ihres Arbeitsbereichs individuell an",
     "voiceDesc": "Konfigurieren Sie Text-to-Speech-Stimme und Sprachprofile",
-    "languageDesc": "Wählen Sie Ihre bevorzugte Sprache für die Benutzeroberfläche und die KI-Antworten",
+    "languageDesc": "Wählen Sie Ihre bevorzugte Sprache für die Benutzeroberfläche und Sprachgespräche",
     "languageTitle": "Spracheinstellungen",
     "languageSelect": "Schnittstellensprache",
-    "languageHint": "Wählen Sie Ihre bevorzugte Sprache. Die Schnittstelle wechselt sofort, wenn Übersetzungen verfügbar sind. KI-Antworten werden ebenfalls diese Sprache verwenden.",
+    "languageHint": "Wählen Sie Ihre bevorzugte Sprache. Die Benutzeroberfläche wechselt sofort, und die Auswahl wird in Ihrem Konto gespeichert. In Sprachgesprächen, außer im Echtzeitmodus, wird der Assistent gebeten, in dieser Sprache zu antworten. Der getippte Chat folgt der Sprache, die in der Persönlichkeit des Assistenten eingestellt ist.",
     "languageChanged": "Sprache erfolgreich aktualisiert",
     "languageChangeFailed": "Die Sprache konnte nicht aktualisiert werden",
     "memoryPrivacy": {
