@@ -5,9 +5,11 @@
 """The owner of a workflow is recognised, and told, by a process that does not hold it (#24508).
 
 Two real managers stand for two processes that share one fakeredis: ``holder`` keeps the workflow in
-its memory, ``other`` serves the sockets and does not.
+its memory, ``other`` serves the sockets and does not. The last test is a company activity row published
+by a process that only publishes, as a task worker does.
 """
 
+import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import ANY, AsyncMock, MagicMock
 
@@ -15,9 +17,14 @@ import fakeredis
 import pytest
 from starlette.websockets import WebSocketState
 
+import live_event_manager as bus_module
 from api import live_events
 from autobot_shared.eventually import eventually
 from live_event_manager import LiveEventManager
+from llc.models.activity import ActorType
+from llc.models.enums import ActivityEventType
+from llc.services import activity_log
+from testkit.fake_async_session import FakeAsyncSession
 from testkit.redis_standin import hand_out
 
 from . import live_progress
@@ -244,3 +251,34 @@ async def test_a_page_that_reconnected_elsewhere_gets_the_notice_there_too(redis
         await eventually(lambda: current.frames)
 
         assert current.frames[0]["notice_id"] == former.frames[0]["notice_id"]
+
+
+async def test_an_activity_row_of_a_task_worker_reaches_the_company_channel(redis, monkeypatch):
+    company, item = str(uuid.uuid4()), str(uuid.uuid4())
+    backend, worker = LiveEventManager(), LiveEventManager()  # the worker never starts a listener
+    backend.relay.redis = worker.relay.redis = AsyncMock(return_value=redis)
+    monkeypatch.setattr(bus_module, "get_live_event_manager", lambda: worker)
+    monkeypatch.setattr(activity_log, "get_async_redis_client", AsyncMock(return_value=None))
+    socket = _socket()
+    backend.relay.start()
+    try:
+        await eventually(lambda: backend.relay.listening)
+        await backend.subscribe(socket, f"company:{company}")
+
+        await activity_log.LLCActivityLogService().record(
+            FakeAsyncSession(assign_ids=uuid.uuid4),
+            company_id=company,
+            actor_type=ActorType.SYSTEM,
+            actor_id=None,
+            event_type=ActivityEventType.WORK_ITEM_UPDATED,
+            entity_type="work_item",
+            entity_id=item,
+        )
+        await eventually(lambda: socket.frames)
+    finally:
+        await backend.shutdown()
+
+    [frame] = socket.frames
+    assert (frame["channel"], frame["event_type"]) == (f"company:{company}", "llc:activity_created")
+    assert (frame["payload"]["company_id"], frame["payload"]["entity_id"]) == (company, item)
+    assert worker.relay.origin != backend.relay.origin
