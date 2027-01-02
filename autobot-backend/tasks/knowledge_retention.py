@@ -21,7 +21,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
-from knowledge.cleanup_rules import is_kept, parsed_metadata
+from knowledge.cleanup_rules import is_kept, stored_metadata
 from knowledge.fact_delete import delete_facts_still_judged
 from knowledge.fact_stream import is_fact_key, retention_exemption_rules
 from services.audit.audit import AuditCategory
@@ -46,8 +46,8 @@ def _expiry_judge(redis_client, cutoff: datetime):
     """Whether an entry still expires, as it stands now: every time it states is before *cutoff*, and not kept."""
 
     def _judged(fact_id: str, raw_metadata: str) -> bool:
-        metadata = parsed_metadata(raw_metadata) or {}
-        if is_kept(metadata):
+        metadata = stored_metadata(raw_metadata)
+        if metadata is None or is_kept(metadata):
             return False
         stated = decode_redis_value(redis_client.hget(f"fact:{fact_id}", "timestamp"))
         recorded = metadata.get("timestamp")
@@ -84,7 +84,11 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
                     fact_ts = fact_ts.replace(tzinfo=timezone.utc)
                 if fact_ts >= cutoff:
                     continue
-                if is_kept(parsed_metadata(redis_client.hget(key, "metadata")) or {}):
+                metadata = stored_metadata(redis_client.hget(key, "metadata"))
+                if metadata is None:
+                    skipped += 1  # what cannot be read cannot be judged: the entry stays
+                    continue
+                if is_kept(metadata):
                     continue  # held, or a Claude-memory or connector-synced fact (owner decision 2026-11-27)
                 age_days = (datetime.now(timezone.utc) - fact_ts).days
                 candidates.append((fact_id, age_days))

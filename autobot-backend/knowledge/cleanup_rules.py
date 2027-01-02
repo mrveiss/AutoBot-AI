@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""What a knowledge clean-up may remove.
+"""What a knowledge clean-up may remove, and how it repairs metadata.
 
 Every rule names what may go; anything it cannot establish stays. An entry that is held (in quarantine, or waiting
-for a person to approve its removal) and an entry retention keeps (connector and Claude-memory entries) stay.
+for a person to review it or to approve its removal), an entry retention keeps (connector and Claude-memory entries)
+and an entry whose metadata cannot be read stay.
 
-Duplicates: the same text, the same owner and readers, the same source. A part of a document and a source's own copy
-are no duplicates. Gone files: only what the documentation indexer stamped, and only below a base that can be read.
+Duplicates: the same text, and the same in everything a search or a read filters on and in where it comes from. A part
+of a document and a source's own copy are no duplicates. Gone files: only what the documentation indexer stamped, and
+only below a base that can be read.
 Empty: blank both in Redis and in the stored row.
+Repair: metadata that cannot be read is restored from the entry's row, never emptied.
 """
 
 from __future__ import annotations
@@ -25,8 +28,12 @@ from autobot_shared.redis_utils import decode_redis_value
 from knowledge.chunk_identity import DOC_SOURCE
 from knowledge.fact_claim import FactNotWritten, fact_claim
 from knowledge.fact_delete import CleanupTally, after_deleting, is_held_back
+from knowledge.fact_entries import add_missing_projection, write_fact_hash
 from knowledge.fact_stream import is_retention_exempt, scan_fact_keys
+from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.provenance import document_origin, is_from_connector
+from knowledge.quarantine import COLLECTION_FIELD
+from knowledge.serving import SERVING_MARK_FIELDS
 from knowledge.source_copies import WATCH_SOURCE, is_own_copy
 from knowledge.source_file import FILE_MISSING, is_file_entry, root_problem, source_file_state
 from knowledge.utils import decode_id_list
@@ -36,23 +43,32 @@ logger = get_logger(__name__)
 #: Metadata only a part of a document, or a document with a name of its own, carries.
 _PART_KEYS = ("document_id", "chunk_index", "chunk_count", "total_chunks")
 
-#: What two entries must share besides their text: who owns and reads them, and where they come from.
-_PLACE_KEYS = (
-    "owner_id",
-    "user_id",
-    "visibility",
-    "organization_id",
-    "collection",
-    "source",
-    "source_session_id",
-    "folder_id",
-    "file_path",
-    "relative_path",
-    "unique_key",
-    "category",
-    "title",
+_LIST_KEYS = ("shared_with", "group_ids", "tags")
+#: What two entries must share besides their text: every field a search or a read filters on (who owns and reads
+#: them, what keeps them out of answers, how a search is narrowed) and where they come from. Not the creation
+#: time, by which the oldest is the one kept.
+_PLACE_KEYS = tuple(
+    key
+    for key in dict.fromkeys(
+        (
+            *OWNER_KEYS,
+            *OWNERSHIP_KEYS,
+            *SERVING_MARK_FIELDS,
+            COLLECTION_FIELD,
+            "category",
+            "board_id",
+            "verified",
+            "source",
+            "source_session_id",
+            "folder_id",
+            "file_path",
+            "relative_path",
+            "unique_key",
+            "title",
+        )
+    )
+    if key not in _LIST_KEYS
 )
-_LIST_KEYS = ("shared_with", "group_ids")
 
 
 def parsed_metadata(raw: Any) -> Dict[str, Any] | None:
@@ -62,6 +78,11 @@ def parsed_metadata(raw: Any) -> Dict[str, Any] | None:
     except (TypeError, ValueError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def stored_metadata(raw: Any) -> Dict[str, Any] | None:
+    """The metadata a hash states: ``{}`` when it holds none, ``None`` when what it holds cannot be read."""
+    return parsed_metadata(raw) if decode_redis_value(raw) else {}
 
 
 def is_kept(metadata: Dict[str, Any]) -> bool:
@@ -217,32 +238,90 @@ def _blank(text: Any) -> bool:
     return not (decode_redis_value(text) or "").strip()
 
 
-async def empty_row(fact_id: str, content: Any, raw_metadata: Any) -> Dict[str, Any] | bool:
-    """``False`` unless the entry is empty in Redis and in its row; else the row, or ``True`` without one."""
+async def empty_row(fact_id: str, content: Any, raw_metadata: Any) -> Dict[str, Any] | bool | None:
+    """Whether the entry is empty in Redis and in its row, and may go.
+
+    ``False``: it is not empty, or it is kept. ``None``: it is empty and its metadata cannot be read, so it stays.
+    Otherwise it may go: its row, or ``True`` when it has none.
+    """
     from knowledge import fact_store  # lazy, as in fact_projection.py
 
     if not _blank(content):
         return False
     row = await fact_store.load_fact(fact_id)
-    held = [parsed_metadata(raw_metadata) or {}, (row or {}).get("metadata") or {}]
     if row is not None and not _blank(row["content"]):
         return False
-    if any(is_kept(meta) for meta in held):
+    in_hash = stored_metadata(raw_metadata)
+    if in_hash is None:
+        return None
+    if any(is_kept(meta) for meta in (in_hash, (row or {}).get("metadata") or {})):
         return False
     return row if row is not None else True
 
 
+async def _delete_if_empty(kb: Any, fact_id: str) -> Tuple[Dict[str, Any], Dict[str, Any] | None] | None:
+    """Judge and delete one entry inside one claim: the answer and the row, ``None`` when it is not to go."""
+    async with fact_claim(fact_id):  # no save can come between the look and the delete
+        held = await kb.redis().hmget(f"fact:{fact_id}", ["content", "metadata"])
+        found = await empty_row(fact_id, *held)
+        if found is False:
+            return None
+        if found is None:
+            return {"status": "error", "message": "The entry's metadata cannot be read."}, None
+        row = None if found is True else found
+        return await kb.delete_fact_if_unchanged(fact_id, row, _skip_bm25_refresh=True), row
+
+
 async def delete_empty_entries(kb: Any, fact_ids: List[str]) -> CleanupTally:
-    """Delete each of *fact_ids* that is still empty right before its delete."""
+    """Delete each of *fact_ids* that is still empty, judged under its claim; what stays for a reason is named."""
     removal = CleanupTally(0, [], [])
     try:
         for fact_id in fact_ids:
-            held = await kb.redis().hmget(f"fact:{fact_id}", ["content", "metadata"])
-            if (found := await empty_row(fact_id, *held)) is False:
-                continue
-            row = None if found is True else found
-            result = await kb.delete_fact_if_unchanged(fact_id, row, _skip_bm25_refresh=True)
-            removal = removal.counting(fact_id, result, row)
+            try:
+                judged = await _delete_if_empty(kb, fact_id)
+            except FactNotWritten as refused:
+                judged = {"status": "error", "message": refused.reason}, None
+            if judged is not None:
+                removal = removal.counting(fact_id, *judged)
     finally:
         after_deleting(kb, removal.deleted + len(removal.incomplete), len(fact_ids))
     return removal
+
+
+# ===== Metadata that cannot be read =====
+
+
+async def _restore_one(kb: Any, fact_id: str) -> bool | None:
+    """Give one entry its row's metadata, inside its claim.
+
+    ``None`` when what Redis holds can be read by now, so nothing is to repair; ``False`` without a row.
+    """
+    from knowledge import fact_store  # lazy, as in fact_projection.py
+
+    key = f"fact:{fact_id}"
+    async with fact_claim(fact_id):
+        if stored_metadata(await kb.redis().hget(key, "metadata")) is not None:
+            return None
+        row = await fact_store.load_fact(fact_id)
+        if row is None:
+            return False
+        created = row.get("created_at")
+        text = {"content": row["content"], "timestamp": created.isoformat() if created else ""}
+        await write_fact_hash(kb.redis_client, key, text, row["metadata"], keep_text=True)
+        await add_missing_projection(kb, fact_id, row["content"], row["metadata"])  # the lists the row names
+    return True
+
+
+async def restore_unreadable_metadata(kb: Any, fact_ids: List[str]) -> Tuple[int, List[str]]:
+    """How many of *fact_ids* got their metadata back from their row, and those left as they are."""
+    restored, left = 0, []
+    for fact_id in fact_ids:
+        try:
+            done = await _restore_one(kb, fact_id)
+        except Exception as exc:  # a refused claim, or a row or a store that cannot be read
+            logger.warning("Metadata of fact %s not restored: %s", fact_id, type(exc).__name__)
+            done = False
+        restored += done is True
+        if done is False:
+            left.append(fact_id)
+    return restored, left
