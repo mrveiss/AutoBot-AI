@@ -314,9 +314,8 @@ Content-Type: application/json
 ```
 
 Valid values for `decision`: `approved` or `rejected`. The decision, and who
-took it, are recorded on the request. It needs an administrator signed in
-interactively, here as in the Approvals inbox
-(`POST /approval-gates/{id}/approve` or `/reject`). The first decision stands.
+took it, are recorded on the request. Deciding follows the approval record's
+rules, here as in the Approvals inbox.
 
 In the dashboard, pending approvals appear as ApprovalCards inline in the
 Experiment Timeline. Each card shows the risk tier, the before/after val_bpb, the
