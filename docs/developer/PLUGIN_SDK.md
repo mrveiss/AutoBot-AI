@@ -546,7 +546,7 @@ See `mcp-wrapper-plugin` for example.
 ## References
 
 - **Core SDK**: `autobot_shared/plugin_sdk/`
-- **Plugin Manager API**: `autobot-backend/plugin_manager.py`
+- **Plugin Manager API**: `autobot-backend/api/plugins.py`
 - **Example Plugins**: `plugins/core-plugins/`
 - **Issue #730**: Plugin SDK architecture discussion
 

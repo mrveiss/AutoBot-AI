@@ -96,6 +96,7 @@ describe('TtsWorkerSettings', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('playbook failed')
+    expect(wrapper.text()).toContain('The switch stays as saved')
   })
 
   it('an Apply refused for an unpinned torch names the nodes and the way out, not success', async () => {

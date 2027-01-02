@@ -33,6 +33,7 @@ from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_S
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_value import declared_default
 from services.voice_realtime_access import may_write_session
+from services.voice_realtime_calls import CallNotRecorded, get_voice_realtime_calls
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
     get_active_provider_id,
@@ -146,6 +147,17 @@ async def _negotiate(provider: Any, offer: str, session_config: str, session_id:
         )
 
 
+async def _record_call(provider: Any, negotiation: Any, session_id: str, user_id: str | None) -> None:
+    """Keep what the server needs to end the call; 503 for a call it could not end later."""
+    if not provider.capabilities.supports_hangup:
+        return
+    try:
+        await get_voice_realtime_calls().register(session_id, provider.provider_id, negotiation.call_id, user_id)
+    except CallNotRecorded as exc:
+        logger.error("Realtime voice refused session_id=%s: %s", session_id, exc)
+        raise HTTPException(status_code=503, detail={"success": False, "message": _NEGOTIATION_FAILURES[503]})
+
+
 @router.post("/session")
 async def create_realtime_session(
     sdp: str = Form(..., media_type="text/plain"),
@@ -168,7 +180,9 @@ async def create_realtime_session(
     provider = await _select_provider()
 
     negotiation = await _negotiate(provider, sdp, session, session_id)
-    await _start_telemetry(session_id, voice_bundle_user_id(current_user))
+    user_id = voice_bundle_user_id(current_user)
+    await _record_call(provider, negotiation, session_id, user_id)
+    await _start_telemetry(session_id, user_id)
 
     headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: provider.provider_id}
     headers.update(negotiation.headers)
@@ -219,10 +233,12 @@ async def end_realtime_session(
         reason = DisconnectReason(body.reason)
     except ValueError:
         reason = DisconnectReason.NORMAL
-    if await may_write_session(session_id, voice_bundle_user_id(current_user)):
+    caller = voice_bundle_user_id(current_user)
+    if await may_write_session(session_id, caller):
         await _telemetry_call(
             "end", session_id, get_voice_realtime_telemetry().session_end(session_id=session_id, reason=reason)
         )
+        await get_voice_realtime_calls().end_for(session_id, caller)
     return {"status": "ok", "session_id": session_id}
 
 
@@ -257,7 +273,8 @@ async def ingest_response_done(
     """Ingest a response.done payload and enforce soft-caps, even when the usage write fails."""
     from services.voice_realtime_telemetry import CapBreachError, get_voice_realtime_telemetry
 
-    if not await may_write_session(session_id, voice_bundle_user_id(current_user)):
+    caller = voice_bundle_user_id(current_user)
+    if not await may_write_session(session_id, caller):
         return {"status": "ok"}  # the answer an unknown session gets, so it says nothing about this one
     telemetry = get_voice_realtime_telemetry()
     await _record_usage(telemetry, session_id, body)
@@ -268,6 +285,7 @@ async def ingest_response_done(
             "cap_breach end", session_id, telemetry.session_end(session_id=session_id, reason=exc.reason)
         )
         logger.info("voice_realtime cap reached session_id=%s: %s", session_id, exc)
+        await get_voice_realtime_calls().end_for(session_id, caller)
         return _CAP_BREACH_ANSWERS[exc.reason.value]
     return {"status": "ok"}
 

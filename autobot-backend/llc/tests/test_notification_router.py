@@ -238,7 +238,7 @@ class _CountingStream:
 async def test_router_event_reaches_only_its_company_22564(monkeypatch):
     """#22564: company A's router event is not delivered to a client of company B.
 
-    Also pins that nothing reaches the global EventManager broadcast or its persistence hook.
+    Also pins that nothing reaches the global EventManager, whose persistence hook sees every publish to it.
     """
     import event_manager as em_mod
     import live_event_manager as lem_mod
@@ -249,18 +249,16 @@ async def test_router_event_reaches_only_its_company_22564(monkeypatch):
     # The real singleton: catches a global publish whatever the import style.
     events = em_mod.get_event_manager()
     previous_hook = events._persistence_hook
-    broadcast, persisted = AsyncMock(), AsyncMock()
-    events.register_websocket_broadcast(broadcast)
+    persisted = AsyncMock()
     events.register_persistence_hook(persisted)
     monkeypatch.setattr(pub_mod, "get_live_event_manager", lambda: live)
     try:
-        await _publish_and_assert_scoped(live, broadcast, persisted)
+        await _publish_and_assert_scoped(live, persisted)
     finally:
-        events.unregister_websocket_broadcast(broadcast)
         events.register_persistence_hook(previous_hook)
 
 
-async def _publish_and_assert_scoped(live, broadcast, persisted) -> None:
+async def _publish_and_assert_scoped(live, persisted) -> None:
     """Publish for company A; only A's client gets it and the global manager sees nothing."""
     ws_a, ws_b = _FakeWS(), _FakeWS()
     await live.subscribe(ws_a, "company:A")
@@ -271,7 +269,6 @@ async def _publish_and_assert_scoped(live, broadcast, persisted) -> None:
 
     assert [m["event_type"] for m in ws_a.messages] == ["agent_paused"]
     assert ws_b.messages == []
-    broadcast.assert_not_awaited()
     persisted.assert_not_awaited()
 
 

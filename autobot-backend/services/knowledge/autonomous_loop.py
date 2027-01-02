@@ -43,6 +43,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_7_DAYS, LLMDefaults
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from llm_shared.json_utils import extract_json_object
 
 # Module-level imports for patchability in tests.
 # Deferred via try/except to survive environments where these aren't installed yet.
@@ -550,10 +551,7 @@ class AutonomousLoopRunner:
                 max_tokens=600,
             )
             raw = getattr(response, "content", str(response)).strip()
-            # Strip optional markdown fences
-            if raw.startswith("```"):
-                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-            variants: List[Dict[str, Any]] = json.loads(raw)
+            variants: List[Dict[str, Any]] = extract_json_object(raw)
             if not isinstance(variants, list):
                 raise ValueError("Expected JSON array")
             logger.info("AutonomousLoop[%s] HYPOTHESIZE: %d variants proposed", run_id, len(variants))
