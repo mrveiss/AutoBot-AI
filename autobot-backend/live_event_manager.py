@@ -233,12 +233,13 @@ class LiveEventManager:
         are drained first, each client bounded by the send timeout. What a stalled client had not
         received by then is lost with its connection.
         """
+        await self.relay.stop()  # first: what the closers publish is then delivered here directly
         for name, close in list(self._closers.items()):
             try:
                 await close()
             except Exception as exc:
                 logger.warning("Shutting down %s failed: %s", name, type(exc).__name__)
-        await self.relay.stop()
+        await self.relay.stop()  # again: ends the resync a failed publish above may owe
         await self.drain()
         async with self._lock:
             senders = list(self._senders.values())

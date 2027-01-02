@@ -147,6 +147,14 @@ async def test_an_event_reaches_both_processes_once(server):
         assert _numbers(on_a) == _numbers(on_b) == [1, 2]
 
 
+async def test_a_last_event_published_by_the_shutdown_reaches_the_own_clients(server):
+    async with _processes(server, count=1) as [(a, _)]:
+        await a.subscribe(client := _ws(), CHANNEL)
+        a.at_shutdown("last-words", lambda: a.publish(CHANNEL, "step", {}))
+        await a.shutdown()
+        assert _numbers(client) == [1]
+
+
 async def test_events_of_two_publishers_arrive_in_number_order(server):
     async with _processes(server) as [(a, _), (b, _)]:
         on_a, on_b = _ws(), _ws()

@@ -54,7 +54,7 @@ class _KB(FactsMixin):
     def redis(self):
         return self._aio
 
-    def add(self, fact_id: str, metadata: dict, content: str = "same text", day: int = 1, row=True) -> None:
+    def hold(self, fact_id: str, metadata: dict, content: str = "same text", day: int = 1, row=True) -> None:
         self.redis_client.hset(f"fact:{fact_id}", mapping={"content": content, "metadata": json.dumps(metadata)})
         if row:
             created = datetime(2000, 1, day, tzinfo=timezone.utc)
@@ -92,8 +92,8 @@ async def _dedup(dry_run: bool = False, **confirmation) -> dict:
 
 
 async def test_copies_go_only_after_their_number_and_digest_are_named(kb) -> None:
-    kb.add("new", dict(_OWN), day=2)
-    kb.add("old", dict(_OWN), day=1)
+    kb.hold("new", dict(_OWN), day=2)
+    kb.hold("old", dict(_OWN), day=1)
 
     preview = await _dedup(dry_run=True)
     unnamed = await _dedup()
@@ -132,8 +132,8 @@ async def test_copies_go_only_after_their_number_and_digest_are_named(kb) -> Non
     ids=str,
 )
 async def test_an_entry_that_is_not_a_plain_copy_stays(kb, second) -> None:
-    kb.add("first", dict(_OWN))
-    kb.add(
+    kb.hold("first", dict(_OWN))
+    kb.hold(
         "second", {**_OWN, **second.get("metadata", {})}, second.get("content", "same text"), 2, second.get("row", True)
     )
 
@@ -194,7 +194,7 @@ async def test_every_field_a_search_or_read_filters_on_is_part_of_the_place() ->
 async def test_every_group_that_would_go_is_shown(kb) -> None:
     for number in range(51):
         for copy in ("a", "b"):
-            kb.add(f"{number}-{copy}", dict(_OWN), f"text {number}")
+            kb.hold(f"{number}-{copy}", dict(_OWN), f"text {number}")
 
     preview = await _dedup(dry_run=True)
     shown = [fact_id for group in preview["duplicates"] for fact_id in group["removed_fact_ids"]]
@@ -204,17 +204,17 @@ async def test_every_group_that_would_go_is_shown(kb) -> None:
 
 
 async def test_untitled_entries_with_different_texts_are_no_group(kb) -> None:
-    kb.add("a", dict(_OWN), "one")
-    kb.add("b", dict(_OWN), "two")
+    kb.hold("a", dict(_OWN), "one")
+    kb.hold("b", dict(_OWN), "two")
 
     assert (await _dedup(dry_run=True))["duplicate_groups_found"] == 0
 
 
 async def test_a_copy_stays_when_the_kept_one_has_other_text_by_the_delete(kb) -> None:
-    kb.add("old", dict(_OWN))
-    kb.add("new", dict(_OWN), day=2)
+    kb.hold("old", dict(_OWN))
+    kb.hold("new", dict(_OWN), day=2)
     _, _, groups = await cleanup_rules.duplicate_groups(kb)
-    kb.add("old", dict(_OWN), "edited")
+    kb.hold("old", dict(_OWN), "edited")
 
     removal = await cleanup_rules.delete_duplicates(kb, groups)
 
@@ -223,7 +223,7 @@ async def test_a_copy_stays_when_the_kept_one_has_other_text_by_the_delete(kb) -
 
 
 async def test_a_held_claim_answers_busy_and_its_holder_can_delete(kb) -> None:
-    kb.add("f1", dict(_OWN))
+    kb.hold("f1", dict(_OWN))
     taken, release = asyncio.Event(), asyncio.Event()
 
     async def _hold() -> None:
@@ -248,11 +248,11 @@ async def test_a_held_claim_answers_busy_and_its_holder_can_delete(kb) -> None:
 def _documentation(kb: _KB, monkeypatch, root) -> None:
     monkeypatch.setattr(maintenance, "PATH", SimpleNamespace(PROJECT_ROOT=root))
     connector = {"source_type": "connector", "source_connector_id": "c1"}
-    kb.add("drive", {**connector, "file_path": "/name"}, "drive")
-    kb.add("gitlab", {**connector, "file_path": "src/app.py"}, "gitlab")
-    kb.add("upload", {"file_path": "docs/gone.md"}, "upload")
-    kb.add("gone", {**_DOC, "file_path": "docs/gone.md"}, "gone")
-    kb.add("kept", {**_DOC, "file_path": "docs/kept.md"}, "kept")
+    kb.hold("drive", {**connector, "file_path": "/name"}, "drive")
+    kb.hold("gitlab", {**connector, "file_path": "src/app.py"}, "gitlab")
+    kb.hold("upload", {"file_path": "docs/gone.md"}, "upload")
+    kb.hold("gone", {**_DOC, "file_path": "docs/gone.md"}, "gone")
+    kb.hold("kept", {**_DOC, "file_path": "docs/kept.md"}, "kept")
 
 
 async def _orphans(**confirmation) -> dict:
@@ -316,9 +316,9 @@ def test_a_chat_a_file_still_names_is_there(tmp_path) -> None:
 
 async def test_a_session_clean_up_keeps_held_and_connector_entries(kb) -> None:
     session = {"source_session_id": "s1"}
-    kb.add("plain", dict(session), "a")
-    kb.add("held", {**session, **mark_superseded("chroma")}, "b")
-    kb.add("synced", {**session, "source_connector_id": "c1"}, "c")
+    kb.hold("plain", dict(session), "a")
+    kb.hold("held", {**session, **mark_superseded("chroma")}, "b")
+    kb.hold("synced", {**session, "source_connector_id": "c1"}, "c")
     orphans = [{"fact_id": fact_id, "session_id": "s1"} for fact_id in ("plain", "held", "synced")]
 
     deleted, _, _ = await maintenance._delete_orphan_facts(kb, orphans, True)
@@ -337,7 +337,7 @@ async def test_a_session_clean_up_keeps_held_and_connector_entries(kb) -> None:
 async def test_retention_keeps_a_held_or_connector_entry(kb, metadata) -> None:
     from tasks.knowledge_retention import _delete_expired_fact
 
-    kb.add("kept", metadata)
+    kb.hold("kept", metadata)
     kb.redis_client.hset("fact:kept", "timestamp", "2000-01-01T00:00:00+00:00")
 
     assert await _delete_expired_fact(kb, "kept", 40, 30) == "skipped"
@@ -345,8 +345,8 @@ async def test_retention_keeps_a_held_or_connector_entry(kb, metadata) -> None:
 
 
 async def test_an_entry_is_empty_only_when_its_row_is_too(kb) -> None:
-    kb.add("text-in-row", {})
-    kb.add("empty", {}, "")
+    kb.hold("text-in-row", {})
+    kb.hold("empty", {}, "")
     for fact_id in ("text-in-row", "empty"):
         kb.redis_client.hset(f"fact:{fact_id}", "content", "")
 
@@ -368,7 +368,7 @@ async def test_organisation_retention_keeps_an_entry_that_waits_for_review() -> 
 async def test_metadata_that_cannot_be_read_keeps_the_entry(kb) -> None:
     from tasks.knowledge_retention import _collect_expired_facts, _delete_expired_fact
 
-    kb.add("broken", {}, "", row=False)
+    kb.hold("broken", {}, "", row=False)
     kb.redis_client.hset("fact:broken", mapping={"metadata": "{broken", "timestamp": "2000-01-01T00:00:00+00:00"})
 
     removal = await cleanup_rules.delete_empty_entries(kb, ["broken"])
@@ -381,7 +381,7 @@ async def test_metadata_that_cannot_be_read_keeps_the_entry(kb) -> None:
 
 
 async def test_an_empty_entry_is_judged_inside_its_claim(kb) -> None:
-    kb.add("empty", {}, "")
+    kb.hold("empty", {}, "")
     taken, release = asyncio.Event(), asyncio.Event()
 
     async def _hold() -> None:
@@ -403,7 +403,7 @@ async def test_an_empty_entry_is_judged_inside_its_claim(kb) -> None:
 
 async def test_a_repair_gives_back_the_rows_metadata(kb) -> None:
     held = {**_OWN, "access_level": "user", "shared_with": ["u2"]}
-    kb.add("f1", held)
+    kb.hold("f1", held)
     kb.redis_client.hset("fact:f1", "metadata", "{broken")
 
     assert await cleanup_rules.restore_unreadable_metadata(kb, ["f1"]) == (1, [])
@@ -411,8 +411,8 @@ async def test_a_repair_gives_back_the_rows_metadata(kb) -> None:
 
 
 async def test_a_repair_judges_again_and_waits_for_no_other_change(kb) -> None:
-    kb.add("readable", dict(_OWN))
-    kb.add("busy", dict(_OWN))
+    kb.hold("readable", dict(_OWN))
+    kb.hold("busy", dict(_OWN))
     kb.redis_client.hset("fact:busy", "metadata", "{broken")
     taken, release = asyncio.Event(), asyncio.Event()
 
