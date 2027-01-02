@@ -323,8 +323,9 @@ backup holds are no longer on disk; none of its files are there any more), and t
 was emptied, run once with `transcriber_store_emptied=true`. `transcriber.NONE`: the node has no store.
 
 `verify-backup-restore.yml` checks such a folder. It reports the row counts, the number of missing recordings (listed
-in `transcriber/store.json`) and fails when any are missing unless `allow_missing_recordings=true`. It fails on
-`transcriber.FAILED`, on `transcriber.SUSPECT`, and on a folder that says nothing about the transcriber; a backup
+in `transcriber/store.json`) and fails when any are missing unless `allow_missing_recordings=true`. It fails on a
+folder whose `BACKUP.INCOMPLETE` names a PostgreSQL or Redis dump, on `transcriber.FAILED`, on `transcriber.SUSPECT`,
+and on a folder that says nothing about the transcriber; a backup
 made before it had a transcriber part needs `allow_no_transcriber_part=true`.
 
 The infrastructure playbook `restore-transcriber-store` (`target_host`, `backup_path`) puts that data back. It

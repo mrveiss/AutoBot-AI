@@ -11,6 +11,7 @@ stand-ins for ``su`` and ``redis-cli``: the nightly script of the postgresql rol
 
 from __future__ import annotations
 
+import base64
 import gzip
 import os
 import shutil
@@ -25,6 +26,7 @@ from repo_tests._paths import repo_root
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _NIGHTLY = _ANSIBLE / "roles" / "postgresql" / "templates" / "autobot-pg-backup.sh.j2"
 _NODE_BACKUP = _ANSIBLE / "backup-node-data.yml"
+_VERIFY = _ANSIBLE / "verify-backup-restore.yml"
 _BASH = shutil.which("bash")
 
 pytestmark = pytest.mark.skipif(_BASH is None, reason="bash is required to run the rendered scripts")
@@ -209,6 +211,30 @@ def test_the_final_failure_comes_last_and_is_not_softened():
     final = _block(_FINAL)
     assert "ansible.builtin.fail" in final
     assert not {"ignore_errors", "failed_when"} & final.keys()
+
+
+@pytest.mark.parametrize(
+    ("recorded", "fails"),
+    [
+        ("postgresql\n", True),
+        ("transcriber, redis files\n", True),
+        ("transcriber, tls certificates\n", False),
+        (None, False),
+    ],
+)
+def test_a_backup_that_names_a_failed_dump_does_not_pass_the_restore_check(recorded, fails):
+    """A dump cut off half way still unpacks and holds a CREATE ROLE line, and a missing one is not looked for."""
+    (play,) = load_tasks(_VERIFY)
+    steps = named(play["tasks"], "Verify backup restorability")["block"]
+    check = named(steps, "Fail a backup that lacks a database dump")
+    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # noqa: S701 - not markup
+    env.filters["b64decode"] = lambda text: base64.b64decode(text).decode("utf-8")
+    env.filters["intersect"] = lambda left, right: [item for item in left if item in right]
+    read = {} if recorded is None else {"content": base64.b64encode(recorded.encode("utf-8")).decode("ascii")}
+    parts = env.compile_expression(check["vars"]["failed_parts"].removeprefix("{{").removesuffix("}}"))
+
+    assert "ansible.builtin.fail" in check
+    assert env.compile_expression(check["when"])(failed_parts=parts(incomplete_parts=read)) is fails
 
 
 @pytest.mark.parametrize(("stack", "plain", "runs"), [(True, False, True), (False, True, True), (False, False, False)])

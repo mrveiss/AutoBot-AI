@@ -64,6 +64,28 @@
           changed_when: false
           failed_when: checksum_check.rc != 0
 
+        # A cut-off dump unpacks, and a missing one is not looked for: only the run that made the
+        # backup knows, and it names its failed parts in the folder (#24395).
+        - name: Check whether the backup names parts that did not succeed
+          ansible.builtin.stat:
+            path: "{{ backup_path }}/BACKUP.INCOMPLETE"
+          register: incomplete_mark
+
+        - name: Read which parts did not succeed
+          ansible.builtin.slurp:
+            src: "{{ backup_path }}/BACKUP.INCOMPLETE"
+          register: incomplete_parts
+          when: incomplete_mark.stat.exists
+
+        - name: Fail a backup that lacks a database dump
+          ansible.builtin.fail:
+            msg: >-
+              {{ backup_path }} lacks a database dump. Parts that did not succeed when it was made:
+              {{ failed_parts | join(', ') }}
+          vars:
+            failed_parts: "{{ (incomplete_parts.content | default('') | b64decode | trim).split(', ') }}"
+          when: failed_parts | intersect(['postgresql', 'redis save', 'redis files']) | length > 0
+
         # =====================================================================
         # 2. PostgreSQL dump — restore into scratch + structure health-check
         # =====================================================================
