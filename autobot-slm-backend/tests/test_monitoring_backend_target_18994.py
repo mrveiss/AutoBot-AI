@@ -9,6 +9,7 @@ the scrape target from it, and TLS verification refused the target: no certifica
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -35,6 +36,7 @@ def _env(undefined: type[jinja2.Undefined] = jinja2.StrictUndefined) -> jinja2.E
     env = jinja2.Environment(undefined=undefined, trim_blocks=True, lstrip_blocks=True)
     env.filters["bool"] = bool  # Ansible's filter
     env.filters["regex_search"] = lambda v, p: (m := re.search(p, v)) and m.group(0)  # Ansible's filter
+    env.filters["to_json"] = json.dumps  # Ansible's filter (#24628)
     return env
 
 

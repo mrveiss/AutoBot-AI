@@ -1,5 +1,5 @@
 # AutoBot Browser Worker - Systemd Service Unit
-# Deploys to: 172.16.168.25 (Browser VM)
+# Deploys to: the browser worker node
 # Runs Playwright browser automation service via Node.js/Express
 #
 # Installation:
