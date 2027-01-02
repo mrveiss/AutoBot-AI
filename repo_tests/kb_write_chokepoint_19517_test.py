@@ -48,6 +48,8 @@ INGEST_HELPERS = frozenset(
         "ingest_markdown",
         "ingest_watched_file",
         "add_document_as",
+        "store_page_text",
+        "store_page_document",
     }
 )
 #: The persistence steps ``store_fact`` runs after the guard; reached from anywhere else they skip it.
@@ -99,6 +101,7 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "knowledge/adapters/okf_adapter.py": (SYSTEM, "OKF import"),
     _B + "knowledge/claude_memory_importer.py": (SYSTEM, "owner chosen by the importing code"),
     _B + "tasks/knowledge_tasks.py": (SYSTEM, "man-page background tasks"),
+    _B + "services/man_page_ingestion.py": (DELEGATED, "store_page_text, which enters internal_write_scope"),
     _B + "services/man_page_store.py": (SYSTEM, "man pages: metadata built by the ingestion, the scan and the parser"),
     _B + "llc/kb/diary_writer.py": (SYSTEM, "company-OS agent diaries"),
     _B + "memory/agent_diary.py": (SYSTEM, "agent diaries: metadata built by code"),
@@ -356,7 +359,6 @@ _UNSCOPED_SYSTEM_BASELINE = frozenset(
         _B + "knowledge/bulk.py",
         _B + "knowledge/connectors/base.py",
         _B + "knowledge_sync_incremental.py",
-        _B + "services/man_page_ingestion.py",
         _B + "services/fact_extraction_service.py",
         "autobot-infrastructure/shared/scripts/claude_md_reindex_cli.py",
         "autobot-infrastructure/shared/scripts/identity_config_utility.py",
