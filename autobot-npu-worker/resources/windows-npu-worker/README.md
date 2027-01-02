@@ -58,6 +58,9 @@ Check service status:
 .\scripts\check-health.ps1
 ```
 
+The network check takes the backend and Redis hosts from `-BackendHost` and `-RedisHost`, or from
+`AUTOBOT_BACKEND_HOST` and `AUTOBOT_REDIS_HOST`. A host that is not given is not checked, and the script says so.
+
 Or manually:
 ```powershell
 Get-Service AutoBotNPUWorker
