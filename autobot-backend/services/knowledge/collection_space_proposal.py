@@ -16,6 +16,7 @@ import asyncio
 
 from sqlalchemy import select
 
+from autobot_shared.async_compat import fire_and_forget_threadsafe, run_or_schedule, usable_main_loop
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalStatus, ApprovalType
 from services.approval_gate_service import ApprovalGateService
@@ -59,12 +60,19 @@ async def propose_stamp(collection: str, model: str, dim: int) -> bool:
 
 
 def schedule_stamp_proposal(collection: str, model: str, dim: int) -> None:
-    """Raise the proposal from sync code: as a task on the running loop, else on a fresh one."""
+    """Raise the proposal from sync code, on the loop that owns the database engine's connections.
+
+    That is the running loop; from a thread without one the application's loop, else (a worker, a script) the one
+    ``run_or_schedule`` uses.
+    """
     coro = propose_stamp(collection, model, dim)
     try:
         task = asyncio.get_running_loop().create_task(coro)
     except RuntimeError:
-        asyncio.run(coro)
+        if (loop := usable_main_loop()) is None:
+            run_or_schedule(coro)
+        else:
+            fire_and_forget_threadsafe(coro, name=REQUESTER, loop=loop)
         return
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)

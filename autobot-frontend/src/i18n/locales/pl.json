@@ -5145,6 +5145,15 @@
       "empty": "Nie ma jeszcze nagrań.",
       "emptyHint": "Prześlij plik audio lub wideo, aby rozpocząć transkrypcję.",
       "viewTranscript": "Zobacz transkrypcję",
+      "progress": {
+        "label": "Postęp przetwarzania",
+        "stage": {
+          "reading": "Odczytywanie dźwięku",
+          "separating": "Rozdzielanie mówców",
+          "transcribing": "Transkrybowanie",
+          "saving": "Zapisywanie"
+        }
+      },
       "status": {
         "pending": "Oczekuje",
         "processing": "W toku",

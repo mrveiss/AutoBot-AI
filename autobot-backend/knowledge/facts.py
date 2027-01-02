@@ -26,7 +26,7 @@ from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_claim import under_fact_claim
 from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
-from knowledge.fact_entries import with_search_note, write_fact_entries, write_fact_hash
+from knowledge.fact_entries import write_fact_entries, write_fact_hash
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -40,6 +40,7 @@ from knowledge.ingest_sanitize import (
     sanitize_fact_content,
     sanitize_update_metadata,
 )
+from knowledge.judged_write import metadata_to_update
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.organization_write import own_organization
 from knowledge.ownership_index import ownership_changed, reindex_ownership
@@ -650,6 +651,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         metadata: Dict[str, Any],
         *,
         hash_content: str | None = None,
+        is_new: bool = True,
     ) -> Dict[str, Any]:
         """Record the fact durably, then project it into Redis and ChromaDB.
 
@@ -662,6 +664,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             hash_content: raw, pre-redaction content for the dedup content-hash
                 (#13708 round 4) -- see _check_for_duplicates for why. Defaults
                 to `content` (post-redaction) when not given.
+            is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
         # Lazy: see knowledge/fact_projection.py on why fact_store is not imported at module scope.
         from knowledge import fact_store
@@ -673,17 +676,15 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         resolved_hash_content = hash_content if hash_content is not None else content
         inserted = await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
-        vectored = await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
-        if inserted:  # a text that replaces one is not counted twice (#23881, #24338)
+        vectorized = await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
+        # Counted once: not a text that replaces one (#23881), and only with the row this write added (#24338).
+        if is_new and inserted:
             await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
-        # #13708 round 4: callers that need to do something ELSE with the content
-        # after storing it (bulk.py's backup restore is the one that does) must
-        # use what was actually persisted, not their own original copy -- the
-        # original may carry a credential this call just redacted out.
-        answer = {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
-        # A replaced text's old vector is gone by now: without a new one, search does not have this fact (#24336).
-        return with_search_note(answer, vectored is False and self.vector_store)
+        # #13708 round 4: a caller that does something ELSE with the content after storing it (bulk.py's
+        # backup restore) must use what was persisted: its own copy may carry a credential redacted here.
+        stored = {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
+        return stored if vectorized else {**stored, "search_stale": True}  # as carry_update_to_vectors says it
 
     @invalidates_fact_rows
     async def store_fact(
@@ -718,7 +719,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return duplicate_result
 
             async with self._replacing(fact_id, replaced, metadata):
-                return await self._store_and_vectorize_fact(fact_id, content, metadata, hash_content=raw_content)
+                return await self._store_and_vectorize_fact(
+                    fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
+                )
 
         except Exception as e:
             logger.error("Failed to store fact: %s", e)
@@ -947,7 +950,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         return {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
 
     async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> bool:
-        """Re-vectorize fact after content update (Issue #398: extracted). ``False``: it now has no vector.
+        """Re-vectorize a fact after a content update (#398); False when its vector was not written.
 
         Issue #165: Uses NPU worker for hardware-accelerated embedding generation.
         Issue #8405: Routes add through VectorWriteBuffer when available.
@@ -960,9 +963,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await delete_fact_vector(space.vector_store, fact_id)
         embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
 
-        # Issue #12312: The stale vector was already deleted above; if embedding
-        # generation failed the fact is now unvectorized. Record a queryable,
-        # retriable failure instead of silently dropping and logging success.
+        # #12312: the stale vector was already deleted above, so without an embedding the fact
+        # has none. Record a queryable, retriable failure.
         if not embedding:
             await self._record_failed_vectorization(
                 fact_id, "embedding generation returned an empty result (re-vectorize)"
@@ -1013,14 +1015,14 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
+            current_metadata = metadata_to_update(fact_id, current_metadata)
             metadata = await own_organization(metadata, current_metadata)  # #24050: before the first write
             if refused := reserved_category_error(metadata, current_metadata):  # #22348
                 return refused
             # #13708 round 4 (BLOCK 2): None for a metadata-only update, so the stored content is what gets hashed.
             raw_new_content = None
             if content is not None:
-                # #13708 round 4: as in store_fact, the dedup hash keys on what the caller submitted,
-                # not on the redacted text, where two different secrets would collide.
+                # #13708 round 4: hash what was submitted, as store_fact does; redacted, two secrets would collide.
                 raw_new_content = content
                 content, _ = sanitize_fact_content(content, current_metadata)  # keeps the fact's own route
                 # Issue #1375: Refresh dedup key + fingerprint on content change

@@ -10,7 +10,7 @@ writes carries the host that owns the page (``utils.system_context.get_machine_i
 ``unique_key`` from ``generate_unique_key``, so the same command on two hosts is two facts
 and a re-run on one host overwrites its own. It also records the self-model ``command`` entity the fact
 describes (``services/man_page_self_model.py``), so the model's view of that command on that host (absent,
-stale) can mark the fact stale (#22299).
+stale) can mark the fact stale (#22299). How a page's text is stored is ``services/man_page_store.py``.
 
 Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh), and the
 ``/populate_man_pages`` (curated list), ``/scan_man_pages`` (:func:`get_all_available_commands`) and
@@ -19,12 +19,15 @@ Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh)
 
 import asyncio
 import os
-from typing import NamedTuple, Optional, Tuple
+from collections import Counter
+from functools import partial
+from typing import Callable, Optional, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from services.man_page_self_model import MAN_PAGE_TYPE, host_node_id, link_fields
+from services.man_page_store import BatchOutcome, PageWrite, store_page_text
 from utils.system_context import generate_unique_key, get_compatible_os_list, get_system_context
 
 logger = get_logger(__name__)
@@ -44,6 +47,9 @@ MAN_CONTENT_TIMEOUT_SECONDS = 10
 #: Seconds ``man -w`` may run to resolve which section a bare command name belongs to.
 MAN_RESOLVE_TIMEOUT_SECONDS = 5
 
+#: ``man``'s exit status when there is no such page (man-db); any other non-zero status is a failed call.
+MAN_NOT_FOUND_EXIT = 16
+
 
 async def _communicate(process, timeout: float) -> Tuple[bytes, bytes]:
     """``process.communicate()`` bounded by ``timeout``; the child is killed and reaped on every abnormal exit.
@@ -56,13 +62,6 @@ async def _communicate(process, timeout: float) -> Tuple[bytes, bytes]:
     except (asyncio.TimeoutError, asyncio.CancelledError):
         await kill_and_reap(process, bounded=True)
         raise
-
-
-class BatchOutcome(NamedTuple):
-    """What one batch did: pages stored, and pages whose storage failed (not the same as no manual)."""
-
-    indexed: int = 0
-    storage_failed: int = 0
 
 
 def key_section(section: str) -> str:
@@ -106,6 +105,14 @@ def changed_commands(scan_result: dict) -> list:
     changes = scan_result.get("changes", {})
     entries = [*changes.get("added", []), *changes.get("updated", [])]
     return [(e["command"], _section_of_path(e.get("file_path") or "")) for e in entries if e.get("command")]
+
+
+def held_changes(scan_result: dict, held: list) -> list:
+    """The added and updated entries of *scan_result* whose ``(command, section)`` is in *held* (#24106)."""
+    changes = scan_result.get("changes", {})
+    entries = [*changes.get("added", []), *changes.get("updated", [])]
+    kept = set(held)
+    return [e for e in entries if (e.get("command"), _section_of_path(e.get("file_path") or "")) in kept]
 
 
 async def get_all_available_commands(sections=INDEXED_SECTIONS):
@@ -242,7 +249,7 @@ def _man_page_base_fields(command: str, section: str, system_ctx: dict, unique_k
     }
 
 
-async def _get_man_content(command: str, section: str) -> str:
+async def _get_man_content(command: str, section: str) -> Optional[str]:
     """
     Get man page content for a command.
 
@@ -253,7 +260,7 @@ async def _get_man_content(command: str, section: str) -> str:
         section: Man section
 
     Returns:
-        Man page content string or empty string on error
+        Man page content string, empty string when ``man`` has none, None when the call failed or timed out
     """
     env = os.environ.copy()
     env["MANWIDTH"] = "80"
@@ -271,10 +278,10 @@ async def _get_man_content(command: str, section: str) -> str:
     try:
         stdout, stderr = await _communicate(process, MAN_CONTENT_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        return ""
+        return None
 
     if process.returncode != 0:
-        return ""
+        return "" if process.returncode == MAN_NOT_FOUND_EXIT else None
 
     return stdout.decode().strip()
 
@@ -312,11 +319,22 @@ def _format_man_content(command: str, section: str, description: str, man_conten
 
 
 async def _store_page(
-    kb_v2, command: str, section: str, system_ctx: dict, node_id: Optional[str] = None
-) -> Optional[bool]:
-    """Store one page. None: nothing to store (no manual, or already held); True: stored; False: storage failed."""
+    kb_v2,
+    command: str,
+    section: str,
+    system_ctx: dict,
+    node_id: Optional[str] = None,
+    on_held: Optional[Callable[[], None]] = None,
+) -> Optional[PageWrite]:
+    """Store one page; None when ``man`` gave no text for it.
+
+    ``on_held`` is called when the page needs no further scan.
+    """
     man_content = await _get_man_content(command, section)
     if not man_content:
+        if on_held and man_content is not None:  # a failed call (None) is tried again
+            logger.info("No manual text for %s(%s): seen, offered again only when it changes", command, section)
+            on_held()
         return None
     description = await _get_man_page_description(command)
     content = _format_man_content(command, section, description, man_content, system_ctx)
@@ -324,22 +342,23 @@ async def _store_page(
     unique_key = generate_unique_key(system_ctx["machine_id"], system_ctx["os_name"], command, keyed)
     metadata = build_man_page_metadata(command, keyed, system_ctx, unique_key, node_id)
     try:
-        result = await kb_v2.store_fact(content=content, metadata=metadata)
+        stored = await store_page_text(kb_v2, content, metadata)
     except Exception as e:
         logger.warning("Storage failed for %s(%s): %s", command, section, e)
-        return False
-    if result.get("status") == "duplicate":
-        return None
-    return result.get("status") == "success"
+        return PageWrite.REFUSED
+    if on_held and stored.is_done:
+        on_held()
+    return stored
 
 
-async def index_command_batch(kb_v2, commands_batch, system_ctx=None) -> BatchOutcome:
+async def index_command_batch(kb_v2, commands_batch, system_ctx=None, on_held=None) -> BatchOutcome:
     """Index a batch of ``(command, section)`` pairs with OS/machine context.
 
     A ``None`` section means "whichever section ``man`` resolves for the command"; the resolved
-    section is what the fact's key, ``section`` and ``title`` record.
+    section is what the fact's key, ``section`` and ``title`` record. ``on_held`` is given each pair, as passed in,
+    whose page needs no further scan.
     """
-    indexed = storage_failed = 0
+    writes: Counter = Counter()
     if system_ctx is None:
         system_ctx = get_system_context()
     node_id = await host_node_id(system_ctx["machine_ip"])  # one lookup per batch; None leaves the facts unlinked
@@ -347,48 +366,46 @@ async def index_command_batch(kb_v2, commands_batch, system_ctx=None) -> BatchOu
     for command, section in commands_batch:
         try:
             resolved = section or await resolve_man_section(command)
-            stored = await _store_page(kb_v2, command, resolved, system_ctx, node_id) if resolved else None
+            note = partial(on_held, (command, section)) if on_held else None
+            stored = await _store_page(kb_v2, command, resolved, system_ctx, node_id, note) if resolved else None
         except Exception as e:
             logger.warning("Error indexing %s: %s", command, e)
             continue
-        if stored is None:
-            continue
-        indexed += stored
-        storage_failed += not stored
+        if stored is not None:
+            writes[stored] += 1
 
-    return BatchOutcome(indexed, storage_failed)
+    return BatchOutcome.of(writes)
 
 
-async def index_commands_in_batches(kb_v2, all_commands, system_ctx: dict) -> BatchOutcome:
+async def index_commands_in_batches(kb_v2, all_commands, system_ctx: dict, on_held=None) -> BatchOutcome:
     """
-    Index commands in batches and return how many pages were stored and how many failed to store.
+    Index commands in batches and return what became of the pages (:class:`BatchOutcome`).
 
     Raises ``ManPageIndexingError`` when pages had a manual but storage rejected every one of them,
-    so a dead knowledge base is a failed run, not a successful run of zero. Partial storage failure
-    keeps the successful writes and their count and is logged.
+    so a dead knowledge base is a failed run, not a successful run of zero. A page that is held, kept for a
+    person, or stored without its vectors was not rejected; what is open of a run is logged.
 
     Args:
         kb_v2: KnowledgeBase instance
         all_commands: List of (command, section-or-None) tuples
         system_ctx: System context dict
+        on_held: Called with each pair whose page needs no further scan
     """
     batch_size = MAN_PAGE_BATCH_SIZE
-    total_indexed = total_failed = 0
+    total = BatchOutcome()
 
     for i in range(0, len(all_commands), batch_size):
         batch = all_commands[i : i + batch_size]
-        outcome = await index_command_batch(kb_v2, batch, system_ctx)
-        total_indexed += outcome.indexed
-        total_failed += outcome.storage_failed
+        total = total.plus(await index_command_batch(kb_v2, batch, system_ctx, on_held))
 
         progress = min(i + batch_size, len(all_commands))
-        logger.info("Progress: %s/%s (%s indexed)", progress, len(all_commands), total_indexed)
+        logger.info("Progress: %s/%s, indexed %s", progress, len(all_commands), total)
 
-    if total_failed:
-        logger.warning("Man page storage failed for %d pages (%d stored)", total_failed, total_indexed)
-        if not total_indexed:
-            raise ManPageIndexingError(f"Knowledge base rejected all {total_failed} man pages")
-    return BatchOutcome(total_indexed, total_failed)
+    if any(total.open_items.values()):
+        logger.warning("Not every man page is finished; the run indexed %s", total)
+    if total.nothing_taken:
+        raise ManPageIndexingError(f"Knowledge base rejected all {total.storage_failed} man pages")
+    return total
 
 
 class ManPageIndexingError(RuntimeError):
@@ -419,7 +436,7 @@ async def index_all_man_pages() -> dict:
 
     The one entry for the CLI script and the Celery refresh: callers use this return value,
     never the output of a subprocess. Keys: ``commands_scanned``, ``commands_indexed``,
-    ``storage_failed``, ``total_facts``, ``total_vectors``.
+    ``storage_failed``, ``without_vectors`` (of those indexed), ``overtaken``, ``total_facts``, ``total_vectors``.
     """
     kb = await _ready_knowledge_base()
     try:
@@ -434,6 +451,8 @@ async def index_all_man_pages() -> dict:
             "commands_scanned": len(commands),
             "commands_indexed": outcome.indexed,
             "storage_failed": outcome.storage_failed,
+            "without_vectors": outcome.unfinished,
+            "overtaken": outcome.overtaken,
             "total_facts": stats.get("total_facts", 0),
             "total_vectors": stats.get("total_vectors", 0),
         }

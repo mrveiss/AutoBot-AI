@@ -3168,6 +3168,16 @@
       "empty": "لا توجد تسجيلات بعد.",
       "emptyHint": "ارفع ملفًا صوتيًا أو مرئيًا لبدء التفريغ.",
       "viewTranscript": "عرض النص",
+      "progress": {
+        "label": "تقدم المعالجة",
+        "percent": "{percent}٪",
+        "stage": {
+          "reading": "قراءة الصوت",
+          "separating": "فصل المتحدثين",
+          "transcribing": "التفريغ النصي",
+          "saving": "الحفظ"
+        }
+      },
       "status": {
         "pending": "قيد الانتظار",
         "processing": "قيد المعالجة",

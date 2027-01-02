@@ -1,0 +1,32 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Sends the parts of the transcriber store tool that run as root to the node (#24151), into a new
+# folder only root can write. They import each other and the standard library, never the backend's
+# code. Sets `transcriber_tool`; the includer removes `transcriber_tool.path`.
+---
+
+- name: "Transcriber store | Make a root-only folder for the tool"
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: autobot-transcriber-tool-
+  become: true
+  register: transcriber_tool
+
+- name: "Transcriber store | Send the tool"
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/_shared/files/{{ item }}"
+    dest: "{{ transcriber_tool.path }}/{{ item }}"
+    mode: '0600'
+  become: true
+  loop:
+    - node_backup_folders.py
+    - transcriber_store_common.py
+    - transcriber_store_compare.py
+    - transcriber_store_archive.py
+    - transcriber_store_restore.py
+    - transcriber_store_units.py
+    - transcriber_store_named.py
+    - transcriber_store_snapshot.py

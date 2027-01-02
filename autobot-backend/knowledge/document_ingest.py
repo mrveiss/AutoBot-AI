@@ -37,6 +37,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.status_enums import OperationOutcome
 from knowledge.chunk_provenance import chunk_page_metadata, locate_chunks
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.judged_write import is_judged, judged_row
 from knowledge.source_copies import OWN_COPY
 
 logger = get_logger(__name__)
@@ -92,14 +93,28 @@ async def _write_record(
 
 
 async def _drop_chunk(kb, fact_id: str) -> None:
-    result = await kb.delete_fact(fact_id)
-    if result.get("status") == "error" and result.get("message") != FACT_NOT_FOUND:
+    if is_judged(fact_id):  # a chunk that was replaced since stays, and the ingest says so
+        result = await kb.delete_fact_if_unchanged(fact_id, judged_row(fact_id))
+    else:
+        result = await kb.delete_fact(fact_id)
+    if result.get("status") in ("error", "changed") and result.get("message") != FACT_NOT_FOUND:
         raise RuntimeError(f"could not drop replaced chunk {fact_id}: {result.get('message')}")
 
 
 def _chunks_before(record: Dict[str, str]) -> int:
     """How many chunks earlier versions may still have, also when a later one stopped before it dropped them."""
     return max(int(record.get("chunks_total") or 0), int(record.get("chunks_before") or 0))
+
+
+async def chunks_held(kb, doc_id: str) -> int:
+    """How many chunk ids of *doc_id* a new version may write over or drop."""
+    return _chunks_before(await _earlier_version(kb, doc_id))
+
+
+def chunk_texts(content: str) -> List[str]:
+    """The texts :func:`ingest_document` stores for *content*, one per chunk."""
+    chunks = chunk_plain_text(content, KB_CHUNK_MAX_TOKENS)
+    return [content] if len(chunks) == 1 else chunks
 
 
 async def _drop_orphans(kb, doc_id: str, new_total: int, record: Dict[str, str]) -> None:
@@ -276,7 +291,7 @@ async def _ingest_chunks(
     await record(OperationOutcome.PARTIAL, chunks_before=start.chunks_before)
     offsets = locate_chunks(content, chunks) if "page_spans" in metadata else [None] * total
     deadline = time.monotonic() + budget
-    status, reused = OperationOutcome.SUCCESS, []
+    status, reused, unfound = OperationOutcome.SUCCESS, [], {}
     for index in range(stored, total):
         try:
             remaining = deadline - time.monotonic()
@@ -302,6 +317,7 @@ async def _ingest_chunks(
         fact_ids.append(fact_id)
         if res.get("status") == "duplicate":
             reused.append((index, fact_id))
+        unfound.update({"search_stale": True} if res.get("search_stale") else {})  # a chunk without its vector
         stored = index + 1
         await record(OperationOutcome.PARTIAL)
     if status is OperationOutcome.SUCCESS:
@@ -309,7 +325,7 @@ async def _ingest_chunks(
         await record(status, chunks_before=0)
     else:
         await record(status)
-    return _outcome(status, doc_id, total, first_id, fact_ids, reused)
+    return {**_outcome(status, doc_id, total, first_id, fact_ids, reused), **unfound}
 
 
 def _extra(digest: str, first_id: str | None, fact_ids: List[str], named: bool) -> Dict[str, Any]:

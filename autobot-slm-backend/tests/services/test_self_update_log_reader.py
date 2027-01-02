@@ -175,6 +175,18 @@ def test_large_log_is_read_from_the_tail(tmp_path):
     assert v.degraded is False
 
 
+def test_a_log_longer_than_the_part_read_still_says_which_run_it_is_of_23756(tmp_path):
+    """The run-start header is the first line, far before the tail that is read."""
+    padding = "TASK [noise] " + "*" * 200 + "\n"
+    p = _write(tmp_path, "SELF-UPDATE RUN STARTED 2026-08-29T11:36:00+00:00\n" + padding * 6000 + _COMPLETE)
+    assert p.stat().st_size > 512 * 1024
+
+    v = read_self_update_verdict(p, "2026-08-29T11:36:00+00:00")
+
+    assert v.run_started_at == "2026-08-29T11:36:00+00:00"
+    assert v.complete is True
+
+
 @pytest.mark.parametrize("empty", ["", "\n\n"])
 def test_empty_log_with_no_rotation_is_not_degraded(tmp_path, empty):
     """#13125: an empty log does NOT mean a run started and produced nothing.

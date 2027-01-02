@@ -5164,6 +5164,15 @@
       "empty": "Ierakstu vēl nav.",
       "emptyHint": "Augšupielādējiet audio vai video failu, lai sāktu atšifrēšanu.",
       "viewTranscript": "Skatīt atšifrējumu",
+      "progress": {
+        "label": "Apstrādes gaita",
+        "stage": {
+          "reading": "Nolasa audio",
+          "separating": "Atdala runātājus",
+          "transcribing": "Atšifrē",
+          "saving": "Saglabā"
+        }
+      },
       "status": {
         "pending": "Gaida",
         "processing": "Apstrādā",
