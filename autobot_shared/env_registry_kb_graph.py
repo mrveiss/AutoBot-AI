@@ -205,7 +205,7 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_CHROMA_METADATA_PAGE_SIZE",
         type=int,
-        default=2000,
+        default=5000,
         description=(
             "Rows per page when a full-collection read asks only for ids or metadata "
             "(utils/chroma_paging.py, #23426). No read is ever issued without a limit."

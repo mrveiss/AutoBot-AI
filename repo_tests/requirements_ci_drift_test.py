@@ -239,12 +239,9 @@ def test_tree_sitter_core_is_mirrored_alongside_tree_sitter_python():
     """
     ci = checker.ci_requirement_names()
     allowlist = checker.load_allowlist()
-    for name in ("tree-sitter", "tree-sitter-python"):
+    for name in ("tree-sitter", "tree-sitter-python", "tree-sitter-javascript"):
         assert name in ci, f"{name} must be declared in requirements-ci/*.txt (#14551)"
         assert name not in allowlist, f"{name} must not be allowlisted — verified missing on the real CI runner"
-    # tree-sitter-javascript is the deliberate exception: no CI-scoped test
-    # gates on it directly, so it stays allowlisted.
-    assert "tree-sitter-javascript" in allowlist
 
 
 # --------------------------------------------------------------------------

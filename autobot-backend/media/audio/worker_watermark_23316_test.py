@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import os
 import sys
 import types
 from pathlib import Path
@@ -161,13 +162,26 @@ def watermark_module(tmp_path, monkeypatch):
     for path in weights.values():
         path.write_bytes(b"weights:" + path.name.encode())
     loaded: list[tuple[str, bytes]] = []
+    detectors: list[tuple[str, int]] = []
     downloads: list[dict] = []
+
+    def _require_nbits(path, nbits):
+        # audioseal 0.2.2 reads no model card for a local file, so the message size must come from the caller.
+        if Path(path).is_file() and nbits is None:
+            raise ValueError("Missing mandatory value: nbits")
 
     class _AudioSeal:
         @staticmethod
-        def load_generator(path):
+        def load_generator(path, nbits=None):
+            _require_nbits(path, nbits)
             loaded.append((path, Path(path).read_bytes()))  # what the library sees at load time
             return _generator
+
+        @staticmethod
+        def load_detector(path, nbits=None):
+            _require_nbits(path, nbits)
+            detectors.append((Path(path).name, nbits))
+            return object()
 
     def _download(**kwargs):
         downloads.append(kwargs)
@@ -175,13 +189,18 @@ def watermark_module(tmp_path, monkeypatch):
 
     torch = types.SimpleNamespace(from_numpy=_Tensor, no_grad=contextlib.nullcontext)
     monkeypatch.setitem(sys.modules, "torch", torch)
+    # The loader sets NO_TORCH_COMPILE: set then removed here, so that teardown restores the variable as it was.
+    monkeypatch.setenv("NO_TORCH_COMPILE", "x")
+    monkeypatch.delenv("NO_TORCH_COMPILE")
     monkeypatch.setitem(sys.modules, "audioseal", types.SimpleNamespace(AudioSeal=_AudioSeal))
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=_download))
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
     source = env.from_string((_TEMPLATES / "tts-watermark.py.j2").read_text(encoding="utf-8"))
     module = types.ModuleType("tts_watermark_under_test")
     exec(compile(source.render(), "tts-watermark.py", "exec"), module.__dict__)  # nosec B102  # our own template
-    return types.SimpleNamespace(module=module, weights=weights, loaded=loaded, downloads=downloads)
+    return types.SimpleNamespace(
+        module=module, weights=weights, loaded=loaded, detectors=detectors, downloads=downloads
+    )
 
 
 def _trust_the_files(w) -> None:
@@ -211,6 +230,35 @@ def test_verified_weights_load_from_the_hashed_bytes_in_a_private_copy_then_it_i
     assert Path(path) != w.weights["generator_base.pth"] and not Path(path).exists()
     np.testing.assert_allclose(marked, 0.5)
     assert marked.dtype == np.float32 and elapsed_ms >= 0
+
+
+def test_the_detector_is_loaded_from_its_verified_file_with_the_message_size(watermark_module):
+    w = watermark_module
+    _trust_the_files(w)
+
+    w.module.load_detector()
+
+    assert w.detectors == [("detector_base.pth", 16)]
+
+
+def test_audioseal_is_imported_with_torch_compile_off(watermark_module, monkeypatch):
+    w = watermark_module
+    _trust_the_files(w)
+    library = sys.modules["audioseal"]
+    at_import: list[str | None] = []
+
+    def _imported(name):
+        if name == "AudioSeal":
+            at_import.append(os.environ.get("NO_TORCH_COMPILE"))
+        return getattr(library, name)
+
+    watched = types.ModuleType("audioseal")
+    watched.__getattr__ = _imported  # type: ignore[method-assign]
+    monkeypatch.setitem(sys.modules, "audioseal", watched)
+
+    w.module.load_watermarker()
+
+    assert at_import == ["1"], "set before the import: the library reads it then"
 
 
 def test_the_preload_verifies_only_what_it_is_given_and_the_loader_reuses_it(watermark_module):

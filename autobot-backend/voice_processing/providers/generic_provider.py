@@ -67,7 +67,7 @@ class GenericProvider(SpeechProvider):
             List of transcript segments
         """
         if not self.is_available():
-            raise ProviderUnavailable("Generic: the SpeechRecognition library is not available")
+            raise ProviderUnavailable(self._unavailable_reason())
         if not os.path.exists(audio_path):
             raise ProviderFailed("Generic: audio file not found")
         with failures_as_provider_failed(self.provider_name):
@@ -83,6 +83,10 @@ class GenericProvider(SpeechProvider):
     def is_available(self) -> bool:
         """Generic can run only when the engine has a recognizer (the SpeechRecognition library)."""
         return self.engine.recognizer is not None
+
+    def _unavailable_reason(self) -> str:
+        """What is missing when :meth:`is_available` is False."""
+        return "Generic: the SpeechRecognition library is not available"
 
     async def _load_audio_input(self, audio_path: str) -> AudioInput:
         """Load a WAV file into a complete AudioInput.

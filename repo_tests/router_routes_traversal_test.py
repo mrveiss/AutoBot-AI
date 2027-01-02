@@ -55,7 +55,7 @@ being fixed).
   from the deferred shape through any *public* route attribute -- that is why
   ``api/terminal_tools.py`` carries its gate on its own ``APIRouter(...)``
   constructor, where ``repo_tests/router_mount_parity_test.py`` can read it, and
-  why ``api/terminal_websocket_route_test.py`` proves its gate behaviourally with
+  why ``api/terminal_tools_test.py`` proves its gate behaviourally with
   a real request instead. (Correction, #15126: the prefix specifically is not
   gone -- fastapi 0.141.1's private ``_IncludedRouter.include_context.prefix``
   carries it -- only unreachable from the stable surface anything here should

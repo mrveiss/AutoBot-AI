@@ -178,6 +178,69 @@ describe('useSseProgress: a stream that goes quiet', () => {
   })
 })
 
+describe('useSseProgress: stage and share done', () => {
+  it('follows them, and reports a change only when the state of the run changes', async () => {
+    const source = stream()
+    request.mockResolvedValue(source.response)
+    const { progress, onChange, wrapper } = follow()
+    source.send(event({ step: 'processing', stage: 'separating' }))
+    await vi.waitFor(() => expect(progress.stage.value).toBe('separating'))
+    expect(progress.percent.value).toBeNull()
+
+    source.send(event({ step: 'processing', stage: 'transcribing', percent: 40 }))
+    await vi.waitFor(() => expect(progress.percent.value).toBe(40))
+    source.send(event({ step: 'processing', stage: 'saving' }))
+    await vi.waitFor(() => expect(progress.stage.value).toBe('saving'))
+
+    expect(progress.percent.value).toBeNull()
+    expect(onChange).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+})
+
+function show() {
+  return mount(ProcessingProgress, {
+    props: { recordingId: 7 },
+    global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] },
+  })
+}
+
+describe('ProcessingProgress: the bar', () => {
+  const words = en.transcriber.project.progress
+
+  it('has a value only while the server knows one and the stream is live', async () => {
+    const source = stream()
+    request.mockResolvedValueOnce(source.response).mockRejectedValue(new Error('offline'))
+    const wrapper = show()
+    const bar = () => wrapper.find('[role="progressbar"]')
+    expect(bar().attributes('aria-label')).toBe(words.label)
+    expect(bar().attributes('aria-valuenow')).toBeUndefined()
+
+    source.send(event({ step: 'processing', stage: 'transcribing', percent: 40 }))
+    await vi.waitFor(() => expect(bar().attributes('aria-valuenow')).toBe('40'))
+    expect(wrapper.find('.progress-step').text()).toBe(words.stage.transcribing)
+    expect(wrapper.find('.progress-percent').text()).toBe('40%')
+
+    source.close()
+    await vi.waitFor(() => expect(bar().attributes('aria-valuenow')).toBeUndefined())
+    expect(wrapper.find('.progress-percent').exists()).toBe(false)
+    expect(wrapper.find('.progress-step').text()).toBe(en.transcriber.project.status.processing)
+    wrapper.unmount()
+  })
+
+  it('shows a stage without a number as activity only', async () => {
+    const source = stream()
+    request.mockResolvedValue(source.response)
+    const wrapper = show()
+    source.send(event({ step: 'processing', stage: 'separating' }))
+    await vi.waitFor(() => expect(wrapper.find('.progress-step').text()).toBe(words.stage.separating))
+
+    expect(wrapper.find('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
+    expect(wrapper.find('.progress-percent').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('ProcessingProgress', () => {
   it('shows the state, reports changes and closes with the component', async () => {
     const source = stream()

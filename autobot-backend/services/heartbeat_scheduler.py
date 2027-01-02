@@ -18,6 +18,7 @@ import uuid
 from typing import Any, Dict, Tuple
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.async_compat import fire_and_forget
@@ -44,6 +45,9 @@ logger = get_logger(__name__)
 
 _MIN_INTERVAL_SECONDS = 10
 _DEFAULT_MAX_DURATION_SECONDS = 600
+#: What the caller of a manual run is told (#21992).
+NOT_ACTIVE = "Agent is not active, so it cannot be run now"
+AGENT_TERMINATED = "Agent is terminated, so it is not run again"
 
 
 class HeartbeatScheduler:
@@ -106,6 +110,12 @@ class HeartbeatScheduler:
             except asyncio.CancelledError:
                 pass
         logger.info("Heartbeat disabled for agent %s", agent_id)
+
+    async def wakeup_refusal(self, agent_id: str) -> str | None:
+        """Why a wakeup request of the agent would never be run, or ``None``; one of a paused agent waits (#24484)."""
+        async with self._session_factory() as session:
+            state = await _find_state(session, agent_id)
+        return AGENT_TERMINATED if state is not None and state.status == HeartbeatStatus.TERMINATED.value else None
 
     async def wakeup(
         self,
@@ -171,6 +181,15 @@ class HeartbeatScheduler:
                 name=f"hb-adhoc-{agent_id}",
             )
         return req_id
+
+    async def trigger_now(self, agent_id: str) -> str | None:
+        """Start one manual run; the reason when the agent may not run, and nothing is started (#21992, #22511)."""
+        if await self._should_skip_heartbeat(agent_id):
+            return NOT_ACTIVE
+        if (refusal := await self._company_os_block_reason(agent_id)) is not None:
+            return f"Cannot run: {refusal}"
+        fire_and_forget(self._run_once(agent_id, WakeupTrigger.MANUAL), name=f"hb-manual-{agent_id}")
+        return None
 
     def _spawn_task(self, agent_id: str, interval_seconds: int) -> None:
         """Create and register an asyncio heartbeat task for agent_id (#1407)."""
@@ -458,10 +477,15 @@ class HeartbeatScheduler:
         return {}
 
 
-async def _find_state(session: AsyncSession, agent_id: str, *, for_update: bool = False) -> AgentRuntimeState | None:
-    """Return the agent's AgentRuntimeState, or None when it has none; never writes (#21992)."""
+async def _find_state(
+    session: AsyncSession, agent_id: str, *, for_update: bool = False, skip_locked: bool = False
+) -> AgentRuntimeState | None:
+    """Return the agent's AgentRuntimeState, or None when it has none; never writes (#21992).
+
+    With *skip_locked* a *for_update* read does not wait: a row that another transaction holds is None too.
+    """
     stmt = select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id)
-    result = await session.execute(stmt.with_for_update() if for_update else stmt)
+    result = await session.execute(stmt.with_for_update(skip_locked=skip_locked) if for_update else stmt)
     return result.scalar_one_or_none()
 
 
@@ -470,32 +494,44 @@ async def _get_or_create_state(session: AsyncSession, agent_id: str, *, for_upda
 
     Write paths only: a read uses ``_find_state``. A created row starts with the heartbeat off (#21992).
     *for_update* takes the row lock, so a second control on the same agent waits for the first to commit
-    and then reads the state it left (#21375).
+    and then reads the state it left (#21375). Two first writes of one agent both find no row to lock: the second
+    insert waits for the first to commit, fails on the agent's id, and reads that row instead (#24484).
     """
     state = await _find_state(session, agent_id, for_update=for_update)
-    if state is None:
-        state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id)
-        session.add(state)
-        await session.flush()
+    if state is not None:
+        return state
+    state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id, status=HeartbeatStatus.DISABLED.value)
+    try:
+        async with session.begin_nested():  # only the insert is undone when it fails
+            session.add(state)
+    except IntegrityError:
+        state = await _find_state(session, agent_id, for_update=for_update)
+        if state is None:
+            raise
     return state
 
 
-async def _consume_top_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
-    """
-    Fetch and mark-consumed the highest-priority pending wakeup request (#1407).
-
-    Returns the request or None if queue is empty.
-    """
+async def _next_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
+    """The pending wakeup request whose turn it is, or None: the highest priority, then the oldest."""
     result = await session.execute(
         select(AgentWakeupRequest)
         .where(
             AgentWakeupRequest.agent_id == agent_id,
             AgentWakeupRequest.consumed_at.is_(None),
         )
-        .order_by(AgentWakeupRequest.priority.desc())
+        .order_by(AgentWakeupRequest.priority.desc(), AgentWakeupRequest.created_at)
         .limit(1)
     )
-    req = result.scalar_one_or_none()
+    return result.scalar_one_or_none()
+
+
+async def _consume_top_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
+    """
+    Fetch and mark-consumed the next pending wakeup request (#1407).
+
+    Returns the request or None if queue is empty.
+    """
+    req = await _next_wakeup(session, agent_id)
     if req is not None:
         req.consumed_at = now_utc()
         await session.flush()

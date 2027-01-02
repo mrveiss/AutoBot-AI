@@ -150,6 +150,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "Lifecycle state is not a cache: a lookup refuses a service the running shutdown has begun to close. "
         "Process-local because the instances are live objects of this process.",
     ),
+    "shared_collection_reads": Concept(
+        name="shared_collection_reads",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/utils/chroma_shared_read.py",),
+        rebuilt_by="Nothing rebuilds it. A restart ends the running reads together with the requests that wait "
+        "for them; the next request starts a new read.",
+        note="Who waits for each running collection read, and the signal that stops it (#24586). Rows are never "
+        "kept here. Process-local because the reads and the waiting requests are tasks of this process.",
+    ),
     "slm_backup_job_holds": Concept(
         name="slm_backup_job_holds",
         system_of_record=Store.PROCESS,
@@ -352,5 +362,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="autobot:workflow:owner:* is the owner's principal id, with a lifetime, so that another process "
         "can apply the rule of the workflow's channel (#24508). Without a record only administrators are "
         "let in.",
+    ),
+    "transcriber_run_progress": Concept(
+        name="transcriber_run_progress",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/transcriber/run_progress.py",),
+        rebuilt_by="Nothing rebuilds it: a run writes its own entry as it goes, and the progress stream shows the "
+        "recording's status without it.",
+        note="Stage and share done of one transcription run, keyed by recording and run id (#18746). Ephemeral "
+        "by design: it means nothing once the run ends, and expires after "
+        "AUTOBOT_TRANSCRIBER_PROGRESS_TTL_SECONDS.",
     ),
 }
