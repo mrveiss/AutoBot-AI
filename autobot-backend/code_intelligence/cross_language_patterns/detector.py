@@ -69,7 +69,11 @@ EMBEDDING_BATCH_CONCURRENCY = 10  # Max concurrent embedding requests
 EMBEDDING_BATCH_SIZE = 50  # Process embeddings in batches of this size
 
 
-class ScanTimedOut(TimeoutError):
+#: Share of the run limit kept free after the semantic step, to put the result together.
+_CLOSING_SHARE = 0.05
+
+
+class FileScanTimedOut(TimeoutError):
     """The file scan reached the caller's time limit: there is no result to keep."""
 
 
@@ -115,6 +119,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         self.use_cache = use_cache
         self.scan_limit_s = scan_limit_s
         self.semantic_limit_s = semantic_limit_s
+        self._run_ends: float | None = None  # set when the run starts under a limit
         space = index_embedding_space(PATTERNS_COLLECTION)  # #18143: the index's model, not the active one
         self.embedding_model = space.model_id
         # Issue #12356: scope tag for chroma metadata/query and embedding cache.
@@ -959,9 +964,10 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         """Collect the files and extract their patterns outside this process (#22621), and record the counts."""
         init = {"project_root": str(self.project_root), "pattern_cap": MAX_PATTERNS_PER_LANGUAGE}
         deadline = None if self.scan_limit_s is None else time.time() + self.scan_limit_s
+        self._run_ends = deadline  # the scan is the first step, and its limit is the run's
         scan = await run_isolated(CrossLanguageScan, init, "scan", deadline)
         if scan.timed_out:
-            raise ScanTimedOut(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
+            raise FileScanTimedOut(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
         analysis.python_files_analyzed = scan.python_files
         analysis.typescript_files_analyzed = scan.typescript_files
         analysis.vue_files_analyzed = scan.vue_files
@@ -990,11 +996,18 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         else:
             self._note_failure("Semantic comparison not run")
 
+    def _semantic_time_left(self) -> float | None:
+        """The semantic step's limit, or what is left of the run before its closing share when that is less."""
+        if self._run_ends is None or self.scan_limit_s is None:
+            return self.semantic_limit_s
+        left = max(0.0, self._run_ends - time.time() - self.scan_limit_s * _CLOSING_SHARE)
+        return left if self.semantic_limit_s is None else min(left, self.semantic_limit_s)
+
     async def _semantic_matches_in_time(self, python_patterns: list, ts_patterns: list) -> List[CrossLangMatch]:
         """The semantic step under its own limit, so that a slow one does not lose the other findings (#22612)."""
         try:
             step = self._find_semantic_matches(python_patterns, ts_patterns)
-            return await asyncio.wait_for(step, timeout=self.semantic_limit_s)
+            return await asyncio.wait_for(step, timeout=self._semantic_time_left())
         except (asyncio.TimeoutError, TimeoutError):
             self._note_failure("Semantic comparison did not finish in its time limit")
             return []
@@ -1094,7 +1107,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 analysis.analysis_time_ms,
             )
 
-        except ScanTimedOut:
+        except FileScanTimedOut:
             raise  # the caller says "timed out", not "failed"
         except Exception as e:
             logger.error("Analysis failed: %s", e, exc_info=True)

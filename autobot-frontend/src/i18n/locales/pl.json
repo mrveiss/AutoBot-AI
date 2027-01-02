@@ -1106,6 +1106,7 @@
         "noData": "Brak danych do analizy międzyjęzykowej. Kliknij opcję Pełne skanowanie, aby przeprowadzić analizę.",
         "scanFailed": "Analiza międzyjęzykowa nie powiodła się.",
         "scanLost": "Stan analizy międzyjęzykowej nie jest znany: nie udało się go znaleźć ani odczytać. Być może analiza nadal trwa.",
+        "scanUnfinished": "Ostatnia analiza międzyjęzykowa nie została ukończona. Została zatrzymana lub utracona.",
         "incomplete": "Porównanie semantyczne jest niepełne: {reasons}",
         "sectionUnread": "Nie udało się odczytać „{section}”."
       },

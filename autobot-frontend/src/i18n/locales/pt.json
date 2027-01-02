@@ -1109,6 +1109,7 @@
         "noData": "Não há dados de análise entre idiomas. Clique em Verificação completa para analisar.",
         "scanFailed": "A análise entre linguagens falhou.",
         "scanLost": "O estado da análise entre linguagens é desconhecido: não foi possível encontrá-lo nem lê-lo. Ela pode ainda estar em execução.",
+        "scanUnfinished": "A última análise entre linguagens não terminou. Foi interrompida ou perdida.",
         "incomplete": "A comparação semântica está incompleta: {reasons}",
         "sectionUnread": "Não foi possível ler «{section}»."
       },
