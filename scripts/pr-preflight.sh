@@ -87,6 +87,8 @@ FAILED=0
 # path is beside this script, and an unreadable rule exits 2 (scripts/lib/fleet-ip-rule.sh).
 # shellcheck source=scripts/lib/fleet-ip-rule.sh
 source "${PREFLIGHT_DIR}/lib/fleet-ip-rule.sh" || exit 2
+# shellcheck source=scripts/lib/preflight-precommit.sh
+source "${PREFLIGHT_DIR}/lib/preflight-precommit.sh" || exit 2
 FLEET_IP_RE=$(fleet_ip_regex "${PREFLIGHT_FLEET_RULE:-${PREFLIGHT_DIR}/../tools/lint/check_no_hardcoded_ip_fallbacks.py}") || exit 2
 pass() { printf '  ok    %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; FAILED=$((FAILED + 1)); }
@@ -560,10 +562,12 @@ require_check() {
     return 1
   }
   # RETURN rather than a trailing `rm`: the old cleanup was skipped on any early
-  # exit from this function, which made the leak invisible on the happy path.
-  trap 'rm -f "$log"' RETURN
+  # exit from this function, which made the leak invisible on the happy path. It clears itself: left
+  # set, it fires again when a calling function returns, where `log` is unbound (#19468).
+  trap 'rm -f "$log"; trap - RETURN' RETURN
 
-  if "$@" >"$log" 2>&1; then
+  # No check reads the caller's stdin: an open socket there blocked a run for 44 minutes (#19468).
+  if "$@" </dev/null >"$log" 2>&1; then
     pass "$ctx"
   else
     fail "$ctx -- reproduce with: $*"
@@ -574,21 +578,8 @@ require_check() {
 if ! git rev-parse --verify --quiet "$BASE" >/dev/null; then
   skip_gate "required status checks" "$BASE not found -- run git fetch"
 else
-  # verify-precommit-config: enforce-precommit.yml runs exactly these two, and
-  # runs them UNCONDITIONALLY. It carries no `paths:` key (see its own comment at
-  # :22-27: "a required check that is path-filtered out never reports, wedging
-  # any PR that touches only non-matching files"). So these two take an EMPTY
-  # filter. A filter here would skip, for a .py-only PR, the one gate CI can
-  # never skip -- and would print "no matching paths changed (CI path-filters it
-  # too)", which is false of this workflow. Silent and passing is the worst
-  # direction for a preflight to be wrong in.
-  require_check "verify-precommit-config (gating hooks)" \
-    '' \
-    "$PY" pipeline-scripts/check_gating_precommit_hooks.py
-
-  require_check "verify-precommit-config (hooks executed)" \
-    '' \
-    "$PY" pipeline-scripts/check_precommit_hooks_executed.py
+  # verify-precommit-config (#19468): scripts/lib/preflight-precommit.sh runs pre-commit and checks its output.
+  preflight_precommit_checks
 
   # code-quality runs these repo-wide script gates alongside the lint above.
   #
