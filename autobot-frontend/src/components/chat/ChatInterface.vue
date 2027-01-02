@@ -268,6 +268,7 @@ import type { ChatSession } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { useAppStore } from '@/stores/useAppStore'
 import { useNotificationBus } from '@/composables/useNotificationBus'
+import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { usePreferences } from '@/composables/usePreferences'
 import { useOverseerAgent } from '@/composables/useOverseerAgent'
 // GH#9062: migrated from useGlobalWebSocket — context events flow through
@@ -491,6 +492,7 @@ function toggleVoiceConversation(): void {
 
 // Toast notifications
 const { showToast } = useNotificationBus()
+const { postComment } = useCommandPermissions()
 const notify = (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
   showToast(message, type, type === 'error' ? 0 : type === 'warning' ? 6000 : 4000)
 }
@@ -898,12 +900,11 @@ const onCommandDenied = ({ reason }: { command: string; reason: string }) => {
   // Handle command denial
 }
 
-const onCommandCommented = async (commentData: { command: string; comment: string; response: unknown }) => {
-  logger.debug('Command commented:', commentData)
-
+// The denial first, then the comment as a message: the running reply waits for the decision, and a message sent
+// before it would wait behind that reply (#16805).
+const onCommandCommented = async ({ comment }: { command: string; comment: string }) => {
+  const chatId = store.currentSessionId
   try {
-    // CRITICAL: Send denial with comment/feedback to agent terminal
-    // This allows the agent to receive the user's alternative approach suggestion
     if (pendingCommand.value.terminalSessionId) {
       const approvalUrl = await appConfig.getApiUrl(
         `${getApiBase()}/agent-terminal/sessions/${pendingCommand.value.terminalSessionId}/approve`
@@ -914,22 +915,20 @@ const onCommandCommented = async (commentData: { command: string; comment: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           approved: false,  // Deny the command; the server records the signed-in caller (#17052)
-          comment: commentData.comment || commentData  // User's alternative suggestion
+          comment  // the person's alternative suggestion
         })
       })
 
-      if (response.status === 409) { notify(t('chat.interface.alreadyDecided'), 'info'); showCommandDialog.value = false; return } // #19951
-      if (!response.ok) throw new Error(`Server returned ${response.status}`)
-      const refusal = approvalErrorMessage(await response.json(), t)
-      if (refusal) { notify(refusal, 'error'); return } // 200 can carry a refusal: still pending (#21174)
-      logger.debug('Command denied with user feedback/alternative approach')
-      notify(t('chat.interface.feedbackSent'), 'success')
+      if (response.status === 409) notify(t('chat.interface.alreadyDecided'), 'info') // #19951
+      else {
+        if (!response.ok) throw new Error(`Server returned ${response.status}`)
+        const refusal = approvalErrorMessage(await response.json(), t)
+        if (refusal) { notify(refusal, 'error'); return } // 200 can carry a refusal: still pending (#21174)
+        notify(t('chat.interface.feedbackSent'), 'success')
+      }
     }
-
     showCommandDialog.value = false
-
-    // The comment was already sent to chat via CommandPermissionDialog
-    // The agent will receive the denial + feedback and can propose an alternative
+    await postComment(chatId, `Command feedback: ${comment}`)
   } catch (error) {
     logger.error('Error sending command comment/denial:', error)
     notify(t('chat.interface.feedbackFailed'), 'error')

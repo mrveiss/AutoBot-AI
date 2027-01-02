@@ -376,19 +376,15 @@ class RealtimeMCPBridge:
 
         except Exception as exc:  # noqa: BLE001
             latency_s = time.monotonic() - start
-            logger.warning(
-                "realtime_mcp_bridge.call_tool error tool=%s (%s): %s",
-                name,
-                type(exc).__name__,
-                exc,
-            )
+            # the kind only: the error's words may repeat what was said (#24443)
+            logger.warning("realtime_mcp_bridge.call_tool error tool=%s (%s)", name, type(exc).__name__)
             await _audit_log(
                 "voice.realtime.tool_call",
                 result="error",
                 user_id=user_id,
                 session_id=session_id,
                 resource=name,
-                details={**audit_details, "error": type(exc).__name__},  # its words may repeat what was said (#24443)
+                details={**audit_details, "error": type(exc).__name__},
             )
             await self._emit_telemetry(session_id, name, latency_s, "error")
             return RealtimeToolResult(content=framed_tool_output(str(exc)), is_error=True)

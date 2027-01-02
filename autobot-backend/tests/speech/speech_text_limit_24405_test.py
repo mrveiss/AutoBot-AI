@@ -3,7 +3,7 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """What the voice routes and the voice connection do with a text: one limit on its length (#24405), and only that
-length, never the words, in the audit log (#24443).
+length, never the words, in the audit log (#24443) and in the service log.
 
 The audit tests make real route calls with a marker text and read back what reached ``audit_log``.
 """
@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.voice import TranscriptionFailed
+from api.voice import TranscriptionFailed, _drop_silence_hallucination
 from api.voice import router as voice_router
 from api.voice_stream import router as stream_router
 from auth_middleware import check_admin_permission, get_current_user
@@ -82,6 +82,14 @@ def _post(client: TestClient, wav: bytes, route: str, text: str):
 def test_a_text_at_the_limit_is_spoken(route, fixture_wav) -> None:
     with _speech(fixture_wav) as (client, _, _):
         assert _post(client, fixture_wav, route, "x" * _LIMIT).status_code == 200
+
+
+@pytest.mark.parametrize("route", _ROUTES)
+def test_a_line_break_sent_as_two_characters_counts_as_one(route, fixture_wav) -> None:
+    lines = "\r\n".join(["x" * 9, "x" * (_LIMIT - 10)])
+    with _speech(fixture_wav) as (client, _, _):
+        assert _post(client, fixture_wav, route, lines).status_code == 200
+        assert _post(client, fixture_wav, route, lines + "x").status_code == 413
 
 
 @pytest.mark.parametrize("route", _ROUTES)
@@ -257,7 +265,17 @@ async def test_a_failed_realtime_tool_call_records_the_kind_of_error_not_its_wor
         patch("services.realtime_mcp_bridge.enforce_line", AsyncMock(return_value=run)),
         patch.object(bridge, "_call_via_transport", AsyncMock(side_effect=ValueError(MARKER))),
         patch("services.realtime_mcp_bridge._audit_log", new_callable=AsyncMock) as audit,
+        patch("services.realtime_mcp_bridge.logger") as log,
     ):
         await bridge.call_tool("flaky", {"q": MARKER})
     assert audit.await_args.kwargs["details"]["error"] == "ValueError"
     assert "zebra" not in repr(audit.await_args_list)
+    log.warning.assert_called_once()
+    assert "zebra" not in repr(log.mock_calls)
+
+
+def test_a_discarded_transcript_is_logged_by_its_length() -> None:
+    with patch("api.voice.is_silence_hallucination", return_value=True), patch("api.voice.logger") as log:
+        assert _drop_silence_hallucination(MARKER, "en", "") == ""
+    assert log.info.call_args.args[-1] == len(MARKER)
+    assert "zebra" not in repr(log.mock_calls)

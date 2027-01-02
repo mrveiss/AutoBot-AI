@@ -34,8 +34,11 @@ def text_too_long_message() -> str:
 
 
 def admit(text: str) -> None:
-    """Raise :class:`SpeechTextTooLong` for a text over the limit. Call before any work on it."""
-    if len(text) > MAX_TEXT_CHARS:
+    """Raise :class:`SpeechTextTooLong` for a text over the limit. Call before any work on it.
+
+    A form sends each line break as two characters; the page counted it as one, and so does this.
+    """
+    if len(text.replace("\r\n", "\n")) > MAX_TEXT_CHARS:
         raise SpeechTextTooLong(text_too_long_message())
 
 

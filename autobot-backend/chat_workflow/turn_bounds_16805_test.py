@@ -20,12 +20,13 @@ from autobot_shared.eventually import eventually
 from chat_workflow import graph as graph_module
 from chat_workflow import thread_slot
 from chat_workflow import tool_handler as tool_handler_module
-from chat_workflow import turn_cancel_bus, turn_control, turn_marks, unfinished_turn
+from chat_workflow import turn_cancel_bus, turn_control, turn_marks
+from chat_workflow import turn_supersede_16805_test as stand_ins
+from chat_workflow import unfinished_turn
 from chat_workflow.approval_messages import runs_command
-from testkit import turn_stand_ins
-from testkit.turn_stand_ins import Manager, StandInGraph, end, hang, send
+from chat_workflow.turn_supersede_16805_test import Manager, StandInGraph, end, hang, send
 
-chat, turn_redis = turn_stand_ins.chat, turn_stand_ins.turn_redis  # fixtures
+chat, turn_redis = stand_ins.chat, stand_ins.turn_redis  # fixtures
 pytestmark = pytest.mark.usefixtures("turn_redis")
 
 _PAUSED = {"turn_id": "paused", "workflow_messages": [{"type": "command_output", "content": "old step"}]}

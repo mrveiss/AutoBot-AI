@@ -9,7 +9,9 @@
 <template>
   <div class="flex flex-col gap-[var(--spacing-xs)]">
     <label :for="inputId" class="text-sm text-secondary">{{ $t('voice.tryOut.label') }}</label>
-    <input :id="inputId" v-model="text" type="text" class="input w-full" data-testid="try-voice-text" />
+    <input
+      :id="inputId" v-model="text" type="text" class="input w-full" :maxlength="maxLength" data-testid="try-voice-text"
+    />
     <BaseButton size="sm" variant="secondary" :disabled="!ready" data-testid="try-voice" @click="tryVoice">
       {{ running ? $t('voice.tryOut.running') : $t('voice.tryOut.button') }}
     </BaseButton>
@@ -18,12 +20,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { BaseButton } from '@autobot/ui'
 import appConfig from '@/config/AppConfig.js'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { appendConsent } from '@/composables/voiceConsentForm'
+import { speechTextLimit } from '@/composables/voiceTextLimit'
 import { VOICE_CONSENT_REQUIRED_CODE, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 
 const props = defineProps<{ audio: Blob | null; filename: string; consent: ConsentAttestation | null }>()
@@ -31,6 +34,7 @@ const props = defineProps<{ audio: Blob | null; filename: string; consent: Conse
 const logger = createLogger('VoiceCloneTryOut')
 const inputId = `try-voice-${useId()}`
 const text = ref('')
+const maxLength = ref<number>() // the server's limit for one text (#24405)
 const running = ref(false)
 const errorKey = ref('')
 const ready = computed(() => Boolean(text.value.trim() && props.audio && props.consent) && !running.value)
@@ -43,6 +47,10 @@ function stop(): void {
   void player?.close()
   player = null
 }
+
+onMounted(async () => {
+  maxLength.value = (await speechTextLimit()) ?? undefined
+})
 
 onBeforeUnmount(() => {
   unmounted = true

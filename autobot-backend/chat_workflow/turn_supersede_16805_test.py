@@ -5,7 +5,8 @@
 """A new message replaces its sender's running turn without losing a message or mixing two turns (#16805).
 
 Redis is replaced in the three places a turn uses it: the cancel bus, the newest-message key and the thread claim
-(an in-memory registry shared by the simulated workers).
+(an in-memory registry shared by the simulated workers). The chat, graph and Redis here also serve
+``turn_bounds_16805_test``.
 """
 
 import asyncio
@@ -17,6 +18,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
+import chat_history
 from api import chat_turn
 from autobot_shared.coordination.work_claims import ClaimUnavailable
 from autobot_shared.eventually import eventually
@@ -24,35 +26,111 @@ from chat_workflow import graph as graph_module
 from chat_workflow import module_tool_handler, thread_slot, turn_cancel_bus, turn_control, turn_marks
 from chat_workflow.approval_messages import runs_command
 from chat_workflow.tool_permission_gate import dispatch_bridge_call
-from testkit import turn_stand_ins
-from testkit.turn_stand_ins import Manager as _Manager
-from testkit.turn_stand_ins import StandInGraph as _Graph
-from testkit.turn_stand_ins import end as _end
-from testkit.turn_stand_ins import hang as _hang
-from testkit.turn_stand_ins import send as _send
-
-chat, turn_redis = turn_stand_ins.chat, turn_stand_ins.turn_redis  # fixtures
+from chat_workflow.user_message_store import persist_user_message
+from tests.helpers._fake_pubsub_redis import FakeRedis
 
 pytestmark = pytest.mark.usefixtures("turn_redis")
+
+
+@pytest.fixture
+def turn_redis(monkeypatch, fake_turn_claims):
+    """The cancel bus, the newest-message key and the thread claim, shared by the simulated workers."""
+    import fakeredis.aioredis
+
+    bus, keys = FakeRedis(), fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(turn_cancel_bus, "get_async_redis_client", AsyncMock(return_value=bus))
+    monkeypatch.setattr(turn_marks, "get_async_redis_client", AsyncMock(return_value=keys))
+    monkeypatch.setattr(graph_module, "delete_thread_checkpoints", AsyncMock())
+    return SimpleNamespace(bus=bus, keys=keys, claims=fake_turn_claims)
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """The stored chat: the person's messages and the other entries, in the order written."""
+    stored: list = []
+
+    class _History:
+        async def load_session(self, _session_id):
+            return []
+
+        async def add_message(self, sender, text, **_):
+            stored.append(text)
+
+    monkeypatch.setattr(chat_history, "ChatHistoryManager", _History)
+    return stored
+
+
+class Manager:
+    _persist_user_message = persist_user_message
+
+    def __init__(self, stored: list):
+        self.stored = stored
+
+    async def _persist_workflow_messages(self, _session_id, messages, _responses, **_):
+        self.stored.extend(m.content for m in messages)
+
+
+class StandInGraph:
+    """*run* stands for the graph's nodes; ``values`` for the thread's checkpoint."""
+
+    def __init__(self, run=None):
+        self.run, self.values, self.runs = run, {}, 0
+        self.started = asyncio.Event()
+
+    async def aget_state(self, _config):
+        return SimpleNamespace(values=self.values, next=("generate_response",) if self.values else ())
+
+    async def ainvoke(self, graph_input, config):
+        self.runs += 1
+        self.started.set()
+        if self.run is not None:
+            await self.run(self, graph_input)
+        return {}
+
+
+async def hang(*_):
+    await asyncio.Event().wait()
+
+
+def send(manager, graph, message, user: str = "bob", session: str = "s") -> SimpleNamespace:
+    """A request accepted by the route and its stream consumed, as its own task.
+
+    *message* is the text of a new message; anything that is not a str is a resume's graph input.
+    """
+    out: list = []
+    new = isinstance(message, str)
+
+    async def request():
+        await turn_marks.claim_turn(session, {"username": user}, new_message=new)
+        graph_input = {"user_message": message} if new else message
+        async for item in turn_control.stream_graph_turn(manager, graph, session, graph_input):
+            out.append(item)
+
+    return SimpleNamespace(task=asyncio.create_task(request()), out=out)
+
+
+async def end(*sends):
+    await turn_control.cancel_turn("s")
+    await asyncio.wait_for(asyncio.gather(*(s.task for s in sends), return_exceptions=True), 5)
 
 
 @pytest.mark.asyncio
 async def test_two_quick_messages_are_both_kept_and_only_the_second_runs_on(chat):
     async def store_and_hang(_graph, graph_input):
         await manager._persist_user_message("s", graph_input["user_message"])
-        await _hang()
+        await hang()
 
-    manager = _Manager(chat)
-    first_graph, second_graph = _Graph(_hang), _Graph(store_and_hang)  # the first never gets to store
-    first = _send(manager, first_graph, "one")
+    manager = Manager(chat)
+    first_graph, second_graph = StandInGraph(hang), StandInGraph(store_and_hang)  # the first never gets to store
+    first = send(manager, first_graph, "one")
     await asyncio.wait_for(first_graph.started.wait(), 5)
-    second = _send(manager, second_graph, "two")
+    second = send(manager, second_graph, "two")
     await asyncio.wait_for(second_graph.started.wait(), 5)
     await eventually(lambda: "two" in chat)
 
     assert [m.type for m in first.out] == ["cancelled"]
     assert chat.count("one") == 1 and chat.index("one") < chat.index("two")
-    await _end(first, second)
+    await end(first, second)
 
 
 @pytest.mark.asyncio
@@ -63,14 +141,14 @@ async def test_a_turn_another_worker_does_not_end_in_time_keeps_the_new_one_out(
     await other_worker.take(lambda: False)
     silent = turn_redis.bus.pubsub()
     await silent.subscribe(turn_cancel_bus.CHANNEL_PREFIX + "s")  # listening, never confirms
-    graph = _Graph()
+    graph = StandInGraph()
 
-    send = _send(_Manager(chat), graph, "again")
-    await asyncio.wait_for(send.task, 5)
+    request = send(Manager(chat), graph, "again")
+    await asyncio.wait_for(request.task, 5)
 
     assert graph.runs == 0
     assert chat == ["again", turn_control.BUSY_TEXT]
-    assert [(m.type, m.content) for m in send.out] == [("error", turn_control.BUSY_TEXT)]
+    assert [(m.type, m.content) for m in request.out] == [("error", turn_control.BUSY_TEXT)]
     graph_module.delete_thread_checkpoints.assert_not_awaited()
     await other_worker.release()
 
@@ -81,12 +159,12 @@ async def test_another_turns_checkpoint_is_neither_stored_nor_dropped(chat):
         turn_marks.own_turn_id()
         step = {"type": "command_output", "content": "their step", "metadata": {}}
         graph.values = {"turn_id": "theirs", "workflow_messages": [step]}
-        await _hang()
+        await hang()
 
-    graph = _Graph(then_another_takes_the_thread)
-    send = _send(_Manager(chat), graph, "mine")
+    graph = StandInGraph(then_another_takes_the_thread)
+    request = send(Manager(chat), graph, "mine")
     await eventually(lambda: graph.values != {})
-    await _end(send)
+    await end(request)
 
     assert "their step" not in chat and "mine" in chat
     graph_module.delete_thread_checkpoints.assert_not_awaited()
@@ -130,13 +208,13 @@ async def test_a_cancel_during_a_write_in_a_compiled_graph_records_it_and_takes_
     builder.add_edge("after", END)
     graph = builder.compile(checkpointer=InMemorySaver())
 
-    send = _send(_Manager(chat), graph, "do it")
+    request = send(Manager(chat), graph, "do it")
     await asyncio.wait_for(started.wait(), 5)
     await turn_control.cancel_turn("s", wait=False)
     await asyncio.sleep(0)
-    assert not send.task.done()
+    assert not request.task.done()
     gate.set()
-    await asyncio.wait_for(send.task, 5)
+    await asyncio.wait_for(request.task, 5)
 
     assert ran == ["written"]
     assert chat[:2] == ["do it", "Carried out: command touch x (success)"]
@@ -148,7 +226,7 @@ async def test_a_cancel_during_a_write_in_a_compiled_graph_records_it_and_takes_
 async def test_a_second_cancel_cuts_neither_the_write_nor_the_record(chat):
     gate, record_gate, done = asyncio.Event(), asyncio.Event(), []
 
-    class _SlowRecord(_Manager):
+    class _SlowRecord(Manager):
         async def _persist_workflow_messages(self, *args, **kwargs):
             done.append("record begun")
             await record_gate.wait()
@@ -161,8 +239,8 @@ async def test_a_second_cancel_cuts_neither_the_write_nor_the_record(chat):
     async def run(*_):
         await turn_marks.finish_write(write(), "command x")
 
-    graph = _Graph(run)
-    send = _send(_SlowRecord(chat), graph, "go")
+    graph = StandInGraph(run)
+    request = send(_SlowRecord(chat), graph, "go")
     await asyncio.wait_for(graph.started.wait(), 5)
     await turn_control.cancel_turn("s", wait=False)
     await turn_control.cancel_turn("s", wait=False)
@@ -170,7 +248,7 @@ async def test_a_second_cancel_cuts_neither_the_write_nor_the_record(chat):
     await eventually(lambda: "record begun" in done)
     await turn_control.cancel_turn("s", wait=False)
     record_gate.set()
-    await asyncio.wait_for(send.task, 5)
+    await asyncio.wait_for(request.task, 5)
 
     assert "written" in done and chat[-1].startswith("This turn did not finish")
     graph_module.delete_thread_checkpoints.assert_awaited_once_with("s")
@@ -179,8 +257,8 @@ async def test_a_second_cancel_cuts_neither_the_write_nor_the_record(chat):
 @pytest.mark.asyncio
 async def test_own_scope_leaves_other_users_and_approval_waits_alone(chat, monkeypatch):
     monkeypatch.setattr(chat_turn, "validate_strict_hidden", AsyncMock())
-    graph = _Graph(_hang)
-    send = _send(_Manager(chat), graph, "hers", user="alice")
+    graph = StandInGraph(hang)
+    request = send(Manager(chat), graph, "hers", user="alice")
     await asyncio.wait_for(graph.started.wait(), 5)
 
     async def cancel_own_as_bob() -> int:
@@ -193,7 +271,7 @@ async def test_own_scope_leaves_other_users_and_approval_waits_alone(chat, monke
     assert await cancel_own_as_bob() == 0, "an approval wait"
     running.awaiting_approval = False
     assert await cancel_own_as_bob() == 1
-    await asyncio.wait_for(send.task, 5)
+    await asyncio.wait_for(request.task, 5)
 
 
 @pytest.mark.asyncio
@@ -202,18 +280,18 @@ async def test_a_new_message_waits_for_an_approval_wait_and_says_so(chat, monkey
 
     async def wait_for_approval(*_):
         turn_marks.mark_turn("awaiting_approval")
-        await _hang()
+        await hang()
 
-    manager = _Manager(chat)
-    first_graph, second_graph = _Graph(wait_for_approval), _Graph()
-    first = _send(manager, first_graph, "risky")
+    manager = Manager(chat)
+    first_graph, second_graph = StandInGraph(wait_for_approval), StandInGraph()
+    first = send(manager, first_graph, "risky")
     await asyncio.wait_for(first_graph.started.wait(), 5)
-    second = _send(manager, second_graph, "and?")
+    second = send(manager, second_graph, "and?")
     await asyncio.wait_for(second.task, 5)
 
     assert second_graph.runs == 0 and not first.task.done()
     assert "and?" in chat and turn_control.BUSY_TEXT in chat
-    await _end(first)
+    await end(first)
 
 
 @pytest.mark.parametrize("fault", ["down", "hanging"])
@@ -228,20 +306,20 @@ async def test_a_turn_runs_without_the_claim_registry_and_is_claimed_once_it_ans
             return await turn_redis.claims.try_acquire(scope, **kwargs)
         if fault == "down":
             raise ClaimUnavailable("down")
-        await _hang()
+        await hang()
 
     monkeypatch.setattr(thread_slot, "try_acquire", try_acquire)
     monkeypatch.setattr(thread_slot, "REDIS_CALL_SECONDS", 0.05)
     monkeypatch.setattr(thread_slot, "SLOT_TTL_SECONDS", 0.06)
-    graph = _Graph(_hang)
-    send = _send(_Manager(chat), graph, "hi")
+    graph = StandInGraph(hang)
+    request = send(Manager(chat), graph, "hi")
 
     await asyncio.wait_for(graph.started.wait(), 5)
     assert not turn_redis.claims
     down.clear()
     await eventually(lambda: bool(turn_redis.claims))
-    assert not send.task.done()
-    await _end(send)
+    assert not request.task.done()
+    await end(request)
 
 
 @pytest.mark.asyncio
@@ -257,15 +335,15 @@ async def test_past_the_write_limit_the_turn_ends_but_the_thread_stays_closed(ch
     async def run(*_):
         await turn_marks.finish_write(write(), "command sleep")
 
-    manager, graph, next_graph = _Manager(chat), _Graph(run), _Graph()
-    first = _send(manager, graph, "slow")
+    manager, graph, next_graph = Manager(chat), StandInGraph(run), StandInGraph()
+    first = send(manager, graph, "slow")
     await asyncio.wait_for(graph.started.wait(), 5)
     await turn_control.cancel_turn("s", wait=False)
     await asyncio.wait_for(first.task, 5)
 
     assert (first.out[0].type, first.out[0].content) == ("system", turn_control.STILL_RUNNING_TEXT)
     assert turn_redis.claims, "the thread is still claimed"
-    await asyncio.wait_for(_send(manager, next_graph, "next").task, 5)
+    await asyncio.wait_for(send(manager, next_graph, "next").task, 5)
     assert next_graph.runs == 0 and turn_control.BUSY_TEXT in chat
 
     gate.set()
@@ -285,11 +363,11 @@ async def test_a_held_command_whose_card_was_never_built_is_withdrawn(chat):
 
     async def run(*_):
         await runs_command(execute)(handler, "s", "rm x")
-        await _hang()
+        await hang()
 
-    send = _send(_Manager(chat), _Graph(run), "remove x")
+    request = send(Manager(chat), StandInGraph(run), "remove x")
     await asyncio.wait_for(queued.wait(), 5)
-    await _end(send)
+    await end(request)
 
     kwargs = service.approve_command.await_args.kwargs
     assert kwargs["session_id"] == "term-1" and kwargs["approved"] is False
@@ -299,10 +377,10 @@ async def test_a_held_command_whose_card_was_never_built_is_withdrawn(chat):
 async def test_the_fallback_path_keeps_a_message_it_had_not_stored(chat):
     started = asyncio.Event()
 
-    class _Legacy(_Manager):
+    class _Legacy(Manager):
         async def _process_message_stream_legacy(self, *_):
             started.set()
-            await _hang()
+            await hang()
             yield
 
     async def consume():
