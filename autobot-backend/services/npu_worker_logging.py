@@ -25,7 +25,7 @@ from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_in
 logger = get_logger(__name__)
 
 _PATH = "/config/logging"
-_TIMEOUT_S = env_float_clamped("AUTOBOT_NPU_LOG_LEVEL_TIMEOUT_SECONDS", 5.0, min_v=0.5)
+_TIMEOUT_S = env_float_clamped("AUTOBOT_NPU_LOG_LEVEL_TIMEOUT_SECONDS", 5.0, min_v=0.5, positive_finite=True)
 #: Longest part of a worker's own answer repeated to the administrator.
 _MAX_WORKER_REASON = 500
 

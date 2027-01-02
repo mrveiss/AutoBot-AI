@@ -5,6 +5,7 @@
 """The backend's log-level routes run against both workers' real apps (#24450)."""
 
 import logging
+import runpy
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -53,7 +54,7 @@ def _reached(app, listed: bool = True):
 @pytest.fixture(autouse=True)
 def _root_level():
     """The tests set the root logger's level; put it back."""
-    loggers = [logging.getLogger(), logging.getLogger("uvicorn.error")]
+    loggers = [logging.getLogger(name) for name in (None, "uvicorn.error", "uvicorn.access")]
     before = [logger.level for logger in loggers]
     loggers[0].setLevel(logging.INFO)
     yield
@@ -106,6 +107,14 @@ async def test_the_level_can_be_set_on_a_worker_whose_preload_failed(monkeypatch
 
     assert changed == {"level": "WARNING"}
     assert logging.getLogger("uvicorn.error").level == logging.WARNING
+    assert logging.getLogger("uvicorn.access").level == logging.WARNING
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "0"])
+def test_a_timeout_that_is_no_time_gives_the_default(monkeypatch, value):
+    monkeypatch.setenv("AUTOBOT_NPU_LOG_LEVEL_TIMEOUT_SECONDS", value)
+
+    assert runpy.run_path(npu_worker_logging.__file__, run_name="logging_copy")["_TIMEOUT_S"] == 5.0
 
 
 @pytest.mark.parametrize("call", ["read", "set"])

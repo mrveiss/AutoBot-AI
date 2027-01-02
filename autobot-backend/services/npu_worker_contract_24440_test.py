@@ -186,9 +186,24 @@ async def test_a_worker_the_pool_learns_takes_no_such_task_is_charged_nothing(tm
 
     result = await pool._execute_on_worker(pool.workers[_SEARCHES], "text_analysis", {}, 0, excluded)
 
-    assert result is None and excluded == {_SEARCHES}
-    assert pool.workers[_SEARCHES].failures == 0
+    assert result == worker_requests.not_taken("text_analysis") and excluded == {_SEARCHES}
+    assert (pool.workers[_SEARCHES].failures, pool.workers[_SEARCHES].total_requests) == (0, 0)
     assert (await pool.execute_task("text_analysis", {}))["url"] == _WRITES
+
+
+@pytest.mark.parametrize("fourth_takes", [True, False], ids=["a-fourth-takes-it", "none-takes-it"])
+async def test_refusals_use_up_no_attempt_of_the_pool(tmp_path, fourth_takes):
+    urls = ["http://a", "http://b", "http://c", "http://d"]  # nothing is listed yet; equal workers go by name
+    pool = _pool(tmp_path, *urls)
+    refusing = urls[:3] if fourth_takes else urls
+    for url in refusing:
+        pool.workers[url].client.offload_heavy_processing.return_value = worker_requests.not_taken("text_analysis")
+
+    result = await pool.execute_task("text_analysis", {})
+
+    expected = {"success": True, "url": urls[3]} if fourth_takes else worker_requests.not_taken("text_analysis")
+    assert result == expected
+    assert [pool.workers[url].total_requests for url in urls] == [0, 0, 0, int(fourth_takes)]
 
 
 @pytest.mark.parametrize("takers", [1, 0], ids=["another-takes-it", "none-takes-it"])
@@ -204,7 +219,9 @@ async def test_the_load_balancer_goes_on_past_a_worker_that_takes_no_such_task(m
     )
     balancer = load_balancer.NPULoadBalancer()
     for url in (_SEARCHES, _WRITES):
-        balancer._workers[url] = load_balancer.Worker(worker_id=url, endpoint=url, status=WorkerStatus.ONLINE)
+        balancer._workers[url] = load_balancer.Worker(
+            worker_id=url, endpoint=url, status=WorkerStatus.ONLINE, max_concurrent_tasks=1
+        )
     balancer._workers[_SEARCHES].current_load = 1  # the place it was selected into
 
     result = await balancer.submit_task(_SEARCHES, "text_analysis", {})
@@ -212,6 +229,25 @@ async def test_the_load_balancer_goes_on_past_a_worker_that_takes_no_such_task(m
     assert result == ({"success": True} if takers else answers[_SEARCHES])
     workers = balancer._workers.values()
     assert [(w.current_load, w.total_tasks_failed) for w in workers] == [(0, 0), (0, 0)]
+
+
+async def test_a_worker_that_cannot_accept_gets_its_place_back():
+    balancer = load_balancer.NPULoadBalancer()
+    worker = load_balancer.Worker(worker_id=_URL, endpoint=_URL, status=WorkerStatus.OFFLINE, current_load=1)
+    balancer._workers[_URL] = worker
+
+    result = await balancer.submit_task(_URL, "text_analysis", {})
+
+    assert result["success"] is False and worker.current_load == 0
+
+
+def test_what_a_worker_listed_is_not_believed_for_ever(monkeypatch):
+    worker_requests.remember_task_types(_URL, {"task_types": []})
+    assert worker_requests.takes_nothing(_URL) and not worker_requests.worker_takes(_URL, worker_requests.EMBED)
+
+    monkeypatch.setattr(worker_requests, "_TASK_TYPES_TTL_S", 0.0)
+
+    assert not worker_requests.takes_nothing(_URL) and worker_requests.worker_takes(_URL, worker_requests.EMBED)
 
 
 async def test_the_pool_says_when_no_worker_takes_the_task(tmp_path):

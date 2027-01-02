@@ -251,6 +251,14 @@ _register(
     "npu",
 )
 _register(
+    "AUTOBOT_NPU_TASK_TYPES_TTL_SECONDS",
+    float,
+    600.0,
+    "How long the task types an NPU worker listed are believed without being read again "
+    "(autobot_shared/npu/worker_requests.py).",
+    "npu",
+)
+_register(
     "AUTOBOT_NPU_LOG_LEVEL_TIMEOUT_SECONDS",
     float,
     5.0,

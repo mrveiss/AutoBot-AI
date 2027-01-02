@@ -5,12 +5,14 @@
 """A worker that hangs leaves the next one time to answer, within the caller's limit (#24454)."""
 
 import asyncio
+import runpy
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared import egress_allowlist
 from services import npu_worker_manager, npu_worker_routing
 from services.npu_client import NPUClient
 
@@ -66,6 +68,27 @@ def test_a_connection_has_a_limit_of_its_own():
         5,
     )
     assert npu_worker_routing.attempt_timeout(2).sock_connect == 2
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "0"])
+def test_a_connection_limit_that_is_no_time_gives_the_default(monkeypatch, value):
+    monkeypatch.setenv("AUTOBOT_NPU_CONNECT_TIMEOUT_SECONDS", value)
+
+    with patch.object(egress_allowlist, "register_internal_origin_provider"):  # the copy registers nothing
+        fresh = runpy.run_path(npu_worker_routing.__file__, run_name="routing_copy")
+
+    assert fresh["_CONNECT_LIMIT_S"] == 5.0
+
+
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [("http://WORKER:80/", [60, 60]), ("http://worker/other", [40, 60])],
+    ids=["the-same-worker-respelled", "another-base-path"],
+)
+def test_a_second_spelling_of_one_worker_is_no_backup(second, expected):
+    given = [seconds for _, seconds in npu_worker_routing.worker_attempts(["http://worker", second], 60)]
+
+    assert given == [pytest.approx(seconds, abs=1) for seconds in expected]
 
 
 def _registry(*urls: str) -> SimpleNamespace:

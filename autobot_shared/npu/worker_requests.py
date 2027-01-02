@@ -9,8 +9,10 @@ The Windows worker reads ``task_type``, ``model_name`` and ``input_data``; the c
 """
 
 import json
+import time
 from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
+from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.npu_worker_report import reported_task_types
 from autobot_shared.ssot_constants import LLMDefaults
@@ -25,8 +27,11 @@ SEARCH = "semantic_search"
 #: The client's task names that go over the wire under another task type.
 _WIRE_TASK_TYPES = {"embedding_batch": EMBED, "text_analysis": GENERATE, "knowledge_processing": GENERATE}
 
-#: What each worker said it takes, by URL; a worker that says nothing is not here (#24440).
-_task_types: Dict[str, Tuple[str, ...]] = {}
+#: How long a worker's list is believed without being read again. No health read reaches some URLs, and one that
+#: started to take a task since would stay left out. Longer than the registry's longest health interval (#24465).
+_TASK_TYPES_TTL_S = env_float_clamped("AUTOBOT_NPU_TASK_TYPES_TTL_SECONDS", 600.0, positive_finite=True)
+#: When each worker said what it takes, and what, by URL; a worker that says nothing is not here (#24440).
+_task_types: Dict[str, Tuple[float, Tuple[str, ...]]] = {}
 
 #: ``(path, body, pairing_instance) -> headers``: how this process signs a request to a worker.
 SignRequest = Callable[[str, bytes, str], Awaitable[Dict[str, str]]]
@@ -58,19 +63,25 @@ def remember_task_types(url: str, health: Dict[str, Any]) -> Dict[str, Any]:
     if listed is None:
         _task_types.pop(url.rstrip("/"), None)
     else:
-        _task_types[url.rstrip("/")] = tuple(listed)
+        _task_types[url.rstrip("/")] = (time.monotonic(), tuple(listed))
     return health
+
+
+def _listed_by(url: str) -> Tuple[str, ...] | None:
+    """What the worker at *url* listed; None when it listed nothing, or too long ago."""
+    read_at, listed = _task_types.get(url.rstrip("/"), (0.0, None))
+    return None if listed is None or time.monotonic() - read_at >= _TASK_TYPES_TTL_S else listed
 
 
 def worker_takes(url: str, task_type: str) -> bool:
     """Whether the worker at *url* takes *task_type*, as far as it has said."""
-    listed = _task_types.get(url.rstrip("/"))
+    listed = _listed_by(url)
     return listed is None or wire_task_type(task_type) in listed
 
 
 def takes_nothing(url: str) -> bool:
     """Whether the worker at *url* said it takes no task."""
-    return _task_types.get(url.rstrip("/")) == ()
+    return _listed_by(url) == ()
 
 
 def taking(urls: List[str], task_type: str) -> List[str]:

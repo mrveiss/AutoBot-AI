@@ -15,10 +15,11 @@ inference return their result and change nothing outside the worker's own cache 
 import time
 from itertools import count, takewhile
 from typing import Any, Dict, Iterator, List, Tuple
+from urllib.parse import urlparse
 
 import aiohttp
 
-from autobot_shared.egress_allowlist import register_internal_origin_provider
+from autobot_shared.egress_allowlist import normalize_origin, register_internal_origin_provider
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
@@ -106,7 +107,13 @@ async def _post_inference(url: str, request_data: Dict[str, Any], timeout_second
 #: Of the time left, what an attempt gets while another worker waits behind it; the last gets all that is left.
 _ATTEMPT_SHARE = env_float_clamped("AUTOBOT_NPU_ATTEMPT_SHARE", 2 / 3, min_v=0.5, max_v=0.9)
 #: How long a connection to a worker may take, so that a host that is gone does not cost a whole attempt.
-_CONNECT_LIMIT_S = env_float_clamped("AUTOBOT_NPU_CONNECT_TIMEOUT_SECONDS", 5.0, min_v=0.5)
+_CONNECT_LIMIT_S = env_float_clamped("AUTOBOT_NPU_CONNECT_TIMEOUT_SECONDS", 5.0, min_v=0.5, positive_finite=True)
+
+
+def _worker_identity(url: str) -> str:
+    """One spelling for each base URL: scheme and host in lower case, the port explicit, no trailing slash."""
+    origin = normalize_origin(url)
+    return url if origin is None else origin + urlparse(url.strip()).path.rstrip("/")
 
 
 def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str, float]]:
@@ -123,7 +130,8 @@ def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str
         if left <= 0:
             logger.warning("NPU request ran out of time before trying %s", url)
             return
-        backup = any(other != url and not isinstance(other, _Unconfirmed) for other in urls[position:])
+        here = _worker_identity(url)
+        backup = any(_worker_identity(o) != here and not isinstance(o, _Unconfirmed) for o in urls[position:])
         yield url, left * _ATTEMPT_SHARE if backup else left
 
 

@@ -649,7 +649,8 @@ class NPUWorkerPool:
         Run a single task attempt on one worker, updating circuit state. Ref: #1088.
 
         Helper for execute_task.
-        Returns the result dict on success, or None if the attempt should be retried.
+        Returns the result dict on success, or None if the attempt should be retried. A ``not_sent`` result says
+        the worker was sent nothing: it is excluded, and counts as no request.
         """
         worker.active_tasks += 1
         worker.total_requests += 1
@@ -664,7 +665,8 @@ class NPUWorkerPool:
             worker.active_tasks -= 1
             if result.get("not_sent"):  # no fault of the worker: it takes no such task
                 excluded_workers.add(worker.worker_id)
-                return None
+                worker.total_requests -= 1
+                return result
             if result.get("success") or not result.get("error"):
                 self._record_success(worker)
                 return result
@@ -701,36 +703,28 @@ class NPUWorkerPool:
         }
         if self.workers and len(excluded_workers) == len(self.workers):
             return wire.not_taken(task_type)
-        last_error = None
+        return await self._try_workers(task_type, data, excluded_workers)
 
-        for attempt in range(self.MAX_RETRY_ATTEMPTS):
+    async def _try_workers(self, task_type: str, data: Dict[str, Any], excluded_workers: Set[str]) -> Dict[str, Any]:
+        """Up to ``MAX_RETRY_ATTEMPTS`` requests; a worker that was sent nothing uses up none of them (#24465)."""
+        last_error, attempt = None, 0
+        while attempt < self.MAX_RETRY_ATTEMPTS:
             worker = await self._select_worker(excluded_workers)
 
             if worker is None:
-                logger.warning(
-                    "No available workers for task (attempt %d/%d)",
-                    attempt + 1,
-                    self.MAX_RETRY_ATTEMPTS,
-                )
+                logger.warning("No available workers for task (attempt %d/%d)", attempt + 1, self.MAX_RETRY_ATTEMPTS)
                 break
-
             result = await self._execute_on_worker(worker, task_type, data, attempt, excluded_workers)
-            if result is not None:
+            if result is None:
+                attempt += 1
+                last_error = f"Worker {worker.worker_id} failed"
+            elif not result.get("not_sent"):
                 return result
 
-            # Capture last error from updated excluded set for final message
-            last_error = f"Worker {worker.worker_id} failed"
-
-        logger.error(
-            "Task failed after %d attempts: %s",
-            self.MAX_RETRY_ATTEMPTS,
-            last_error,
-        )
-        return {
-            "success": False,
-            "error": last_error or "All workers failed",
-            "fallback": True,
-        }
+        if not attempt and self.workers and len(excluded_workers) == len(self.workers):
+            return wire.not_taken(task_type)
+        logger.error("Task failed after %d attempts: %s", self.MAX_RETRY_ATTEMPTS, last_error)
+        return {"success": False, "error": last_error or "All workers failed", "fallback": True}
 
     async def get_pool_stats(self) -> Dict[str, Any]:
         """

@@ -91,12 +91,12 @@ class Worker:
             and self.circuit_breaker_state == CircuitState.CLOSED
         )
 
-    def can_accept_task(self) -> bool:
-        """Check if worker can accept a new task (includes HALF_OPEN state for testing)"""
+    def can_accept_task(self, reserved: int = 0) -> bool:
+        """Whether a new task fits (HALF_OPEN too, for testing); *reserved* places of the load are the asker's own"""
         return (
             self.enabled
             and self.status in (WorkerStatus.ONLINE, WorkerStatus.BUSY)
-            and self.current_load < self.max_concurrent_tasks
+            and self.current_load - reserved < self.max_concurrent_tasks
             and self.circuit_breaker_state in (CircuitState.CLOSED, CircuitState.HALF_OPEN)
         )
 
@@ -465,7 +465,8 @@ class NPULoadBalancer:
         if not worker:
             return {"success": False, "error": f"Worker {worker_id} not found"}
 
-        if not worker.can_accept_task():
+        if not worker.can_accept_task(reserved=1):  # select_worker counted this task already
+            worker.current_load = max(0, worker.current_load - 1)
             return {
                 "success": False,
                 "error": f"Worker {worker_id} cannot accept tasks",
