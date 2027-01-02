@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from api import chat as chat_api
 from api import chat_sessions
+from autobot_shared.api_routing.router_routes import effective_routes
 
 
 class _FakeHistory:
@@ -104,9 +105,9 @@ async def test_a_non_owner_is_refused_and_nothing_is_deleted():
     from fastapi.routing import APIRoute
 
     route = next(
-        r
-        for r in chat_api.router.routes
-        if isinstance(r, APIRoute) and r.path == "/chats/{chat_id}" and "DELETE" in r.methods
+        m.route
+        for m in effective_routes(chat_api.router)
+        if isinstance(m.route, APIRoute) and m.path == "/chats/{chat_id}" and "DELETE" in m.methods
     )
     dependants = {d.call for d in route.dependant.dependencies}
     assert chat_api.validate_chat_ownership in dependants

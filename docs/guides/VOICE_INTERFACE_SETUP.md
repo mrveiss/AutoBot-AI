@@ -24,11 +24,15 @@ The core voice routes work without these. Each one enables a single feature, and
 | `SpeechRecognition` and `PyAudio` | phrase-detected microphone capture |
 | `sounddevice` | microphone capture without PyAudio, and playback |
 | `soundfile` | playback |
-| `pocketsphinx` | local Sphinx recognition |
+| `pocketsphinx` (see below) | local Sphinx recognition |
 | `vosk`, plus a model directory in `AUTOBOT_VOSK_MODEL_PATH` | Vosk recognition |
 | `pyttsx3`, plus a system speech driver such as `espeak-ng` | offline speech |
 | `TTS` | the reserve neural voice |
 | `gtts` | the reserve Google voice, only when `preferred_tts: gtts` |
+
+`requirements-media.txt` brings `SpeechRecognition` and `pyttsx3`. It does not bring `pocketsphinx`: the
+latest release has no wheel for the Python that AutoBot runs, so pip would have to compile it from source. Until
+it is installed by hand, local Sphinx recognition answers "not available" (#24379).
 
 `PyAudio` needs the PortAudio headers (`portaudio19-dev` on Debian and Ubuntu). Decoding recordings for
 knowledge ingest needs the `ffmpeg` binary.

@@ -11,6 +11,7 @@ import type { ChatMessage } from '@/types/api'
 import { requestQueue } from '@/composables/useRequestQueue'
 import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showStreamNotice } from '@/utils/attachmentNotice'
+import { errorBubbleId } from './errorBubble'
 import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { clearForReload, importLoadedSessions } from './loadedSessions'
@@ -421,16 +422,14 @@ export class ChatController {
       if (data.type === 'error') {
         logger.error('Stream error:', data.content)
         streamState.reportedError = true
-        const errorMsgId = fallbackMessageId || this.chatStore.addMessage({
-          content: '',
-          sender: 'assistant'
-        }, sid)
+        this._throttle.flush() // the bubble's text must be in the store before it is judged empty
+        const errorMsgId = errorBubbleId(this.chatStore, fallbackMessageId, sid)
         if (!errorMsgId) return fallbackMessageId
         this.chatStore.updateMessage(errorMsgId, {
           content: streamErrorText(data),
           status: 'error'
         }, sid)
-        return fallbackMessageId
+        return errorMsgId
       }
 
       if (!data.content && data.type !== 'command_approval_request') {

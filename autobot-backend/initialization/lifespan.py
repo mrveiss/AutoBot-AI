@@ -32,6 +32,7 @@ from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import default_ollama_url, get_config_manager
 from initialization.background_workers import start_background_workers
+from initialization.heartbeat_connections import connect_agent_controls, connect_budget_rules
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
 from initialization.speech_startup import register_speech_providers
@@ -871,36 +872,18 @@ async def _auto_index_documentation():
 
 async def _init_log_forwarding():
     """
-    Initialize log forwarding service if auto-start is enabled (NON-CRITICAL).
+    Start this worker's log forwarding supervisor (NON-CRITICAL).
 
-    Issue #553: Auto-starts log forwarding on backend startup if configured
-    via the GUI settings.
+    Issue #553: after a start of the service it forwards if auto-start is on
+    in the GUI settings; #24415: and it takes over from a worker that died.
     """
-    logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
+    logger.info("✅ [ 86%] Log Forwarding: Starting the supervisor...")
     try:
-        from api.log_forwarding import get_forwarder
+        from initialization.log_forwarding_autostart import start_configured_forwarder
 
-        forwarder = await get_forwarder()
-
-        if forwarder.auto_start and forwarder.destinations:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled, starting service...")
-            success = forwarder.start()
-            if success:
-                logger.info(
-                    "✅ [ 86%%] Log Forwarding: Started with %d destination(s)",
-                    len(forwarder.destinations),
-                )
-            else:
-                logger.warning("⚠️ [ 86%] Log Forwarding: Failed to start (non-critical)")
-        elif forwarder.auto_start:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled but no destinations configured")
-        else:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start disabled, skipping")
-
-    except ImportError as import_error:
-        logger.debug("Log forwarding not available: %s", import_error)
+        await start_configured_forwarder()
     except Exception as log_fwd_error:
-        logger.warning("Log forwarding initialization failed: %s", log_fwd_error)
+        logger.error("Log forwarding initialization failed: %s", log_fwd_error, exc_info=True)
 
 
 async def _init_llc_outbound_sync(app: FastAPI) -> None:
@@ -993,6 +976,7 @@ async def _init_heartbeat_scheduler(app: FastAPI) -> None:
     GH#8225: Prefers the LLC HeartbeatScheduler; falls back to legacy when
     the LLC package is unavailable, preventing duplicate sorted-set writes.
     """
+    connect_budget_rules()  # first, and for either scheduler (#24484)
     # GH#8225: Try LLC scheduler first; it owns llc:heartbeat:schedule.
     # Use get_heartbeat_scheduler() — same lazy_singleton instance used by API routes —
     # so cleanup_services.stop() drains tasks from both startup-fired and API-triggered runs.
@@ -1003,27 +987,24 @@ async def _init_heartbeat_scheduler(app: FastAPI) -> None:
         await llc_scheduler.start()
         app.state.heartbeat_scheduler = llc_scheduler
         logger.info("Heartbeat: LLC HeartbeatScheduler started")
-        return
     except Exception as llc_error:
         logger.warning("LLC heartbeat scheduler unavailable, falling back to legacy: %s", llc_error)
+    else:
+        connect_agent_controls(llc_scheduler)  # outside the try: its failure never starts the legacy one (#24484)
+        return
 
     logger.info("Heartbeat: Starting legacy heartbeat scheduler...")
     try:
         from api.heartbeat import configure_scheduler
+        from services.budget_policy import seed_default_policies
         from services.heartbeat_scheduler import HeartbeatScheduler
         from user_management.database import get_async_session_factory
 
-        session_factory = get_async_session_factory()
-        scheduler = HeartbeatScheduler(session_factory)
+        scheduler = HeartbeatScheduler(get_async_session_factory())
         await scheduler.start()
         app.state.heartbeat_scheduler = scheduler
         configure_scheduler(scheduler)
 
-        # Wire budget policy enforcement — must run after session factory is ready (GH#6470)
-        from services.budget_policy import configure_session_factory as _cfg_bp
-        from services.budget_policy import seed_default_policies
-
-        _cfg_bp(session_factory)
         try:
             await seed_default_policies()
         except Exception as bp_seed_err:

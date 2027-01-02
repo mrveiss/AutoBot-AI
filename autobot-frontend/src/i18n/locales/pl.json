@@ -674,10 +674,10 @@
     "reset": "Przywróć ustawienia domyślne",
     "appearanceDesc": "Dostosuj wygląd i styl swojego miejsca pracy",
     "voiceDesc": "Skonfiguruj profile głosowe i głosowe zamiany tekstu na mowę",
-    "languageDesc": "Wybierz preferowany język interfejsu i odpowiedzi AI",
+    "languageDesc": "Wybierz preferowany język interfejsu i rozmów głosowych",
     "languageTitle": "Preferencje językowe",
     "languageSelect": "Język interfejsu",
-    "languageHint": "Wybierz preferowany język. Interfejs zostanie przełączony natychmiast, jeśli dostępne będą tłumaczenia. Odpowiedzi AI również będą używać tego języka.",
+    "languageHint": "Wybierz preferowany język. Interfejs przełącza się natychmiast, a wybór jest zapisywany na Twoim koncie. W rozmowach głosowych, z wyjątkiem trybu czasu rzeczywistego, asystent jest proszony o odpowiadanie w tym języku. Czat pisemny korzysta z języka ustawionego w osobowości asystenta.",
     "languageChanged": "Język został pomyślnie zaktualizowany",
     "languageChangeFailed": "Nie udało się zaktualizować języka",
     "memoryPrivacy": {
@@ -5116,6 +5116,15 @@
       "empty": "Nie ma jeszcze nagrań.",
       "emptyHint": "Prześlij plik audio lub wideo, aby rozpocząć transkrypcję.",
       "viewTranscript": "Zobacz transkrypcję",
+      "progress": {
+        "label": "Postęp przetwarzania",
+        "stage": {
+          "reading": "Odczytywanie dźwięku",
+          "separating": "Rozdzielanie mówców",
+          "transcribing": "Transkrybowanie",
+          "saving": "Zapisywanie"
+        }
+      },
       "status": {
         "pending": "Oczekuje",
         "processing": "W toku",
@@ -5383,6 +5392,13 @@
     },
     "requester": {
       "named": "{id} (przedstawia się jako: {name})"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Ta prośba wygasła lub została już rozstrzygnięta. Lista została zaktualizowana.",
+      "decisionRefused": "Nie masz uprawnień do rozstrzygnięcia tej prośby.",
+      "decisionFailed": "Nie udało się zapisać decyzji."
     }
   }
 }

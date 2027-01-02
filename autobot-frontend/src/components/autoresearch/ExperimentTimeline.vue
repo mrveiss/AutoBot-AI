@@ -3,23 +3,20 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Experiment } from '@/composables/useAutoResearch'
+import type { ApprovalRequest, Experiment } from '@/composables/useAutoResearch'
 import ApprovalCard from './ApprovalCard.vue'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { ownValue } from '@autobot/ui'
 
 const props = defineProps<{
   experiments: Experiment[]
-  pendingApprovals: Array<{
-    session_id: string
-    experiment_id: string
-    details: Record<string, unknown>
-  }>
+  pendingApprovals: ApprovalRequest[]
+  decidingIds?: ReadonlySet<string>
 }>()
 
 const emit = defineEmits<{
-  approve: [sessionId: string, experimentId: string]
-  reject: [sessionId: string, experimentId: string]
+  approve: [approvalId: string]
+  reject: [approvalId: string]
 }>()
 
 const stateColors: Record<string, string> = {
@@ -37,8 +34,11 @@ const sortedExperiments = computed(() =>
 
 const formatTime = createDateFormatter({ unit: 'seconds' })
 
-function getApproval(experimentId: string) {
-  return props.pendingApprovals.find((a) => a.experiment_id === experimentId)
+/** The newest pending request (the list is newest first) of this experiment in its own session. */
+function getApproval(experiment: Experiment) {
+  return props.pendingApprovals.find(
+    (a) => a.experiment_id === experiment.id && experiment.tags.includes(`session:${a.session_id}`),
+  )
 }
 </script>
 
@@ -82,20 +82,16 @@ function getApproval(experimentId: string) {
 
       <!-- Inline approval card -->
       <ApprovalCard
-        v-if="getApproval(exp.id)"
+        v-if="getApproval(exp)"
         :approval="{
-          sessionId: getApproval(exp.id)!.session_id,
-          experimentId: exp.id,
-          metrics: exp.result
-            ? {
-                baseline_val_bpb: exp.baseline_val_bpb ?? undefined,
-                result_val_bpb: exp.result.val_bpb ?? undefined,
-              }
-            : undefined,
+          id: getApproval(exp)!.id,
+          riskTier: getApproval(exp)!.risk_tier,
+          metrics: getApproval(exp)!.metrics,
         }"
+        :deciding="decidingIds?.has(getApproval(exp)!.id)"
         class="mt-3"
-        @approve="(sid: string, eid: string) => emit('approve', sid, eid)"
-        @reject="(sid: string, eid: string) => emit('reject', sid, eid)"
+        @approve="(id: string) => emit('approve', id)"
+        @reject="(id: string) => emit('reject', id)"
       />
     </div>
   </div>

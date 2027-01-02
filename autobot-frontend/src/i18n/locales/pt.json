@@ -676,10 +676,10 @@
     "reset": "Redefinir para os padrões",
     "appearanceDesc": "Personalize a aparência do seu espaço de trabalho",
     "voiceDesc": "Configurar perfis de voz e voz de conversão de texto em fala",
-    "languageDesc": "Escolha seu idioma preferido para a interface e as respostas de IA",
+    "languageDesc": "Escolha seu idioma preferido para a interface e as conversas por voz",
     "languageTitle": "Preferências de idioma",
     "languageSelect": "Idioma da interface",
-    "languageHint": "Selecione seu idioma preferido. A interface mudará imediatamente se houver traduções disponíveis. As respostas da IA ​​também usarão essa linguagem.",
+    "languageHint": "Selecione seu idioma preferido. A interface muda imediatamente e a escolha fica guardada na sua conta. Nas conversas por voz, exceto no modo em tempo real, pede-se ao assistente que responda neste idioma. O chat escrito segue o idioma definido na personalidade do assistente.",
     "languageChanged": "Idioma atualizado com sucesso",
     "languageChangeFailed": "Falha ao atualizar o idioma",
     "apiKeys": {
@@ -5479,6 +5479,15 @@
       "empty": "Ainda não há gravações.",
       "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
       "viewTranscript": "Ver transcrição",
+      "progress": {
+        "label": "Progresso do processamento",
+        "stage": {
+          "reading": "A ler o áudio",
+          "separating": "A separar os oradores",
+          "transcribing": "A transcrever",
+          "saving": "A guardar"
+        }
+      },
       "status": {
         "pending": "Pendente",
         "processing": "A processar",
@@ -5746,6 +5755,13 @@
     },
     "requester": {
       "named": "{id} (identifica-se como: {name})"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Este pedido expirou ou já foi decidido. A lista foi atualizada.",
+      "decisionRefused": "Não tem permissão para decidir este pedido.",
+      "decisionFailed": "Não foi possível registar a decisão."
     }
   }
 }

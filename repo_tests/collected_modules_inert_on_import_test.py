@@ -43,8 +43,10 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from autobot_shared.ast_own_scope import enclosing_parts
+from autobot_shared.isolated_git import git, make_repo
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._main_guard import is_main_guard
 
@@ -168,7 +170,7 @@ def _collectable_modules(root: Path = _REPO_ROOT) -> list[Path]:
         return []
     return sorted(
         path
-        for path in root.rglob("*.py")
+        for path in tracked_paths_under(root, "*.py")
         if not _SKIP.intersection(path.relative_to(root).parts) and _matches(path, patterns)
     )
 
@@ -284,8 +286,8 @@ def test_an_unparseable_swept_file_fails_loudly_instead_of_reading_as_clean() ->
     assert "_SKIP" in message, "the failure must say how to exclude a file on purpose"
 
 
-def test_the_harness_directory_is_out_of_the_sweep() -> None:
-    """An unparseable file under ``.claude`` is skipped, not reported.
+def test_the_harness_directory_is_out_of_the_sweep(tmp_path: Path) -> None:
+    """A tracked test module under ``.claude`` is skipped, and the same module elsewhere is swept.
 
     Agent worktrees are checked out under the harness directory and hold other
     branches' work in progress, which is not always parseable Python. pytest's
@@ -294,16 +296,12 @@ def test_the_harness_directory_is_out_of_the_sweep() -> None:
     """
     assert ".claude" in _SKIP, "the harness directory must be excluded by name, not by luck"
 
-    harness = _REPO_ROOT / ".claude"
-    if not harness.is_dir():
-        pytest.skip(f"{harness} is absent in this checkout, so there is nothing to exclude")
+    root = make_repo(tmp_path)
+    (root / "pytest.ini").write_text("[pytest]\npython_files = *_test.py\n", encoding="utf-8")
+    probe, control = (root / parent / "probe_test.py" for parent in (".claude", "pkg"))
+    for module in (probe, control):
+        module.parent.mkdir()
+        module.write_text("from a-b.c import (\n", encoding="utf-8")
+    git(root, "add", "-f", ".")
 
-    stray = harness / "unparseable_harness_probe_test.py"
-    stray.write_text("from a-b.c import (\n", encoding="utf-8")
-    try:
-        assert stray not in _collectable_modules(), (
-            f"{stray.name} sits under the harness directory and still entered the "
-            "sweep — _SKIP is not being applied to the walk"
-        )
-    finally:
-        stray.unlink()
+    assert _collectable_modules(root) == [control], "_SKIP is not being applied to the tracked files"

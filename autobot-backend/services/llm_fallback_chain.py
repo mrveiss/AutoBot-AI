@@ -43,6 +43,9 @@ logger = get_logger(__name__)
 # Mirrors the constant llm_service.py carried before this extraction.
 _MAX_RETRY_AFTER_SECONDS = env_float("AUTOBOT_LLM_MAX_RETRY_AFTER_SECONDS", 30)
 
+#: Shown when only a service nobody selected could answer; the exception's own text goes to the log.
+SELECTED_MODEL_UNAVAILABLE = "The selected language model is not reachable, and nothing was sent to another service."
+
 
 class StreamRetry(Exception):
     """Internal: carries the next (model, provider) stream() should retry
@@ -64,6 +67,14 @@ class ProviderNotAllowed(RuntimeError):
             f"The selected language model ({allowed}) is not reachable, and {provider_name} is an external "
             "service that has not been selected, so nothing was sent to it."
         )
+
+
+def chosen_llm_provider() -> str:
+    """The LLM provider the user has selected in settings: the only external one text or an image may go to."""
+    from config import config_manager
+    from config.model_config import resolve_active_llm
+
+    return resolve_active_llm(config_manager.get_llm_config())[0]
 
 
 def _require_allowed(provider: Any) -> None:

@@ -28,6 +28,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from api import analytics as analytics_api
+from autobot_shared.api_routing.router_routes import effective_routes
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.status_enums import Severity
 from tests._analytics_behaviour_doubles import install_analytics_doubles
@@ -114,9 +115,9 @@ _NOT_COVERED_HERE = {"analyze_root_cause", "start_dashboard_analysis", "get_dash
 
 def test_every_http_route_is_judged_here_or_named_as_not_covered() -> None:
     routes = {
-        r.endpoint.__name__
-        for r in analytics_api.router.routes
-        if isinstance(r, APIRoute) and r.endpoint.__module__ == analytics_api.__name__
+        m.route.endpoint.__name__
+        for m in effective_routes(analytics_api.router)
+        if isinstance(m.route, APIRoute) and m.route.endpoint.__module__ == analytics_api.__name__
     }
 
     assert routes - {e[0] for e in _ENDPOINTS} == _NOT_COVERED_HERE

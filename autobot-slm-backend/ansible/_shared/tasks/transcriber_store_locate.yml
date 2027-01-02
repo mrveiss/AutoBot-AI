@@ -1,0 +1,87 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Where this host's transcriber keeps its data (#24151). The deployed backend code answers
+# (transcriber/upload_security.py is the one place that decides), run as the service user with the
+# backend's settings. Sets `transcriber_places`. Included by backup-node-data.yml and
+# restore-transcriber-store.yml, which live in the ansible directory (`playbook_dir`).
+---
+
+- name: "Transcriber store | Name the backend's folders"
+  ansible.builtin.set_fact:
+    transcriber_backend_dir: "{{ backend_code_dir | default(autobot.base_dir ~ '/autobot-backend') }}"
+    transcriber_default_data_dir: >-
+      {{ backend_data_dir | default((lookup('ansible.builtin.file',
+      playbook_dir ~ '/roles/backend/defaults/main.yml') | from_yaml).backend_data_dir) }}
+
+- name: "Transcriber store | Check for the deployed backend code"
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ transcriber_backend_dir }}/venv/bin/python"
+    - "{{ transcriber_backend_dir }}/transcriber/upload_security.py"
+  become: true
+  register: transcriber_code
+
+# A host whose backend is or was set up, but cannot be asked, must not pass for "no transcriber here".
+- name: "Transcriber store | Look for a backend on a host without its code"
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ transcriber_backend_dir }}/.env"
+    - "{{ transcriber_backend_dir }}/venv"
+    - "{{ transcriber_backend_dir }}/data/transcriber"
+    - "{{ transcriber_default_data_dir }}/transcriber"
+    - /etc/systemd/system/autobot-backend.service
+  become: true
+  register: transcriber_traces
+  when: transcriber_code.results | rejectattr('stat.exists') | list | length > 0
+
+- name: "Transcriber store | Fail when the store cannot be located"
+  ansible.builtin.fail:
+    msg: >-
+      The transcriber's store could not be located: a backend is or was set up on this host, but its code and
+      interpreter are not at {{ transcriber_backend_dir }}. Deploy the backend again, or name its folder with
+      backend_code_dir.
+  when: >-
+    transcriber_traces.results | default([]) | selectattr('stat', 'defined')
+    | selectattr('stat.exists') | list | length > 0
+
+- name: "Transcriber store | A host without the backend has no store"
+  ansible.builtin.set_fact:
+    transcriber_places:
+      db_name: transcriber.db
+      stores: []
+      database: null
+      database_has_rows: false
+      uploads: null
+      configured: []
+      protected: []
+      databases: []
+      corrupt: []
+  when: transcriber_code.results | rejectattr('stat.exists') | list | length > 0
+
+- name: "Transcriber store | Ask the deployed backend where the store is"
+  when: transcriber_code.results | rejectattr('stat.exists') | list | length == 0
+  block:
+    # The locator reads the .env itself: no shell runs it.
+    - name: "Transcriber store | Run the locator as the service user"
+      ansible.builtin.command:
+        argv:
+          - venv/bin/python
+          - "-"
+        chdir: "{{ transcriber_backend_dir }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/_shared/files/transcriber_store_locate.py') }}"
+      become: true
+      become_user: "{{ transcriber_service_user }}"
+      environment:
+        PYTHONPATH: "{{ transcriber_backend_dir }}:{{ transcriber_backend_dir | dirname }}"
+      register: transcriber_locate
+      changed_when: false
+      check_mode: false  # it only reads, and a check run needs its answer
+
+    - name: "Transcriber store | Read the answer"
+      ansible.builtin.set_fact:
+        transcriber_places: "{{ transcriber_locate.stdout_lines | last | from_json }}"

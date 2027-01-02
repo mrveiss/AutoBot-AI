@@ -1319,7 +1319,7 @@ class NPUSemanticSearch(ReaderScopedSearchMixin):
 
         try:
             collection = self.collections["code"]
-            count = collection.count()
+            count = await asyncio.to_thread(collection.count)
             return {
                 "available": True,
                 "collection_name": self.collection_names["code"],

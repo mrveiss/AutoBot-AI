@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""TestClient behaviour tests for the ``api.terminal_tools`` routes mounted under ``api.terminal`` (#22754).
+"""TestClient behaviour tests for the ``api.terminal_tools`` routes as the registry mounts them (#22754).
 
 Replaces the ``inspect.getsource`` assertions on ``install_tool``, ``check_tool_installed``, ``validate_command`` and
 ``get_package_managers`` in ``TestBatch56`` and ``TestBatch57TerminalMigrations``. Those tests imported the handlers
-from ``api.terminal``, which stopped exporting them when they moved to ``api/terminal_tools.py`` (#185); the routes are
-still served under ``/terminal/`` by ``api.terminal.router``, with ``error_code_prefix="TERMINAL_TOOLS"``. The system
+from ``api.terminal``, which stopped exporting them when they moved to ``api/terminal_tools.py`` (#185). The router is
+mounted at ``/api`` by the terminal registry alone (#24397), with ``error_code_prefix="TERMINAL_TOOLS"``. The system
 command agent is a double, so no package is installed and no command is run.
 """
 
@@ -20,12 +20,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from api import terminal as terminal_api
-from tests._behaviour_app import LEAK, assert_error_envelope
-from tests._terminal_behaviour_doubles import BASE, terminal_client
+from api import terminal_tools as terminal_tools_api
+from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _error = partial(assert_error_envelope, prefix="TERMINAL_TOOLS")  # error_code_prefix on the four tool handlers
-_TOOLS = f"{BASE}/terminal"
+_TOOLS = "/api"
 _MANAGERS = {"apt": {"install": "apt install"}, "dnf": {"install": "dnf install"}}
 
 
@@ -50,7 +49,11 @@ def agent(monkeypatch) -> SimpleNamespace:
 
 @pytest.fixture
 def client(agent):
-    return terminal_client(terminal_api.router)
+    gates = {
+        terminal_tools_api.check_admin_permission: lambda: True,
+        terminal_tools_api.require_ws_terminal: lambda: None,
+    }
+    return behaviour_client(build_app(terminal_tools_api.router, _TOOLS, gates))
 
 
 _ROUTES = [

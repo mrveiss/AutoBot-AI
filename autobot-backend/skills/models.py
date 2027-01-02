@@ -87,7 +87,7 @@ class SkillRepo(SkillsBase):
 
 
 class SkillApproval(SkillsBase):
-    """Approval workflow record for a skill promotion request."""
+    """Older skill approval requests: read, never written. New ones are rows of ``approvals`` (#13421)."""
 
     __tablename__ = "skill_approvals"
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))

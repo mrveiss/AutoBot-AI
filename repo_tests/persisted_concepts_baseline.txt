@@ -68,7 +68,6 @@ process autobot-backend/chat_history/session_lease.py:_local_holder
 process autobot-backend/chat_history/session_lease.py:_local_waiters
 process autobot-backend/chat_workflow/attachment_extract.py:_cache
 process autobot-backend/chat_workflow/tool_timing.py:_open_calls
-process autobot-backend/chat_workflow/vision_capability.py:_cache
 process autobot-backend/code_analysis/src/anti_pattern_detector.py:_AST_CACHE
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ConversationIntentClassifier._compiled_patterns
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ResponseClassifier._compiled_patterns
@@ -160,8 +159,6 @@ process autobot-backend/metrics/workflow_metrics.py:WorkflowMetricsCollector.ste
 process autobot-backend/middleware/manager.py:ExtensionManager._extension_map
 process autobot-backend/middleware/manager.py:ExtensionManager.extensions
 process autobot-backend/middleware/service_auth_enforcement.py:_failed_auth_tracker
-process autobot-backend/modern_ai_integration.py:ModernAIIntegration.providers
-process autobot-backend/modern_ai_integration.py:ModernAIIntegration.request_history
 process autobot-backend/orchestration/agent_registry.py:AgentCapabilityRegistry._agents
 process autobot-backend/patterns/conversation_patterns.py:ConversationPatterns.patterns
 process autobot-backend/phase_progression_manager.py:PhaseProgressionManager.current_capabilities
@@ -600,8 +597,6 @@ redis autobot:workflow_share:*
 redis autobot:workflow_share_idx:*
 redis autobot:workspace:*:meta
 redis autobot:workspace:*:snapshots
-redis autoresearch:approval:pending:*:*
-redis autoresearch:approval:status:*:*
 redis autoresearch:archive:*
 redis autoresearch:prompt_opt:session:*
 redis autoresearch:prompt_review:*:*
@@ -725,9 +720,6 @@ redis manual_mcp:doc_index
 redis manual_mcp:man:*:*
 redis marketplace:catalog
 redis marketplace:installed:*
-redis mcp:token:by_secret:*
-redis mcp:token:id:*
-redis mcp:tokens:index
 redis mcp_approval_grant:spent:*
 redis mcp_bridge:enabled:*
 redis mcp_external_server:*
