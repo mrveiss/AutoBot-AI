@@ -37,7 +37,7 @@ cd ansible
 # 1. Test connectivity
 ansible all -i inventory/production.yml -m ping --ask-pass
 
-# 2. Setup VMs (expand LVM, set hostnames)
+# 2. Setup VMs (set hostnames; grow the root volume to each host's vm_resources.disk_gb, if set)
 ./deploy-native.sh --setup-vms --ask-pass
 
 # 3. Deploy all native services  
