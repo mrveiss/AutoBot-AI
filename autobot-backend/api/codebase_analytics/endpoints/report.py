@@ -1528,9 +1528,8 @@ async def _get_cross_language_analysis(
     try:
         detector = CrossLanguagePatternDetector(
             project_root=str(project_root),
-            use_llm=True,
-            use_cache=True,
             source_id=source_id,
+            scan_limit_s=TIMEOUT_HTTP_LONG,  # the wait below; LLM and cache are on by default
         )
 
         analysis = await asyncio.wait_for(

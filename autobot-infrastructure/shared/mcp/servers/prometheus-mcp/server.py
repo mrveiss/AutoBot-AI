@@ -36,6 +36,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[5]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from autobot_shared.http_client import close_http_client, get_http_client  # noqa: E402
 from autobot_shared.monitoring.prometheus_query import query_instant, query_range_series  # noqa: E402
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 
@@ -371,52 +372,56 @@ async def list_available_metrics(filter_pattern: str) -> List[TextContent]:
 
     # Query label values for __name__ (all metric names)
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(f"{PROMETHEUS_URL}/api/v1/label/__name__/values", timeout=10) as response:
-                if response.status != 200:
-                    raise RuntimeError("Prometheus did not return the list of metrics")
+        async with get_http_client().tracked_request(
+            "GET",
+            f"{PROMETHEUS_URL}/api/v1/label/__name__/values",
+            timeout=aiohttp.ClientTimeout(total=10),
+            suppress_error_log=True,  # the failure reaches the caller as a tool error
+        ) as response:
+            if response.status != 200:
+                raise RuntimeError("Prometheus did not return the list of metrics")
 
-                data = await response.json()
-                if data.get("status") != "success":
-                    raise RuntimeError("Prometheus did not return the list of metrics")
+            data = await response.json()
+            if data.get("status") != "success":
+                raise RuntimeError("Prometheus did not return the list of metrics")
 
-                metrics = data.get("data", [])
+            metrics = data.get("data", [])
 
-                # Filter if pattern provided
-                if filter_pattern:
-                    metrics = [m for m in metrics if filter_pattern in m]
+            # Filter if pattern provided
+            if filter_pattern:
+                metrics = [m for m in metrics if filter_pattern in m]
 
-                # Categorize metrics
-                autobot_metrics = [m for m in metrics if m.startswith("autobot_")]
-                node_metrics = [m for m in metrics if m.startswith("node_")]
-                other_metrics = [m for m in metrics if not m.startswith("autobot_") and not m.startswith("node_")]
+            # Categorize metrics
+            autobot_metrics = [m for m in metrics if m.startswith("autobot_")]
+            node_metrics = [m for m in metrics if m.startswith("node_")]
+            other_metrics = [m for m in metrics if not m.startswith("autobot_") and not m.startswith("node_")]
 
-                output = "Available Prometheus Metrics\n" + "=" * 50 + "\n\n"
+            output = "Available Prometheus Metrics\n" + "=" * 50 + "\n\n"
 
-                if autobot_metrics:
-                    output += f"AutoBot Metrics ({len(autobot_metrics)}):\n"
-                    for metric in sorted(autobot_metrics)[:20]:
-                        output += f"  - {metric}\n"
-                    if len(autobot_metrics) > 20:
-                        output += f"  ... and {len(autobot_metrics) - 20} more\n"
-                    output += "\n"
+            if autobot_metrics:
+                output += f"AutoBot Metrics ({len(autobot_metrics)}):\n"
+                for metric in sorted(autobot_metrics)[:20]:
+                    output += f"  - {metric}\n"
+                if len(autobot_metrics) > 20:
+                    output += f"  ... and {len(autobot_metrics) - 20} more\n"
+                output += "\n"
 
-                if node_metrics:
-                    output += f"Node/System Metrics ({len(node_metrics)}):\n"
-                    for metric in sorted(node_metrics)[:20]:
-                        output += f"  - {metric}\n"
-                    if len(node_metrics) > 20:
-                        output += f"  ... and {len(node_metrics) - 20} more\n"
-                    output += "\n"
+            if node_metrics:
+                output += f"Node/System Metrics ({len(node_metrics)}):\n"
+                for metric in sorted(node_metrics)[:20]:
+                    output += f"  - {metric}\n"
+                if len(node_metrics) > 20:
+                    output += f"  ... and {len(node_metrics) - 20} more\n"
+                output += "\n"
 
-                if other_metrics and not filter_pattern:
-                    output += f"Other Metrics ({len(other_metrics)}):\n"
-                    for metric in sorted(other_metrics)[:10]:
-                        output += f"  - {metric}\n"
-                    if len(other_metrics) > 10:
-                        output += f"  ... and {len(other_metrics) - 10} more\n"
+            if other_metrics and not filter_pattern:
+                output += f"Other Metrics ({len(other_metrics)}):\n"
+                for metric in sorted(other_metrics)[:10]:
+                    output += f"  - {metric}\n"
+                if len(other_metrics) > 10:
+                    output += f"  ... and {len(other_metrics) - 10} more\n"
 
-                return [TextContent(type="text", text=output)]
+            return [TextContent(type="text", text=output)]
 
     except Exception as e:
         raise RuntimeError(f"Error fetching metrics: {e}") from e
@@ -480,8 +485,11 @@ app = Server(
 
 async def main():
     """Run the MCP server."""
-    async with stdio_server() as (read_stream, write_stream):
-        await app.run(read_stream, write_stream, app.create_initialization_options())
+    try:
+        async with stdio_server() as (read_stream, write_stream):
+            await app.run(read_stream, write_stream, app.create_initialization_options())
+    finally:
+        await close_http_client()
 
 
 if __name__ == "__main__":

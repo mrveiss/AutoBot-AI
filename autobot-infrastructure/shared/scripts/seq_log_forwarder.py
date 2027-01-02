@@ -31,6 +31,7 @@ import aiohttp
 # `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
+from autobot_shared.http_client import close_http_client, get_http_client  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
 from autobot_shared.ssot_log_viewer import log_viewer_url, log_viewer_url_for_credentials  # noqa: E402
 
@@ -70,18 +71,20 @@ class SeqLogForwarder:
             headers["X-Seq-ApiKey"] = self.api_key
 
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    f"{self.seq_url}/api/events/raw",
-                    data=json.dumps(log_entry) + "\n",
-                    headers=headers,
-                    allow_redirects=False,  # another host would get the key
-                ) as response:
-                    if response.status == 201:
-                        return True
-                    else:
-                        logger.error(f"Failed to send log to Seq: {response.status}")
-                        return False
+            async with get_http_client().tracked_request(
+                "POST",
+                f"{self.seq_url}/api/events/raw",
+                data=json.dumps(log_entry) + "\n",
+                headers=headers,
+                allow_redirects=False,  # another host would get the key
+                timeout=aiohttp.client.DEFAULT_TIMEOUT,  # not the pool's shorter one
+                suppress_error_log=True,  # logged below
+            ) as response:
+                if response.status == 201:
+                    return True
+                else:
+                    logger.error(f"Failed to send log to Seq: {response.status}")
+                    return False
         except Exception as e:
             logger.error(f"Error sending log to Seq: {e}")
             return False
@@ -275,14 +278,18 @@ class SeqLogForwarder:
     async def check_seq_connection(self):
         """Check if Seq is accessible."""
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(f"{self.seq_url}/api") as response:
-                    if response.status == 200:
-                        logger.info("✅ Seq is accessible")
-                        return True
-                    else:
-                        logger.warning(f"⚠️  Seq returned status: {response.status}")
-                        return False
+            async with get_http_client().tracked_request(
+                "GET",
+                f"{self.seq_url}/api",
+                timeout=aiohttp.client.DEFAULT_TIMEOUT,  # not the pool's shorter one
+                suppress_error_log=True,  # logged below
+            ) as response:
+                if response.status == 200:
+                    logger.info("✅ Seq is accessible")
+                    return True
+                else:
+                    logger.warning(f"⚠️  Seq returned status: {response.status}")
+                    return False
         except Exception as e:
             logger.error(f"❌ Cannot connect to Seq: {e}")
             logger.info(f"   Make sure Seq is running at {self.seq_url}")
@@ -338,6 +345,8 @@ async def main() -> int:
     except Exception as e:
         logger.error(f"❌ Error: {e}")
         return 1
+    finally:
+        await close_http_client()
 
     return 0
 

@@ -294,6 +294,7 @@ async def _post_token(
     timeout = aiohttp.ClientTimeout(total=_TOKEN_REQUEST_TIMEOUT)
     session_kwargs: dict = {"timeout": timeout, **({"connector": connector} if connector is not None else {})}
     try:
+        # raw-session: may carry an SSRF-pinned connector; the pooled session cannot take one per request
         async with aiohttp.ClientSession(**session_kwargs) as session:
             return await _send_token_request(session, token_url, payload, provider, headers)
     except TimeoutError as exc:  # the total limit above raises this, not always an aiohttp.ClientError

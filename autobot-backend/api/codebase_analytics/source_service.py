@@ -8,9 +8,13 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+from fastapi import HTTPException, Request
+
 from autobot_shared.async_compat import fire_and_forget, pending_background_tasks
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import SecretType
+from security.secrets_store_reader import secret_log_ref
 
 from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
 from .source_paths import make_clone_path
@@ -25,6 +29,48 @@ SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_GRAPH_PURGE_TIMEO
 # the unit's TimeoutStopSec (45 s default) leaves is shared by this wait and every other shutdown step: keep it short.
 SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 5.0)
 _CLEANUP_TASK_PREFIX = "source-delete-cleanup-"
+
+# One refusal for every credential a source may not store: the answer does not say which rule it was (#24471).
+SOURCE_CREDENTIAL_REFUSED_CODE = "source_credential_refused"
+_SOURCE_CREDENTIAL_REFUSED_MESSAGE = "The selected credential cannot be used for this source."
+_CLONE_CREDENTIAL_TYPES = frozenset({SecretType.TOKEN.value, SecretType.API_KEY.value})
+
+
+async def require_usable_source_credential(credential_id: str | None, http_request: Request) -> None:
+    """A repository's credential is checked before it is stored on a code source (#24471).
+
+    The caller must pass the rule of the secrets read routes (``check_admin_permission``, then the store's own
+    chat-scope refusal), and the entry must be a token or an API key in the store a sync reads. No credential, no check.
+    """
+    if not credential_id:
+        return
+    reason = await _source_credential_refusal(credential_id, http_request)
+    if reason is None:
+        return
+    logger.warning("Refused a source credential (ref: %s): %s", secret_log_ref(credential_id), reason)
+    detail = {"code": SOURCE_CREDENTIAL_REFUSED_CODE, "message": _SOURCE_CREDENTIAL_REFUSED_MESSAGE}
+    raise HTTPException(status_code=400, detail=detail)
+
+
+async def _source_credential_refusal(credential_id: str, http_request: Request) -> str | None:
+    """Why *credential_id* is refused, for the server log only; None when it may be stored."""
+    from api.secrets import secrets_manager  # noqa: PLC0415
+    from auth_middleware import check_admin_permission  # noqa: PLC0415
+
+    try:
+        await check_admin_permission(http_request)  # first: a refused caller learns nothing from a lookup
+        secret = await asyncio.to_thread(secrets_manager.get_secret, credential_id)
+    except HTTPException as exc:
+        if exc.status_code not in (401, 403):
+            raise
+        return "the caller may not read secrets"
+    except PermissionError:
+        return "the store refused the read (chat-scoped entry)"
+    if secret is None:
+        return "no such entry"
+    if secret.get("type") not in _CLONE_CREDENTIAL_TYPES:
+        return "the entry is not a token or an API key"
+    return None
 
 
 async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = None) -> bool:
@@ -174,6 +220,7 @@ async def create_github_source(
     name: str,
     repo: str,
     credential_id: str | None,
+    http_request: Request,
     branch: str = "main",
     owner_id: str | None = None,
     access: SourceAccess = SourceAccess.PRIVATE,
@@ -183,7 +230,9 @@ async def create_github_source(
 
     Extracted from endpoints/sources.py::create_code_source (#11129) so the
     LLC project layer can create a CodeSource without going through HTTP.
+    *http_request* names the caller the credential is checked for (#24471).
     """
+    await require_usable_source_credential(credential_id, http_request)
     source = CodeSource(
         name=name,
         source_type=SourceType.GITHUB,
