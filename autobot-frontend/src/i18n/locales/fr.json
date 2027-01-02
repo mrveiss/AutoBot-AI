@@ -801,6 +801,8 @@
     "confirmDeleteVoice": "Supprimer la voix « {name} » ?",
     "languageVoicesActive": "Voix {count} spécifiques à la langue configurées",
     "confirmDeleteVoiceTitle": "Supprimer le profil vocal",
+    "voiceNotOffered": "Cette voix ne vous est pas proposée, la voix par défaut est donc utilisée.",
+    "speechNotPermitted": "Votre compte n'est pas autorisé à utiliser la parole.",
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "speech": {
       "url": "un lien",
@@ -1527,7 +1529,9 @@
         "cancel": "Annuler",
         "saving": "Enregistrement...",
         "namePlaceholder": "Saisir le nom de la source",
-        "branchPlaceholder": "Saisir la branche"
+        "branchPlaceholder": "Saisir la branche",
+        "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source.",
+        "saveFailed": "Échec de l'enregistrement : {error}"
       }
     },
     "codeQuality": {
@@ -5116,7 +5120,8 @@
       "detachError": "Échec du détachement du dépôt.",
       "syncError": "Échec du déclenchement de la synchronisation.",
       "syncSuccess": "Synchronisation démarrée.",
-      "copyClonePath": "Copier le chemin de l'espace de travail"
+      "copyClonePath": "Copier le chemin de l'espace de travail",
+      "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source."
     },
     "lifecycle": {
       "active": "Actif",

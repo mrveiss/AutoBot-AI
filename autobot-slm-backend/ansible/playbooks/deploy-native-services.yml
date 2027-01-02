@@ -6,6 +6,7 @@
 
 - name: Prepare All VMs
   hosts: all
+  tags: [frontend, npu]  # a tagged run needs the service user and folders too
   become: true
   gather_facts: true
 
@@ -19,45 +20,49 @@
     deployed_src_root: "{{ autobot.base_dir }}/src"
 
   tasks:
-    - name: Install common packages
-      apt:
-        name:
-          - curl
-          - wget
-          - git
-          - vim
-          - htop
-          - python3
-          - python3-pip
-          - python3-venv
-          - systemd
-          - nginx
-          - supervisor
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
+    # #24343: a tagged run (`--tags npu`) prepares the hosts of that group only, never every node.
+    - name: Prepare the hosts this run installs on
+      when: "'all' in ansible_run_tags or group_names | intersect(ansible_run_tags) | length > 0"
+      block:
+        - name: Install common packages
+          apt:
+            name:
+              - curl
+              - wget
+              - git
+              - vim
+              - htop
+              - python3
+              - python3-pip
+              - python3-venv
+              - systemd
+              - nginx
+              - supervisor
+            state: present
+            update_cache: true
+            cache_valid_time: 3600
 
-    - name: Create autobot service user
-      user:
-        name: autobot-service
-        system: true
-        shell: /bin/bash
-        home: "{{ autobot.base_dir }}"
-        create_home: true
+        - name: Create autobot service user
+          user:
+            name: autobot-service
+            system: true
+            shell: /bin/bash
+            home: "{{ autobot.base_dir }}"
+            create_home: true
 
-    - name: Create service directories
-      file:
-        path: "{{ item }}"
-        state: directory
-        owner: autobot-service
-        group: autobot-service
-        mode: '0755'
-      loop:
-        - "{{ autobot.base_dir }}"
-        - "{{ autobot.base_dir }}/logs"
-        - "{{ autobot.base_dir }}/data"
-        - "{{ autobot.base_dir }}/config"
-        - /var/log/autobot
+        - name: Create service directories
+          file:
+            path: "{{ item }}"
+            state: directory
+            owner: autobot-service
+            group: autobot-service
+            mode: '0755'
+          loop:
+            - "{{ autobot.base_dir }}"
+            - "{{ autobot.base_dir }}/logs"
+            - "{{ autobot.base_dir }}/data"
+            - "{{ autobot.base_dir }}/config"
+            - /var/log/autobot
 
 # Deploy Redis Stack natively on VM3 (Database VM)
 - name: Deploy Redis Stack Natively
@@ -241,6 +246,7 @@
 # Deploy Frontend natively on VM1
 - name: Deploy Frontend Natively
   hosts: frontend
+  tags: [frontend]
   become: true
   vars: *deploy_paths
 
@@ -248,6 +254,8 @@
     - name: Install Node.js
       ansible.builtin.include_role:
         name: nodejs
+        apply:
+          tags: [frontend]
 
     - name: Copy frontend source files from deployment directory
       copy:
@@ -374,47 +382,11 @@
 # Deploy NPU Worker natively on VM2 with hardware acceleration
 - name: Deploy NPU Worker Service Natively
   hosts: npu
+  tags: [npu]
   become: true
-
-  vars:
-    <<: *deploy_paths
-    # Matches roles/npu-worker's npu_install_dir (#13746) so the role-based and
-    # playbook-based NPU paths build the same venv rather than two.
-    npu_venv: "{{ autobot.base_dir }}/autobot-npu-worker/venv"
+  vars: *deploy_paths
 
   tasks:
-    # #13747: was pinned to 3.11 on the premise that OpenVINO ships no 3.14
-    # wheels (#10877). Measured 2026-08-08: openvino 2026.3.0, torch 2.13.0 and
-    # numpy 2.5.1 all publish cp314, and autobot-npu-worker/requirements.txt
-    # resolves cleanly on 3.14. The NPU worker now matches the rest of the fleet.
-    - name: Install Python dependencies for NPU Worker
-      apt:
-        name:
-          - python3.14
-          - python3.14-venv
-          - python3.14-dev
-          - build-essential
-          - pkg-config
-          - libssl-dev
-          - libffi-dev
-          - cmake
-          - ninja-build
-          - intel-opencl-icd
-          - level-zero
-          # autobot-npu-worker/requirements.txt builds pillow from source (#23594, #23538 review): the same
-          # prerequisites as roles/npu-worker's main.yml, installed before the manifest below.
-          - python3-dev
-          - git
-          - pkgconf  # without it pillow's build silently skips libtiff
-          - libjpeg-dev
-          - zlib1g-dev
-          - libwebp-dev
-          - libtiff-dev
-          - libfreetype-dev
-          - liblcms2-dev
-          - libopenjp2-7-dev
-        state: present
-
     - name: Install Intel graphics drivers and NPU runtime
       shell: |
         wget -qO - https://repositories.intel.com/graphics/intel-graphics.key | apt-key add -
@@ -423,6 +395,15 @@
         apt install -y intel-level-zero-gpu intel-media-va-driver-non-free intel-media-driver
       args:
         creates: /etc/apt/sources.list.d/intel-graphics.list
+
+    # roles/npu-worker does not install these: level-zero is not in Ubuntu's archive, which the role relies on.
+    - name: Install the OpenCL and Level Zero runtime for NPU Worker
+      apt:
+        name:
+          - intel-opencl-icd
+          - level-zero
+        state: present
+        update_cache: true
 
     - name: Copy AutoBot source code for NPU Worker
       synchronize:
@@ -443,163 +424,33 @@
         group: autobot-service
         recurse: true
 
-    # #13746: this built /opt/autobot/venv — the same path the aiml play builds
-    # with python3.14 and roles/backend_services builds with python3.14. On a
-    # co-located host the last producer wins and rewrites pyvenv.cfg over
-    # site-packages built by the other interpreter; the failure is a native
-    # ImportError at worker startup, so the deploy still reports success.
-    # roles/npu-worker already uses its own {{ npu_install_dir }}/venv — this
-    # matches it.
-    #
-    # #13747: the interpreter is now 3.14, matching the rest of the fleet. This
-    # task is what makes the move safe on an already-deployed box — it detects
-    # the existing 3.11 venv as wrong-version and removes it, so 3.11-built
-    # OpenVINO binaries are never carried into a 3.14 venv.
-    - name: Enforce the target interpreter on any existing NPU venv
+    - name: Create the shared group the NPU worker's account joins
+      group:
+        name: "{{ autobot.group }}"
+        system: true
+
+    # As the common role creates it; the NPU role gives its shared log folder to this user.
+    - name: Create the autobot user
+      user:
+        name: "{{ autobot.user }}"
+        group: "{{ autobot.group }}"
+        comment: "AutoBot Service User"
+        home: "{{ autobot.home_dir }}"
+        shell: /bin/bash
+        create_home: true
+
+    # #24343: the worker, its venv, unit and firewall rule come from roles/npu-worker, the one definition
+    # the normal deploy uses. This play wrote its own unit for a module that does not exist.
+    - name: Install the NPU worker through its role
       ansible.builtin.include_role:
-        name: python_interpreter
-        tasks_from: ensure_venv_version
+        name: npu-worker
+        apply:
+          tags: [npu]
       vars:
-        venv_path: "{{ npu_venv }}"
-        venv_python: python3.14
-
-    - name: Create Python virtual environment for NPU Worker
-      shell: "python3.14 -m venv {{ npu_venv }}"
-      args:
-        creates: "{{ npu_venv }}/bin/activate"
-      become_user: autobot-service
-
-    # #13744: this read docker/npu-worker/requirements.txt, a path that has
-    # never existed in the repo, so the documented native NPU deploy
-    # (SERVICE_MANAGEMENT.md: `--tags npu`) could not install anything.
-    # autobot-npu-worker/ is the native source tree — the sibling under
-    # autobot-infrastructure/.../docker/ is the container recipe, and carries
-    # the whole web stack this play installs separately. The file's relative
-    # `-e ../autobot_shared` and `-c ../constraints/shared.txt` resolve because
-    # the task above syncs the full source tree to /opt/autobot/src/.
-    #
-    # #15671: `-c` is stated here as well as inside the manifest. The file's own
-    # `-c ../constraints/shared.txt` resolves to the same path from
-    # /opt/autobot/src, but it was the ONLY thing applying the shared pins on
-    # this play, and roles/npu-worker states the constraints at the task. One
-    # shape on both paths, so a reader of either sees the pins being applied.
-    # #15733: the manifest opens with `-e ../autobot_shared`, which pip
-    # resolves against the CWD, not the file it is written in. Without
-    # `chdir` this ran from the remote user's home rather than
-    # `{{ deployed_src_root }}/autobot-npu-worker`, and the install was
-    # refused -- the same failure shape roles/npu-worker/tasks/main.yml hit.
-    #
-    # #16641: `virtualenv_python:` alone only applies when
-    # `virtualenv_command:` names the standalone `virtualenv` tool -- it is
-    # silently ignored for `-m venv`, and without either, pip falls back to
-    # shelling out to `virtualenv` itself, absent from these hosts.
-    # `virtualenv_command:` below matches the interpreter the "Create Python
-    # virtual environment for NPU Worker" task above already targets.
-    - name: Install NPU Worker dependencies from its manifest
-      pip:
-        requirements: "{{ deployed_src_root }}/autobot-npu-worker/requirements.txt"
-        virtualenv: "{{ npu_venv }}"
-        virtualenv_command: "python3.14 -m venv"
-        chdir: "{{ deployed_src_root }}/autobot-npu-worker"
-        extra_args: "--timeout 120 -c {{ deployed_src_root }}/constraints/shared.txt"
-      become_user: autobot-service
-      environment:
-        PIP_DEFAULT_TIMEOUT: "120"
-      timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
-
-    # #15671: the "Install OpenVINO runtime for NPU Worker" task that used to
-    # sit here is gone. It re-installed openvino as
-    # `openvino[pytorch,tensorflow]` immediately after the manifest install
-    # above, which is why the same venv held a different openvino depending on
-    # whether this play or roles/npu-worker had run last.
-    #
-    # openvino declares no extras at all -- its metadata carries `numpy` and
-    # `openvino-telemetry` and nothing conditional -- so pip warned and ignored
-    # those two names on every run. They were `openvino-dev`'s extras, carried
-    # over when #14452 dropped that deprecated meta-package (#14447/#14449/
-    # #14453 record the same backtrack in the role). The manifest above states
-    # `openvino` bare against constraints/shared.txt, which is the whole of
-    # what the removed task achieved, so the extras question is now settled in
-    # exactly one place.
-
-    - name: Create NPU Worker configuration
-      template:
-        content: |
-          [hardware]
-          enable_npu = true
-          enable_gpu = true
-          openvino_device = AUTO
-          npu_priority = high
-          gpu_fallback = true
-          device_cache_dir = {{ autobot.base_dir }}/data/device_cache
-
-          [server]
-          host = 0.0.0.0
-          port = 8081
-          workers = 2
-
-          [performance]
-          inference_threads = 2
-          batch_size = 1
-          precision = FP16
-          cache_models = true
-
-          [monitoring]
-          log_device_usage = true
-          performance_metrics = true
-          temperature_monitoring = true
-        dest: "{{ autobot.base_dir }}/config/npu-worker.conf"
-        owner: autobot-service
-        group: autobot-service
-        mode: '0644'
-
-    - name: Create NPU Worker systemd service
-      template:
-        content: |
-          [Unit]
-          Description=AutoBot NPU Worker Service
-          After=network.target
-          Wants=network.target
-
-          [Service]
-          Type=exec
-          User=autobot-service
-          Group=autobot-service
-          WorkingDirectory={{ deployed_src_root }}
-          Environment="PATH={{ npu_venv }}/bin:$PATH"
-          Environment="PYTHONPATH={{ deployed_src_root }}"
-          Environment="OPENVINO_LOG_LEVEL=ERROR"
-          Environment="NPU_LOG_LEVEL=INFO"
-          ExecStart={{ npu_venv }}/bin/python -m src.npu_worker.main
-          Restart=always
-          RestartSec=10
-          StandardOutput=syslog
-          StandardError=syslog
-          SyslogIdentifier=autobot-npu-worker
-
-          # Hardware access permissions
-          SupplementaryGroups=render video
-
-          [Install]
-          WantedBy=multi-user.target
-        dest: /etc/systemd/system/autobot-npu-worker.service
-        backup: true
-
-    - name: Reload systemd daemon for NPU Worker
-      systemd:
-        daemon_reload: true
-
-    - name: Enable and start NPU Worker service
-      systemd:
-        name: autobot-npu-worker
-        enabled: true
-        state: started
-
-    - name: Configure firewall for NPU Worker
-      ufw:
-        rule: allow
-        port: "8081"
-        proto: tcp
+        code_source_dir: "{{ deployed_src_root }}"  # the tree synced above
+        # This play only installs: neither of the role's two clean-up steps removes a folder.
+        host_roles_known: false
+        npu_retire_legacy_dirs: false
 
 
 # Deploy AI Stack natively on VM4
@@ -735,78 +586,20 @@
             model_kind_embedding: "{{ ollama_embedding_model }}"
             model_kind_completion: "{{ ollama_models }}"
 
-    - name: Create AI Stack service
-      copy:
-        content: |
-          [Unit]
-          Description=AutoBot AI Stack
-          After=network.target ollama.service redis-stack-server.service
-          Requires=ollama.service
-
-          [Service]
-          Type=simple
-          User=autobot-service
-          WorkingDirectory={{ deployed_src_root }}
-          ExecStart={{ autobot.base_dir }}/venv/bin/python -m docker.ai-stack.ai_server
-          Environment="AI_SERVER_HOST=0.0.0.0"
-          Environment="AI_SERVER_PORT=8080"
-          Environment="REDIS_HOST={{ redis_host }}"
-          Environment="REDIS_PORT={{ redis_port }}"
-          Environment="REDIS_PASSWORD={{ autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) }}"
-          Environment="REDIS_USERNAME={{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') if autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) else '' }}"
-          Environment="OLLAMA_HOST=http://localhost:11434"
-          Restart=always
-          RestartSec=3
-
-          [Install]
-          WantedBy=multi-user.target
-        dest: /etc/systemd/system/autobot-ai-stack.service
-
-    - name: Create NPU Worker service
-      copy:
-        content: |
-          [Unit]
-          Description=AutoBot NPU Worker
-          After=network.target ollama.service
-
-          [Service]
-          Type=simple
-          User=autobot-service
-          WorkingDirectory={{ deployed_src_root }}
-          ExecStart={{ autobot.base_dir }}/venv/bin/python -m docker.npu-worker.npu_worker
-          Environment="NPU_SERVER_HOST=0.0.0.0"
-          Environment="NPU_SERVER_PORT=8081"
-          Environment="REDIS_HOST={{ redis_host }}"
-          Environment="REDIS_PORT={{ redis_port }}"
-          Environment="REDIS_PASSWORD={{ autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) }}"
-          Environment="REDIS_USERNAME={{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') if autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) else '' }}"
-          Environment="DEVICE=CPU"
-          Restart=always
-          RestartSec=3
-
-          [Install]
-          WantedBy=multi-user.target
-        dest: /etc/systemd/system/autobot-npu-worker.service
-
-    - name: Start AI services
-      systemd:
-        name: "{{ item }}"
-        enabled: true
-        state: started
-        daemon_reload: true
-      loop:
-        - autobot-ai-stack
-        - autobot-npu-worker
+    # #24343: no AI Stack or NPU unit is written here: the two this play wrote started modules that do not
+    # exist. roles/ai-stack installs the AI Stack service and runs it with the backend's venv, which a
+    # node of this play does not have; roles/npu-worker installs the NPU worker (the play above).
+    - name: Say where the AI Stack service comes from
+      debug:
+        msg: >-
+          This playbook installs Ollama only. The AI Stack service is installed by the ai-stack role
+          (setup-ai-stack.yml or role provisioning) on a node that also has the backend.
 
     - name: Configure firewall for AI services
       ufw:
         rule: allow
-        port: "{{ item }}"
+        port: "11434"  # Ollama
         proto: tcp
-      loop:
-        - '8080'   # AI Stack
-        - '8081'   # NPU Worker
-        - '11434'  # Ollama
 
 
 # Deploy Browser Service natively on VM5
@@ -869,18 +662,39 @@
         autobot_shared_manifests_staged: true
         browser_constraints_file: "{{ deployed_src_root }}/constraints/shared.txt"
 
+    # #24343: systemd hands `&` to Xvfb as an argument, so the old ExecStartPre line never gave a display.
+    - name: Create the virtual display service
+      copy:
+        content: |
+          [Unit]
+          Description=AutoBot Browser Display
+          After=network.target
+          StartLimitIntervalSec=120
+          StartLimitBurst=5
+
+          [Service]
+          Type=simple
+          User=autobot-service
+          ExecStart=/usr/bin/Xvfb :99 -screen 0 1920x1080x24
+          Restart=on-failure
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/autobot-browser-display.service
+
     - name: Create Playwright service
       copy:
         content: |
           [Unit]
           Description=AutoBot Browser Service
-          After=network.target
+          After=network.target autobot-browser-display.service
+          Requires=autobot-browser-display.service
 
           [Service]
           Type=simple
           User=autobot-service
           WorkingDirectory={{ deployed_src_root }}
-          ExecStartPre=/usr/bin/Xvfb :99 -screen 0 1920x1080x24 &
           ExecStart=/usr/bin/node {{ deployed_src_root }}/autobot-browser-worker/playwright-server.js
           Environment="PLAYWRIGHT_PORT={{ browser_port }}"
           Environment="DISPLAY=:99"
@@ -919,6 +733,7 @@
         state: started
         daemon_reload: true
       loop:
+        - autobot-browser-display
         - autobot-browser
         - vnc-server
 
@@ -953,9 +768,8 @@
             - redisinsight
           'autobot-aiml':
             - ollama
-            - autobot-ai-stack
-            - autobot-npu-worker
           'autobot-browser':
+            - autobot-browser-display
             - autobot-browser
             - vnc-server
 
@@ -971,9 +785,6 @@
             - { url: 'http://localhost', name: 'Frontend' }
           'autobot-database':
             - { url: "http://localhost:{{ hostvars[groups['database'][0]]['_redis_insight_port'] | default('') }}", name: 'RedisInsight' }
-          'autobot-aiml':
-            - { url: 'http://localhost:8080/health', name: 'AI Stack', expected_status: [200, 404] }
-            - { url: 'http://localhost:8081/health', name: 'NPU Worker', expected_status: [200, 404] }
           'autobot-browser':
             - { url: 'http://localhost:{{ browser_port }}/health', name: 'Browser Service', expected_status: [200, 404] }
       ignore_errors: true

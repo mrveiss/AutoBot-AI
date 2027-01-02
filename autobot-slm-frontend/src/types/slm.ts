@@ -23,11 +23,10 @@ export type NodeStatus = components['schemas']['NodeStatus']
 /**
  * Role names the SLM fleet can assign.
  *
- * Mirror of `DEFAULT_ROLES` in
- * autobot-slm-backend/services/role_registry.py:416 — the registry is the
- * source of truth and `constants/node-roles.ts` carries the matching metadata.
- * `'docker'` (`_INFRA_ROLES`, role_registry.py:372) was missing from this union
- * until #13138; `GET /deployments/roles` has always returned it.
+ * Mirror of `DEFAULT_ROLES` in autobot-slm-backend/services/role_registry.py, the
+ * source of truth; `constants/node-roles.ts` carries the matching metadata. The
+ * generated API types give `role_name` as `string`, so the list is written here and
+ * `repo_tests/slm_node_roles_parity_13072_test.py` fails when the two differ.
  */
 export type NodeRole =
   | 'slm-backend'

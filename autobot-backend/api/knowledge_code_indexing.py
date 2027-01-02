@@ -130,7 +130,8 @@ async def _init_indexer(task_id: str, source_id: str):
     # #17254: its OWN collection, not doc_svc's — rationale at the accessor.
     from api.codebase_analytics.storage import require_code_graph_collection
 
-    return CodeIndexer(
+    return await asyncio.to_thread(  # the constructor reads the hash cache file (#22621)
+        CodeIndexer,
         collection=await require_code_graph_collection(),
         embed_model=doc_svc._embed_model,
         source_id=source_id,

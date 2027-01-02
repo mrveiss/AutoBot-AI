@@ -15,6 +15,7 @@
  */
 import { useChatStore, type ChatMessage } from '@/stores/useChatStore'
 import { createLogger } from '@/utils/debugUtils'
+import { toWireRiskLevel, type WireRiskLevel } from '@/utils/riskLevel'
 
 const logger = createLogger('useToolCallDetection')
 const TOOL_CALL_REGEX = /<TOOL_CALL\s+name="execute_command"\s+params='({.*?})'>(.*?)<\/TOOL_CALL>/gs
@@ -26,6 +27,19 @@ export interface DetectedToolCall {
   purpose: string
   params: Record<string, unknown>
   terminal_session_id: string | null
+  /** The backend's verdict for this command; absent when it sent none. */
+  riskLevel?: WireRiskLevel
+}
+
+/** The risk the backend classified `command` at, from its approval metadata (#15011). Never derived here. */
+export function findRiskLevel(command: string, message: ChatMessage, recent: ChatMessage[]): WireRiskLevel | undefined {
+  const assistants = recent.filter((m) => m.sender === 'assistant').reverse().slice(0, RECENT_ASSISTANT_MESSAGES)
+  for (const msg of [message, ...assistants]) {
+    if (msg.metadata?.command !== command) continue
+    const level = toWireRiskLevel(msg.metadata.risk_level)
+    if (level) return level
+  }
+  return undefined
 }
 
 /** The session id may sit on a recent streaming chunk instead of the message with the marker. */
@@ -56,6 +70,7 @@ export function useToolCallDetection(emit: (toolCall: DetectedToolCall) => void)
           purpose,
           params,
           terminal_session_id: findTerminalSessionId(message, store.currentMessages),
+          riskLevel: findRiskLevel(params.command, message, store.currentMessages),
         })
       } catch (error) {
         logger.error('Failed to parse TOOL_CALL:', error)

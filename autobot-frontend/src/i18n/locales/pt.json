@@ -820,6 +820,8 @@
     "confirmDeleteVoice": "Excluir voz \"{name}\"?",
     "languageVoicesActive": "Vozes específicas do idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Excluir perfil de voz",
+    "voiceNotOffered": "Essa voz não está disponível para si, por isso é usada a voz predefinida.",
+    "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
     "speech": {
       "url": "um link",
@@ -1366,6 +1368,12 @@
         "complexity": "Complexidade",
         "maintainability": "Manutenibilidade",
         "documentation": "Documentação"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte.",
+        "saveFailed": "Falha ao salvar: {error}"
       }
     }
   },
@@ -4814,7 +4822,8 @@
       "detachError": "Falha ao desanexar o repositório.",
       "syncError": "Falha ao acionar a sincronização.",
       "syncSuccess": "Sincronização iniciada.",
-      "copyClonePath": "Copiar caminho do espaço de trabalho"
+      "copyClonePath": "Copiar caminho do espaço de trabalho",
+      "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte."
     },
     "lifecycle": {
       "active": "Ativo",

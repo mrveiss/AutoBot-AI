@@ -59,7 +59,7 @@ main() {
     echo "• VM1 (${AUTOBOT_FRONTEND_HOST}): Frontend (Vue.js + Nginx)"
     echo "• VM2 (${AUTOBOT_NPU_WORKER_HOST}): NPU Worker + OpenVINO"
     echo "• VM3 (${AUTOBOT_REDIS_HOST}): Redis Stack + RedisInsight"
-    echo "• VM4 (${AUTOBOT_AI_STACK_HOST}): AI Stack + Ollama"
+    echo "• VM4 (${AUTOBOT_AI_STACK_HOST}): Ollama"
     echo "• VM5 (${AUTOBOT_BROWSER_SERVICE_HOST}): Browser + Playwright + VNC"
     echo "========================================================="
     echo
@@ -109,7 +109,6 @@ main() {
     echo "• Terminal: http://${AUTOBOT_BACKEND_HOST}:7681"
     echo "• noVNC Desktop: http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_VNC_PORT:-6080}"
     echo "• RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
-    echo "• AI Stack: http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     echo "========================================================="
     echo
 }
@@ -142,7 +141,7 @@ setup_ssh_keys() {
 setup_vms() {
     log "INFO" "Setting up VM infrastructure..."
     ansible-playbook -i inventory/production.yml playbooks/setup-vm-names-and-lvm.yml --limit "!autobot-host" &>/dev/null
-    log "SUCCESS" "VMs configured with hostnames and expanded LVM"
+    log "SUCCESS" "VMs configured with hostnames and root volume sizes from the inventory"
 }
 
 deploy_services() {
@@ -228,7 +227,6 @@ validate_deployment() {
     local services=(
         "${AUTOBOT_FRONTEND_HOST}:80:Frontend"
         "${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}:Redis"
-        "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}:AI-Stack"
         "${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}:NPU-Worker"
         "${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}:Browser"
     )

@@ -198,6 +198,7 @@ import { useI18n } from 'vue-i18n'
 import { fetchSourceSecrets, saveCodeSource } from '@/composables/analytics/useSourceRegistry'
 import type { RegistrySecret } from '@/composables/analytics/useSourceRegistry'
 import { createLogger } from '@/utils/debugUtils'
+import { isCloneCredential, isCredentialRefusal } from '@/utils/sourceCredential'
 
 const logger = createLogger('AddSourceModal')
 const { t } = useI18n()
@@ -275,7 +276,8 @@ const secretsLoadError = ref<string | null>(null)
 const isEditMode = computed(() => !!props.source)
 
 const filteredSecrets = computed(() =>
-  secrets.value.filter(s => s.type === 'token' || s.type === 'api_key')
+  // The stored one stays listed on edit, so an unchanged source still shows what it uses (#24471).
+  secrets.value.filter(s => isCloneCredential(s) || s.id === props.source?.credential_id)
 )
 
 // ---- API ------------------------------------------------------------------
@@ -356,7 +358,9 @@ async function handleSubmit() {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     logger.error('Save failed:', msg)
-    submitError.value = `Save failed: ${msg}`
+    submitError.value = isCredentialRefusal(err)
+      ? t('analytics.sources.form.credentialRefused')
+      : t('analytics.sources.form.saveFailed', { error: msg })
   } finally {
     submitting.value = false
   }

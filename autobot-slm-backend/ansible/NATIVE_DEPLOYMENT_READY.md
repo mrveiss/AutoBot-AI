@@ -24,7 +24,7 @@ using Hyper-V VMs, one per role, plus a control/backend machine:
 | **Frontend** | `<frontend-ip>` | autobot-frontend | **Vue.js App + Nginx** | autobot-frontend, nginx |
 | **NPU Worker** | `<npu-ip>` | autobot-npu | NPU Worker + OpenVINO | autobot-npu-worker |
 | **Database** | `<database-ip>` | autobot-database | Redis Stack + RedisInsight | redis-stack-server |
-| **AI Stack** | `<aiml-ip>` | autobot-aistack | AI Stack + Ollama | autobot-ai-stack, ollama |
+| **AI Stack** | `<aiml-ip>` | autobot-aistack | Ollama (AI Stack service: `setup-ai-stack.yml`, beside the backend) | ollama |
 | **Browser** | `<browser-ip>` | autobot-browser | Playwright + VNC | autobot-browser, autobot-vnc |
 
 ---
@@ -37,7 +37,7 @@ cd ansible
 # 1. Test connectivity
 ansible all -i inventory/production.yml -m ping --ask-pass
 
-# 2. Setup VMs (expand LVM, set hostnames)
+# 2. Setup VMs (set hostnames; grow the root volume to each host's vm_resources.disk_gb, if set)
 ./deploy-native.sh --setup-vms --ask-pass
 
 # 3. Deploy all native services  
@@ -57,7 +57,6 @@ firefox http://<frontend-ip>
 ### **📊 Service APIs:**
 - **Backend API**: `http://<backend-ip>:8001`
 - **NPU Worker**: `http://<npu-ip>:8081`
-- **AI Stack**: `http://<aiml-ip>:8080`
 - **Browser Service**: `http://<browser-ip>:3000`
 
 ### **🗄️ Data Services:**

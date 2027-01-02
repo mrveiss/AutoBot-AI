@@ -14,7 +14,7 @@ or a callback that runs later) carries no owner. Plugins run in-process and are 
 
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
-from typing import Iterator
+from typing import Callable, Iterator
 
 _registering_plugin: ContextVar[str | None] = ContextVar("registering_plugin", default=None)
 
@@ -27,6 +27,42 @@ def registering_for_plugin(plugin_name: str) -> Iterator[None]:
         yield
     finally:
         _registering_plugin.reset(token)
+
+
+@contextmanager
+def registering_for_host() -> Iterator[None]:
+    """Attribute the block to the base, even when a plugin's code is what reached it (#23844)."""
+    token = _registering_plugin.set(None)
+    try:
+        yield
+    finally:
+        _registering_plugin.reset(token)
+
+
+#: What to undo for a plugin when the host unloads it, for stores this package cannot import (#23844).
+Undo = Callable[[str], None]
+_reversals: dict[str, set[Undo]] = {}
+
+
+def record_reversal(plugin_name: str, undo: Undo) -> None:
+    """Have ``undo(plugin_name)`` run when the host removes what *plugin_name* registered."""
+    _reversals.setdefault(plugin_name, set()).add(undo)
+
+
+def reverse_recorded(plugin_name: str) -> list[Exception]:
+    """Run and forget what was recorded for *plugin_name*, as the base; the errors of those that failed.
+
+    Run as the host, so whichever plugin's code asked for the removal, an owner check cannot refuse it. One
+    failure does not stop the others.
+    """
+    failures: list[Exception] = []
+    with registering_for_host():
+        for undo in _reversals.pop(plugin_name, set()):
+            try:
+                undo(plugin_name)
+            except Exception as exc:  # noqa: BLE001 -- returned to the host, which logs it
+                failures.append(exc)
+    return failures
 
 
 def scope_for(plugin_name: str | None) -> AbstractContextManager[None]:

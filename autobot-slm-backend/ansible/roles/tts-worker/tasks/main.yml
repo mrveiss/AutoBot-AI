@@ -315,14 +315,15 @@
     - _tts_predownload.rc | default(0) == 2
   tags: ['tts', 'model']
 
-# #23316: the watermark packages, only with the switch on (see watermark_packages.yml).
+# #23316: the watermark packages, only with the switch on (see watermark_packages.yml). `deps` as on packages.yml
+# above (#24399): a run that skips it has not read the torch these packages are installed beside.
 - name: "TTS Worker | Install the watermark packages (#23316)"
   ansible.builtin.include_tasks: watermark_packages.yml
   args:
     apply:
-      tags: [tts, packages]
+      tags: [tts, packages, deps]
   when: tts_watermark_enabled | bool
-  tags: ['tts', 'packages']
+  tags: ['tts', 'packages', 'deps']
 
 # #19930: once this run's venv imports, a copy an interrupted update left is out of date.
 - name: "TTS Worker | Clear the venv copies an interrupted update left"
