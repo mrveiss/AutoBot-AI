@@ -19,7 +19,7 @@ import pytest
 from advanced_rag_optimizer import RAGMetrics
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.embedding_model import SEARCH_FAILED_NOTE, SearchFailedError
-from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE, as_llm_messages
+from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE, as_llm_messages, message_type
 from chat_history.turn_projection import project_turn_pairs
 from chat_workflow.answer_sources import attach_answer_proof
 from chat_workflow.knowledge_lookup import FOUND_TEXT, NOTHING_FOUND_TEXT, PARTIAL_TEXT
@@ -399,7 +399,10 @@ async def test_the_whole_turn_stores_the_lookup_and_no_model_reads_it(monkeypatc
     asked = _user(QUESTION)
     assert project_turn_pairs([asked, entry]) == []
     assert [m["content"] for m in as_llm_messages([asked, entry])] == [QUESTION]
-    said = {**entry, "messageType": "response"}  # the type alone keeps it out
+    saved_again = {"sender": "assistant", "text": entry["text"], "metadata": {"message_type": KNOWLEDGE_LOOKUP_TYPE}}
+    assert message_type(saved_again) == KNOWLEDGE_LOOKUP_TYPE  # the page's copy has the type only there
+    assert [m["content"] for m in as_llm_messages([asked, saved_again])] == [QUESTION]
+    said = {**entry, "messageType": "response", "metadata": {}}  # the type alone keeps it out
     assert len(project_turn_pairs([asked, said])) == 1 and len(as_llm_messages([asked, said])) == 2
 
 

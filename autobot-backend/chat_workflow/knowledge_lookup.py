@@ -38,20 +38,13 @@ NOTHING_FOUND_TEXT = "No language model is available, and the knowledge base has
 PARTIAL_TEXT = "Part of the search failed, so these may not be all the passages that match."
 
 
-def is_lookup(message: Dict[str, Any]) -> bool:
-    """Whether a stored message is a lookup, by either of the places that hold its type."""
-    metadata = message.get("metadata")
-    marked = isinstance(metadata, dict) and metadata.get("message_type") == KNOWLEDGE_LOOKUP_TYPE
-    return marked or message_type(message) == KNOWLEDGE_LOOKUP_TYPE
-
-
 def shareable_text(message: Dict[str, Any]) -> str:
     """The text of a stored message for someone who may not be allowed to read what a lookup found.
 
     A lookup gives its first sentence only, and never stored text: its passages and source names were read with the
     rights of the person who asked. Every other message gives its text.
     """
-    if not is_lookup(message):
+    if message_type(message) != KNOWLEDGE_LOOKUP_TYPE:
         return message_text(message)
     return NOTHING_FOUND_TEXT if message_text(message) == NOTHING_FOUND_TEXT else FOUND_TEXT
 

@@ -116,7 +116,12 @@ def message_type(message: Dict[str, Any], default: str = "default") -> str:
     ``api/chat.py`` by hand (``msg.get("messageType", msg.get("type", ...))``,
     duplicated at two call sites); this is that expression promoted to the
     shared reader so a third caller does not re-fork it.
+
+    A knowledge lookup that the chat page saved again carries its type only in ``metadata.message_type`` (#24536).
     """
+    metadata = message.get("metadata")
+    if isinstance(metadata, dict) and metadata.get("message_type") == KNOWLEDGE_LOOKUP_TYPE:
+        return KNOWLEDGE_LOOKUP_TYPE
     return str(message.get("messageType") or message.get("type") or default)
 
 
