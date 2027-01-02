@@ -53,12 +53,13 @@ def test_the_role_names_the_list_and_installs_what_it_reads() -> None:
     defaults = yaml.safe_load(_read(f"{_ROLE}/defaults/main.yml"))
     assert any(path.endswith(_LIST) for path in defaults["backend_system_package_lists"])
 
-    assert _role_installs_the_lists(_read(f"{_ROLE}/tasks/main.yml"))
+    assert _role_installs_the_lists(_read(f"{_ROLE}/tasks/system_packages.yml"))
 
 
 def test_neither_installer_restates_a_declared_package() -> None:
     restated = []
-    for relative in (f"{_ROLE}/tasks/main.yml", "docker/backend/Dockerfile"):
+    installers = (f"{_ROLE}/tasks/main.yml", f"{_ROLE}/tasks/system_packages.yml", "docker/backend/Dockerfile")
+    for relative in installers:
         words = set(_words(relative))
         restated += [f"{relative}: {name}" for name in _declared() if name in words]
 

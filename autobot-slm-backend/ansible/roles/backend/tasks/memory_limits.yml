@@ -9,13 +9,12 @@
 #
 # It is not taken from Ansible's facts: the update path runs `gather_facts: false`, and the
 # `hardware` subset returns nothing on a host with a mount entry it cannot parse (#24498).
+#
+# No task here carries tags: each caller tags its include as it tags its render, so both run or are skipped
+# together (#24542). The read is imported, not included, so the caller's tags reach it.
 ---
 - name: "Backend | Read host memory for derived limits (#13765, #24498)"
-  ansible.builtin.include_tasks:
-    file: ../../../_shared/tasks/host_memory_mb.yml
-    apply:
-      tags: [backend, systemd, unit, config]
-  tags: [backend, systemd, unit, config]
+  ansible.builtin.import_tasks: ../../../_shared/tasks/host_memory_mb.yml
 
 # Assert a usable VALUE, not the absence of an error: an unreadable size is 0 here, and
 # reads exactly like a clean small-host result downstream.
@@ -29,7 +28,6 @@
       unit now would emit no limits and look indistinguishable from a host deliberately
       left unlimited.
     success_msg: "Detected {{ host_memtotal_mb | default(0) }}M host memory"
-  tags: [backend, systemd, unit, config]
 
 # MemoryHigh throttles, MemoryMax kills. Inverting them gives a unit that is
 # killed before it is ever throttled -- the warning band silently gone, and the
@@ -50,4 +48,3 @@
     success_msg: >-
       Memory limits {{ backend_memory_high_pct | default(50) }}%/{{ backend_memory_max_pct | default(75) }}%
       are correctly ordered
-  tags: [backend, systemd, unit, config]

@@ -1105,6 +1105,18 @@
         - _backend_venv_after_put_back.rc | default(1) != 0
       tags: [always]
 
+    # #24515: a release can declare a new run-time package, and only a full provisioning installed it. The
+    # role's own task file, before the new code lands: a package that cannot be installed stops the update here.
+    - name: "[PLAY 2] Backend | Install the system packages components declare (#24515)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: system_packages
+        apply:
+          become: true
+          tags: [backend, packages]
+      when: "'backend' in group_names"
+      tags: [backend, packages]
+
     - name: "[PLAY 2] Backend | Deploy autobot-backend"
       unarchive:
         src: "{{ deploy_tmp }}/backend.tar.gz"
@@ -2806,9 +2818,52 @@
           become: true
           tags: [monitoring, prometheus]
 
+    # #13767: the rules are rescued, not left to fail the host: when the only monitoring host fails here the
+    # whole run ends, and Play 3 with it. Play 4, the last one, fails the run with the recorded problem.
+    - name: "[PLAY 2c] Monitoring | Install the alert rules (#13767)"
+      block:
+        - name: "[PLAY 2c] Monitoring | Copy the repo's alert rules (#13767)"
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: prometheus_rules
+            apply:
+              become: true
+              tags: [monitoring, prometheus]
+      rescue:
+        - name: "[PLAY 2c] Monitoring | Record that the alert rules were not installed (#13767)"
+          ansible.builtin.set_fact:
+            monitoring_rules_problem: >-
+              {{ inventory_hostname }}: the alert rules were not installed:
+              {{ ansible_failed_result.results | default([]) | selectattr('failed', 'defined')
+                 | selectattr('failed') | map(attribute='msg', default='no reason given') | unique | join('; ')
+                 or ansible_failed_result.msg | default('no reason given') }}
+
     # Same reasoning as Play 2b: a queued handler is discarded if a later play aborts.
     - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
       ansible.builtin.meta: flush_handlers
+
+    # Not asked after a run without restarts: the server still holds what it loaded before (#20743). Nor in a dry
+    # run, where the query is skipped and would read as "no rules", nor on a host that needs none (#13767).
+    - name: "[PLAY 2c] Monitoring | Verify the alert rules are loaded (#14531)"
+      when:
+        - not ansible_check_mode
+        - prometheus_alert_rules_required | default(true) | bool
+        - monitoring_rules_problem is not defined
+        - autobot_restart_services | default(true) | bool
+      block:
+        - name: "[PLAY 2c] Monitoring | Ask Prometheus which rules it loaded (#14531)"
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: prometheus_rules_loaded
+            apply:
+              become: true
+              tags: [monitoring, prometheus]
+      rescue:
+        - name: "[PLAY 2c] Monitoring | Record that the alert rules are not loaded (#14531)"
+          ansible.builtin.set_fact:
+            monitoring_rules_problem: >-
+              {{ inventory_hostname }}: Prometheus has not loaded the alert rules:
+              {{ ansible_failed_result.msg | default('no reason given') }}
 
     # #23809: only an Alertmanager this role installed; a config edited on the host is kept.
     - name: "[PLAY 2c] Monitoring | Update an installed Alertmanager's config and webhook secret (#23809)"
@@ -2979,6 +3034,7 @@
 # PLAY 4: Alertmanager webhook (#23809)
 # =============================================================================
 # The last play: a failure on the only monitoring host ends the run, and must not skip Play 3's cleanup and reports.
+# It also fails the run for the alert rules Play 2c could not deliver (#13767).
 - name: "Play 4 - Check the Alertmanager webhook"
   hosts: monitoring_vm
   gather_facts: false
@@ -2995,3 +3051,8 @@
       vars:
         alertmanager_webhook_allow_undelivered: true
       when: _alertmanager_webhook_expected | default(false) | bool
+
+    - name: "[PLAY 4] Monitoring | Fail when the alert rules did not reach Prometheus (#13767)"
+      ansible.builtin.fail:
+        msg: "The update is otherwise complete. {{ monitoring_rules_problem }}"
+      when: monitoring_rules_problem is defined

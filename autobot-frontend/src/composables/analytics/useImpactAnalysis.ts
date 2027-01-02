@@ -21,6 +21,7 @@
 import { computed, ref } from 'vue'
 
 import i18n from '@/i18n'
+import type { ImpactRun } from './resultExports'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
@@ -65,6 +66,8 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
   const loading = ref(false)
   const error = ref<string | null>(null)
   const result = ref<ImpactResponse | null>(null)
+  /** The answered walk with its node, source and time, for the export (#24509). */
+  const lastRun = ref<ImpactRun | null>(null)
 
   /** True when the graph has never been built — distinct from "node not found". */
   const notIndexed = computed(() => result.value !== null && result.value.indexed === false)
@@ -102,12 +105,16 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
     loading.value = true
     error.value = null
     result.value = null
+    lastRun.value = null
 
     try {
       const depth = maxDepth !== undefined ? { max_depth: maxDepth } : {}
       result.value = (await apiClient.call('get', '/api/analytics/codebase/impact', {
         query: { source_id: sourceId, node_id: qualifyNodeId(sourceId, id), ...depth },
       })) as ImpactResponse
+      if (result.value?.indexed !== false) {
+        lastRun.value = { node_id: id, source_id: sourceId, ran_at: new Date().toISOString(), result: result.value }
+      }
       logger.info(
         'Impact walk for %s: %d reached%s',
         id,
@@ -124,8 +131,9 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
 
   function reset(): void {
     result.value = null
+    lastRun.value = null
     error.value = null
   }
 
-  return { loading, error, result, notIndexed, isPartial, callerCount, analyze, reset }
+  return { lastRun, loading, error, result, notIndexed, isPartial, callerCount, analyze, reset }
 }
