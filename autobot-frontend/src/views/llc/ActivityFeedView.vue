@@ -96,7 +96,8 @@ import { BaseButton, formatRelativeTime } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
-import { useLiveEvents, type LiveEvent } from '@/composables/useLiveEvents'
+import { useEventBus, type LiveEvent } from '@/composables/useEventBus'
+import { coalescedRead, whenIdle } from '@/utils/coalescedRead'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime } from '@/utils/formatHelpers'
 import type { components } from '@/types/generated/api'
@@ -107,7 +108,7 @@ const props = defineProps<{ companyId?: string }>()
 const logger = createLogger('ActivityFeedView')
 const api = useApiClient()
 const { t, locale } = useI18n()
-const live = useLiveEvents()
+const live = useEventBus()
 const timeAgo = (at: string) => formatRelativeTime(at, { locale: locale.value })
 
 // Fallback cadence, used only while the live connection is down.
@@ -214,9 +215,15 @@ function onLiveEvent(event: LiveEvent) {
   else prependEntry(entry)
 }
 
-function catchUp() {
-  if (autoRefresh.value && page.value === 1) void loadActivity()
+async function catchUp() {
+  if (autoRefresh.value && page.value === 1) await loadActivity()
 }
+
+// resync: rows may be missing, so read again, after a fetch that is already on its way (#24556).
+const readMissedRows = coalescedRead(async () => {
+  await whenIdle(() => isLoading.value)
+  await catchUp()
+})
 
 function reload() {
   void loadActivity()
@@ -240,7 +247,7 @@ function goToPage(next: number) {
 
 function startFallbackPoll() {
   pollTimer = setInterval(() => {
-    if (!live.isConnected.value && !isLoading.value) catchUp()
+    if (!live.isConnected.value && !isLoading.value) void catchUp()
   }, POLL_INTERVAL_MS)
 }
 
@@ -254,20 +261,20 @@ function toggleAutoRefresh(event: Event) {
   stopFallbackPoll()
   if (!autoRefresh.value) return
   startFallbackPoll()
-  catchUp()
+  void catchUp()
 }
 
 // A reconnect may have missed rows: refetch.
 watch(
   () => live.isConnected.value,
   (connected) => {
-    if (connected) catchUp()
+    if (connected) void catchUp()
   },
 )
 
 onMounted(() => {
-  // useLiveEvents auto-unsubscribes on unmount. The layout remounts the view on a company switch.
-  if (props.companyId) live.subscribe(`company:${props.companyId}`, onLiveEvent)
+  // useEventBus auto-unsubscribes on unmount. The layout remounts the view on a company switch.
+  if (props.companyId) live.subscribe(`company:${props.companyId}`, onLiveEvent, readMissedRows)
   startFallbackPoll()
   void loadActivity()
 })

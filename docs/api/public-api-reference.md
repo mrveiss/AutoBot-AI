@@ -564,7 +564,10 @@ List knowledge base entries. Answers 503 when the knowledge base is not initiali
 
 ### GET /knowledge_base/stats
 
-Get knowledge base statistics.
+Get knowledge base statistics. Any signed-in person may call it. An administrator gets all statistics and
+`quarantined_count`; everyone else gets only `quality_status`, `quality_score` and `warnings_count`.
+`quality_status` is `ok` or `unavailable`; when it is `unavailable` the numbers are `null`. `quality_score` is
+also `null` when there is nothing to score.
 
 **Headers:** `Authorization: Bearer <token>`
 

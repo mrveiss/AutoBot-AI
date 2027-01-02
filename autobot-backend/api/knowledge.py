@@ -44,6 +44,7 @@ from fastapi import (
     Query,
     Request,
 )
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.knowledge_audio import (
@@ -73,6 +74,7 @@ from api.schemas_knowledge import (
 from api.system_health import ComponentHealth, KnownProbes, register_health_probe
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
@@ -87,6 +89,7 @@ from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
 from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_ownership
+from knowledge.quality_figures import quality_figures, reader_totals
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -265,14 +268,13 @@ from api.knowledge_population import (
     error_code_prefix="KNOWLEDGE",
 )
 async def get_knowledge_stats(
-    admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
     req: Request = None,
 ) -> KnowledgeStatsResponse:
-    """Get knowledge base statistics - FIXED to use proper instance
-
-    Issue #744: Requires admin authentication.
-    """
+    """Knowledge base statistics. Everyone signed in gets the two quality totals, administrators the rest (#22027)."""
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
+    if not is_admin_role(current_user.get("role")):
+        return JSONResponse(reader_totals(await quality_figures(kb_to_use)))
 
     if kb_to_use is None:
         # Issue #5407: KB instance not initialized - emit ops-visible
@@ -303,7 +305,7 @@ async def get_knowledge_stats(
         )
 
     stats = await fetch_kb_core_stats(kb_to_use)  # #11554: shared with health/dashboard, so they cannot diverge
-    stats["rag_available"] = RAG_AVAILABLE
+    stats.update(await quality_figures(kb_to_use), rag_available=RAG_AVAILABLE)
 
     return KnowledgeStatsResponse(**stats, doc_index_run=await doc_index_run_status())
 
@@ -2452,8 +2454,6 @@ def _resolve_target_org_id(current_user: dict, override_org_id: str | None) -> s
     mode — the service uses the ``__default__`` sentinel.
     """
     if override_org_id:
-        from autobot_shared.auth.permissions import is_admin_role  # noqa: PLC0415
-
         role = (current_user or {}).get("role", "")
         # #12786: the same two sets this file already depends on, unioned
         # explicitly rather than re-spelled as a third literal tuple that

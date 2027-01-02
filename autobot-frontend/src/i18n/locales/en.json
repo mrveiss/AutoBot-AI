@@ -3146,7 +3146,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No content available",
-      "readFailed": "The resource content could not be loaded."
+      "readFailed": "The resource content could not be loaded.",
+      "changed": "This resource may have changed since you opened it.",
+      "reload": "Reload"
     },
     "title": "Knowledge Base",
     "emptyState": {
@@ -3455,7 +3457,11 @@
       "noOrphansFound": "No orphaned documents found!",
       "initialStateMessage": "Click \"Scan for Issues\" to check for duplicate and orphaned documents in your knowledge base.",
       "confirmRemoveDuplicates": "Are you sure you want to remove {count} duplicate documents?\n\nThis will keep the oldest version of each document and remove newer copies.",
-      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist."
+      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist.",
+      "orphanScanStopped": "The orphan check stopped: the documentation folder cannot be read. Nothing was judged or removed.",
+      "setChanged": "The entries changed since the scan, so nothing was removed. Check the new list and confirm again.",
+      "notDeleted": "Entries that were not removed: {count}",
+      "incomplete": "Entries removed whose clean-up did not finish: {count}"
     },
     "changeFeed": {
       "title": "Document Changes",
@@ -3931,16 +3937,63 @@
       "retry": "Retry",
       "sourcesUnreadable": "Knowledge Graph Could Not Be Read",
       "sourcesUnreadableHint": "Nothing is shown because the stores below did not answer — not because the graph is empty.",
+      "selectEntity": "Select entity",
+      "noSelection": "None selected",
+      "moreExtracted": "Only the first {count} extracted entities are shown. More exist.",
+      "panel": {
+        "loadingRelations": "Loading relationships...",
+        "relationsUnreadable": "The relationships could not be read.",
+        "noRelations": "No relationships are stored for this entity.",
+        "summaries": "Summaries",
+        "loadingSummaries": "Loading summaries...",
+        "summariesUnreadable": "The summaries could not be read.",
+        "noSummaries": "No summaries are stored for the source of this entity.",
+        "noChildren": "No finer summaries are stored under this one.",
+        "back": "Back"
+      },
       "sourceHeld": "{source}: {held} entities",
       "sourceFailed": "{source}: could not be read — {reason}",
       "partialGraph": "This graph is incomplete: {sources} could not be read.",
       "source": {
         "unified": "Knowledge base graph",
-        "memory": "Memory entities"
+        "memory": "Memory entities",
+        "extracted": "Extracted entities"
       },
       "reasonUnknown": "reason not reported"
     },
+    "projectionRepair": {
+      "title": "Rebuild fact entries",
+      "description": "Adds the missing lookup entries, lists and vectors of stored facts from the database and corrects the counters. Stored text and metadata are not changed, and nothing is deleted.",
+      "confirmRestore": "Redis holds nothing of {count} stored facts. Entries removed earlier from only one store can be among them. Restore them?",
+      "leftOut": "Stored facts left out until you confirm them: {count}",
+      "start": "Rebuild",
+      "alreadyRunning": "A rebuild is already running.",
+      "requestFailed": "The rebuild could not be run.",
+      "restored": "Facts processed: {count}",
+      "failed": "Facts that could not be restored: {count}",
+      "counters": {
+        "consistent": "The counters were already right.",
+        "corrected": "The counters were corrected.",
+        "unchecked": "The counters could not be checked."
+      },
+      "vectorsNotChecked": "The vector count was not checked: the vector store could not be asked.",
+      "notRestored": "Cannot be restored from the database:",
+      "kinds": {
+        "category_membership": "Which category a fact was put in",
+        "access_lists": "Owner, shared, organization and group lists"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Sync History",
+        "running": "Running",
+        "sources": "{done} / {total} sources",
+        "failedSources": "{count} failed",
+        "errorCount": "Errors: {count}",
+        "warningCount": "Warnings: {count}",
+        "errorsHeading": "Errors",
+        "warningsHeading": "Warnings"
+      },
       "syncNotStarted": "The sync of {name} didn't start. It may already be syncing; try again when it finishes.",
       "syncUnavailable": "The sync of {name} didn't start: whether it is already syncing couldn't be checked. Try again shortly.",
       "title": "Source Connectors",
@@ -4628,7 +4681,8 @@
       "scanError": "Scan failed"
     },
     "qualityScore": {
-      "title": "Title"
+      "title": "Quality score: {score}%",
+      "notAssessed": "Not assessed"
     },
     "research": {
       "accept": "Accept",
@@ -4952,7 +5006,35 @@
     "chromaExplorer": {
       "documentCount": "{count} documents",
       "includeEmpty": "Include empty collections ({count})",
-      "subtitle": "Browse and search vector collections"
+      "subtitle": "Browse and search vector collections",
+      "map": {
+        "title": "Map of this collection",
+        "method": "How to draw the map",
+        "pca": "Overall shape",
+        "tsne": "Close groups",
+        "pcaHelp": "Overall shape (PCA) shows the biggest differences in the collection. It is fast, and gives the same picture every time.",
+        "tsneHelp": "Close groups (t-SNE) puts similar documents together. It is slower, and the space between two groups says little about how different they are.",
+        "show": "Draw the map",
+        "computing": "Calculating the map…",
+        "drawing": "Loading the chart…",
+        "drawFailed": "The chart could not be loaded. The list of documents still works.",
+        "retry": "Try again",
+        "failed": "The map could not be calculated.",
+        "emptyCollection": "This collection is empty, so there is nothing to draw.",
+        "tooFew": "A map needs at least {min} documents. You can see {count} here.",
+        "sample": "Showing {shown} of {total} documents (a map holds at most {cap}).",
+        "colourBy": "Colour the points by",
+        "noColour": "One colour",
+        "noValue": "No value",
+        "other": "Other values",
+        "documents": "Documents on the map",
+        "nearest": "Most similar to {id}",
+        "searching": "Looking for similar documents…",
+        "nearFailed": "Similar documents could not be loaded for this one.",
+        "noNeighbours": "No similar documents found.",
+        "distanceHelp": "The number is the distance: the smaller it is, the more alike the two documents are.",
+        "showSimilar": "Show similar documents"
+      }
     },
     "manSection": {
       "format": "{name}, section {section}: {sectionName}",
@@ -4980,7 +5062,13 @@
       "ragAvailable": "RAG Available",
       "ragUnavailable": "RAG Unavailable",
       "ragTipOn": "Retrieval-augmented generation is on: chat answers can cite this knowledge",
-      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
+      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet",
+      "qualityScore": "Quality Score",
+      "warnings": "Warnings",
+      "unavailable": "Unavailable",
+      "notAssessed": "Not assessed",
+      "warningsTip": "Facts that need attention: not served, not vectorized, out of date, source gone, or a duplicate. Each counts once.",
+      "quarantinedTip": "Quarantined, counted apart: {count}."
     },
     "searchPanel": {
       "alsoIn": "Also in: {titles}",

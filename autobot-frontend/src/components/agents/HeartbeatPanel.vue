@@ -301,7 +301,7 @@ watch(agentId, (newId: string, oldId: string | undefined) => {
     unsubscribe(oldChannel, _onLiveEvent)
   }
   if (newId) {
-    _liveUnsub = subscribe(`heartbeat:${newId}`, _onLiveEvent)
+    _liveUnsub = subscribe(`heartbeat:${newId}`, _onLiveEvent, () => void loadData()) // resync: read again (#24508)
     logger.debug('Subscribed to live events for agent', { agentId: newId })
   }
 }, { immediate: true })

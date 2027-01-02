@@ -11,7 +11,14 @@ import pytest
 from api import knowledge_maintenance as mod
 
 GOOD = json.dumps(
-    {"fact_id": "g", "category": "c", "title": "t", "file_path": "/nonexistent-18220", "source_session_id": "s"}
+    {
+        "fact_id": "g",
+        "category": "c",
+        "title": "t",
+        "source": "autobot_documentation",
+        "file_path": "nonexistent-18220",
+        "source_session_id": "s",
+    }
 )
 BAD = ["[1, 2]", '"owner"', "42", "null", "{not json"]
 
@@ -55,6 +62,6 @@ def test_a_relative_fact_path_is_read_below_the_project_root(tmp_path, monkeypat
     monkeypatch.setattr(mod, "PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
     monkeypatch.chdir(tmp_path / "docs")
 
-    result = mod._check_orphaned_fact("fact:a", json.dumps({"file_path": path}))
+    result = mod._check_orphaned_fact("fact:a", json.dumps({"source": "autobot_documentation", "file_path": path}))
 
     assert result[:2] == (file_based, orphan)

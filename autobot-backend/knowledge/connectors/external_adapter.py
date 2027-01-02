@@ -46,6 +46,7 @@ from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.secret_redaction import redact_content, redact_text
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
@@ -58,6 +59,7 @@ from knowledge.connectors.models import (
     SyncResult,
 )
 from knowledge.connectors.registry import ConnectorRegistry
+from knowledge.connectors.secret_values import known_value_mask
 
 logger = get_logger(__name__)
 
@@ -70,6 +72,28 @@ _MSG_TRACE = "TRACE"
 # Subprocess timeouts (seconds)
 _CHECK_TIMEOUT = 30
 _DISCOVER_TIMEOUT = 60
+
+
+def _write_json(payload: Any) -> str:
+    """The path of a new temporary file holding *payload*; the caller removes it (:func:`_remove`)."""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
+        json.dump(payload, f)
+    return f.name
+
+
+def _remove(paths: List[str]) -> None:
+    for path in paths:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _read_status(result: SyncResult, exit_code: int) -> str:
+    """The status of a read run. A process that ended with an error code and stored nothing failed (#24336)."""
+    if not result.errors:
+        return "success"
+    return "failed" if exit_code and not result.added else "partial"
 
 
 def _parse_catalog(stdout: bytes) -> Optional[Dict[str, Any]]:
@@ -114,6 +138,11 @@ class ExternalConnectorAdapter(AbstractConnector):
         self._selected_streams: List[str] = cfg.get("selected_streams", [])
         self._field_map: Dict[str, Any] = cfg.get("field_map", {})
         self._state_key: str = cfg.get("state_key", "connector:%s:external_state" % config.connector_id)
+        self._mask_known = known_value_mask(cfg)
+
+    def _without_credentials(self, text: str) -> str:
+        """*text* with this connector's own values and anything shaped like a credential masked (#24336)."""
+        return redact_content(redact_text(self._mask_known(text)))
 
     # ------------------------------------------------------------------
     # AbstractConnector interface
@@ -121,34 +150,9 @@ class ExternalConnectorAdapter(AbstractConnector):
 
     async def test_connection(self) -> bool:
         """Run the check command and return True if status is SUCCEEDED."""
-        config_path = None
         try:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(self._source_config, f)
-                config_path = f.name
-
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                self._entrypoint,
-                "check",
-                "--config",
-                config_path,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_CHECK_TIMEOUT)
-            except asyncio.TimeoutError:
-                await kill_and_reap(proc, bounded=True)
-                self.logger.warning("check command timed out after %ds", _CHECK_TIMEOUT)
-                return False
-
-            if stderr:
-                for line in stderr.decode("utf-8", errors="replace").splitlines():
-                    if line.strip():
-                        self.logger.warning("check stderr: %s", line)
-
-            for line in stdout.decode("utf-8", errors="replace").splitlines():
+            stdout = await self._run_to_end("check", _CHECK_TIMEOUT)
+            for line in (stdout or b"").decode("utf-8", errors="replace").splitlines():
                 line = line.strip()
                 if not line:
                     continue
@@ -161,58 +165,53 @@ class ExternalConnectorAdapter(AbstractConnector):
                     continue
             return False
         except Exception as exc:
-            self.logger.error("test_connection failed: %s", exc)
+            self.logger.error("test_connection failed: %s", self._without_credentials(str(exc)))
             return False
-        finally:
-            if config_path:
-                try:
-                    os.unlink(config_path)
-                except OSError:
-                    pass
 
     async def discover_sources(self) -> List[SourceInfo]:
         """Run the discover command and return one SourceInfo per selected stream."""
-        config_path = None
         try:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(self._source_config, f)
-                config_path = f.name
+            catalog = _parse_catalog(await self._run_to_end("discover", _DISCOVER_TIMEOUT) or b"")
+            if not catalog:
+                return []
+            return self._catalog_to_sources(catalog)
+        except Exception as exc:
+            self.logger.error("discover_sources failed: %s", self._without_credentials(str(exc)))
+            return []
 
+    async def _run_to_end(self, command: str, timeout: int) -> Optional[bytes]:
+        """What *command* (check, discover) wrote; ``None`` when it did not end well.
+
+        A command that takes too long is stopped here and reported as a timeout, never by the code that the
+        stop left behind. One that ends by itself with an error code failed, whatever it wrote (#24336).
+        """
+        config_path = _write_json(self._source_config)
+        try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
                 self._entrypoint,
-                "discover",
+                command,
                 "--config",
                 config_path,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_DISCOVER_TIMEOUT)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except asyncio.TimeoutError:
-                await kill_and_reap(proc, bounded=True)
-                self.logger.warning("discover command timed out after %ds", _DISCOVER_TIMEOUT)
-                return []
-
-            if stderr:
-                for line in stderr.decode("utf-8", errors="replace").splitlines():
-                    if line.strip():
-                        self.logger.warning("discover stderr: %s", line)
-
-            catalog = _parse_catalog(stdout)
-            if not catalog:
-                return []
-            return self._catalog_to_sources(catalog)
-
-        except Exception as exc:
-            self.logger.error("discover_sources failed: %s", exc)
-            return []
+                self.logger.warning("%s command timed out after %ds", command, timeout)
+                return None
+            finally:
+                await kill_and_reap(proc, bounded=True)  # returns at once for a process that has ended
+            for line in stderr.decode("utf-8", errors="replace").splitlines():
+                if line.strip():
+                    self.logger.warning("%s stderr: %s", command, self._without_credentials(line))
+            if proc.returncode:
+                self.logger.error("%s command ended with exit code %s", command, proc.returncode)
+                return None
+            return stdout
         finally:
-            if config_path:
-                try:
-                    os.unlink(config_path)
-                except OSError:
-                    pass
+            _remove([config_path])
 
     def _catalog_to_sources(self, catalog: Dict[str, Any]) -> List[SourceInfo]:
         """Build one SourceInfo per named, selected stream in *catalog*."""
@@ -225,8 +224,8 @@ class ExternalConnectorAdapter(AbstractConnector):
                 continue
             sources.append(
                 SourceInfo(
-                    source_id="stream:%s" % name,
-                    name=name,
+                    source_id="stream:%s" % name,  # the ids hold the stream's own name, or they name no stream
+                    name=self._without_credentials(name),  # it goes to the screen
                     path=name,
                     content_type="application/json",
                     size_bytes=0,
@@ -277,20 +276,16 @@ class ExternalConnectorAdapter(AbstractConnector):
 
         written: List[str] = []
         try:
-            await self._run_read_command(await self._read_command(incremental, written), result)
-            result.status = "success" if not result.errors else "partial"
+            exit_code = await self._run_read_command(await self._read_command(incremental, written), result)
+            result.status = _read_status(result, exit_code)
 
         except Exception as exc:
-            self.logger.error("External adapter sync failed: %s", exc)
-            result.errors.append(str(exc))
+            self.logger.error("External adapter sync failed: %s", self._without_credentials(str(exc)))
+            result.errors.append("the sync of the external connector failed (%s)" % type(exc).__name__)
             result.status = "failed"
         finally:
             result.completed_at = now_utc()
-            for path in written:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+            _remove(written)
 
         return result
 
@@ -298,10 +293,8 @@ class ExternalConnectorAdapter(AbstractConnector):
         """The read command with its files; each is named in *written* at once, so that the caller removes it."""
 
         def _write(payload: Any) -> str:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(payload, f)
-            written.append(f.name)
-            return f.name
+            written.append(_write_json(payload))
+            return written[-1]
 
         cmd = [sys.executable, self._entrypoint, "read", "--config", _write(self._source_config)]
         cmd.extend(["--catalog", _write(self._catalog(incremental))])
@@ -311,8 +304,12 @@ class ExternalConnectorAdapter(AbstractConnector):
                 cmd.extend(["--state", _write(state)])
         return cmd
 
-    async def _run_read_command(self, cmd: List[str], result: SyncResult) -> None:
-        """Run the connector process to its end and take in every message it writes."""
+    async def _run_read_command(self, cmd: List[str], result: SyncResult) -> int:
+        """Run the connector process to its end, take in every message it writes, and return its exit code.
+
+        A run that is cut off here (cancelled, or output that cannot be read) stops the process itself: that
+        stop is not reported as the process's own exit code.
+        """
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -322,11 +319,16 @@ class ExternalConnectorAdapter(AbstractConnector):
         assert proc.stderr is not None
 
         stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr))
-        await self._read_messages(proc.stdout, result)
-        exit_code = await proc.wait()
-        await stderr_task
+        try:
+            await self._read_messages(proc.stdout, result)
+            exit_code = await proc.wait()
+            await stderr_task
+        finally:
+            await kill_and_reap(proc, bounded=True)  # returns at once for a process that has ended
+            stderr_task.cancel()
         if exit_code:  # it stopped before the end of its stream (#24245)
             result.errors.append("the connector process ended with exit code %s" % exit_code)
+        return exit_code
 
     # ------------------------------------------------------------------
     # Message handlers
@@ -341,7 +343,7 @@ class ExternalConnectorAdapter(AbstractConnector):
             try:
                 msg = json.loads(line_str)
             except json.JSONDecodeError:
-                self.logger.debug("Non-JSON stdout line: %s", line_str[:200])
+                self.logger.debug("Non-JSON stdout line: %s", self._without_credentials(line_str)[:200])
                 continue
 
             msg_type = msg.get("type", "")
@@ -357,6 +359,7 @@ class ExternalConnectorAdapter(AbstractConnector):
     async def _handle_record(self, msg: Dict[str, Any], result: SyncResult) -> None:
         """Convert a RECORD message to ContentResult and ingest into KB."""
         stream_name = msg.get("stream", "")
+        shown = self._without_credentials(str(stream_name))
         data = msg.get("record", {}).get("data", msg.get("data", {}))
         if not data:
             return
@@ -367,11 +370,13 @@ class ExternalConnectorAdapter(AbstractConnector):
             await self._ingest_content(content)
             result.added += 1
         except SourceLeftOut as left_out:
-            self.logger.warning("A record of stream %s is left out: %s", stream_name, left_out)
+            self.logger.warning(
+                "A record of stream %s is left out: %s", shown, self._without_credentials(str(left_out))
+            )
             result.sources_left_out += 1
         except Exception as exc:
-            self.logger.error("Record ingestion failed for stream %s: %s", stream_name, exc)
-            result.errors.append("stream=%s: %s" % (stream_name, exc))
+            self.logger.error("Record ingestion failed for stream %s: %s", shown, self._without_credentials(str(exc)))
+            result.errors.append("stream=%s: not stored (%s)" % (shown, type(exc).__name__))
 
     async def _handle_state(self, msg: Dict[str, Any], result: SyncResult) -> None:
         """Persist STATE cursor to Redis for incremental resumption.
@@ -389,7 +394,7 @@ class ExternalConnectorAdapter(AbstractConnector):
     def _handle_log(self, msg: Dict[str, Any]) -> None:
         """Forward LOG message from subprocess to logger."""
         level = msg.get("log", {}).get("level", "INFO").upper()
-        text = msg.get("log", {}).get("message", str(msg))
+        text = self._without_credentials(str(msg.get("log", {}).get("message", msg)))
         if level in ("ERROR", "FATAL"):
             self.logger.error("connector log: %s", text)
         elif level == "WARN":
@@ -402,9 +407,9 @@ class ExternalConnectorAdapter(AbstractConnector):
         trace = msg.get("trace", {})
         error = trace.get("error") or {}
         if not error and trace.get("type", "ERROR") != "ERROR":
-            self.logger.debug("connector trace: %s", msg)
+            self.logger.debug("connector trace: %s", self._without_credentials(str(msg)))
             return
-        message = error.get("message") or str(msg)
+        message = self._without_credentials(str(error.get("message") or msg))
         self.logger.error("connector trace: %s", message)
         result.errors.append("TRACE: %s" % message)
 
@@ -413,7 +418,7 @@ class ExternalConnectorAdapter(AbstractConnector):
         async for line in stderr:
             text = line.decode("utf-8", errors="replace").strip()
             if text:
-                self.logger.warning("connector stderr: %s", text)
+                self.logger.warning("connector stderr: %s", self._without_credentials(text))
 
     # ------------------------------------------------------------------
     # Record conversion
@@ -489,7 +494,7 @@ class ExternalConnectorAdapter(AbstractConnector):
                 return None
             return json.loads(decode_redis_value(raw))
         except Exception as exc:
-            self.logger.warning("Failed to load external state: %s", exc)
+            self.logger.warning("Failed to load external state: %s", self._without_credentials(str(exc)))
             return None
 
     async def _save_state(self, state: Dict[str, Any]) -> None:
@@ -502,4 +507,4 @@ class ExternalConnectorAdapter(AbstractConnector):
                 return
             await redis.set(self._state_key, json.dumps(state, ensure_ascii=False))
         except Exception as exc:
-            self.logger.warning("Failed to save external state: %s", exc)
+            self.logger.warning("Failed to save external state: %s", self._without_credentials(str(exc)))

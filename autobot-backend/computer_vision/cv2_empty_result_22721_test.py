@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from api.vnc_manager import _decode_images_for_matching
+from api.vnc_image_tools import _decode_images_for_matching
 from computer_vision.classifiers import TemplateMatchingEngine
 
 EMPTY = np.empty((0, 0), dtype=np.uint8)
