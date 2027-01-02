@@ -73,7 +73,7 @@ _JWK = re.compile(
 _JWK_PRIVATE = re.compile(r"[A-Za-z0-9_-]{20}")
 #: A line inside an armoured key that is kept line by line: base64, a header, or nothing.
 _KEY_LINE = re.compile(r"[A-Za-z0-9+/=\\]*|[A-Za-z][A-Za-z-]{2,30}: .*")
-_BEGINS_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----\Z")
+_BEGINS_KEY = re.compile(_BEGIN_LINE + r"\Z")
 #: The least base64, over its lines, that makes the lines after a header a key's body, and the shortest line that
 #: counts towards it.
 _BODY_CHARS = 32
