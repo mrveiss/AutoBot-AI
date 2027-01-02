@@ -273,8 +273,8 @@ class BedrockProvider(BaseProvider):
             if msg.get("role") == "system":
                 system_messages.append({"text": content_text(content)})
             else:
-                blocks = [*map(_nova_block, flat_parts(content))] if isinstance(content, list) else [{"text": content}]
-                chat_messages.append({"role": msg.get("role", "user"), "content": blocks})
+                blocks = map(_nova_block, flat_parts(content)) if isinstance(content, list) else ({"text": content},)
+                chat_messages.append({"role": msg.get("role", "user"), "content": [*blocks]})
 
         body: Dict[str, Any] = {
             "messages": chat_messages,
