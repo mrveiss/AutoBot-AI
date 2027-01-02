@@ -222,7 +222,8 @@ def test_redis_is_stopped_only_when_nothing_speaks_against_it():
     assert replace["when"] == "migration_redis_refusal | length == 0"
     # the stop for the import, and the one before the previous data file is put back
     assert str(tasks).count("'state': 'stopped'") == str(replace).count("'state': 'stopped'") == 2
-    assert named(replace["block"], "Stop Redis service")["systemd"]["state"] == "stopped"
+    stop = named(replace["block"], "Stop Redis for the import")
+    assert named(stop["block"], "Stop Redis service")["systemd"]["state"] == "stopped"
 
 
 @pytest.mark.parametrize(("optional", "fails"), [(False, True), (True, False)])
@@ -288,7 +289,8 @@ def _node(tmp_path, before: str | None) -> dict:
         (data / "dump.rdb").write_text(before, encoding="utf-8")
     start = 'start) if grep -qs broken "$HOME/../redis/dump.rdb"; then exit 1; fi; '
     serve = 'cat "$HOME/../redis/dump.rdb" > "$HOME/serving" 2>/dev/null || : > "$HOME/serving" ;;'
-    _program(programs, "systemctl", f'case "$1" in {start}{serve} stop) rm -f "$HOME/serving" ;; esac')
+    stop = 'stop) [ ! -e "$HOME/stop-fails" ] || exit 1; rm -f "$HOME/serving" ;;'
+    _program(programs, "systemctl", f'case "$1" in {start}{serve} {stop} esac')
     running = '[ -e "$HOME/serving" ] || exit 1\n'
     answers = """case "$*" in *appendonly*) printf 'appendonly\\nno\\n' ;; *INFO*) echo loading:0 ;; esac"""
     _program(programs, "redis-cli", running + answers)
@@ -313,9 +315,13 @@ def _apply(task: dict, node: dict) -> None:
     elif "command" in task:
         removes = task["command"].get("removes")
         there = removes is None or Path(say(removes)).exists()
-        if there and _run([say(part) for part in task["command"]["argv"]], programs).returncode != 0:
+        failed = there and _run([say(part) for part in task["command"]["argv"]], programs).returncode != 0
+        node[task.get("register", "_")] = {"changed": there}  # registered whether or not it then fails, as Ansible does
+        if failed:
             raise _Failed(name, "the command failed")
-        node[task.get("register", "_")] = {"changed": there}
+    elif "shell" in task:
+        if _run([str(_SH), "-c", say(task["shell"])], programs).returncode != 0:
+            raise _Failed(name, "the command failed")
     elif "copy" in task:
         shutil.copyfile(say(task["copy"]["src"]), say(task["copy"]["dest"]))
     elif "file" in task:
@@ -347,16 +353,25 @@ def _carry_out(tasks: list[dict], node: dict) -> None:
             _carry_out(task["rescue"], node)
 
 
-def _replace_data(tmp_path, before: str | None, dump: str) -> tuple[str, dict]:
-    """Run the replacement of a stopped Redis's data with *dump*: (what it failed with, or "", and the host)."""
+def _replace_data(
+    tmp_path, before: str | None, dump: str, holds: bool = False, cp: str | None = None
+) -> tuple[str, dict]:
+    """Run the replacement of a stopped Redis's data with *dump*: (what it failed with, or "", and the host).
+
+    *holds*: Redis held data before the stop. *cp*: a stand-in for ``cp``.
+    """
     node = _node(tmp_path, before)
+    if cp is not None:
+        _program(node["programs"], "cp", cp)
+    node["_redis_info"] = {"stdout": _HOLDS if holds else _EMPTY}
     received = tmp_path / "received.rdb"
     received.write_text(dump, encoding="utf-8")
     node["migration_received_dump"] = str(received)
     node["_redis_dir_stat"] = {"stat": {"pw_name": "redis", "gr_name": "redis"}}
-    swap = named(named(_import_tasks(), "Replace the Redis data")["block"], "Replace the data of the stopped Redis")
+    tasks = named(_import_tasks(), "Replace the Redis data")["block"]
+    swap = named(tasks, "Replace the data of the stopped Redis")
     try:
-        _carry_out([swap], node)
+        _carry_out([named(tasks, "Note the snapshot this run took"), swap], node)
     except _Failed as failed:
         return failed.msg, node
     return "", node
@@ -398,6 +413,54 @@ def test_when_putting_back_fails_too_the_copy_is_named_and_kept(tmp_path):
     assert _state(node) == ("broken as it was", "broken as it was", None)
 
 
+@pytest.mark.parametrize("before", ["previous", "broken as it was"], ids=["way back works", "way back fails"])
+@pytest.mark.parametrize("holds", [True, False], ids=["snapshot taken", "no snapshot"])
+def test_the_snapshot_is_offered_only_when_this_run_took_it(tmp_path, before, holds):
+    said, node = _replace_data(tmp_path, before=before, dump="broken", holds=holds)
+
+    snapshot = f"{node['_redis_data_file']}.before-migration-run1"
+    assert (snapshot in said and "the file to go back to" in said) is holds, said
+
+
+def test_a_copy_that_stops_part_way_is_not_called_the_previous_data(tmp_path):
+    part_way = 'printf half > "$3"; exit 1'
+    said, node = _replace_data(tmp_path, before="broken as it was", dump="imported", cp=part_way)
+
+    assert "was not replaced" in said and "The copy of the previous data" not in said
+    assert _state(node) == ("broken as it was", "half", None)
+
+
+def test_a_put_back_that_stops_part_way_leaves_the_data_file_whole(tmp_path):
+    part_way = 'case "$3" in *put-back*) printf half > "$3"; exit 1 ;; esac; exec /bin/cp "$@"'
+    said, node = _replace_data(tmp_path, before="previous", dump="broken", cp=part_way)
+
+    assert "Put the previous data file back" in said and "dump.rdb.backup-run1 and is kept" in said
+    assert _state(node) == ("broken", "previous", None)
+    assert not Path(f"{node['_redis_data_file']}.put-back-run1").exists()
+
+
+def test_a_stop_that_fails_starts_redis_again_and_ends_the_run(tmp_path):
+    node = _node(tmp_path, "previous")
+    (node["programs"] / "stop-fails").write_text("", encoding="utf-8")
+    stop = named(named(_import_tasks(), "Replace the Redis data")["block"], "Stop Redis for the import")
+
+    with pytest.raises(_Failed, match="did not stop.*started again"):
+        _carry_out([stop], node)
+
+    assert _state(node) == ("previous", None, "previous")
+
+
+def test_each_run_transfers_the_dump_under_its_own_name_and_removes_it():
+    (play,) = [play for play in load_tasks(_MIGRATION) if play["hosts"] == "database"]
+    whole = named(play["tasks"], "Import the Redis data")
+
+    assert "migration_timestamp" in whole["vars"]["migration_dump_here"]
+    here = "{{ migration_dump_here }}"
+    assert named(whole["block"], "Transfer Redis data")["synchronize"]["dest"] == here
+    assert whole["block"][-1]["vars"]["migration_received_dump"] == here
+    assert whole["always"][0]["file"] == {"path": here, "state": "absent"}
+
+
 def _checked(tmp_path, tool: str | None) -> tuple[int, str]:
     """(what the check of the dump ended with, the refusal it leads to) with *tool* as redis-check-rdb."""
     programs = tmp_path / "bin"
@@ -420,7 +483,9 @@ def test_a_dump_that_does_not_pass_its_check_is_refused_before_any_stop(tmp_path
     ended, refusal = _checked(tmp_path, "echo 'Unexpected EOF reading RDB file'; exit 1")
 
     names = [task["name"] for task in _import_tasks()]
-    assert ended == 1 and "does not accept the dump" in refusal and "Unexpected EOF" in refusal
+    assert ended == 1 and "does not accept the dump" in refusal and "ended with 1" in refusal
+    assert "Unexpected EOF" not in refusal, "what the tool prints can name keys"
+    assert named(_import_tasks(), "Check the dump and count the keys")["no_log"] is True
     assert names.index("Refuse a dump that does not pass its check") < names.index("Note why nothing is imported")
     assert names.index("Note why nothing is imported") < names.index("Replace the Redis data")
 

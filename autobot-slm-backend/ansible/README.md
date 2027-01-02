@@ -367,13 +367,17 @@ and it imports only when all of these hold:
   `migration_replace_target_data`) it ends without failing, and the summary says so. That variable also lets a run go on
   without a container.
 - With data replaced on request, a snapshot of it is taken first (`.before-migration-<time>`), and the old `dump.rdb`
-  is copied (`.backup-<time>`). Nothing removes either.
+  is copied (`.backup-<time>`). Nothing removes either. A Redis that does not stop is started again and the run ends.
+- The dump is transferred to the database host under the name of the run (`redis-dump-<time>.rdb`) and that transfer
+  copy is removed when the import has ended, however it ended.
 - Before Redis is stopped the dump is checked with `redis-check-rdb`: one it does not accept refuses the import like
-  the rows above. Where the tool is not on the database host, the import goes on and the summary says that the dump was
+  the rows above, with the tool's exit code and none of its output. Where the tool is not on the database host, the import goes on and the summary says that the dump was
   not checked.
-- From the replacement of the data file to the loaded data, a step that fails puts the `.backup-<time>` copy back,
-  starts Redis and ends the run with an error that says which data Redis runs on (where there was no data file, the
-  imported one is removed). If that fails too, the error names the copy. `migration_redis_optional` does not change this.
+- From the replacement of the data file to the loaded data, a step that fails puts the `.backup-<time>` copy back
+  (copied beside the data file, then renamed), starts Redis and ends the run with an error that says which data Redis
+  runs on (where there was no data file, the imported one is removed). If that fails too, the error names the copy.
+  Where this run took a `.before-migration-<time>` snapshot, both errors name it: it is the file to go back to where
+  Redis saves nothing as it stops. `migration_redis_optional` does not change this.
 - After the import the number of keys is compared with what `redis-check-rdb` counts in the dump. The summary says when
   it was not compared.
 - The old append-only file is copied to the database host's migration folder and is not put into Redis's directory.

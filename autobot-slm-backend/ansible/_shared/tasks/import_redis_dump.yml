@@ -111,13 +111,13 @@
   register: _redis_dump_check
   changed_when: false
   failed_when: false
+  no_log: true  # what the tool prints can name keys
   when: migration_redis_refusal | length == 0
 
 - name: Refuse a dump that does not pass its check
   set_fact:
     migration_redis_refusal: >-
-      redis-check-rdb does not accept the dump as a complete Redis file (it ended with
-      {{ _redis_dump_check.rc }}: {{ _redis_dump_check.stdout | default('') | trim }})
+      redis-check-rdb does not accept the dump as a complete Redis file (it ended with {{ _redis_dump_check.rc }})
   when: migration_redis_refusal | length == 0 and _redis_dump_check.rc | default(0) not in [0, 127]
 
 - name: Note why nothing is imported
@@ -145,15 +145,34 @@
         executable: /bin/sh
       when: _redis_info.stdout is search('db[0-9]+:keys=[1-9]')
 
+    # Set only when the step above ran and succeeded: a failed snapshot ends the run there.
+    - name: Note the snapshot this run took
+      set_fact:
+        _redis_snapshot_file: "{{ _redis_data_file }}.before-migration-{{ migration_stamp }}"
+      when: _redis_info.stdout is search('db[0-9]+:keys=[1-9]')
+
     - name: Look at the directory of the Redis data
       stat:
         path: "{{ _redis_data_dir }}"
       register: _redis_dir_stat
 
-    - name: Stop Redis service for data import
-      systemd:
-        name: redis-stack-server
-        state: stopped
+    - name: Stop Redis for the import
+      block:
+        - name: Stop Redis service for data import
+          systemd:
+            name: redis-stack-server
+            state: stopped
+      rescue:
+        - name: Start Redis again after a stop that failed
+          systemd:
+            name: redis-stack-server
+            state: started
+
+        - name: End the run whose stop failed
+          fail:
+            msg: >-
+              Redis did not stop ({{ ansible_failed_result.msg | default('it did not say why') }}). It was started
+              again; its data was not replaced.
 
     # Whatever fails from here to the loaded data, Redis is put back on the data file it had.
     - name: Replace the data of the stopped Redis
@@ -239,6 +258,10 @@
           set_fact:
             _redis_failure: >-
               {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('it did not succeed') }}
+            _redis_snapshot_note: >-
+              {{ 'This run took a snapshot of what Redis held before the stop: ' ~ _redis_snapshot_file
+              ~ '. Where Redis saves nothing as it stops, that is the file to go back to: the data file holds only
+              what was there before the stop.' if _redis_snapshot_file is defined else '' }}
 
         - name: Run Redis on the data from before
           block:
@@ -248,13 +271,15 @@
                 state: stopped
               when: _redis_replacing | default(false) | bool
 
+            # Copied beside it and renamed, so that a copy that stops part way leaves the data file whole.
             - name: Put the previous data file back
-              command:
-                argv:
-                  - cp
-                  - -p
-                  - "{{ _redis_data_file }}.backup-{{ migration_stamp }}"
-                  - "{{ _redis_data_file }}"
+              shell: >-
+                cp -p {{ (_redis_data_file ~ '.backup-' ~ migration_stamp) | quote }}
+                {{ (_redis_data_file ~ '.put-back-' ~ migration_stamp) | quote }}
+                && mv -f {{ (_redis_data_file ~ '.put-back-' ~ migration_stamp) | quote }}
+                {{ _redis_data_file | quote }}
+                || { rm -f {{ (_redis_data_file ~ '.put-back-' ~ migration_stamp) | quote }}; exit 1; }
+              changed_when: true
               when: _redis_replacing | default(false) | bool and _redis_kept is changed
 
             - name: Remove the imported file where there was none before
@@ -288,9 +313,11 @@
                 msg: >-
                   The import failed ({{ _redis_failure }}), and running Redis on the data from before failed too, at
                   "{{ ansible_failed_task.name }}". Check Redis on this host.
-                  {% if _redis_kept is defined and _redis_kept is changed %}The copy of the previous data is
+                  {% if not (_redis_replacing | default(false) | bool) %}The data file {{ _redis_data_file }} was not
+                  replaced.{% elif _redis_kept is changed %}The copy of the previous data is
                   {{ _redis_data_file }}.backup-{{ migration_stamp }} and is kept.{% else %}This run made no copy:
                   the data file is {{ _redis_data_file }}.{% endif %}
+                  {{ _redis_snapshot_note }}
 
         - name: Fail and say what Redis runs on
           fail:
@@ -303,6 +330,7 @@
               {% endif %}
               {% if 'yes' in (_redis_appendonly_now | default({})).stdout | default('') %}It keeps an append-only file
               and loads that, not the data file.{% endif %}
+              {{ _redis_snapshot_note }}
 
     # Keys with an expiry may be gone by now, so they bound the count from below.
     - name: Compare the number of keys with the dump

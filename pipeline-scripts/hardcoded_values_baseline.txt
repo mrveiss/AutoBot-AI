@@ -837,8 +837,7 @@
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration
 3|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration-{{ hostvars[
 2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration-{{ migration_timestamp }}
-2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/
-1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/redis-dump.rdb
+1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/
 4|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/cache
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/embeddings

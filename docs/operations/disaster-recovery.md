@@ -382,8 +382,7 @@ when Redis keeps an append-only file:
   `slm-redis-restore-<token>`, which the node stops by itself after three step times, also when the SLM is gone. Nothing
   in Redis's configuration is changed. Redis before version 7 keeps a single append-only file; a restore there is
   refused, so restore by hand. So is a module path, argument or setting that holds `$`, which systemd would replace, a
-  module argument that begins with `--`, and a module setting or argument named like a credential, which others on the
-  node could read.
+  module argument that begins with `--`, and a module setting or argument named like a credential.
 - **Room.** With the append-only file the node needs, while Redis runs, free memory for a second copy of the data and
   free disk for a second copy of the backup and for the new append-only files. With too little, nothing is done. The same
   when the backup says its data took more than `maxmemory` (with an evicting policy, more than 110 percent of it, since

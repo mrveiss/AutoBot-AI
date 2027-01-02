@@ -272,10 +272,15 @@
     # the import and says so in the summary; any other run fails. Neither stops Redis.
     - name: Import the Redis data
       when: hostvars['localhost']['migration_redis_dump_taken'] | default(false) | bool
+      vars:
+        # Named by the run, so that two runs never share a file.
+        migration_transfer_dir: "/tmp/autobot-migration"
+        migration_dump_here: >-
+          {{ migration_transfer_dir }}/redis-dump-{{ hostvars['localhost']['migration_timestamp'] }}.rdb
       block:
         - name: Create temporary migration directory on database VM
           file:
-            path: "/tmp/autobot-migration"
+            path: "{{ migration_transfer_dir }}"
             state: directory
             owner: "{{ autobot.user }}"
             group: "{{ autobot.group }}"
@@ -285,7 +290,7 @@
         - name: Transfer Redis data to database VM
           synchronize:
             src: "{{ hostvars['localhost']['migration_backup_dir'] }}/redis-dump.rdb"
-            dest: "/tmp/autobot-migration/"
+            dest: "{{ migration_dump_here }}"
             owner: false
             group: false
           delegate_to: localhost
@@ -303,9 +308,15 @@
         - name: Ask the Redis here, and import when nothing speaks against it
           include_tasks: ../_shared/tasks/import_redis_dump.yml
           vars:
-            migration_received_dump: "/tmp/autobot-migration/redis-dump.rdb"
+            migration_received_dump: "{{ migration_dump_here }}"
             migration_redis_wait_s: 60
             migration_stamp: "{{ hostvars['localhost']['migration_timestamp'] }}"
+      always:
+        # The run's own transfer copy; the export it came from stays in the backup folder on the controller.
+        - name: Remove the transfer copy of the dump
+          file:
+            path: "{{ migration_dump_here }}"
+            state: absent
 
 - name: "Transfer Models to AI/ML VM"
   hosts: aiml
