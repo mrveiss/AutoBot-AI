@@ -403,24 +403,28 @@ class ManPageParser:
         result.raw_content = raw_content
 
         # Try to extract structured sections
+        sections = {}
         for section_name, pattern in self.SECTION_PATTERNS.items():
             match = re.search(pattern, raw_content, re.DOTALL | re.IGNORECASE)
             if match:
-                cleaned = self._clean_troff(match.group(1))
-                setattr(result, section_name, cleaned)
-
-        # Extract title from NAME section
-        if result.name:
-            # NAME format is typically: command - description
-            name_parts = result.name.split(" - ", 1)
-            if len(name_parts) > 1:
-                result.title = name_parts[1].strip()
-            else:
-                result.title = result.name.strip()
-            # Clear the name field since we've extracted the title
-            result.name = ""
+                sections[section_name] = self._clean_troff(match.group(1))
+        self._take_sections(result, sections)
 
         return result
+
+    @staticmethod
+    def _take_sections(result: ManPageContent, sections: dict[str, str]) -> None:
+        """Fill *result* from the sections found; the title comes from NAME, typically ``command - description``.
+
+        A page that has text but no known section (an alias page names only its target) does not count as parsed.
+        """
+        name = sections.pop("name", "")
+        result.title = name.split(" - ", 1)[-1].strip()
+        for section_name, text in sections.items():
+            setattr(result, section_name, text)
+        if result.raw_content.strip() and not (name or any(sections.values())):
+            result.parse_success = False
+            result.error_message = "No known section found"
 
     def _run_man_subprocess(self, command: str, section: str) -> subprocess.CompletedProcess:
         """Helper for parse_man_page_with_subprocess. Ref: #1088."""
@@ -436,21 +440,14 @@ class ManPageParser:
 
     def _extract_sections_from_rendered(self, result: ManPageContent, content: str) -> None:
         """Helper for parse_man_page_with_subprocess. Ref: #1088."""
+        sections = {}
         for section_name, pattern in self.RENDERED_SECTION_PATTERNS.items():
             match = re.search(pattern, content, re.DOTALL | re.MULTILINE)
             if match:
                 cleaned = match.group(1).strip()
                 # Remove backspace sequences from rendered output
-                cleaned = re.sub(r".\x08", "", cleaned)
-                setattr(result, section_name, cleaned)
-
-        if result.name:
-            name_parts = result.name.split(" - ", 1)
-            if len(name_parts) > 1:
-                result.title = name_parts[1].strip()
-            else:
-                result.title = result.name.strip()
-            result.name = ""
+                sections[section_name] = re.sub(r".\x08", "", cleaned)
+        self._take_sections(result, sections)
 
     def parse_man_page_with_subprocess(self, command: str, section: str | None = None) -> ManPageContent:
         """

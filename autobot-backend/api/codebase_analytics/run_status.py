@@ -84,6 +84,7 @@ from autobot_shared.time_utils import parse_utc_iso
 from knowledge.code_generations import is_nameable, pointer_id, pointer_of
 
 from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT, _SUBPROCESS_PROGRESS_TIMEOUT
+from .run_marker import note_seen_run
 from .storage import get_run_collection_async
 
 logger = get_logger(__name__)
@@ -481,12 +482,14 @@ async def run_response_fields(source_id: str | None) -> dict:
     incomplete, so none is claimed.  A record that cannot be read is reported
     the same way and logged; it must not fail the findings it only labels.
     The run-state route, which serves nothing else, reads strictly instead.
+    What is answered is noted for the caller's shared read of the findings (#24586).
     """
     try:
         run = await describe_run_state(source_id)
     except Exception as exc:
         logger.warning("Run state unreadable for %s (#21003): %s", source_id, exc)
         run = None
+    note_seen_run(run)
     return run_fields(run)
 
 

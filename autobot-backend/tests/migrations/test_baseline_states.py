@@ -129,6 +129,25 @@ async def test_a_schema_without_the_audit_guard_is_adopted_below_it_and_gets_it(
     assert await _count(fresh_db_url, _GUARD_TRIGGERS) == len(TRIGGERS)
 
 
+_HEARTBEAT_COLUMN = (
+    "SELECT count(*) FROM information_schema.columns"
+    " WHERE table_name = 'agent_runtime_state' AND column_name = 'pre_pause_status'"
+)
+
+
+async def test_a_schema_without_the_heartbeat_column_is_adopted_below_it_and_gets_it(fresh_db_url):
+    """#24484: the comparison with the models has to include the heartbeat tables, or it takes this schema for head."""
+    assert run_alembic(["upgrade", "20261228_142"], fresh_db_url).returncode == 0
+    await drop_alembic_version(fresh_db_url)
+
+    result = run_baseline(fresh_db_url)
+    assert result.returncode == 0, result.stderr
+    assert await fetch_version_rows(fresh_db_url) == ["20261228_142"], result.stderr
+    upgrade = run_alembic(["upgrade", "head"], fresh_db_url)
+    assert upgrade.returncode == 0, upgrade.stderr
+    assert await _count(fresh_db_url, _HEARTBEAT_COLUMN) == 1
+
+
 async def test_old_schema_bracketed_by_probe_ladder(fresh_db_url):
     """State 3c: deliberately old schema — ladder stamps the exact revision."""
     assert run_alembic(["upgrade", OLD_REV], fresh_db_url).returncode == 0

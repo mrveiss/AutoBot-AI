@@ -269,16 +269,17 @@ Content-Type: application/json
 
 ## 3. WebSocket APIs
 
-### 3.1 Real-time Communication (`/ws/`)
+### 3.1 Real-time Communication (`/api/ws/live`)
 
 #### Main WebSocket Connection
 ```javascript
-const ws = new WebSocket('ws://<backend-ip>:8443/ws');
+const ws = new WebSocket('ws://<backend-ip>:8443/api/ws/live');
+ws.onopen = () => ws.send(JSON.stringify({ action: 'subscribe', channel: 'global' }));
 ```
 
 #### Test WebSocket Connection
 ```javascript
-const ws = new WebSocket('ws://<backend-ip>:8443/ws-test');
+const ws = new WebSocket('ws://<backend-ip>:8443/api/ws-test');
 ```
 
 #### WebSocket Message Types
@@ -647,7 +648,7 @@ async function sendChatMessage(
 
 // WebSocket connection
 function connectWebSocket(onMessage: (data: any) => void) {
-  const ws = new WebSocket(`ws://<backend-ip>:8443/ws`);
+  const ws = new WebSocket(`ws://<backend-ip>:8443/api/ws/live`);
 
   ws.onopen = () => {
     console.log('WebSocket connected');
@@ -709,7 +710,7 @@ export function useChatAPI() {
   };
 
   const connectWebSocket = () => {
-    ws.value = new WebSocket('ws://<backend-ip>:8443/ws');
+    ws.value = new WebSocket('ws://<backend-ip>:8443/api/ws/live');
 
     ws.value.onopen = () => {
       isConnected.value = true;

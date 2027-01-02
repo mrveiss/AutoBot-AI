@@ -76,7 +76,8 @@ readonly KEPT_APT_SOURCES=(docker intel-openvino deadsnakes)
 # -- an ALLOW-list: anything else there (data, snapshots, a folder of the owner's) stays and
 # is named as kept. --purge-data removes the whole tree. Every child the roles write is
 # classified in OPT_DATA or OPT_CODE -- the #18653 guard fails on an unclassified one.
-readonly OPT_DATA=(backups db-backups snapshots data models llm-models plugins .env config config.yaml certs nginx)
+# The last four are folders of the hybrid and older layouts: what an owner put there is not known, so they stay.
+readonly OPT_DATA=(backups db-backups snapshots data models llm-models plugins .env config config.yaml certs nginx browser build-context compose npu-worker)
 readonly OPT_CODE=(
     autobot-backend autobot-slm-backend autobot-user-backend backend frontend
     autobot-browser-worker autobot-frontend autobot-npu-worker
@@ -146,7 +147,7 @@ readonly KEPT_PACKAGES=(
     docker-compose-plugin duplicity fail2ban nginx ntp ntpdate rkhunter supervisor systemd-timesyncd
     ufw unattended-upgrades xorgxrdp xrdp
     # build toolchain and development headers -- other software on the host builds with them
-    build-essential cmake ninja-build pkg-config pkgconf portaudio19-dev python3-dev tk-dev zlib1g-dev "lib*-dev"
+    build-essential cmake pkg-config pkgconf portaudio19-dev python3-dev tk-dev zlib1g-dev "lib*-dev"
     # language runtimes and their distro libraries
     python3 python3-opencv python3-pip python3-prometheus-client python3-redis
     python3-tk python3-venv
@@ -156,7 +157,7 @@ readonly KEPT_PACKAGES=(
     "libasound2*" "libatk*" libcups2 libdbus-1-3 libdrm2 libgbm1 libnspr4 libnss3 libxcomposite1
     libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
     # media, speech and numeric libraries -- general purpose
-    espeak-ng espeak-ng-data ffmpeg libsndfile1 tesseract-ocr
+    espeak-ng espeak-ng-data ffmpeg flac libsndfile1 tesseract-ocr
     # hardware drivers and vendor runtimes -- removing them can break the GPU or NPU for everything
     intel-driver-compiler-npu intel-opencl-icd level-zero "openvino-*"
     # clients of the shared services, and third-party CLIs from their own apt sources

@@ -30,6 +30,7 @@ import yaml
 from repo_tests._ansible_tasks import ansible_yaml_files, installs_package, without_comment_lines
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 _ROOT = repo_root()
 _ROOTS = (".github", "autobot-slm-backend/ansible", "autobot-infrastructure/shared/scripts", "install.sh")
@@ -60,7 +61,7 @@ def _sources(root: Path) -> list[Path]:
         if base.is_file():
             found.append(base)
         elif base.is_dir():
-            found += [p for p in sorted(base.rglob("*")) if p.suffix in _SUFFIXES and "_test" not in p.name]
+            found += [p for p in tracked_paths_under(base) if p.suffix in _SUFFIXES and "_test" not in p.name]
     return found
 
 

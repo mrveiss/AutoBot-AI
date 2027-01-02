@@ -107,7 +107,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_vectorization_test.py": 601,
     "autobot-backend/api/llm.py": 1013,
     "autobot-backend/api/llm_optimization.py": 724,
-    "autobot-backend/api/log_forwarding.py": 756,  # #18734: one served-destination helper (777 -> 761)
     "autobot-backend/api/logs.py": 1027,
     "autobot-backend/api/mcp_registry.py": 1150,
     "autobot-backend/api/memory.py": 1512,
@@ -134,7 +133,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1354,
     "autobot-backend/api/vnc_mcp.py": 759,
-    "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
+    "autobot-backend/api/websockets.py": 704,  # #14822: the old event socket removed
     "autobot-backend/api/workflow.py": 912,
     "autobot-backend/auth_middleware.py": 996,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 628,
@@ -194,7 +193,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 607,
     "autobot-backend/initialization/lifespan.py": 2270,
-    "autobot-backend/initialization/router_registry/feature_routers.py": 758,
+    "autobot-backend/initialization/router_registry/feature_routers.py": 755,
     "autobot-backend/integrations/cloud_integration.py": 616,
     "autobot-backend/integrations/communication_integration.py": 602,
     "autobot-backend/integrations/project_management_integration.py": 743,
@@ -259,7 +258,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/middleware/audit_middleware.py": 652,
     "autobot-backend/middleware/extension_hooks_test.py": 802,
     "autobot-backend/migrations/versions/20260623_062_rbac_colon_to_dot_reconcile.py": 622,
-    "autobot-backend/modern_ai_integration.py": 1134,
     "autobot-backend/monitoring/alertmanager_webhook_test.py": 782,
     "autobot-backend/multimodal_processor/multimodal_integration_test.py": 633,
     "autobot-backend/multimodal_processor/processor.py": 774,
@@ -275,7 +273,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/performance_benchmarks_test.py": 661,
     "autobot-backend/phase_progression_manager.py": 850,  # #17089: dedup threshold
     "autobot-backend/planner/planner.py": 877,
-    "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
     "autobot-backend/prompt_manager.py": 1451,
     "autobot-backend/protocols/agent_communication.py": 645,
@@ -300,9 +297,9 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/agent_terminal/service.py": 852,
     "autobot-backend/services/ai_stack_client.py": 759,
     "autobot-backend/services/analytics_service.py": 835,
-    "autobot-backend/services/autoresearch/auto_research_agent.py": 1184,
+    "autobot-backend/services/autoresearch/auto_research_agent.py": 1053,
     "autobot-backend/services/autoresearch/auto_research_agent_test.py": 823,
-    "autobot-backend/services/autoresearch/routes.py": 719,
+    "autobot-backend/services/autoresearch/routes.py": 660,
     "autobot-backend/services/autoresearch/routes_test.py": 615,
     "autobot-backend/services/autoresearch/runner_test.py": 1155,
     "autobot-backend/services/autoresearch/store_chromadb_test.py": 664,

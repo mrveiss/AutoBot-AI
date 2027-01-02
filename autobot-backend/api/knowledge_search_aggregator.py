@@ -424,9 +424,9 @@ async def stats(req: Request):
 
     # Documentation stats
     try:
-        doc_searcher = get_documentation_searcher()
+        doc_searcher = await asyncio.to_thread(get_documentation_searcher)
         if doc_searcher and doc_searcher._collection:
-            doc_count = doc_searcher._collection.count()
+            doc_count = await asyncio.to_thread(doc_searcher._collection.count)
             stats["documentation"] = {
                 "available": True,
                 "indexed_documents": doc_count,

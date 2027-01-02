@@ -14,16 +14,19 @@ from __future__ import annotations
 
 import contextlib
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
 import pytest
 
 from autobot_shared import chat_model_context as ctx
 from autobot_shared import ssot_config
+from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.ssot_constants import ModelConfig
+from llm_shared import base_provider
 from llm_shared.models import LLMRequest, LLMSettings
 from llm_shared.providers.ollama import OllamaRequestExecutor
+from llm_shared.providers.ollama_provider import OllamaProvider
 
 _KEEP_ALIVE = "30m"
 _NUM_GPU = 7
@@ -123,7 +126,10 @@ async def test_thinking_chunks_do_not_spend_the_content_cap_and_a_cut_with_no_an
 async def test_a_content_cap_ends_the_stream_after_the_text_already_yielded():
     lines = [_line(message={"content": str(i)}) for i in range(5)]
     executor = _executor(_Wire(lines), max_chunks=2)
-    assert await _drain(executor.stream_text(_request(), "m")) == ["0", "1"]
+    request = _request()
+
+    assert await _drain(executor.stream_text(request, "m")) == ["0", "1"]
+    assert request.usage_sink["done_reason"] == "incomplete"  # #24603: our own limit marks it and is no error
 
 
 @pytest.mark.asyncio
@@ -206,3 +212,54 @@ async def test_num_predict_is_sent_only_for_a_callers_own_max_tokens_on_both_pat
     expected = {"num_predict": 2048} if explicit else {}
     assert {k: v for k, v in blocking.items() if k == "num_predict"} == expected
     assert {k: v for k, v in streamed.items() if k == "num_predict"} == expected
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_turn_whose_stream_failed_after_text_carries_the_error_and_the_text():
+    """#24603: the half answer used to come back as a complete one, with no error."""
+    executor = _executor(_Wire([_line(message={"content": "Hel"}), _line(error="model runner stopped")]))
+
+    response = await executor.chat_completion(_request())
+
+    assert (response.content, response.error, response.finish_reason) == ("Hel", "model runner stopped", "incomplete")
+    executor.streaming_manager.record_failure.assert_called_once_with("m")
+    executor.streaming_manager.record_success.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_turn_whose_connection_closed_early_carries_the_text_and_why():
+    response = await _executor(_Wire([_line(message={"content": "Hel"})])).chat_completion(_request())
+
+    assert (response.content, response.finish_reason) == ("Hel", "incomplete")
+    assert "connection" in response.error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("lines", "healthy"), [(3, True), (1, False)], ids=["our-own-limit", "connection-ended"])
+async def test_answers_cut_at_our_own_limit_keep_their_text_and_do_not_open_the_breaker(monkeypatch, lines, healthy):
+    """An answer longer than ``max_chunks`` says nothing about the provider. Contrast: a connection that ends does."""
+    provider = OllamaProvider(settings={"base_url": "http://ollama.test"})
+    breaker = CircuitBreaker("cut-answers", CircuitBreakerConfig(failure_threshold=2, timeout=None))
+    monkeypatch.setattr(provider, "_completion_circuit_breaker", lambda: breaker)
+    gate = MagicMock(evaluate=AsyncMock(return_value=None), record=AsyncMock())
+    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: gate)
+
+    for _ in range(2):
+        provider._delegate = _executor(_Wire([_line(message={"content": "Hel"})] * lines), max_chunks=1)
+        response = await provider._guarded_completion(_request())
+        assert (response.content, response.finish_reason) == ("Hel", "incomplete")
+        assert (response.error is None) is healthy
+
+    assert breaker.is_rejecting is not healthy
+
+
+@pytest.mark.asyncio
+async def test_a_plain_answer_cut_at_the_token_limit_says_length():
+    executor = _executor(_Wire([]))
+    executor.streaming_manager.should_use_streaming.return_value = False
+    body = {"message": {"content": ""}, "done": True, "done_reason": "length"}
+    executor.non_streaming_request = AsyncMock(return_value=body)
+
+    response = await executor.chat_completion(_request())
+
+    assert (response.content, response.error, response.finish_reason) == ("", None, "length")

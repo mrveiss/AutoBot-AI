@@ -13,6 +13,8 @@ npu_log_dir: /var/log/autobot
 # StandardOutput= appends the same file names; one file written by both would carry duplicates and be orphaned on rotation.
 npu_app_log_dir: "{{ npu_install_dir }}/logs"
 npu_models_dir: /var/lib/autobot-npu/models
+# false: the role leaves the pre-rename folders alone (deploy-native-services.yml, #24343)
+npu_retire_legacy_dirs: true
 
 # OpenVINO
 # #15671: npu_install_openvino is gone with the `name:` list it gated -- the

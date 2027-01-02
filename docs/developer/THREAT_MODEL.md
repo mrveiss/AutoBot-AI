@@ -54,9 +54,9 @@ Two postures, one validator (#14016): the contract is the docstring of [`securit
 `spec_from_file_location` (:547) fallback). No load-time sandbox exists or is intended.
 
 **Canonical enforcement:** every route in
-[`autobot-backend/plugin_manager.py`](../../autobot-backend/plugin_manager.py) carries a
+[`autobot-backend/api/plugins.py`](../../autobot-backend/api/plugins.py) carries a
 `Depends` on [`auth_middleware.py`](../../autobot-backend/auth_middleware.py)
-`check_admin_permission` (:886).
+`check_admin_permission` (:885).
 Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-backend/archive_safety.py)
 — `validate_zip_metadata` (:29), `safe_extract` (:60), `MAX_UPLOAD_BYTES` (:21).
 
@@ -134,8 +134,8 @@ device is judged on its own grants (`DESKTOP_VIEW`+`DESKTOP_INPUT`, #15146); a u
 
 ## 7. MCP `code` scope (code graph)
 
-**Boundary:** a token with the `code` scope vs. the code graph, which is stored per source (#21010): `source_id` is required on every `code.*` call. Tokens record no minting principal (#22437), so there is no call-time owner re-check.
-**Invariant:** `code.*` authorizes as an ownerless principal: only sources readable without an owner identity are served: unowned and public ones. An owned source that is private or shared is refused, because the ownerless principal maps to a sentinel id (`shared.py` `caller_owner_id`) that `source_storage.py` `_is_visible` admits to a shared source only if it is in `shared_with`, which it never is.
+**Boundary:** a token with the `code` scope vs. the code graph, which is stored per source (#21010): `source_id` is required on every `code.*` call. A token records the account that minted it (#22437), and a code tool checks the person who minted the token at each call: [`code_graph_tools.py`](../../autobot-backend/mcp_server/code_graph_tools.py) `_unauthorised` (:165) refuses unless that account is an administrator now (`mcp_admin_access.py` `administrator_now`); an account that cannot be read, or an id that is no account id, is refused. A token that is not in the token list is refused.
+**Invariant:** with a minter, the source is authorized as that account: unowned and public sources, its own, and those shared with it. Without one (the shared secret, a run token, a token that names no minter), `code.*` authorizes as an ownerless principal: unowned and public sources only. An owned source that is private or shared is then refused, because the ownerless principal maps to a sentinel id (`shared.py` `caller_owner_id`) that `source_storage.py` `_is_visible` admits to a shared source only if it is in `shared_with`, which it never is.
 
 ## 8. Untrusted content into the model
 

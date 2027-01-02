@@ -25,7 +25,7 @@ fi
 if [ -n "$GIT_DIR" ]; then
     GIT_ROOT="$(cd "$GIT_DIR/.." 2>/dev/null && pwd)" || exit 0
 else
-    GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+    GIT_ROOT="$PWD" # git runs a hook from the top of the working tree (githooks(5))
 fi
 
 # ---------------------------------------------------------------------------

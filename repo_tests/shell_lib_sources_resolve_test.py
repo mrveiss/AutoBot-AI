@@ -56,7 +56,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import tracked_paths, tracked_shell_scripts
 
 _REPO_ROOT = repo_root()
 _INFRA = _REPO_ROOT / "autobot-infrastructure"
@@ -64,10 +64,6 @@ _SKIP_PARTS = {".git", "node_modules", "__pycache__", ".worktrees", "venv", ".ve
 
 # A `source` statement and the (possibly quoted) word that follows it.
 _SOURCE = re.compile(r'(?<!\w)source\s+(?:"([^"\n]+)"|\'([^\'\n]+)\'|([^\s;&|"\'\n]+))')
-
-# A shebang naming a shell. The hooks are extensionless, so suffix is not a
-# usable tell; the file's own first line is (#14891).
-_SHELL_SHEBANG = re.compile(rb"^#!.*\b(ba|da|k|z)?sh\b")
 
 # Marker a call site puts INSIDE its failure block to declare that it refuses to
 # report clean but deliberately does not block. Asserted together with the
@@ -151,22 +147,6 @@ class _Site:
         return f"{self.rel}:{self.lineno}"
 
 
-def _is_shell_script(path: Path) -> bool:
-    """A `.sh` file, or any file whose own shebang names a shell (#14891).
-
-    Detection is by shebang rather than by a name list because every hook under
-    `autobot-infrastructure/shared/scripts/hooks/` is extensionless. A name list
-    would have to be maintained, and the failure mode of a stale one is silence.
-    """
-    if path.suffix == ".sh":
-        return True
-    try:
-        with path.open("rb") as handle:
-            return _SHELL_SHEBANG.match(handle.readline(256)) is not None
-    except OSError:  # pragma: no cover - unreadable file
-        return False
-
-
 def _collect() -> tuple[list[_Site], set[Path]]:
     """Every lib source site under autobot-infrastructure/, plus the files walked.
 
@@ -175,17 +155,10 @@ def _collect() -> tuple[list[_Site], set[Path]]:
     """
     sites: list[_Site] = []
     walked: set[Path] = set()
-    for script in sorted(_INFRA.rglob("*")):
-        if not script.is_file():
+    for rel in tracked_shell_scripts(_REPO_ROOT):
+        if not rel.startswith(f"{_INFRA.name}/"):
             continue
-        # Relative parts, never the absolute path: this checkout may itself sit
-        # under a directory named `.worktrees` or `venv`, which would otherwise
-        # skip the entire tree and report clean.
-        rel_parts = script.relative_to(_REPO_ROOT).parts
-        if any(part in _SKIP_PARTS for part in rel_parts):
-            continue
-        if not _is_shell_script(script):
-            continue
+        script = _REPO_ROOT / rel
         walked.add(script)
         try:
             text = script.read_text(encoding="utf-8")
@@ -204,12 +177,12 @@ def _collect() -> tuple[list[_Site], set[Path]]:
 def _looks_like_shell(path: Path) -> bool:
     """Second opinion on "is this a shell script", for the reach check only.
 
-    Deliberately not ``_is_shell_script``: see ``_tracked_shell_scripts``. Kept
-    plainer than the walk's own detector — a literal ``#!`` prefix and a shell
-    word — so the two can disagree, which is the entire point of comparing them.
+    Deliberately not the shared helper: see ``_tracked_shell_scripts``. Kept
+    as its own predicate — a ``#!`` prefix and a shell word — so the two can
+    disagree, which is the entire point of comparing them.
     """
-    if path.suffix == ".sh":
-        return True
+    if path.suffix:
+        return path.suffix == ".sh"
     try:
         with path.open("rb") as handle:
             head = handle.readline(256)
@@ -222,7 +195,7 @@ def _tracked_shell_scripts() -> set[Path]:
     """Shell scripts under autobot-infrastructure/ that git knows about.
 
     Independent of the walk in BOTH dimensions that break, which is why it does
-    not call ``_is_shell_script``. Sharing that classifier would make the
+    not call ``tracked_shell_scripts``. Sharing that classifier would make the
     comparison self-confirming: a shebang detector that stopped seeing
     extensionless hooks would shrink the walk and the expectation by the same
     files, and the check would stay green over its own blind spot — the exact

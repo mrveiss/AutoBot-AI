@@ -6,7 +6,7 @@
 Chain-of-Thought event emission helpers (#3232).
 
 Provides non-blocking helpers to emit structured reasoning-trace events
-through the existing EventManager WebSocket broadcast path so the
+on the session's live event channel so the
 frontend can render live tool calls, LLM steps, and plan decomposition
 without any polling.
 

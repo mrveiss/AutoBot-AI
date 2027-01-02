@@ -33,6 +33,9 @@ secret/PII types. Calling someone else's redactor does not count.
 `chat_message_safety.py` is the shape to copy: real redaction policy that
 declares no detector at all and composes the canonical ones.
 
+The log forwarder (`services/log_forwarding/text_guard.py`) masks private key blocks across the lines of a stream
+with the markers of `autobot_shared/key_material.py`, and everything else with the canonical redactor.
+
 ## The rule: one module, four named policies
 
 `secret_redaction.MatchPolicy` is the precision/recall split, kept as a

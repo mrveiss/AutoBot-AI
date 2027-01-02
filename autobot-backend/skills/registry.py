@@ -236,7 +236,7 @@ class SkillRegistry:
             if skill.enabled:
                 skill.disable()
             del self._skills[name]
-            del self._skill_classes[name]
+            self._skill_classes.pop(name, None)  # a declarative skill has no class
             logger.info("Unregistered skill: %s", name)
         self._rebuild_routing_index()
         return True
@@ -295,6 +295,13 @@ class SkillRegistry:
 
         Returns dict with 'success' and optional 'error' keys.
         """
+        result = self.check_enable(name)
+        if result["success"]:
+            self._skills[name].enable()
+        return result
+
+    def check_enable(self, name: str) -> Dict[str, Any]:
+        """What ``enable_skill`` would answer, without switching the skill on."""
         skill = self._skills.get(name)
         if not skill:
             return {"success": False, "error": f"Skill '{name}' not found"}
@@ -316,7 +323,6 @@ class SkillRegistry:
                 "error": f"Dependencies not enabled: {disabled_deps}",
             }
 
-        skill.enable()
         return {"success": True}
 
     def disable_skill(self, name: str) -> Dict[str, Any]:

@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Code sync status and refresh response models (Issue #741), split out of schemas.py."""
+"""Code sync status, refresh and node sync response models (Issue #741), split out of schemas.py."""
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CodeSyncStatusResponse(BaseModel):
@@ -48,6 +48,17 @@ class CodeSyncRefreshResponse(BaseModel):
     message: str
     latest_version: str | None = None
     has_update: bool = False
+
+
+class NodeSyncResponse(BaseModel):
+    """Response from node sync operation."""
+
+    success: bool
+    message: str
+    node_id: str
+    job_id: str | None = None
+    # #23756: steps of the run that failed without failing it, redacted.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class MarkSyncedRequest(BaseModel):

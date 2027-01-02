@@ -22,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.testfile_names import is_test_filename
 
 from .endpoints.shared import resolve_git_repo_root
+from .frontend_call_parser import parse_frontend_calls
 from .models import (
     APIEndpointAnalysis,
     APIEndpointItem,
@@ -57,33 +58,6 @@ _ROUTER_DECORATOR_RE = re.compile(
 # disagreed on any prefix written ``"/x/"`` — the report showing ``/x//y`` for a
 # path nothing serves. See ``file_router_prefix`` for why stripping wins.
 _file_router_prefix = _routing.file_router_prefix
-
-# Frontend patterns for API calls
-_API_CALL_PATTERNS = [
-    # api.get('/path'), api.post('/path'), etc.
-    re.compile(
-        r'(?:api|axios|http|client|service)\s*\.\s*(get|post|put|delete|patch)\s*\(\s*[\'"`]([^\'"` ]+)[\'"`]',
-        re.IGNORECASE,
-    ),
-    # fetch('/api/...') with method
-    re.compile(
-        r'fetch\s*\(\s*[\'"`]([^\'"` ]+)[\'"`]\s*,\s*\{[^}]*method:\s*[\'"`](GET|POST|PUT|DELETE|PATCH)[\'"`]',
-        re.IGNORECASE,
-    ),
-    # fetch('/api/...') without method (defaults to GET)
-    re.compile(r'fetch\s*\(\s*[\'"`](/api/[^\'"` ]+)[\'"`]', re.IGNORECASE),
-    # useApi().get('/path')
-    re.compile(
-        r'useApi\s*\(\s*\)\s*\.\s*(get|post|put|delete|patch)\s*\(\s*[\'"`]([^\'"` ]+)[\'"`]',
-        re.IGNORECASE,
-    ),
-]
-
-# Template literal pattern for dynamic paths
-_TEMPLATE_LITERAL_RE = re.compile(r"\$\{[^}]+\}")
-
-# API path pattern
-_API_PATH_RE = re.compile(r'[\'"`](/api/[^\'"` ]+)[\'"`]')
 
 # Path parameter pattern for matching
 _PATH_PARAM_RE = re.compile(r"\{[^}]+\}")
@@ -313,7 +287,7 @@ class BackendEndpointScanner:
                 self._parse_config_tuple_registry(file_path)
 
         # Issue #552: Scan API files for include_router patterns to handle nested routers
-        # e.g., knowledge.py includes knowledge_vectorization and knowledge_maintenance
+        # e.g., knowledge.py includes knowledge_vectorization and knowledge_boards
         self._scan_include_router_patterns()
 
         logger.debug("Collected %d module prefix mappings", len(self._module_prefix_map))
@@ -387,8 +361,8 @@ class BackendEndpointScanner:
         """
         # Issue #552: Only inherit parent prefix if module doesn't have
         # its own standalone registration (e.g., in feature_routers.py).
-        # This prevents dual-mounted routers (like knowledge_maintenance)
-        # from being incorrectly mapped to parent's prefix.
+        # This keeps a router that has its own registration from being
+        # mapped to a parent's prefix.
         if child_module not in self._module_prefix_map:
             # Child inherits parent's prefix
             # Note: The child's own APIRouter(prefix=...) is handled separately
@@ -529,7 +503,7 @@ class BackendEndpointScanner:
         Scan API files for include_router patterns to map nested routers.
 
         Issue #552: Handles cases like:
-        - knowledge.py includes knowledge_vectorization.py and knowledge_maintenance.py
+        - knowledge.py includes knowledge_vectorization.py and knowledge_boards.py
         - chat.py includes chat_sessions.py
         - analytics.py includes analytics_cost.py (which has its own prefix="/cost")
 
@@ -1005,6 +979,9 @@ class FrontendAPICallScanner:
                     continue
                 if file.name.endswith(".d.ts"):
                     continue
+                # Generated schema types list every served path and call none (#13043).
+                if "generated" in file.relative_to(self.frontend_path).parts:
+                    continue
                 # Skip test files - they contain mock data, not real API calls
                 if "__tests__" in str(file) or is_test_filename(file.name):
                     continue
@@ -1028,86 +1005,12 @@ class FrontendAPICallScanner:
             # a `*` continuation line and a commented-out call can trail real code,
             # so neither starts with a marker. #17668 -- three of four findings on
             # the live panel were documentation. Positions are preserved.
-            lines = blank_comments(file_path.read_text(encoding="utf-8")).splitlines()
-
-            for i, line in enumerate(lines, 1):
-                # Try each API call pattern
-                for pattern in _API_CALL_PATTERNS:
-                    for match in pattern.finditer(line):
-                        call = self._parse_api_call(match, line, i, relative_path)
-                        if call:
-                            calls.append(call)
-
-                # Also detect standalone API paths
-                if "/api/" in line:
-                    for path_match in _API_PATH_RE.finditer(line):
-                        path = path_match.group(1)
-                        # Check if this is already captured
-                        if not any(c.path == path and c.line_number == i for c in calls):
-                            calls.append(
-                                FrontendAPICallItem(
-                                    method="UNKNOWN",
-                                    path=path,
-                                    file_path=relative_path,
-                                    line_number=i,
-                                    context=line.strip()[:100],
-                                    is_dynamic=bool(_TEMPLATE_LITERAL_RE.search(line)),
-                                )
-                            )
+            calls = parse_frontend_calls(blank_comments(file_path.read_text(encoding="utf-8")), relative_path)
 
         except Exception as e:
             logger.debug("Error scanning file %s: %s", file_path, e)
 
         return calls
-
-    def _parse_api_call(
-        self,
-        match: re.Match,
-        line: str,
-        line_number: int,
-        file_path: str,
-    ) -> FrontendAPICallItem | None:
-        """Parse a regex match into an API call item."""
-        groups = match.groups()
-
-        # Determine method and path based on pattern
-        method = "GET"
-        path = ""
-
-        if len(groups) == 2:
-            # api.get('/path') style or fetch with method
-            if groups[0].upper() in ("GET", "POST", "PUT", "DELETE", "PATCH"):
-                method = groups[0].upper()
-                path = groups[1]
-            elif groups[1].upper() in ("GET", "POST", "PUT", "DELETE", "PATCH"):
-                path = groups[0]
-                method = groups[1].upper()
-            else:
-                method = groups[0].upper()
-                path = groups[1]
-        elif len(groups) == 1:
-            # fetch('/api/...') without explicit method
-            path = groups[0]
-            method = "GET"
-
-        if not path:
-            return None
-
-        # Normalize path
-        if not path.startswith("/"):
-            path = "/" + path
-
-        # Check if path contains template literals
-        is_dynamic = bool(_TEMPLATE_LITERAL_RE.search(path)) or "${" in path
-
-        return FrontendAPICallItem(
-            method=method,
-            path=path,
-            file_path=file_path,
-            line_number=line_number,
-            context=line.strip()[:100],
-            is_dynamic=is_dynamic,
-        )
 
 
 # =============================================================================

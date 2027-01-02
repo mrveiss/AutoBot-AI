@@ -38,11 +38,11 @@ export class KnowledgeResource {
    *
    * The route takes its arguments in a JSON body, and names the result cap
    * `limit` (the route also accepts the legacy wire name `top_k`, but this
-   * SDK only ever sent `limit`). It has no category filter -- use
-   * {@link getEntries}, whose route does.
+   * SDK only ever sent `limit`). `category` restricts the results to one
+   * category; leaving it out searches all.
    */
-  search(query: string, limit = DEFAULT_SEARCH_LIMIT): Promise<KnowledgeSearchResult> {
-    return this.client.post("/knowledge_base/search", { query, limit });
+  search(query: string, limit = DEFAULT_SEARCH_LIMIT, category?: string): Promise<KnowledgeSearchResult> {
+    return this.client.post("/knowledge_base/search", { query, limit, category: category || undefined });
   }
 
   /**

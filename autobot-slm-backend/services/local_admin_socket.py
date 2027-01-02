@@ -100,10 +100,10 @@ def create_local_admin_app() -> FastAPI:
     this design exists to avoid.
 
     Deliberately no ``response_model=``/return annotation on the route below:
-    either one would make FastAPI resolve ``models.schemas.NodeSyncResponse``
+    either one would make FastAPI resolve ``NodeSyncResponse``
     at route-REGISTRATION time (this function's call time), coupling this
     tiny, undocumented (``docs_url=None``) admin app's import order to the
-    same ``models.schemas`` stand-in dance ``tests/api/_code_sync_import.py``
+    same ``models`` stand-in dance ``tests/api/_code_sync_import.py``
     exists to manage for the real HTTP router. ``resolve_and_queue_self_update``
     already returns a real ``NodeSyncResponse`` in production; FastAPI's
     default ``jsonable_encoder`` serializes it the same either way.

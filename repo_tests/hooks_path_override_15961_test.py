@@ -63,7 +63,7 @@ import pytest
 
 from autobot_shared.paths import scrubbed_git_env
 from tools.lint._comment_syntax import code_lines
-from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths, tracked_shell_scripts
 
 from ._paths import repo_root
 from ._reach import declare
@@ -142,36 +142,18 @@ def _scanned_files(root: Path) -> list[str]:
     return sorted(set(globbed) | set(_shell_scripts_without_an_extension(root)))
 
 
-#: Shebang forms that mean "this is a shell script whatever it is called".
-SHELL_SHEBANG = ("sh", "bash", "dash", "zsh", "ksh")
-
-
 def _shell_scripts_without_an_extension(root: Path) -> list[str]:
-    """Tracked files with no suffix whose shebang says shell (#16139).
+    """Tracked shell scripts with no suffix (#16139).
 
     `SCANNED` is four globs, and **a git hook carries no suffix** by git's own
-    convention. So `pre-commit`, `pre-push`, `post-commit-doc-sync` and 26 more
-    sat outside the population entirely -- the guard existed to police hook
-    configuration and could not read a single hook. Not a gap at the edge: the
-    guard's own subject, outside its reach, reporting clean about files it never
-    opened.
-
-    Detected by shebang rather than by listing the hook directories. A path
-    allowlist works today and is walked past by the next hook directory,
-    silently, which is the failure mode this file is about.
+    convention, so the hooks this guard exists to police would sit outside it.
+    The shared helper finds them by shebang (#16214).
     """
-    found = []
-    for rel in tracked_paths(root, "*"):
-        if "." in Path(rel).name:
-            continue
-        try:
-            with (root / rel).open(encoding="utf-8") as handle:
-                first = handle.readline(200)
-        except (OSError, UnicodeDecodeError):
-            continue
-        if first.startswith("#!") and any(sh in first for sh in SHELL_SHEBANG):
-            found.append(rel)
-    return found
+    try:
+        scripts = tracked_shell_scripts(root)
+    except EmptyEnumeration:
+        return []
+    return [rel for rel in scripts if not rel.endswith(".sh")]
 
 
 #: `tracked_paths` already raises when git lists **nothing**, so total collapse was

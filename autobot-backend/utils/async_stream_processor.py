@@ -14,8 +14,10 @@ from enum import Enum
 from typing import Any, AsyncIterator, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import ModelConfig
 from llm_shared import streaming
+from llm_shared.models import INCOMPLETE_FINISH_REASON
 from llm_shared.usage import ollama_usage
 
 logger = get_logger(__name__)
@@ -23,8 +25,20 @@ logger = get_logger(__name__)
 #: Raised (and logged) when a stream is cut by a limit or provider error before any answer text arrived (#23416).
 NO_ANSWER_CONTENT = "stream ended before any answer content was produced"
 
+#: Raised to a streaming caller, with the reason, when the answer breaks off after part of it was yielded (#24603).
+PARTIAL_ANSWER_ERROR = "the answer is incomplete"
+
+#: Why an answer broke off when the provider itself reported no error (#24603).
+STREAM_BROKE_OFF = "the connection to the model ended before the answer did"
+LIMIT_REACHED = "the answer reached the size limit of a stream"
+
 # Issue #380: Module-level frozenset for O(1) lookup
 _OPENAI_PROVIDERS = frozenset({"openai", "gpt"})
+
+
+def ollama_error_of(chunk: Any) -> str | None:
+    """The error a parsed Ollama stream line reports, or None: the one recognition of that line (#24603)."""
+    return chunk.get("error") if isinstance(chunk, dict) else None
 
 
 class StreamCompletionSignal(Enum):
@@ -59,9 +73,11 @@ class StreamProcessor:
         self.provider = provider
         self.max_chunks = max_chunks
         self.chunk_count = 0
+        self.stream_error: str | None = None  # the error the provider reported inside the stream (#24603)
         self.accumulated_content = ""
         self.start_time = None
         self.usage: Dict[str, int] | None = None  # the token counts the provider's final chunk reported (#22123)
+        self.done_reason: str | None = None  # why it ended, e.g. "length", when the provider says
 
     async def process_chunk(self, chunk_data: str) -> Tuple[bool, str | None]:
         """
@@ -102,27 +118,18 @@ class OllamaStreamProcessor(StreamProcessor):
                 logger.error("Ollama streaming error: %s", error_msg)
                 return True, None  # Complete with error
 
+            # The chunk that carries done=true can carry answer text too (#24603)
+            content = chunk_json.get("message", {}).get("content", "") or chunk_json.get("response", "")
+
             # Check for completion signal
             if chunk_json.get("done", False):
                 logger.info("🎯 Ollama stream completion signal received (done=true)")
                 self.expecting_done = True
                 self.usage = ollama_usage(chunk_json)  # the done chunk is the only one that carries the counts
-                return True, None  # Natural completion
+                self.done_reason = chunk_json.get("done_reason")
+                return True, content or None  # Natural completion
 
-            # Extract content from message
-            message = chunk_json.get("message", {})
-            content = message.get("content", "")
-
-            if content:
-                return False, content
-
-            # Check for response field (alternative format)
-            if "response" in chunk_json:
-                response_content = chunk_json["response"]
-                if response_content:
-                    return False, response_content
-
-            return False, None
+            return False, content or None
 
         except json.JSONDecodeError as e:
             logger.warning(f"Invalid JSON chunk from Ollama: {chunk_data[:100]}... Error: {e}")
@@ -153,7 +160,7 @@ class OllamaStreamProcessor(StreamProcessor):
         """Detect Ollama error conditions"""
         try:
             chunk_json = json.loads(chunk_data.strip())
-            return chunk_json.get("error")
+            return ollama_error_of(chunk_json)
         except json.JSONDecodeError:
             return None
 
@@ -270,6 +277,7 @@ def _check_error_condition(processor: StreamProcessor, chunk_data: str) -> Strea
     """Issue #665: Extracted from _process_stream_loop to reduce function length."""
     error = processor.detect_error_condition(chunk_data)
     if error:
+        processor.stream_error = str(error)
         logger.error("❌ Stream error detected: %s", error)
         return StreamCompletionSignal.ERROR_CONDITION
     return None
@@ -315,7 +323,7 @@ async def _iter_stream_content(
             return
         is_complete, content_to_add = await processor.process_chunk(chunk_data)
         if content_to_add:
-            if state.content_chunks >= max_chunks:
+            if state.content_chunks >= max_chunks and not is_complete:  # the final chunk ends it anyway
                 logger.warning("⚠️ Reached maximum chunk limit (%s)", max_chunks)
                 state.signal = StreamCompletionSignal.MAX_CHUNKS_REACHED
                 return
@@ -339,14 +347,20 @@ async def _process_stream_loop(
     stream_start: float | None = None,
     max_total_chunks: int | None = None,
 ) -> Tuple[List[str], int, StreamCompletionSignal | None, float | None]:
-    """Collect ``_iter_stream_content`` whole: the accumulate-then-return form of the one chunk loop."""
+    """Collect ``_iter_stream_content`` whole: the accumulate-then-return form of the one chunk loop.
+
+    A stream that raises, a dropped connection for one, ends here: the text received so far is returned (#24603).
+    """
     state = _LoopState()
-    content_parts = [
-        text
+    content_parts: List[str] = []
+    try:
         async for text in _iter_stream_content(
             response, processor, state, max_chunks, max_buffer_size, stream_start, max_total_chunks
-        )
-    ]
+        ):
+            content_parts.append(text)
+    except Exception as exc:
+        logger.error("Stream processing error: %s", describe_failure(exc))
+        state.signal = StreamCompletionSignal.ERROR_CONDITION
     return content_parts, state.total_chunks, state.signal, state.ttft_seconds
 
 
@@ -368,7 +382,7 @@ class StreamProcessorFactory:
 
 
 def _determine_stream_completion(
-    completion_signal: StreamCompletionSignal,
+    completion_signal: StreamCompletionSignal | None,
 ) -> bool:
     """
     Determine if stream completed successfully based on signal.
@@ -382,11 +396,30 @@ def _determine_stream_completion(
     ]
 
 
+def _why_incomplete(processor: StreamProcessor, signal: StreamCompletionSignal | None) -> str:
+    """Why an answer broke off: the error the provider reported, a limit of ours, or a connection that ended."""
+    if processor.stream_error:
+        return processor.stream_error
+    return LIMIT_REACHED if signal is StreamCompletionSignal.MAX_CHUNKS_REACHED else STREAM_BROKE_OFF
+
+
+def _stopped_early(processor: StreamProcessor, signal: StreamCompletionSignal | None) -> Dict[str, str]:
+    """What ``finish_sink`` also gets when the answer stopped before the model ended it (#24603); else nothing.
+
+    An answer cut by our own limit has no ``error``: the provider did nothing wrong, and its text is used.
+    """
+    if _determine_stream_completion(signal):
+        return {}
+    if signal is StreamCompletionSignal.MAX_CHUNKS_REACHED and not processor.stream_error:
+        return {"done_reason": INCOMPLETE_FINISH_REASON}
+    return {"error": _why_incomplete(processor, signal), "done_reason": INCOMPLETE_FINISH_REASON}
+
+
 def _log_stream_completion(
     chunk_count: int,
     content_length: int,
     completed_successfully: bool,
-    completion_signal: StreamCompletionSignal,
+    completion_signal: StreamCompletionSignal | None,
     processing_time: float,
 ) -> None:
     """
@@ -411,6 +444,7 @@ async def process_llm_stream(
     max_buffer_size: int = 10 * 1024 * 1024,  # 10MB default
     usage_sink: Dict[str, int] | None = None,
     max_total_chunks: int | None = None,
+    finish_sink: Dict[str, str] | None = None,
 ) -> Tuple[str, bool, float | None]:
     """
     Process LLM streaming response using completion signals instead of timeouts.
@@ -425,6 +459,8 @@ async def process_llm_stream(
         max_buffer_size: Maximum buffer size in bytes (default 10MB)
         usage_sink: When given, filled with the token counts the final chunk reported (#22123)
         max_total_chunks: Bound on all chunks incl. thinking-only ones; None = unbounded (#23416)
+        finish_sink: When given, filled with the final chunk's ``done_reason``; for an answer that stopped early,
+            with ``incomplete`` and, unless our own limit cut it, the ``error`` that says why
 
     Returns:
         Tuple of (accumulated_content, completed_successfully, time_to_first_token_seconds)
@@ -440,22 +476,17 @@ async def process_llm_stream(
         max_buffer_size // (1024 * 1024),
     )
 
-    ttft_seconds: float | None = None
-    try:
-        content_parts, chunk_count, completion_signal, ttft_seconds = await _process_stream_loop(
-            response, processor, max_chunks, max_buffer_size, stream_start, max_total_chunks
-        )
-    except Exception as e:
-        completion_signal = StreamCompletionSignal.ERROR_CONDITION
-        logger.error("Stream processing error: %s", e)
-        content_parts = []
-        chunk_count = 0
+    content_parts, chunk_count, completion_signal, ttft_seconds = await _process_stream_loop(
+        response, processor, max_chunks, max_buffer_size, stream_start, max_total_chunks
+    )
 
     accumulated_content = "".join(content_parts)
     processing_time = asyncio.get_running_loop().time() - processor.start_time
     completed_successfully = _determine_stream_completion(completion_signal)
     if usage_sink is not None and processor.usage:
         usage_sink.update(processor.usage)
+    if finish_sink is not None and processor.done_reason:
+        finish_sink["done_reason"] = processor.done_reason
 
     _log_stream_completion(
         chunk_count,
@@ -464,6 +495,8 @@ async def process_llm_stream(
         completion_signal,
         processing_time,
     )
+    if finish_sink is not None:
+        finish_sink.update(_stopped_early(processor, completion_signal))
     return accumulated_content, completed_successfully, ttft_seconds
 
 
@@ -472,15 +505,16 @@ async def iter_llm_stream(
     provider: str = "ollama",
     max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS,
     max_buffer_size: int = 10 * 1024 * 1024,
-    usage_sink: Dict[str, int] | None = None,
+    usage_sink: Dict[str, Any] | None = None,
     max_total_chunks: int | None = None,
 ) -> AsyncIterator[str]:
     """Yield an LLM stream's text chunks as they arrive: ``process_llm_stream``'s incremental form (#23416).
 
     Same processor, same chunk loop, same caps as ``process_llm_stream`` (``max_chunks`` counts content chunks,
-    ``max_total_chunks`` all of them). ``usage_sink`` is filled from the final chunk when the stream ends or
-    is closed early. Raises ``RuntimeError`` when the stream is cut before any answer text, so no empty reply
-    is taken for an answer.
+    ``max_total_chunks`` all of them). ``usage_sink`` is filled from the final chunk, its token counts and its
+    ``done_reason``, when the stream ends or is closed early. Raises ``RuntimeError`` when the stream is cut before
+    any answer text, so no empty reply is taken for an answer, and after the yielded text when the provider or the
+    connection broke the answer off. A cut by our own limit raises nothing: ``done_reason`` says incomplete (#24603).
     """
     processor = StreamProcessorFactory.create_processor(provider, max_chunks)
     state = _LoopState()
@@ -491,12 +525,25 @@ async def iter_llm_stream(
         ):
             yield text
     finally:  # an early close (client gone) still records the usage seen so far
-        if usage_sink is not None and processor.usage:
-            usage_sink.update(processor.usage)
-    if not _determine_stream_completion(state.signal):
-        logger.warning("%s stream did not complete properly (signal=%s)", provider, state.signal)
-        if not state.content_chunks:
-            raise RuntimeError(NO_ANSWER_CONTENT)
+        if usage_sink is not None:
+            usage_sink.update(processor.usage or {})
+            if processor.done_reason:
+                usage_sink["done_reason"] = processor.done_reason
+    _end_incremental_stream(processor, state, usage_sink)
+
+
+def _end_incremental_stream(processor: StreamProcessor, state: _LoopState, usage_sink: Dict[str, Any] | None) -> None:
+    """Raise for a stream that broke off; text cut by our own limit is only marked incomplete (#24603)."""
+    if _determine_stream_completion(state.signal):
+        return
+    logger.warning("%s stream did not complete properly (signal=%s)", processor.provider, state.signal)
+    stopped = _stopped_early(processor, state.signal)
+    if state.content_chunks and "error" not in stopped:
+        if usage_sink is not None:
+            usage_sink.update(stopped)
+        return
+    said = PARTIAL_ANSWER_ERROR if state.content_chunks else NO_ANSWER_CONTENT
+    raise RuntimeError(f"{said}: {_why_incomplete(processor, state.signal)}")
 
 
 async def process_stream_with_cancellation(

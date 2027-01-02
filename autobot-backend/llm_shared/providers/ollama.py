@@ -21,6 +21,7 @@ import aiohttp
 from autobot_shared.chat_model_context import chat_context_options, chat_keep_alive_field
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_text, image_data, image_parts
 from autobot_shared.ollama_urls import ollama_chat_url
 from autobot_shared.secret_redaction import redact_url_userinfo
 from autobot_shared.ssot_config import config as _ssot_config
@@ -43,6 +44,18 @@ def _caller_chain() -> str:
     return " <- ".join(
         f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(frames[-_CALLER_FRAMES:])
     )
+
+
+def _as_ollama_message(message: dict) -> dict:
+    """*message* as ``/api/chat`` takes it: content is text, and the images are base64 strings beside it.
+
+    The images the message already lists come first, then those of its content parts, in order.
+    """
+    content = message.get("content")
+    if not isinstance(content, list):
+        return message
+    images = [*(message.get("images") or ()), *(image_data(part)[1] for part in image_parts([message]))]
+    return {**message, "content": content_text(content), **({"images": images} if images else {})}
 
 
 def _apply_chat_fields(data: dict, request: LLMRequest, model: str) -> None:
@@ -136,7 +149,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
         tools_will_be_sent = bool(request.tools) and _model_supports_tools(model) and not use_streaming
         data: dict = {
             "model": model,
-            "messages": request.messages,
+            "messages": [_as_ollama_message(message) for message in request.messages],
             "stream": use_streaming,
             # Ollama rejects format=json when tools are active (#7911)
             "format": "json" if (request.structured_output and not tools_will_be_sent) else "",
@@ -195,7 +208,9 @@ class OllamaRequestExecutor(OllamaResponseMixin):
         """
         if use_streaming:
             response = await self.stream_response(url, headers, data, request_id, model)
-            self.streaming_manager.record_success(model)
+            failed = isinstance(response, dict) and response.get("error")
+            record = self.streaming_manager.record_failure if failed else self.streaming_manager.record_success
+            record(model)
         else:
             response = await self.non_streaming_request(url, headers, data, request_id)
 
@@ -276,6 +291,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
         from utils.async_stream_processor import NO_ANSWER_CONTENT, process_llm_stream
 
         usage: dict = {}  # the final chunk's token counts (#22123)
+        finish: dict = {}  # the final chunk's done_reason
         accumulated_content, completed_successfully, ttft_seconds = await process_llm_stream(
             response,
             provider="ollama",
@@ -283,6 +299,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
             max_total_chunks=self.settings.max_total_chunks,
             max_buffer_size=10 * 1024 * 1024,  # 10MB protection
             usage_sink=usage,
+            finish_sink=finish,
         )
 
         if not completed_successfully:
@@ -302,6 +319,7 @@ class OllamaRequestExecutor(OllamaResponseMixin):
             "done": True,
             "completed_successfully": completed_successfully,
             "usage": usage,
+            **finish,
             # Issue #14211: feeds the autobot_llm_time_to_first_token_seconds histogram.
             "time_to_first_token_seconds": ttft_seconds,
         }

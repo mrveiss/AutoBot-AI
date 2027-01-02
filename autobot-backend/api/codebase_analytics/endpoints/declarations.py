@@ -13,8 +13,9 @@ from fastapi import APIRouter
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from utils.chromadb_client import get_all_paginated
+from utils.io_executor import run_in_analytics_executor
 
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .store_state import index_state, store_unavailable
@@ -43,7 +44,12 @@ def _declaration_from_metadata(metadata: dict) -> dict:
     }
 
 
-def _query_chromadb_declarations(code_collection, source_id: str) -> tuple:
+def _declarations_from_rows(rows) -> list:
+    """Every stored row as the panel reads it."""
+    return [_declaration_from_metadata(m) for m in rows]
+
+
+async def _query_chromadb_declarations(code_collection, source_id: str) -> tuple:
     """Helper for get_code_declarations (#1088, #1710: per-source filter).
 
     A store read failure propagates (#17651): it used to be logged and returned
@@ -52,8 +58,8 @@ def _query_chromadb_declarations(code_collection, source_id: str) -> tuple:
     Returns:
         Tuple of (declarations_list, storage_type_str)
     """
-    results = get_all_paginated(code_collection, where=_declaration_filter(source_id), include=["metadatas"])
-    all_declarations = [_declaration_from_metadata(m) for m in results.get("metadatas", [])]
+    results = await read_rows_as_seen(code_collection, _declaration_filter(source_id))
+    all_declarations = await run_in_analytics_executor(_declarations_from_rows, results.get("metadatas", []))
     logger.info("Retrieved %s declarations from ChromaDB", len(all_declarations))
     return all_declarations, "chromadb"
 
@@ -94,9 +100,7 @@ async def get_code_declarations(
         logger.error("declarations: the code index store could not be opened")
         raise store_unavailable()
     try:
-        all_declarations, storage_type = await asyncio.to_thread(
-            _query_chromadb_declarations, code_collection, source_id
-        )
+        all_declarations, storage_type = await _query_chromadb_declarations(code_collection, source_id)
         state = await asyncio.to_thread(index_state, code_collection, source_id, bool(all_declarations))
     except Exception as store_error:
         logger.error("declarations: the code index store read failed: %s", store_error)

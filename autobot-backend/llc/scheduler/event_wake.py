@@ -107,8 +107,8 @@ def _dispatch_after_commit(session: AsyncSession, agent: Dict[str, Any], run_id:
 
     ``dispatch_run`` runs synchronously inside the ``after_commit`` hook. A failure is logged, never raised: it
     would make the caller's write look failed after the data is durable. ``dispatch_run`` cannot write a FAILED
-    status from this synchronous hook; the run stays QUEUED, stops counting as busy once it is stale, and the
-    stalled-run sweep (#16817) closes it out.
+    status from this synchronous hook; the run stays QUEUED until the session checkpointer interrupts it
+    (``recover_orphaned_queued_runs``), or the stalled-run sweep (#16817) closes it out.
     """
     from .heartbeat_scheduler import get_heartbeat_scheduler
 

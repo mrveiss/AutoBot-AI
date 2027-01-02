@@ -41,8 +41,8 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
 
+from .approval_gate import ApprovalGate
 from .archive import Archive
-from .auto_research_agent import ApprovalGate
 from .config import AutoResearchConfig
 from .meta_agent import MetaPatch
 from .models import VariantArchiveEntry
@@ -315,20 +315,17 @@ class MetaEvalHarness:
             "target_path": patch.target_path,
             "rationale": patch.rationale,
             "score": result.score,
-            "tests_passed": result.tests_passed,
+            "tests_succeeded": result.tests_passed,
             "tests_total": result.tests_total,
         }
         try:
-            await self._gate.request_approval(
+            approval = await self._gate.request_approval(
                 session_id=session_id,
                 experiment_id=patch.patch_id,
                 details=details,
+                wait_seconds=float(self.config.meta_agent_test_timeout),
             )
-            return await self._gate.wait_for_approval(
-                session_id=session_id,
-                experiment_id=patch.patch_id,
-                timeout=float(self.config.meta_agent_test_timeout),
-            )
+            return await self._gate.wait_for_approval(approval)
         except Exception:
             logger.exception("MetaEvalHarness: ApprovalGate error for patch %s", patch.patch_id)
             return "timeout"
