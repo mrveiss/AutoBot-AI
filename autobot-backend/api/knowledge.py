@@ -305,8 +305,7 @@ async def get_knowledge_stats(
         )
 
     stats = await fetch_kb_core_stats(kb_to_use)  # #11554: shared with health/dashboard, so they cannot diverge
-    stats["rag_available"] = RAG_AVAILABLE
-    stats.update(await quality_figures(kb_to_use))
+    stats.update(await quality_figures(kb_to_use), rag_available=RAG_AVAILABLE)
 
     return KnowledgeStatsResponse(**stats, doc_index_run=await doc_index_run_status())
 
