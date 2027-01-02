@@ -23,6 +23,7 @@ _ROOT = repo_root()
 _BODY = _ROOT / ".github/workflows/_gate-code-quality.yml"
 _CI = _ROOT / ".github/workflows/ci.yml"
 _TOOLS_ACTION = _ROOT / ".github/actions/quality-tools-venv/action.yml"
+_CACHE_WARM = _ROOT / ".github/workflows/cache-warm.yml"
 
 AGGREGATE_ID = "audit"
 AGGREGATE_NAME = "Code Quality Audit"
@@ -241,3 +242,26 @@ def test_issue_22918_every_tool_venv_comes_from_the_one_action_on_hosted_and_sel
         restore_id = next(s["id"] for s in uses if "id" in s)
         assert uses[1]["with"]["hit"] == f"${{{{ steps.{restore_id}.outputs.hit }}}}", leg
     assert users == 3
+
+
+def test_main_writes_the_mypy_cache_the_stacks_read() -> None:
+    """A branch reads only its own caches and main's, so main runs this same type-check job: one key, one set of calls."""
+    warm = yaml.safe_load(_CACHE_WARM.read_text(encoding="utf-8"))["jobs"]["mypy"]
+    assert warm["uses"] == f"./{_BODY.relative_to(_ROOT).as_posix()}"
+    assert warm["with"] == {"cache-warm": True}, "no other input: the runner and the rest are the defaults"
+    assert warm["if"] == "github.ref == 'refs/heads/main'"
+    assert warm["permissions"] == _body()["permissions"], "a caller may not grant less than the called workflow"
+    (cache,) = [s for s in _cache_steps("type-check") if s["with"]["path"] == ".mypy_cache"]
+    assert cache["with"]["key"] == (
+        "${{ steps.mypy-key.outputs.key }}${{ inputs.cache-warm && format('-{0}', github.sha) || '' }}"
+    ), "main's key only extends the stack's, so the stack's primary key matches it by prefix"
+
+
+def test_a_warm_run_is_the_type_check_leg_alone_and_findings_do_not_fail_it() -> None:
+    assert _body()[True]["workflow_call"]["inputs"]["cache-warm"]["default"] is False
+    assert "if" not in _jobs()["type-check"]
+    for leg in ("format-lint", "audits", "codeql-ceiling"):
+        assert _jobs()[leg]["if"] == "${{ !inputs.cache-warm }}", leg
+    assert "!inputs.cache-warm" in _jobs()[AGGREGATE_ID]["if"]
+    required = _step("type-check", "Type-check autobot_shared (required)")
+    assert required["continue-on-error"] == "${{ inputs.cache-warm }}"
