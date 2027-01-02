@@ -33,13 +33,13 @@ _SEEN_RUN: ContextVar[str] = ContextVar("codebase_seen_run", default="")
 _SEEN_COMPLETED: ContextVar[str] = ContextVar("codebase_seen_completed_source", default="")
 
 
-def note_seen_run(run: dict | None, completed_source: str = "") -> None:
+def note_seen_run(run: dict | None, completed_source: str | None = None) -> None:
     """Note the run state this request answers with (``None``: no run record).
 
     *completed_source* names the source when that run completed.
     """
     _SEEN_RUN.set(json.dumps([run.get(field, "") for field in _MARKER_FIELDS] if run else []))
-    _SEEN_COMPLETED.set(completed_source)
+    _SEEN_COMPLETED.set(completed_source or "")
 
 
 def seen_run_marker() -> str:
