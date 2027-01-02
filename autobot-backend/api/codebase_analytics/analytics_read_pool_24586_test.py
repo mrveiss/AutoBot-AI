@@ -66,7 +66,7 @@ def _open_for_every_route(monkeypatch, collection):
 ROUTE_READS = {
     "problems": lambda c, s: stats._fetch_problems_from_chromadb(c, None, s, Path(".")),
     "charts": _charts,
-    "declarations": declarations._query_chromadb_declarations,
+    "declarations": lambda c, s: declarations._complete_list(c, s, None, 0),
     "duplicates": _duplicates,
     "dependencies": lambda c, s: dependencies._load_modules_from_chromadb(c, {}, s),
     "import_tree": _import_tree,

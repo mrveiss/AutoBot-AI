@@ -385,7 +385,7 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
 
 @celery_app.task(bind=True, name="analytics.run_bug_prediction_analysis")
 @_binds_task_id
-def run_bug_prediction_analysis(self, source_id: str, include_pattern: str, limit: int) -> dict:
+def run_bug_prediction_analysis(self, source_id: str, include_pattern: str | None, limit: int | None) -> dict:
     """Celery wrapper for bug prediction background analysis of ONE source (#6505, #18030)."""
     started = datetime.now(tz=timezone.utc).isoformat()
     _progress(self, "Gathering file data", 5.0, started)

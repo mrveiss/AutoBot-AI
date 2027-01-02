@@ -19,6 +19,7 @@ from api.codebase_analytics.endpoints import stats as stats_mod
 from api.codebase_analytics.problem_dedup import dedupe_same_location_problems
 from api.codebase_analytics.problem_storage import _prepare_problem_document
 from code_intelligence.performance_analyzer import PerformanceAnalyzer
+from utils.chroma_shared_read import SharedRows
 
 _ROOT = Path(".")
 
@@ -48,8 +49,8 @@ async def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
     for mod in (stats_mod, report_mod):
         with (
             patch.object(mod, "get_code_collection", return_value=collection),
-            patch.object(mod, "read_rows_as_seen", AsyncMock(return_value={"metadatas": rows})),
-            patch.object(mod, "filter_problems_by_file_existence", lambda problems, _root: problems),
+            patch.object(mod, "read_rows_as_seen", AsyncMock(return_value=SharedRows({"metadatas": rows}))),
+            patch.object(mod, "filter_problems_by_file_existence", lambda problems, _root, _verdicts=None: problems),
         ):
             if mod is stats_mod:
                 read = dedupe_same_location_problems(
