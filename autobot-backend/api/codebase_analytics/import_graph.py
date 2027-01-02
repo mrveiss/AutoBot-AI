@@ -25,10 +25,7 @@ _STATEMENT_FIELDS = ("body", "orelse", "finalbody", "handlers", "cases")
 def read_source_tree(py_file: Path) -> ast.Module | None:
     """The parsed file, or ``None`` when it cannot be read or parsed. Blocking: call it in a thread."""
     try:
-        content = py_file.read_text(encoding="utf-8")
-        if "import" not in content:
-            return ast.Module(body=[], type_ignores=[])
-        return ast.parse(content)
+        return ast.parse(py_file.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError, RecursionError) as exc:
         logger.debug("Could not read or parse %s: %s", py_file, exc)
         return None
@@ -44,7 +41,8 @@ def _guards_type_checking(node: ast.AST) -> bool:
 def iter_import_statements(tree: ast.AST) -> Iterator[Tuple[ast.Import | ast.ImportFrom, bool]]:
     """Every import of *tree*, with whether it runs when the module is loaded.
 
-    It does not when it sits in a function body or under ``TYPE_CHECKING`` (#1197, #1210).
+    It does not when it sits in a function body or under ``TYPE_CHECKING`` (#1197, #1210); the ``else``
+    of that test runs (#24541).
     """
     pending: List[Tuple[ast.AST, bool]] = [(tree, True)]
     while pending:
@@ -52,10 +50,12 @@ def iter_import_statements(tree: ast.AST) -> Iterator[Tuple[ast.Import | ast.Imp
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             yield node, at_load
             continue
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or _guards_type_checking(node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             at_load = False
+        type_checking = _guards_type_checking(node)
         for field in _STATEMENT_FIELDS:
-            pending.extend((child, at_load) for child in getattr(node, field, ()))
+            runs = at_load and not (type_checking and field == "body")
+            pending.extend((child, runs) for child in getattr(node, field, ()))
 
 
 def _take_component(stack: List[str], on_stack: Set[str], head: str) -> Set[str]:
@@ -106,11 +106,13 @@ def _loop_entry(path: List[str]) -> Dict:
 def find_import_loops(
     graph: Dict[str, Set[str]], max_depth: int = 5, steps: int = _LOOP_SEARCH_STEPS
 ) -> Tuple[List[Dict], bool]:
-    """Every loop of at most ``max_depth + 1`` files, shortest first, and whether the search finished.
+    """Every loop of at most ``max_depth + 1`` files, shortest first, and whether the search is complete.
 
-    Each loop is walked once, from its lowest node, and only inside that node's component.
+    Each loop is walked once, from its lowest node, and only inside that node's component. It is not
+    complete when it ran out of steps, or left a path unfollowed that a longer loop could lie on (#24541).
     """
     paths: List[List[str]] = []
+    cut = False
     for component in _looping_components(graph):
         for start in sorted(component):
             pending = [[start]]
@@ -121,7 +123,9 @@ def find_import_loops(
                 for neighbour in neighbours:
                     if neighbour == start and len(path) > 1:
                         paths.append(path)
-                    elif len(path) <= max_depth and neighbour > start and neighbour in component:
-                        if neighbour not in path:
+                    elif neighbour > start and neighbour in component and neighbour not in path:
+                        if len(path) <= max_depth:
                             pending.append(path + [neighbour])
-    return [_loop_entry(p) for p in sorted(paths, key=lambda p: (len(p), p))], steps > 0
+                        else:
+                            cut = True
+    return [_loop_entry(p) for p in sorted(paths, key=lambda p: (len(p), p))], steps > 0 and not cut
