@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Bug prediction reads only the selected source's clone (#18030, #20513).
+"""Bug prediction reads only the selected source's clone (#18030, #20513), and says how much of it (#24591).
 
 The routes took ``path="."`` and scanned the server's working directory whatever source the page
 had selected. Each test names one way that could come back.
@@ -10,6 +10,8 @@ had selected. Each test names one way that could come back.
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,6 +19,7 @@ from fastapi import HTTPException
 
 from api import analytics_bug_prediction as mod
 from api.analytics_bug_prediction_cache import cache_key_for
+from api.analytics_bug_prediction_coverage import find_files, prediction_snapshot, trend_data_points
 from api.analytics_bug_prediction_scope import scan_root, scoped_key
 from api.codebase_analytics.endpoints import shared
 from api.source_scope import source_scoped_prefix
@@ -125,7 +128,7 @@ def test_a_symlink_to_a_file_outside_the_clone_is_not_analysed(registered, tmp_p
     (outside_dir / "deep.py").write_text("y = 2\n", encoding="utf-8")
     (registered / "linked_dir").symlink_to(outside_dir, target_is_directory=True)
 
-    found = [p.name for p in mod._find_files_sync(registered, "*.py", 100)]
+    found = [p.name for p in find_files(registered, "*.py", 100)[0]]
 
     assert found == ["a.py"]
 
@@ -231,3 +234,151 @@ def test_a_source_with_no_checkout_is_a_404_through_the_route(route):
     with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
         response = _client().get(f"/bug-prediction/{route}", params={"source_id": "missing"})
     assert response.status_code == 404
+
+
+# --- #24591: a run that stops at its limit counts every matching file and says so -----------------------------
+
+_FILES = 5
+_LIMIT = 2
+
+
+@pytest.fixture
+def large_source(tmp_path):
+    for number in range(_FILES):
+        (tmp_path / f"module_{number}.py").write_text("x = 1\n", encoding="utf-8")
+    with (
+        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(mod, "get_cached_prediction", AsyncMock(return_value=None)),
+        patch.object(mod, "set_cached_prediction", AsyncMock()),
+    ):
+        yield tmp_path
+
+
+async def _analyze(limit):
+    with patch.object(mod, "_safe_store_prediction_history", AsyncMock()) as store:
+        body = await mod.predict_bug_risk_for_codebase(
+            source_id="src-1", admin_check=True, include_pattern="*.py", limit=limit, refresh=False
+        )
+        await asyncio.sleep(0)  # the history is stored by a task of its own
+    return body, store
+
+
+@pytest.mark.asyncio
+async def test_a_source_larger_than_the_limit_is_reported_as_partly_covered(large_source):
+    body, store = await _analyze(_LIMIT)
+
+    assert (body["total_files"], body["analyzed_files"], body["partial"]) == (_FILES, _LIMIT, True)
+    assert store.await_args.kwargs["total_files"] == _FILES
+    assert len(store.await_args.kwargs["analyzed_files"]) == _LIMIT
+
+
+@pytest.mark.asyncio
+async def test_a_source_within_the_limit_is_reported_as_covered(large_source):
+    body, _store = await _analyze(_FILES)
+
+    assert (body["total_files"], body["analyzed_files"], body["partial"]) == (_FILES, _FILES, False)
+
+
+def test_the_count_goes_past_the_limit(tmp_path):
+    for number in range(_FILES):
+        (tmp_path / f"module_{number}.py").write_text("x = 1\n", encoding="utf-8")
+
+    files, total = find_files(tmp_path, "*.py", _LIMIT)
+
+    assert (len(files), total) == (_LIMIT, _FILES)
+
+
+def test_an_older_history_entry_is_told_apart_and_left_as_stored():
+    older = {"timestamp": "t1", "total_files": _LIMIT}
+    newer = prediction_snapshot(datetime(2027, 1, 2, tzinfo=timezone.utc), _FILES, _LIMIT, 0, {}, 0.0)
+
+    first, second = trend_data_points([older, newer])
+
+    assert (first["total_files"], first["analyzed_files"]) == (None, _LIMIT)
+    assert (second["total_files"], second["analyzed_files"]) == (_FILES, _LIMIT)
+    assert older == {"timestamp": "t1", "total_files": _LIMIT}
+
+
+# --- #24591: without a limit or a pattern, every code file is judged --------------------------------------
+
+
+def _with_other_code(root):
+    (root / "web").mkdir()
+    (root / "web" / "App.vue").write_text("<script>\n</script>\n", encoding="utf-8")
+    (root / "web" / "api.ts").write_text("export const a = 1\n", encoding="utf-8")
+    (root / "notes.md").write_text("# notes\n", encoding="utf-8")
+
+
+def test_the_default_files_are_the_code_files_of_the_source(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _with_other_code(tmp_path)
+
+    files, total = find_files(tmp_path)
+
+    assert sorted(path.name for path in files) == ["App.vue", "a.py", "api.ts"]
+    assert total == 3
+
+
+@pytest.mark.asyncio
+async def test_without_a_limit_every_file_is_analysed_and_the_history_says_which(large_source):
+    body, store = await _analyze(None)
+
+    assert (body["total_files"], body["analyzed_files"], body["partial"]) == (_FILES, _FILES, False)
+    assert len(body["files"]) == _FILES
+    assert store.await_args.kwargs["file_set"] == "*.py"
+
+
+def _risky_file_last(root):
+    """A source whose one complex file the walk reaches after the plain ones."""
+    for number in range(_FILES):
+        (root / f"plain_{number}.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "zz").mkdir()
+    deep = "".join("    " * depth + "if x:\n" for depth in range(8)) + "def f():\n    pass\n" * 300
+    (root / "zz" / "risky.py").write_text(deep, encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_high_risk_and_heatmap_judge_every_file_before_they_cut(tmp_path):
+    _risky_file_last(tmp_path)
+    with (
+        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(mod, "get_cached_prediction", AsyncMock(return_value=None)),
+    ):
+        high = await mod.get_high_risk_files(
+            source_id="src-1", admin_check=True, threshold=0, limit=1, include_pattern=None
+        )
+        heat = await mod.get_risk_heatmap(
+            source_id="src-1", admin_check=True, grouping="flat", include_pattern=None, limit=1
+        )
+
+    assert [f["file_path"] for f in high["files"]] == ["zz/risky.py"]
+    assert high["high_risk_count"] == _FILES + 1
+    assert [f["name"] for f in heat["data"]] == ["zz/risky.py"]
+    assert (heat["total_files"], heat["analyzed_files"], heat["partial"]) == (_FILES + 1, _FILES + 1, False)
+
+
+@pytest.mark.asyncio
+async def test_high_risk_takes_the_stored_full_result_while_there_is_one(large_source):
+    stored = {"files": [{"file_path": "stored.py", "risk_score": 90}], "total_files": 1}
+    with (
+        patch.object(mod, "get_cached_prediction", AsyncMock(return_value=stored)) as cached,
+        patch.object(mod, "_judge_files", AsyncMock()) as judge,
+    ):
+        body = await mod.get_high_risk_files(
+            source_id="src-1", admin_check=True, threshold=60, limit=5, include_pattern=None
+        )
+
+    assert [f["file_path"] for f in body["files"]] == ["stored.py"]
+    cached.assert_awaited_once_with("src-1", None, None)
+    judge.assert_not_awaited()
+
+
+def test_a_trend_compares_only_entries_made_from_the_same_files():
+    older = {"timestamp": "t1", "total_files": 2, "average_risk_score": 10.0}
+    newer = prediction_snapshot(datetime(2027, 1, 2, tzinfo=timezone.utc), 9, 9, 0, {}, 50.0)
+
+    metrics = mod._calculate_trend_metrics([older, newer])
+
+    assert [point["file_set"] for point in metrics["data_points"]] == [None, "code"]
+    assert metrics["summary"]["data_point_count"] == 1
+    assert metrics["summary"]["risk_change_percentage"] == 0

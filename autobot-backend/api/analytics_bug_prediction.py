@@ -13,16 +13,22 @@ and targeted testing suggestions.
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
-from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, Query
 
 from api.analytics_bug_prediction_cache import get_cached_prediction, set_cached_prediction
+from api.analytics_bug_prediction_coverage import (
+    CODE_FILE_SET,
+    comparable_history,
+    coverage,
+    find_files,
+    no_files_message,
+    prediction_snapshot,
+    trend_data_points,
+)
 from api.analytics_bug_prediction_scope import (
-    check_include_pattern,
-    contained_files,
     file_in_source,
     scan_root,
     scoped_key,
@@ -60,6 +66,8 @@ from code_intelligence.shared.scoring import get_bug_risk_level, get_bug_risk_re
 from constants.threshold_constants import TimingConstants
 from tasks.analytics_tasks import run_bug_prediction_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
+from utils.file_categorization import is_code_file
+from utils.io_executor import run_in_analytics_executor
 
 logger = get_logger(__name__)
 
@@ -92,7 +100,7 @@ def _parse_git_bug_history_lines(lines: list[str]) -> dict[str, int]:
         if not line or line.startswith(" "):
             continue
         # This is either a commit hash or a file
-        if "/" in line or line.endswith(".py") or line.endswith(".vue"):
+        if "/" in line or is_code_file(Path(line)):
             for f in current_files:
                 file_bug_counts[f] = file_bug_counts.get(f, 0) + 1
             current_files = [line]
@@ -350,17 +358,21 @@ def _calculate_complexity_score(lines: list) -> int:
     return min(100, score)
 
 
-async def analyze_file_complexity(file_path: str) -> float:
-    """Estimate file complexity 0-100 score (Issue #398: refactored)."""
+def _complexity_of(path: Path) -> float:
+    """File complexity 0-100; blocking, so run it in a worker thread."""
     try:
-        path = Path(file_path)
-        if not await asyncio.to_thread(path.exists):
+        if not path.exists():
             return 30
-        content = await asyncio.to_thread(path.read_text, encoding="utf-8", errors="ignore")
+        content = path.read_text(encoding="utf-8", errors="ignore")
         return _calculate_complexity_score(content.split("\n"))
     except Exception as e:
-        logger.warning("Failed to analyze complexity for %s: %s", file_path, e)
+        logger.warning("Failed to analyze complexity for %s: %s", path, e)
         return 30
+
+
+async def analyze_file_complexity(file_path: str) -> float:
+    """Estimate file complexity 0-100 score (Issue #398: refactored)."""
+    return await asyncio.to_thread(_complexity_of, Path(file_path))
 
 
 # ============================================================================
@@ -380,28 +392,6 @@ def _calculate_avg_risk_score(analyzed_files: List[Dict[str, Any]]) -> float:
     if not analyzed_files:
         return 0.0
     return sum(f.get("risk_score", 0) for f in analyzed_files) / len(analyzed_files)
-
-
-def _build_prediction_snapshot(
-    timestamp: datetime,
-    total_files: int,
-    high_risk_count: int,
-    risk_distribution: Dict[str, int],
-    avg_risk: float,
-) -> Dict[str, Any]:
-    """Helper for _store_prediction_history. Ref: #1088."""
-    return {
-        "timestamp": timestamp.isoformat(),
-        "total_files": total_files,
-        "high_risk_count": high_risk_count,
-        "risk_distribution": risk_distribution,
-        "average_risk_score": round(avg_risk, 2),
-        "critical_count": risk_distribution.get("critical", 0),
-        "high_count": risk_distribution.get("high", 0),
-        "medium_count": risk_distribution.get("medium", 0),
-        "low_count": risk_distribution.get("low", 0),
-        "minimal_count": risk_distribution.get("minimal", 0),
-    }
 
 
 async def _persist_prediction_to_redis(redis, key: str, snapshot: Dict[str, Any], timestamp_ms: int) -> None:
@@ -425,6 +415,7 @@ async def _store_prediction_history(
     high_risk_count: int,
     risk_distribution: Dict[str, int],
     analyzed_files: List[Dict[str, Any]],
+    file_set: str = CODE_FILE_SET,
 ) -> bool:
     """
     Store a prediction snapshot for trend tracking.
@@ -434,7 +425,7 @@ async def _store_prediction_history(
 
     Args:
         source_id: The source the snapshot belongs to (#18030)
-        total_files: Total number of files analyzed
+        total_files: Number of matching files, analysed or not
         high_risk_count: Number of files with risk score >= 60
         risk_distribution: Dict mapping risk levels to file counts
         analyzed_files: List of analyzed file dicts with risk_score
@@ -453,13 +444,13 @@ async def _store_prediction_history(
 
         # Calculate average risk score and build snapshot
         avg_risk = _calculate_avg_risk_score(analyzed_files)
-        prediction_snapshot = _build_prediction_snapshot(
-            timestamp, total_files, high_risk_count, risk_distribution, avg_risk
+        snapshot = prediction_snapshot(
+            timestamp, total_files, len(analyzed_files), high_risk_count, risk_distribution, avg_risk, file_set
         )
 
         # Persist to Redis sorted set and trim old entries
         await _persist_prediction_to_redis(
-            redis, scoped_key(_PREDICTION_HISTORY_KEY, source_id), prediction_snapshot, timestamp_ms
+            redis, scoped_key(_PREDICTION_HISTORY_KEY, source_id), snapshot, timestamp_ms
         )
 
         logger.debug("Stored prediction history snapshot at %s", timestamp.isoformat())
@@ -540,19 +531,6 @@ def _calculate_trend_direction(avg_risk_scores: List[float]) -> tuple:
     return "stable", risk_change_pct
 
 
-def _build_trend_data_points(history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Helper for _calculate_trend_metrics. Ref: #1088."""
-    return [
-        {
-            "timestamp": h.get("timestamp"),
-            "average_risk": h.get("average_risk_score", 0),
-            "high_risk_count": h.get("high_risk_count", 0),
-            "total_files": h.get("total_files", 0),
-        }
-        for h in history
-    ]
-
-
 def _calculate_trend_metrics(history: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Calculate trend metrics from historical prediction data.
@@ -568,9 +546,10 @@ def _calculate_trend_metrics(history: List[Dict[str, Any]]) -> Dict[str, Any]:
     if not history:
         return {}
 
-    # Calculate averages
-    avg_risk_scores = [h.get("average_risk_score", 0) for h in history]
-    high_risk_counts = [h.get("high_risk_count", 0) for h in history]
+    # A change of the files read is not a change of the code (#24591).
+    compared = comparable_history(history)
+    avg_risk_scores = [h.get("average_risk_score", 0) for h in compared]
+    high_risk_counts = [h.get("high_risk_count", 0) for h in compared]
     overall_avg = sum(avg_risk_scores) / len(avg_risk_scores) if avg_risk_scores else 0
     avg_high_risk = sum(high_risk_counts) / len(high_risk_counts) if high_risk_counts else 0
 
@@ -578,17 +557,17 @@ def _calculate_trend_metrics(history: List[Dict[str, Any]]) -> Dict[str, Any]:
     trend_direction, risk_change_pct = _calculate_trend_direction(avg_risk_scores)
 
     return {
-        "data_points": _build_trend_data_points(history),
+        "data_points": trend_data_points(history),
         "summary": {
             "overall_average_risk": round(overall_avg, 2),
             "average_high_risk_files": round(avg_high_risk, 1),
             "trend_direction": trend_direction,
             "risk_change_percentage": round(risk_change_pct, 1),
-            "data_point_count": len(history),
-            "period_start": history[0].get("timestamp") if history else None,
-            "period_end": history[-1].get("timestamp") if history else None,
+            "data_point_count": len(compared),
+            "period_start": compared[0].get("timestamp"),
+            "period_end": compared[-1].get("timestamp"),
         },
-        "risk_level_trends": _calculate_risk_level_trends(history),
+        "risk_level_trends": _calculate_risk_level_trends(compared),
     }
 
 
@@ -629,20 +608,14 @@ def _calculate_risk_level_trends(history: List[Dict[str, Any]]) -> Dict[str, Any
 # ============================================================================
 
 
-def _find_files_sync(root: Path, include_pattern: str, limit: int) -> List[Path]:
-    """Find files matching pattern under the source root (Issue #398: extracted)."""
-    check_include_pattern(include_pattern)  # outside the try: a bad pattern must not be swallowed
-    result = []
-    try:
-        if root.is_dir():
-            result = list(islice(contained_files(root, root.rglob(include_pattern)), limit))
-    except Exception as e:
-        logger.debug("Path traversal error: %s", e)
-    return result
+#: Files one call into the analytics pool reads and scores.
+_ANALYSIS_CHUNK_FILES = 200
 
 
-# Issue #609: Parallel analysis concurrency limit
-_ANALYSIS_SEMAPHORE_LIMIT = 50
+def _analyze_chunk(
+    files: List[Path], root: Path, change_freq: Dict[str, int], bug_history: Dict[str, int]
+) -> List[Dict[str, Any]]:
+    return [_analyze_single_file(path, root, change_freq, bug_history) for path in files]
 
 
 async def _analyze_files_parallel(
@@ -652,35 +625,32 @@ async def _analyze_files_parallel(
     bug_history: Dict[str, int],
 ) -> List[Dict[str, Any]]:
     """
-    Analyze multiple files in parallel with bounded concurrency.
+    Analyze files off the event loop, a chunk at a time.
 
-    Issue #609: Extracted helper to parallelize file analysis across all endpoints.
-    Uses semaphore to limit concurrent file I/O operations.
+    Issue #609: Extracted helper shared by all endpoints. One chunk runs at a time, so a large
+    source leaves the analytics pool's other workers to other requests.
     """
-    semaphore = asyncio.Semaphore(_ANALYSIS_SEMAPHORE_LIMIT)
-
-    async def analyze_with_semaphore(fp: Path) -> Dict[str, Any]:
-        async with semaphore:
-            return await _analyze_single_file(fp, root, change_freq, bug_history)
-
-    return list(await asyncio.gather(*[analyze_with_semaphore(fp) for fp in files]))
+    analyzed: List[Dict[str, Any]] = []
+    for start in range(0, len(files), _ANALYSIS_CHUNK_FILES):
+        chunk = files[start : start + _ANALYSIS_CHUNK_FILES]
+        analyzed += await run_in_analytics_executor(_analyze_chunk, chunk, root, change_freq, bug_history)
+    return analyzed
 
 
-async def _analyze_single_file(
+def _analyze_single_file(
     file_path: Path,
     root: Path,
     change_freq: Dict[str, int],
     bug_history: Dict[str, int],
 ) -> Dict[str, Any]:
-    """Analyze a single file for bug risk (Issue #398: extracted)."""
-    str_path = str(file_path)
+    """Analyze a single file for bug risk (Issue #398: extracted); blocking."""
     rel_path = source_relative_path(file_path, root)
 
-    complexity = await analyze_file_complexity(str_path)
+    complexity = _complexity_of(file_path)
     change_count = change_freq.get(rel_path, 0)
     bug_count = bug_history.get(rel_path, 0)
 
-    file_stat = await asyncio.to_thread(file_path.stat)
+    file_stat = file_path.stat()
     factors = {
         "complexity": complexity,
         "change_frequency": min(100, change_count * 10),
@@ -696,12 +666,32 @@ async def _analyze_single_file(
     return _build_file_risk_dict(rel_path, risk_score, factors, bug_count)
 
 
+async def _judge_files(source_id: str, include_pattern: str | None, limit: int | None) -> tuple[list, int]:
+    """Every matching file of the source (or the first ``limit``) judged, and how many match in all."""
+    root = await scan_root(source_id)
+    bug_history, change_freq, (files, total_files) = await asyncio.gather(
+        get_git_bug_history(root),
+        get_file_change_frequency(root),
+        run_in_analytics_executor(find_files, root, include_pattern, limit),
+    )
+    return await _analyze_files_parallel(files, root, change_freq, bug_history), total_files
+
+
+async def _all_files_judged(source_id: str, include_pattern: str | None) -> tuple[list, int]:
+    """All matching files judged: from the stored result of a full ``/analyze`` while there is one, else now."""
+    cached = await get_cached_prediction(source_id, include_pattern, None)
+    if cached:
+        return cached["files"], cached["total_files"]
+    return await _judge_files(source_id, include_pattern, None)
+
+
 async def _safe_store_prediction_history(
     source_id: str,
     total_files: int,
     high_risk_count: int,
     risk_distribution: Dict[str, int],
     analyzed_files: List[Dict[str, Any]],
+    file_set: str = CODE_FILE_SET,
 ) -> None:
     """
     Wrapper for fire-and-forget prediction history storage with error logging.
@@ -716,28 +706,24 @@ async def _safe_store_prediction_history(
             high_risk_count=high_risk_count,
             risk_distribution=risk_distribution,
             analyzed_files=analyzed_files,
+            file_set=file_set,
         )
     except Exception as e:
         logger.error("Background prediction history storage failed: %s", e, exc_info=True)
 
 
-async def _run_bug_analysis(source_id: str, include_pattern: str, limit: int) -> dict[str, Any]:
+async def _run_bug_analysis(
+    source_id: str, include_pattern: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
     """Run full bug prediction analysis pipeline.
 
     Issue #1341: Extracted from predict_bug_risk_for_codebase to keep endpoint under
     65-line limit. Ref: predict_bug_risk_for_codebase. Scans only the clone of ``source_id`` (#18030).
     """
-    root = await scan_root(source_id)
-    bug_history, change_freq, files_to_analyze = await asyncio.gather(
-        get_git_bug_history(root),
-        get_file_change_frequency(root),
-        asyncio.to_thread(_find_files_sync, root, include_pattern, limit),
-    )
+    analyzed_files, total_files = await _judge_files(source_id, include_pattern, limit)
+    if not analyzed_files:
+        return no_data_response(no_files_message(include_pattern), files=[], summary={})
 
-    if not files_to_analyze:
-        return no_data_response(f"No files matching '{include_pattern}' found in the source", files=[], summary={})
-
-    analyzed_files = await _analyze_files_parallel(files_to_analyze, root, change_freq, bug_history)
     analyzed_files.sort(key=lambda x: x["risk_score"], reverse=True)
     high_risk = sum(1 for f in analyzed_files if f["risk_score"] >= 60)
 
@@ -749,18 +735,18 @@ async def _run_bug_analysis(source_id: str, include_pattern: str, limit: int) ->
     asyncio.create_task(
         _safe_store_prediction_history(
             source_id,
-            total_files=len(files_to_analyze),
+            total_files=total_files,
             high_risk_count=high_risk,
             risk_distribution=risk_dist,
             analyzed_files=analyzed_files,
+            file_set=include_pattern or CODE_FILE_SET,
         )
     )
 
     return {
         "status": "success",
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-        "total_files": len(files_to_analyze),
-        "analyzed_files": len(analyzed_files),
+        **coverage(len(analyzed_files), total_files),
         "high_risk_count": high_risk,
         "files": analyzed_files[:limit],
         "from_cache": False,
@@ -776,8 +762,8 @@ async def _run_bug_analysis(source_id: str, include_pattern: str, limit: int) ->
 async def predict_bug_risk_for_codebase(
     source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
-    include_pattern: str = Query("*.py", description="File pattern to include"),
-    limit: int = Query(10000, ge=1, le=100000, description="Maximum files to analyze"),
+    include_pattern: str | None = Query(None, description="File pattern to include; none: the code files"),
+    limit: int | None = Query(None, ge=1, le=100000, description="Maximum files to analyze; none: all"),
     refresh: bool = Query(False, description="Force refresh, bypass cache"),
 ) -> dict[str, Any]:
     """
@@ -849,8 +835,8 @@ async def get_cached_bug_prediction(source_id: SourceIdQuery):
 async def start_bug_analysis(
     source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
-    include_pattern: str = Query("*.py", description="File pattern to include"),
-    limit: int = Query(10000, ge=1, le=100000, description="Maximum files to analyze"),
+    include_pattern: str | None = Query(None, description="File pattern to include; none: the code files"),
+    limit: int | None = Query(None, ge=1, le=100000, description="Maximum files to analyze; none: all"),
 ):
     """Enqueue bug prediction analysis of ONE source as a Celery task (GH#6505, #18030)."""
     await scan_root(source_id)
@@ -893,7 +879,7 @@ async def get_high_risk_files(
     admin_check: bool = Depends(check_admin_permission),
     threshold: float = Query(60, ge=0, le=100),
     limit: int = Query(20, ge=1, le=100),
-    include_pattern: str = Query("*.py", description="File pattern to include"),
+    include_pattern: str | None = Query(None, description="File pattern to include; none: the code files"),
 ) -> dict[str, Any]:
     """
     Get files with high bug risk (Issue #543: no demo data).
@@ -901,20 +887,11 @@ async def get_high_risk_files(
 
     Returns files with risk score above the threshold.
     """
-    root = await scan_root(source_id)
+    await scan_root(source_id)  # 404 for a source with no checkout, not a swallowed no_data
     try:
-        # Issue #664: Parallelize independent data fetches
-        bug_history, change_freq, files_to_analyze = await asyncio.gather(
-            get_git_bug_history(root),
-            get_file_change_frequency(root),
-            asyncio.to_thread(_find_files_sync, root, include_pattern, 200),
-        )
-
-        if not files_to_analyze:
-            return no_data_response(f"No files matching '{include_pattern}' found in the source", files=[], summary={})
-
-        # Issue #609: Analyze files in parallel
-        analyzed_files = await _analyze_files_parallel(files_to_analyze, root, change_freq, bug_history)
+        analyzed_files, total_files = await _all_files_judged(source_id, include_pattern)
+        if not analyzed_files:
+            return no_data_response(no_files_message(include_pattern), files=[], summary={})
 
         # Filter high-risk files
         high_risk_files = [f for f in analyzed_files if f["risk_score"] >= threshold]
@@ -923,6 +900,7 @@ async def get_high_risk_files(
         return {
             "status": "success",
             "threshold": threshold,
+            **coverage(len(analyzed_files), total_files),
             "high_risk_count": len(high_risk_files),
             "files": high_risk_files[:limit],
         }
@@ -1037,6 +1015,18 @@ def _get_flat_heatmap_data(files: list) -> list:
     ]
 
 
+def _heatmap_data(analyzed_files: list, grouping: str, limit: int) -> list:
+    """The heatmap over all judged files; of the files themselves the ``limit`` riskiest are listed."""
+    shown = sorted(analyzed_files, key=lambda x: x["risk_score"], reverse=True)[:limit]
+    if grouping != "directory":
+        return _get_flat_heatmap_data(shown)
+    listed = {f["file_path"] for f in shown}
+    groups = _group_files_by_directory(analyzed_files)
+    for group in groups:
+        group["files"] = [f for f in group["files"] if f["file_path"] in listed]
+    return groups
+
+
 @router.get("/heatmap", response_model=BugPredictionHeatmapResponse, dependencies=_SOURCE_ACCESS)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -1047,38 +1037,25 @@ async def get_risk_heatmap(
     source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
     grouping: str = Query("directory", pattern=r"^(directory|module|flat)\z"),
-    include_pattern: str = Query("*.py", description="File pattern to include"),
-    limit: int = Query(100, ge=1, le=300),
+    include_pattern: str | None = Query(None, description="File pattern to include; none: the code files"),
+    limit: int = Query(100, ge=1, le=300, description="Files listed; every matching file is judged"),
 ) -> dict[str, Any]:
     """
     Get risk heatmap data for visualization (Issue #543: no demo data).
     Issue #744: Requires admin authentication.
     """
-    root = await scan_root(source_id)
+    await scan_root(source_id)  # 404 for a source with no checkout, not a swallowed no_data
     try:
-        # Issue #664: Parallelize independent data fetches
-        bug_history, change_freq, files_to_analyze = await asyncio.gather(
-            get_git_bug_history(root),
-            get_file_change_frequency(root),
-            asyncio.to_thread(_find_files_sync, root, include_pattern, limit),
-        )
+        analyzed_files, total_files = await _all_files_judged(source_id, include_pattern)
+        if not analyzed_files:
+            return no_data_response(no_files_message(include_pattern), files=[], summary={})
 
-        if not files_to_analyze:
-            return no_data_response(f"No files matching '{include_pattern}' found in the source", files=[], summary={})
-
-        # Issue #609: Analyze files in parallel
-        analyzed_files = await _analyze_files_parallel(files_to_analyze, root, change_freq, bug_history)
-
-        # Generate heatmap data
-        data = (
-            _group_files_by_directory(analyzed_files)
-            if grouping == "directory"
-            else _get_flat_heatmap_data(analyzed_files)
-        )
+        data = await run_in_analytics_executor(_heatmap_data, analyzed_files, grouping, limit)
 
         return {
             "status": "success",
             "grouping": grouping if grouping == "directory" else "flat",
+            **coverage(len(analyzed_files), total_files),
             "data": data,
             "legend": _HEATMAP_LEGEND,
         }
@@ -1212,8 +1189,8 @@ def _generate_summary_recommendations(risk_dist: dict[str, int], analyzed_files:
 async def get_prediction_summary(
     source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
-    include_pattern: str = Query("*.py", description="File pattern to include"),
-    limit: int = Query(10000, ge=1, le=100000, description="Maximum files to analyze"),
+    include_pattern: str | None = Query(None, description="File pattern to include; none: the code files"),
+    limit: int | None = Query(None, ge=1, le=100000, description="Maximum files to analyze; none: all"),
 ) -> dict[str, Any]:
     """
     Get summary of bug predictions and risk assessment (Issue #543: no demo data).
@@ -1222,20 +1199,11 @@ async def get_prediction_summary(
 
     Returns high-level metrics for dashboard display.
     """
-    root = await scan_root(source_id)
+    await scan_root(source_id)  # 404 for a source with no checkout, not a swallowed no_data
     try:
-        # Issue #664: Parallelize independent data fetches
-        bug_history, change_freq, files_to_analyze = await asyncio.gather(
-            get_git_bug_history(root),
-            get_file_change_frequency(root),
-            asyncio.to_thread(_find_files_sync, root, include_pattern, limit),
-        )
-
-        if not files_to_analyze:
-            return no_data_response(f"No files matching '{include_pattern}' found in the source", files=[], summary={})
-
-        # Issue #609: Analyze files in parallel
-        analyzed_files = await _analyze_files_parallel(files_to_analyze, root, change_freq, bug_history)
+        analyzed_files, total_files = await _judge_files(source_id, include_pattern, limit)
+        if not analyzed_files:
+            return no_data_response(no_files_message(include_pattern), files=[], summary={})
 
         # Issue #620: Extracted to helper methods
         risk_dist = _calculate_risk_distribution(analyzed_files)
@@ -1247,6 +1215,7 @@ async def get_prediction_summary(
             "status": "success",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             "total_files_analyzed": len(analyzed_files),
+            **coverage(len(analyzed_files), total_files),
             "high_risk_files": high_risk_count,
             "risk_distribution": risk_dist,
             "top_risk_factors": [
