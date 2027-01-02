@@ -268,8 +268,24 @@ async def test_the_listener_is_started_in_phase_1(monkeypatch):
     assert started == [app]
 
 
+class _CountedLock:
+    """The reload lock, which also counts who has asked for it."""
+
+    def __init__(self):
+        self._lock, self.asked = threading.Lock(), 0
+
+    def __enter__(self):
+        self.asked += 1
+        self._lock.acquire()
+
+    def __exit__(self, *_exc):
+        self._lock.release()
+
+
 @pytest.mark.asyncio
 async def test_a_second_reload_reads_only_after_the_first_has_been_applied(prompts, monkeypatch):
+    lock = _CountedLock()
+    monkeypatch.setattr(prompt_reload, "_RELOAD_LOCK", lock)
     read, inside, go_on, reads = prompt_reload._read_all, threading.Event(), threading.Event(), []
 
     def _held_first(manager):
@@ -285,7 +301,7 @@ async def test_a_second_reload_reads_only_after_the_first_has_been_applied(promp
     assert await asyncio.to_thread(inside.wait, 5)
     _edit(prompts, "new text")
     second = asyncio.create_task(asyncio.to_thread(prompt_reload.reload_from_disk, prompts))
-    await asyncio.sleep(0.05)
+    await eventually(lambda: lock.asked == 2)
     assert len(reads) == 1
     go_on.set()
 
