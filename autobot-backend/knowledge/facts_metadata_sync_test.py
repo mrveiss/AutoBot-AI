@@ -179,3 +179,41 @@ async def test_a_new_text_without_its_vector_is_a_success_that_says_search_is_be
 
     behind = {} if vectors == "written" else {"search_stale": True}
     assert result == {"status": "success", "fact_id": "fact-1", "action": "updated", **behind}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [{"visibility": "private"}, {"document_id": "doc-2"}, {"shared_with": ["u2"]}],
+    ids=lambda c: next(iter(c)),
+)
+async def test_a_document_chunk_that_leaves_its_group_is_embedded_again_from_its_own_text(change):
+    """#23802: the context in its embedding was written for the document and the readers it had before."""
+    kb = _KB({"visibility": "system", "document_id": "doc-1"})
+    kb._revectorize_fact = AsyncMock()
+
+    assert (await kb.update_fact("fact-1", metadata=change))["status"] == "success"
+
+    kb._revectorize_fact.assert_awaited_once()
+    assert kb._revectorize_fact.await_args.args[1] == "unchanged content"
+    assert change.items() <= kb._revectorize_fact.await_args.args[2].items()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored, change",
+    [
+        ({"visibility": "system", "document_id": "doc-1"}, {"title": "renamed"}),
+        ({"visibility": "system"}, {"visibility": "private"}),
+        ({"visibility": "system", "document_id": "None"}, {"visibility": "private"}),
+    ],
+    ids=["same group", "no document", "document id of a fact without one"],
+)
+async def test_an_update_that_leaves_the_context_valid_embeds_nothing(stored, change):
+    kb = _KB(stored)
+    kb._revectorize_fact = AsyncMock()
+
+    assert (await kb.update_fact("fact-1", metadata=change))["status"] == "success"
+
+    kb._revectorize_fact.assert_not_awaited()
+    kb.vector_store._collection.update.assert_called_once()

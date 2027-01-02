@@ -69612,6 +69612,10 @@ export interface components {
             completed_at: string | null;
             /** Error */
             error: string | null;
+            /** Skipped */
+            skipped?: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };

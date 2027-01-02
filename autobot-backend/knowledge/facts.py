@@ -46,7 +46,7 @@ from knowledge.organization_write import own_organization
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
-from knowledge.vector_metadata_sync import carry_update_to_vectors
+from knowledge.vector_metadata_sync import carry_update_to_vectors, context_outdated
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
@@ -1081,7 +1081,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
                 await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
 
-            new_content = None if content is None else decoded["content"]
+            new_content = (
+                decoded["content"] if content is not None or context_outdated(previous, current_metadata) else None
+            )
             if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
                 return stale
 

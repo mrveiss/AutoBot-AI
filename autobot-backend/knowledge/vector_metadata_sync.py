@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 from autobot_shared.logging_manager import get_logger
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
+from knowledge.reindex_source import document_of, group_key
 from knowledge.serving import VALIDITY_END_FIELDS, VALIDITY_START_FIELD
 from knowledge.vector_repair import FACT_ID_METADATA_KEYS
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
@@ -51,14 +52,25 @@ def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optiona
     return {"status": "error", "message": _STALE_MESSAGE, "fact_id": fact_id, "search_stale": True}
 
 
+def context_outdated(previous: Dict[str, Any], current: Dict[str, Any]) -> bool:
+    """Whether a fact's stored embedding may rest on context it no longer shares (#23802).
+
+    A reindex writes the context of a document's chunk from the chunks in the same group: same document, same
+    readers. A chunk that leaves its group is embedded again from its own text. A fact without a document never
+    gets a context.
+    """
+    return bool(document_of(previous)) and group_key(previous) != group_key(current)
+
+
 async def carry_update_to_vectors(
     kb: Any, fact_id: str, content: Optional[str], metadata: Dict[str, Any], update: Optional[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
     """Write a fact's update to its vector rows; the :func:`stale_access` error if search is left behind.
 
-    *content* is the new text (``None``: unchanged, so nothing is re-embedded), *metadata* the fact's whole
-    metadata after the merge, *update* what the caller sent. A new text whose vector was not written is a success
-    that says ``search_stale``: the text is stored, and search does not find it yet.
+    *content* is the text to embed (``None``: neither it nor its context changed, so nothing is re-embedded),
+    *metadata* the fact's whole metadata after the merge, *update* what the caller sent. A text that had to be
+    embedded and whose vector was not written is a success that says ``search_stale``: the text is stored, and
+    search does not find it yet.
     """
     unfound = {"status": "success", "fact_id": fact_id, "action": "updated", "search_stale": True}
     if not kb.vector_store:
