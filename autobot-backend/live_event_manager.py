@@ -345,6 +345,8 @@ class LiveEventManager:
         if not _is_valid_channel(channel):
             logger.warning("Publish to invalid channel ignored: %s", channel)
             return 0
+        # A replay is sent as it was recorded, so what is cut for each reader is never recorded (#23560).
+        durable = durable and not channel.startswith("knowledge:")
         draft = {"type": "live_event", "channel": channel, "event_type": event_type, "payload": payload}
         relayed = await self.relay.publish_event(channel, draft, durable)
         if relayed is None:  # Redis wrote nothing: this process's clients only, as without a relay

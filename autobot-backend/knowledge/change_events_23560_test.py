@@ -273,15 +273,24 @@ async def test_app_shutdown_delivers_a_change_still_waiting(sockets, monkeypatch
     report.failed.assert_not_called()
 
 
-async def test_app_shutdown_stops_the_writers_when_the_change_events_cannot_be_stopped(monkeypatch) -> None:
-    manager, report, failure = SimpleNamespace(shutdown=AsyncMock()), MagicMock(), RuntimeError("down")
-    monkeypatch.setattr(lem, "get_live_event_manager", lambda: manager)
-    monkeypatch.setattr(change_events, "stop_change_events", AsyncMock(side_effect=failure))
+async def test_app_shutdown_stops_the_writers_when_the_change_events_cannot_be_stopped(sockets, monkeypatch) -> None:
+    report, stop = MagicMock(), AsyncMock(side_effect=RuntimeError("down"))
+    monkeypatch.setattr(lem, "get_live_event_manager", lambda: sockets.manager)
+    monkeypatch.setattr(change_events, "stop_change_events", stop)
 
     await lifespan_shutdown.stop_event_client_senders(report)
 
-    manager.shutdown.assert_awaited_once()
-    assert report.failed.call_args.args[1] is failure
+    stop.assert_awaited_once()
+    assert sockets.manager._senders == {}
+    report.failed.assert_not_called()
+
+
+async def test_a_knowledge_change_is_never_recorded_for_replay(sockets) -> None:
+    sockets.manager.relay.publish_event = AsyncMock(return_value=None)
+
+    await sockets.manager.publish(_CHANNEL, change_events.KNOWLEDGE_CHANGED, {"groups": []}, durable=True)
+
+    assert sockets.manager.relay.publish_event.await_args.args[2] is False
 
 
 async def test_a_publish_cut_short_keeps_what_it_took(monkeypatch) -> None:
