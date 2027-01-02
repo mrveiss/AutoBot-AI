@@ -32,6 +32,7 @@ import logging
 
 import pytest
 
+import api.codebase_analytics.endpoints.environment as env_mod
 import api.codebase_analytics.endpoints.ownership as own_mod
 from api.codebase_analytics.endpoints import shared
 from autobot_shared.isolated_git import make_repo
@@ -190,6 +191,29 @@ class TestOrdinaryUseIsNotLoggedAsAnAttack:
         assert str(clone) not in " ".join(r.message % r.args if r.args else r.message for r in caplog.records)
 
 
+class TestEnvironmentAnalysisLogsTheSameRule:
+    def test_a_path_outside_the_folder_is_not_a_traversal_attempt(self, caplog, two_roots):
+        project_root, clone = two_roots
+        with caplog.at_level(logging.INFO):
+            response = env_mod._validate_env_path_security(str(clone), str(project_root))
+
+        assert response is not None and response.status_code == 400
+        messages = " ".join(r.getMessage() for r in caplog.records)
+        assert "outside the resolved scan root" in messages
+        assert "traversal attempt" not in messages
+        assert str(clone) not in messages
+
+    def test_a_path_that_climbs_out_is_logged_as_one(self, caplog, two_roots):
+        project_root, _clone = two_roots
+        escape = str(project_root / ".." / ".." / "etc" / "passwd")
+
+        with caplog.at_level(logging.INFO):
+            response = env_mod._validate_env_path_security(escape, str(project_root))
+
+        assert response is not None and response.status_code == 400
+        assert "traversal attempt" in " ".join(r.getMessage() for r in caplog.records)
+
+
 class TestEscapeDiscriminator:
     @pytest.mark.parametrize(
         "relative,escapes",
@@ -203,11 +227,11 @@ class TestEscapeDiscriminator:
     def test_only_paths_that_climb_out_count_as_escapes(self, tmp_path, relative, escapes):
         root = tmp_path / "root"
         root.mkdir()
-        assert own_mod._escapes_root(str(root / relative), str(root)) is escapes
+        assert shared._escapes_root(str(root / relative), str(root)) is escapes
 
     def test_a_different_absolute_root_is_a_mismatch_not_an_escape(self, two_roots):
         project_root, clone = two_roots
-        assert own_mod._escapes_root(str(clone), str(project_root)) is False
+        assert shared._escapes_root(str(clone), str(project_root)) is False
 
 
 async def _none_cache(*_args, **_kwargs):

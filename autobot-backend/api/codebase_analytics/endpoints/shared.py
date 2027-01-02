@@ -8,6 +8,7 @@ Shared utilities and constants for codebase analytics endpoints
 
 import asyncio
 import os
+from logging import Logger
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -34,6 +35,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
 from autobot_shared.security.path_validator import enters_code_sources, stays_in_root, validate_source_path
+from autobot_shared.security.redaction import sanitize_log_value
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -56,6 +58,7 @@ __all__ = [
     "bind_root_to_source",
     "filter_problems_by_file_existence",
     "get_project_root",
+    "log_refused_scan_path",
     "require_source_access",
     "resolve_git_repo_root",
     "resolve_scan_root",
@@ -63,6 +66,32 @@ __all__ = [
     "UnresolvedSourceError",
     "trigger_auto_index_if_unindexed",
 ]
+
+
+def _escapes_root(path: str, scan_root: str) -> bool:
+    """True only when ``path`` climbs OUT of ``scan_root`` after normalising (#13602)."""
+    try:
+        resolved = Path(path).resolve()
+        root = Path(scan_root).resolve()
+    except (OSError, ValueError):
+        return True
+    if resolved == root or root in resolved.parents:
+        return False
+    # Inside the root before normalising but outside after => it climbed out.
+    return ".." in Path(path).parts
+
+
+def log_refused_scan_path(path: str, scan_root: str, log: Logger) -> None:
+    """Log a refused analysis path as what it is (#13602).
+
+    A path that climbs out of the source's folder is logged as a traversal
+    attempt, with the requested path. A path that is merely outside it is logged
+    as that, with no path. The folder itself is never logged.
+    """
+    if _escapes_root(path, scan_root):
+        log.warning("Path traversal attempt blocked: %s", sanitize_log_value(path))
+    else:
+        log.warning("Rejected a path outside the resolved scan root for this source")
 
 
 async def resolve_source_root(source_id: "str | None") -> "Path | None":
