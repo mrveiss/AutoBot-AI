@@ -21,7 +21,7 @@ from knowledge.pipeline.base import PipelineContext
 from knowledge.pipeline.cognifiers.context_generator import ContextGeneratorCognifier
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.reindex_collection import ReindexFailed, reindex_step, write_enriched_chunks
-from knowledge.reindex_source import SKIP_CHANGED, Fetch, ReadChunk, group_key, read_chunks, skip_reason
+from knowledge.reindex_source import SKIP_CHANGED, Fetch, ReadChunk, chunk_skip_reason, group_key, read_chunks
 
 logger = get_logger(__name__)
 
@@ -55,7 +55,7 @@ async def _grouped_ids(run: Pass, row_ids: list, targets: set) -> dict:
     with reindex_step("The chunks or their fact records could not all be read, so nothing was enriched."):
         for batch in _slices(row_ids, run.size):
             for chunk in await read_chunks(run.collection, batch, run.fetch):
-                reason = skip_reason(chunk)
+                reason = chunk_skip_reason(chunk)
                 if not reason:
                     groups.setdefault(group_key(chunk.record), []).append(chunk.row_id)
                 if chunk.row_id in targets:
@@ -79,7 +79,7 @@ async def _group_chunks(run: Pass, key: tuple, row_ids: list) -> list[ReadChunk]
     held: list[ReadChunk] = []
     for batch in _slices(row_ids, run.size):
         chunks = await read_chunks(run.collection, batch, run.fetch)
-        held.extend(c for c in chunks if skip_reason(c) is None and group_key(c.record) == key)
+        held.extend(c for c in chunks if chunk_skip_reason(c) is None and group_key(c.record) == key)
     return sorted(held, key=_position)
 
 

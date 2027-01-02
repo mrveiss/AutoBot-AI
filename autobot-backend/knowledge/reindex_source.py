@@ -96,7 +96,7 @@ def group_key(metadata: dict) -> tuple:
     )
 
 
-def skip_reason(chunk: ReadChunk) -> str | None:
+def chunk_skip_reason(chunk: ReadChunk) -> str | None:
     """Why *chunk* is neither enriched nor summarised, or ``None``."""
     if chunk.fact is None:
         return SKIP_FACT_NOT_FOUND
@@ -109,7 +109,7 @@ def skip_reason(chunk: ReadChunk) -> str | None:
 
 def unchanged(before: ReadChunk, now: ReadChunk | None) -> bool:
     """Whether a chunk read as not yet enriched is still that: same texts, same group, still to be served."""
-    if now is None or now.metadata.get("has_context") or skip_reason(now) is not None:
+    if now is None or now.metadata.get("has_context") or chunk_skip_reason(now) is not None:
         return False
     return (
         now.text == before.text
