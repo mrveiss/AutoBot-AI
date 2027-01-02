@@ -24,13 +24,17 @@ oracles that pin its exact output. Changing what it returns re-measures all of t
 sits beside it and reuses its grammar (``file_router_prefix``, ``include_router_prefixes``,
 ``INCLUDE_ROUTER_NAME_RE``).
 
+``autobot_shared/api_routing/mount_graph.py`` walks ``include_router`` with ``ast`` too, but it does not serve
+here: its import table binds only imported names that contain "router", so ``from .endpoints import charts``
+followed by ``charts.router`` is never bound to the module ``charts`` that this walk needs.
+
 WHAT THIS CANNOT SEE
 --------------------
 * A router that is not bound by a ``from <module> import <name>`` (``import pkg.mod as m``, a router built
   in a function, one looked up by ``getattr`` or ``importlib``).
 * A hub or ``__init__`` whose router variable is not named ``router``, or is not built by ``router =
   APIRouter(`` at the start of a line: it yields no mounts, so its routes fall back to the loose forms.
-* A backslash-continued ``from ... import`` line: the names after the continuation are lost.
+* A file that does not parse: none of its imports are read, so nothing it includes is followed.
 * ``include_router(router=x.router)`` (the keyword form): the router it names is not seen.
 * The text of ``include_router(`` is read wherever it appears: an include inside ``if``/``try``/a function
   counts as unconditional, and one in a comment or docstring counts.
@@ -42,6 +46,7 @@ WHAT THIS CANNOT SEE
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 from collections.abc import Iterable
@@ -49,8 +54,6 @@ from pathlib import Path
 
 from autobot_shared.api_routing import router_prefixes as routing
 
-_FROM_IMPORT_RE = re.compile(r"^from\s+(\.*)([\w.]*)\s+import\s+(\([^)]*\)|[^\n]+)", re.MULTILINE)
-_COMMENT_RE = re.compile(r"#[^\n]*")
 _ROUTER_DEF_RE = re.compile(r"^router\s*(?::[^=\n]+)?=\s*APIRouter\(", re.MULTILINE)
 
 
@@ -58,46 +61,50 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
-def _imported_names(clause: str) -> list[tuple[str, str]]:
-    """``(imported name, bound name)`` for each name of an import clause (parentheses already comment-free)."""
-    pairs = []
-    for part in clause.strip("() \t\n").replace("\n", " ").split(","):
-        words = part.split()
-        if words and words[0] != "*":
-            pairs.append((words[0], words[2] if len(words) == 3 and words[1] == "as" else words[0]))
-    return pairs
+def _imports(source: str) -> list[ast.ImportFrom]:
+    """Every ``from ... import`` of *source*, the top-level ones last so that their bindings win."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    found = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
+    return sorted(found, key=lambda node: (-node.col_offset, node.lineno))
 
 
-def _anchor(backend_dir: Path, file: Path, dots: str, module: str) -> Path:
+def _anchor(backend_dir: Path, file: Path, level: int, module: str) -> Path:
     """The path an import's module part names: relative to *file*'s package, or from the backend root."""
     parts = module.split(".") if module else []
-    if not dots:
+    if not level:
         return backend_dir.joinpath(*parts)
-    return file.parent.joinpath(*([".."] * (len(dots) - 1)), *parts)
+    return file.parent.joinpath(*([".."] * (level - 1)), *parts)
 
 
-def _source_file(anchor: Path, name: str) -> Path | None:
-    """The file *name* is served from when imported out of *anchor*: a submodule, else the module itself."""
-    for candidate in (
-        anchor / f"{name}.py",
-        anchor / name / "__init__.py",
-        anchor.with_suffix(".py"),
-        anchor / "__init__.py",
+def _source_file(anchor: Path, name: str) -> tuple[Path, bool] | None:
+    """The file *name* is served from when imported out of *anchor*, and whether its ``router`` is meant.
+
+    A submodule (used as ``name.router``) and the name ``router`` stand for the file's router, which may be a
+    re-export to follow. Any other name is a router the module itself binds, so the module is the file.
+    """
+    for candidate, is_submodule in (
+        (anchor / f"{name}.py", True),
+        (anchor / name / "__init__.py", True),
+        (anchor.with_suffix(".py"), False),
+        (anchor / "__init__.py", False),
     ):
         if candidate.is_file():
-            return Path(os.path.normpath(candidate))
+            return Path(os.path.normpath(candidate)), is_submodule or name == "router"
     return None
 
 
-def _bindings(backend_dir: Path, file: Path, source: str) -> dict[str, Path]:
-    """``{bound name: file}`` for every ``from <module> import <name>`` that names a file of this tree."""
-    bound: dict[str, Path] = {}
-    for dots, module, clause in _FROM_IMPORT_RE.findall(_COMMENT_RE.sub("", source)):
-        anchor = _anchor(backend_dir, file, dots, module)
-        for name, alias in _imported_names(clause):
-            found = _source_file(anchor, name)
+def _bindings(backend_dir: Path, file: Path, source: str) -> dict[str, tuple[Path, bool]]:
+    """``{bound name: (file, follow)}`` for every ``from <module> import <name>`` that names a file of this tree."""
+    bound: dict[str, tuple[Path, bool]] = {}
+    for node in _imports(source):
+        anchor = _anchor(backend_dir, file, node.level, node.module or "")
+        for alias in node.names:
+            found = _source_file(anchor, alias.name) if alias.name != "*" else None
             if found is not None:
-                bound[alias] = found
+                bound[alias.asname or alias.name] = found
     return bound
 
 
@@ -106,7 +113,7 @@ def _router_home(backend_dir: Path, file: Path, seen: frozenset[Path] = frozense
     source = _read(file)
     if _ROUTER_DEF_RE.search(source):
         return file
-    target = _bindings(backend_dir, file, source).get("router")
+    target, _ = _bindings(backend_dir, file, source).get("router", (None, False))
     if target is None or target in seen or target == file:
         return None
     return _router_home(backend_dir, target, seen | {file})
@@ -127,10 +134,11 @@ def _walk(backend_dir: Path, file: Path, mount: str, found: dict[Path, list[str]
     for target, prefix in routing.include_router_prefixes(source):
         prefixes.setdefault(target.split(".")[0], []).append(prefix)
     for name in dict.fromkeys(routing.INCLUDE_ROUTER_NAME_RE.findall(source)):
-        child = bound.get(name)
-        if child is None or child in seen:
+        child, follow = bound.get(name, (None, False))
+        if child is not None and follow:
+            child = _router_home(backend_dir, child) or child
+        if child is None or child in seen:  # checked after the re-export is followed: it can lead back
             continue
-        child = _router_home(backend_dir, child) or child
         for inc_prefix in prefixes.get(name, [""]):
             _add(found, child, f"{served}{inc_prefix}")
             _walk(backend_dir, child, f"{served}{inc_prefix}", found, seen | {child})

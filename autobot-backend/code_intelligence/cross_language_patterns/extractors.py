@@ -15,7 +15,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Pattern, Set
 
-from autobot_shared.api_routing.router_prefixes import file_router_prefix
+from autobot_shared.api_routing.router_prefixes import own_router_prefix
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.vue_sfc import vue_script_body
 from code_intelligence.python_files import read_source_text
@@ -33,7 +33,7 @@ logger = get_logger(__name__)
 _PY_PYDANTIC_MODEL_RE: Pattern = re.compile(r"class\s+(\w+)\s*\([^)]*(?:BaseModel|BaseSettings)[^)]*\):")
 _PY_DATACLASS_RE: Pattern = re.compile(r"@dataclass[^)]*\s*class\s+(\w+)")
 _PY_VALIDATOR_RE: Pattern = re.compile(r"(?:@validator|@field_validator|@root_validator)")
-_PY_FASTAPI_ROUTE_RE: Pattern = re.compile(r'@(?:router|app)\.(get|post|put|delete|patch)\s*\(\s*["\']([^"\']*)["\']')
+_PY_FASTAPI_ROUTE_RE: Pattern = re.compile(r'@(router|app)\.(get|post|put|delete|patch)\s*\(\s*["\']([^"\']*)["\']')
 _PY_RAISE_RE: Pattern = re.compile(r"raise\s+(\w+(?:Error|Exception))\s*\(")
 
 # TypeScript/JavaScript patterns
@@ -366,9 +366,9 @@ class PythonPatternExtractor(BasePatternExtractor):
 
         for match in _PY_FASTAPI_ROUTE_RE.finditer(self.source_code):
             line_num = self.source_code[: match.start()].count("\n") + 1
-            method = match.group(1).upper()
-            # "" is the router's prefix itself (#12745); "/" when the file declares none.
-            path = match.group(2) or file_router_prefix(self.source_code) or "/"
+            method = match.group(2).upper()
+            # "" is the prefix of the route's own router (#12745); "/" when that router has none.
+            path = match.group(3) or own_router_prefix(self.source_code, match.group(1)) or "/"
 
             patterns.append(
                 {

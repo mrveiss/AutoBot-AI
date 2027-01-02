@@ -146,27 +146,6 @@ def find_backend_dir(project_root: Path) -> Path:
     return with_registry or with_api or project_root
 
 
-def _declared_router_prefixes(tree: ast.AST) -> Dict[str, str]:
-    """``{name: prefix}`` for each ``name = APIRouter(...)`` in *tree*.
-
-    One file can declare several routers (``llc/api/runs.py``), each serving its
-    routes under its own prefix, so one prefix per file is not enough (#12745).
-    """
-    prefixes: Dict[str, str] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
-            continue
-        func = node.value.func
-        if getattr(func, "id", getattr(func, "attr", None)) != "APIRouter":
-            continue
-        declared = next((k.value for k in node.value.keywords if k.arg == "prefix"), None)
-        literal = isinstance(declared, ast.Constant) and isinstance(declared.value, str)
-        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-            if isinstance(target, ast.Name):
-                prefixes[target.id] = declared.value.rstrip("/") if literal else ""
-    return prefixes
-
-
 class BackendEndpointScanner:
     """Scans backend Python files for FastAPI route definitions."""
 
@@ -195,8 +174,8 @@ class BackendEndpointScanner:
         self._module_prefix_map: Dict[str, str] = {}
         # #12945: resolved file -> prefix for registry-mounted routers outside api/
         self._external_router_prefixes: Dict[Path, str] = {}
-        # #12745: file -> full prefix of every router the registry serves, directly or by include
-        self._mounted_prefixes: Dict[Path, str] = {}
+        # #12745: file -> every full prefix it is served at, directly or by include
+        self._mounted_prefixes: Dict[Path, List[str]] = {}
         # #14256: set by the caller when it stops waiting -- the run_full_analysis()
         # call this scan is part of used to run to completion in its executor
         # thread regardless, matching #12779's original duplicate-scan shape.
@@ -224,7 +203,8 @@ class BackendEndpointScanner:
 
         # #12945: routers the registries mount from outside api/ are scanned too,
         # otherwise their routes look missing to every frontend call that uses them.
-        outside = {p: v for p, v in self._mounted_prefixes.items() if not p.is_relative_to(self.backend_path)}
+        mounted = self._mounted_prefixes.items()
+        outside = {p: v[0] for p, v in mounted if not p.is_relative_to(self.backend_path)}
         self._external_router_prefixes = {**self._registry_router_files(), **outside}
 
         # Second pass: scan all Python files
@@ -298,11 +278,19 @@ class BackendEndpointScanner:
                 self._parse_config_tuple_registry(file_path)
 
         # Routers included by other routers carry every prefix on the way there (#552, #12745).
-        entries = _routing.registry_entries(router_registry_path)
-        mounts = _router_mounts.served_mounts(self.backend_dir, entries)
-        self._mounted_prefixes = {path: self.API_PREFIX + prefixes[0] for path, prefixes in mounts.items()}
+        self._collect_mounted_prefixes(router_registry_path)
 
         logger.debug("Collected %d module prefix mappings", len(self._module_prefix_map))
+
+    def _collect_mounted_prefixes(self, router_registry_path: Path) -> None:
+        """Every prefix each served file is mounted at; none when the walk cannot read the tree."""
+        try:
+            entries = _routing.registry_entries(router_registry_path)
+            mounts = _router_mounts.served_mounts(self.backend_dir, entries)
+        except Exception as e:
+            logger.warning("Nested router mounts not read, their parent prefixes are missing: %s", e)
+            return
+        self._mounted_prefixes = {path: [self.API_PREFIX + p for p in found] for path, found in mounts.items()}
 
     def _parse_router_registry(self, file_path: Path) -> None:
         """Parse a router registry file to extract module -> prefix mappings.
@@ -502,11 +490,11 @@ class BackendEndpointScanner:
 
     def _get_module_prefix(self, file_path: Path) -> str:
         """Get the API prefix for a given file based on router registry."""
-        # #12945, #12745: a file the registry serves carries its prefix
+        # #12945: registry-mounted files outside api/ carry their prefix
         # explicitly -- neither the relative-path nor the stem lookup below can
         # find them (the stem of services/advanced_workflow/routes.py is
         # "routes", which matches nothing).
-        override = self._mounted_prefixes.get(file_path) or self._external_router_prefixes.get(file_path)
+        override = self._external_router_prefixes.get(file_path)
         if override is not None:
             return override
 
@@ -557,27 +545,30 @@ class BackendEndpointScanner:
         return endpoints
 
     def _apply_prefixes(self, endpoints: List[APIEndpointItem], file_path: Path, content: str) -> None:
-        """Turn each declared route path into the path it is served at."""
-        module_prefix = self._get_module_prefix(file_path)  # from the router registry, includes /api
+        """Turn each declared route path into the paths it is served at, one per mount of its file."""
+        # Both come from the router registry and include /api.
+        mounts = self._mounted_prefixes.get(file_path) or [self._get_module_prefix(file_path)]
         file_prefix = self._get_file_router_prefix(content)
 
+        served: Dict[tuple, APIEndpointItem] = {}
         for ep in endpoints:
             # The prefix of the route's own router; the file's only when the reader could not tell.
             prefix = file_prefix if ep.router_prefix is None else ep.router_prefix
             path = ep.path
             if prefix and not path.startswith(prefix):
                 path = prefix + path
-            # A whole segment: "/api-keys" is not under "/api".
-            if path != "/api" and not path.startswith("/api/"):
-                path = module_prefix + path
-            ep.path = path
-            ep.router_prefix = prefix or module_prefix
+            for mount in mounts:
+                # A whole segment: "/api-keys" is not under "/api".
+                full = path if path == "/api" or path.startswith("/api/") else mount + path
+                update = {"path": full, "router_prefix": prefix or mount}
+                served.setdefault((ep.method, full, ep.line_number), ep.model_copy(update=update))
+        endpoints[:] = served.values()
 
     def _scan_with_ast(self, tree: ast.AST, file_path: Path, lines: List[str]) -> List[APIEndpointItem]:
         """Scan using AST for accurate decorator detection."""
         endpoints: List[APIEndpointItem] = []
         relative_path = str(file_path.relative_to(self.project_root))
-        router_prefixes = _declared_router_prefixes(tree)
+        router_prefixes = _routing.declared_router_prefixes(tree)
 
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -586,9 +577,8 @@ class BackendEndpointScanner:
             for decorator in node.decorator_list:
                 endpoint = self._parse_decorator(decorator, node, relative_path)
                 if endpoint:
-                    router = getattr(decorator.func.value, "id", None)
-                    endpoint.router_prefix = router_prefixes.get(router)
-                    endpoints.append(endpoint)
+                    own = router_prefixes.get(getattr(decorator.func.value, "id", None), [None])
+                    endpoints.extend(endpoint.model_copy(update={"router_prefix": prefix}) for prefix in own)
 
         return endpoints
 
