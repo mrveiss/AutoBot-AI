@@ -806,6 +806,8 @@
     "confirmDeleteVoice": "Supprimer la voix « {name} » ?",
     "languageVoicesActive": "Voix {count} spécifiques à la langue configurées",
     "confirmDeleteVoiceTitle": "Supprimer le profil vocal",
+    "voiceNotOffered": "Cette voix ne vous est pas proposée, la voix par défaut est donc utilisée.",
+    "speechNotPermitted": "Votre compte n'est pas autorisé à utiliser la parole.",
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "speech": {
       "url": "un lien",

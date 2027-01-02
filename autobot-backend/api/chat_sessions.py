@@ -69,6 +69,7 @@ from exceptions import ValidationError as ScopeValidationError
 from exceptions import get_exceptions_lazy
 from security.session_company import creation_company_metadata, resolve_company_scope
 from security.session_ownership import build_owner_metadata, validate_session_ownership
+from security.session_posture import validate_session_recovery
 
 # Issue #6559: Wire audit_record into session create/delete/export endpoints
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
@@ -640,7 +641,7 @@ def _session_id_taken_error() -> HTTPException:
     operation="create_session",
     error_code_prefix="CHAT_SESSIONS",
 )
-async def create_session(session_data: SessionCreate, request: Request):
+async def create_session(session_data: SessionCreate, request: Request, _user: dict = Depends(get_current_user)):
     """
     Create a new chat session.
 
@@ -1165,7 +1166,7 @@ async def _clear_session_messages(chat_manager, session_id: str) -> None:
     await chat_manager.update_session(session_id, {"messages": []})
 
 
-@router.post("/chat/reset", response_model=DataResponse[ChatResetData])
+@router.post("/chat/reset", response_model=DataResponse[ChatResetData], dependencies=[Depends(get_current_user)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="reset_chat",
@@ -1517,23 +1518,17 @@ async def get_share_preview(
     operation="clear_session_checkpoints",
     error_code_prefix="CHAT_SESSIONS",
 )
-async def clear_session_checkpoints(
-    session_id: str,
-    current_user: Dict = Depends(get_current_user),
-):
+async def clear_session_checkpoints(session_id: str, _user: Dict = Depends(validate_session_recovery)):
     """Clear LangGraph checkpoints for a session (#1482).
 
-    Admin-only endpoint for recovering broken sessions whose checkpoints
-    are corrupted or stuck.  Delegates to ``delete_thread_checkpoints``
-    which removes the Redis-backed LangGraph checkpoint data.
+    Recovers broken sessions whose LangGraph checkpoints (Redis) are corrupted or
+    stuck.  Access: ``validate_session_recovery``.
     """
-    user_role = current_user.get("role", "")
-    if not (is_admin_role(user_role) or user_role == "org_admin"):
-        raise AuthorizationError("Admin role required to clear session checkpoints")
     try:
         from chat_workflow.graph import delete_thread_checkpoints
 
-        await delete_thread_checkpoints(session_id)
+        if not await delete_thread_checkpoints(session_id):
+            raise RuntimeError("checkpoint deletion failed")
         logger.info("Cleared checkpoints for session %s (#1482)", session_id)
         return create_success_response(
             data={"session_id": session_id},

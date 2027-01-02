@@ -121,7 +121,7 @@ class TestTheFusionEndpointReportsPersistence:
     def test_each_individual_result_carries_its_outcome(self, proc):
         with (
             patch.object(proc.memory_manager, "store_memory", new=AsyncMock(side_effect=_guarded_store)),
-            patch.object(proc, "_process_combined", new=AsyncMock(return_value=_processed(ModalityType.COMBINED))),
+            patch.object(proc, "fuse_results", return_value=_processed(ModalityType.COMBINED)),
         ):
             response = _client({"sub": LEGACY_UNSCOPED_OWNER}).post(
                 "/api/multimodal/fusion/combine", data={"text": "hi", "intent": "decision_making"}

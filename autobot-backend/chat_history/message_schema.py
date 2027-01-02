@@ -69,6 +69,10 @@ from type_defs.common import MessageTypes
 
 _UNKNOWN_ROLE = "unknown"
 
+#: Set in the metadata of a stored reply that is whole, never an unfinished streaming state; it is never
+#: merged away as a copy of another (#21904).
+COMPLETED_KEY = "completed"
+
 #: The roles a conversation turn can carry into a provider request, by their one definition (#14902).
 CONVERSATION_ROLES = frozenset({CategoryDefaults.ROLE_USER, CategoryDefaults.ROLE_ASSISTANT})
 

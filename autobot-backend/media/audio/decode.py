@@ -98,6 +98,17 @@ def _pcm_wav_seconds(data: bytes) -> float | None:
         return None
 
 
+def refuse_low_rate(data: bytes) -> None:
+    """Raise :class:`UndecodableAudioError` for a WAV below ``MIN_WAV_RATE``, before any sample of it is converted."""
+    try:
+        with open_wav(io.BytesIO(data)) as wav:
+            rate = wav.getframerate()
+    except (wave.Error, EOFError):
+        return  # unreadable: decoding it raises, with the reason
+    if rate < MIN_WAV_RATE:
+        raise UndecodableAudioError(f"WAV sample rate {rate} Hz is below the lowest supported one, {MIN_WAV_RATE} Hz")
+
+
 def may_exceed_clip_limit(data: bytes) -> bool:
     """False when *data* is taken to be a short clip: by its WAV header, else by its size at Opus' lowest rate."""
     seconds = _pcm_wav_seconds(data)

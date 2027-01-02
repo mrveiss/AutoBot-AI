@@ -25,7 +25,7 @@ Nextcloud WebDAV endpoint: {nextcloud_url}/remote.php/dav/files/{username}/
 """
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urljoin, urlparse
 
 import aiohttp
@@ -36,6 +36,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
+from knowledge.connectors.listing import listing_cut_short
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -287,22 +288,19 @@ class NextcloudConnector(AbstractConnector):
                 suppress_error_log=True,
             ) as resp:
                 if resp.status != 207:  # Multi-Status
-                    self.logger.warning(
-                        "WebDAV PROPFIND failed for %s: HTTP %d",
-                        folder_path,
-                        resp.status,
-                    )
+                    listing_cut_short(self.logger, "Nextcloud folder /%s (HTTP %d)" % (folder_path, resp.status))
                     return sources
 
                 xml_data = await resp.text()
-                sources = self._parse_propfind_response(xml_data)
+                sources = self._parse_propfind_response(xml_data, folder_path)
 
         except Exception as exc:
             self.logger.error("WebDAV PROPFIND error for %s: %s", folder_path, exc)
+            listing_cut_short(self.logger, "Nextcloud folder /%s (%s)" % (folder_path, type(exc).__name__))
 
         return sources
 
-    def _parse_propfind_response(self, xml_data: str) -> List[SourceInfo]:
+    def _parse_propfind_response(self, xml_data: str, folder_path: str = "") -> List[SourceInfo]:
         """Parse WebDAV PROPFIND XML response into SourceInfo objects."""
         sources: List[SourceInfo] = []
 
@@ -310,80 +308,84 @@ class NextcloudConnector(AbstractConnector):
             root = ET.fromstring(xml_data)
             ns = {"d": "DAV:"}
 
-            for response in root.findall(".//d:response", ns):
-                href_elem = response.find("d:href", ns)
-                if href_elem is None or not href_elem.text:
-                    continue
+            responses = root.findall(".//d:response", ns)
+            if not responses:  # the folder itself is always one
+                listing_cut_short(self.logger, "Nextcloud folder /%s: its answer lists nothing" % folder_path)
 
-                href = href_elem.text.strip()
-                # Extract path from href (remove WebDAV base)
-                parsed_href = urlparse(href)
-                path = parsed_href.path
-
-                # Skip if it's a collection (directory)
-                resourcetype = response.find(".//d:resourcetype/d:collection", ns)
-                if resourcetype is not None:
-                    continue
-
-                # Check file extension
-                if not _is_supported_file(path, self._file_extensions):
-                    continue
-
-                # Get properties
-                propstat = response.find("d:propstat", ns)
-                if propstat is None:
-                    continue
-
-                prop = propstat.find("d:prop", ns)
-                if prop is None:
-                    continue
-
-                # Extract file metadata
-                size_elem = prop.find("d:getcontentlength", ns)
-                size_bytes = int(size_elem.text) if size_elem is not None and size_elem.text else 0
-
-                # Skip large files
-                if size_bytes > self._max_file_size_bytes:
-                    self.logger.debug("Skipping large file %s (%d MB)", path, size_bytes / 1024 / 1024)
-                    continue
-
-                modified_elem = prop.find("d:getlastmodified", ns)
-                last_modified_str = modified_elem.text if modified_elem is not None and modified_elem.text else ""
-                last_modified = self._parse_http_date(last_modified_str) if last_modified_str else now_utc()
-
-                content_type_elem = prop.find("d:getcontenttype", ns)
-                content_type = (
-                    content_type_elem.text
-                    if content_type_elem is not None and content_type_elem.text
-                    else "application/octet-stream"
-                )
-
-                displayname_elem = prop.find("d:displayname", ns)
-                display_name = (
-                    displayname_elem.text
-                    if displayname_elem is not None and displayname_elem.text
-                    else path.rsplit("/", 1)[-1]
-                )
-
-                # Create source_id
-                source_id = f"nextcloud:{self.config.connector_id}:file:{quote(path, safe='')}"
-
-                sources.append(
-                    SourceInfo(
-                        source_id=source_id,
-                        name=display_name,
-                        path=path,
-                        content_type=content_type,
-                        size_bytes=size_bytes,
-                        last_modified=last_modified,
-                        metadata={"href": href},
-                    )
-                )
+            for response in responses:
+                source = self._source_of(response, ns, folder_path)
+                if source is not None:
+                    sources.append(source)
 
         except ET.ParseError as exc:
             self.logger.error("Failed to parse WebDAV PROPFIND response: %s", exc)
+            listing_cut_short(self.logger, "Nextcloud folder /%s: its answer could not be read" % folder_path)
 
         return sources
+
+    def _source_of(self, response: Any, ns: Dict[str, str], folder_path: str) -> SourceInfo | None:
+        """The file that one entry of a PROPFIND answer tells about; None for a folder or a file that is not read."""
+        href_elem = response.find("d:href", ns)
+        if href_elem is None or not href_elem.text:
+            return None
+
+        href = href_elem.text.strip()
+        # Extract path from href (remove WebDAV base)
+        parsed_href = urlparse(href)
+        path = parsed_href.path
+
+        # Get properties. Without them the server says only that there is something it does not tell.
+        prop = response.find("d:propstat/d:prop", ns)
+        if prop is None:
+            listing_cut_short(self.logger, "Nextcloud folder /%s: no properties of %s" % (folder_path, path))
+            return None
+
+        # Skip if it's a collection (directory)
+        resourcetype = response.find(".//d:resourcetype/d:collection", ns)
+        if resourcetype is not None:
+            return None
+
+        # Check file extension
+        if not _is_supported_file(path, self._file_extensions):
+            return None
+
+        # Extract file metadata
+        size_elem = prop.find("d:getcontentlength", ns)
+        size_bytes = int(size_elem.text) if size_elem is not None and size_elem.text else 0
+
+        # Skip large files
+        if size_bytes > self._max_file_size_bytes:
+            self.logger.debug("Skipping large file %s (%d MB)", path, size_bytes / 1024 / 1024)
+            return None
+
+        modified_elem = prop.find("d:getlastmodified", ns)
+        last_modified_str = modified_elem.text if modified_elem is not None and modified_elem.text else ""
+        last_modified = self._parse_http_date(last_modified_str) if last_modified_str else now_utc()
+
+        content_type_elem = prop.find("d:getcontenttype", ns)
+        content_type = (
+            content_type_elem.text
+            if content_type_elem is not None and content_type_elem.text
+            else "application/octet-stream"
+        )
+
+        displayname_elem = prop.find("d:displayname", ns)
+        display_name = (
+            displayname_elem.text if displayname_elem is not None and displayname_elem.text else path.rsplit("/", 1)[-1]
+        )
+
+        # Create source_id
+        source_id = f"nextcloud:{self.config.connector_id}:file:{quote(path, safe='')}"
+
+        return SourceInfo(
+            source_id=source_id,
+            name=display_name,
+            path=path,
+            content_type=content_type,
+            size_bytes=size_bytes,
+            last_modified=last_modified,
+            metadata={"href": href},
+        )
 
     @staticmethod
     def _parse_http_date(date_str: str) -> datetime:

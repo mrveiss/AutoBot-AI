@@ -42,6 +42,60 @@ belongs to that category.  The lookup is case-insensitive.
 | `confluence` | `confluence.py` | Atlassian Confluence REST API pages — Issue #10538, feature-flagged (`AUTOBOT_FEATURE_KB_ENTERPRISE_CONNECTORS`, default off) |
 | `jira` | `jira.py` | Atlassian Jira REST API v3 issues + comments — Issue #10538, feature-flagged (`AUTOBOT_FEATURE_KB_ENTERPRISE_CONNECTORS`, default off) |
 
+## What a sync run reports
+
+| Outcome | Run status | `last_sync_at` |
+|---|---|---|
+| Every listed source was stored (also with warnings, or with sources or closed folders left out on purpose) | `success` | moves |
+| A source could not be read or stored, or its work was cancelled | `partial` | stays |
+| A listing was not read to its end (a refused or failed page, folder or query, or an answer that is not whole) | `partial` | stays |
+| The run itself could not go on | `failed` | stays |
+
+- What was listed before a failed page is still taken in. The next run asks for the same span again.
+- A server error, a rate limit or a missing answer that outlasts the retries is a gap for that one project,
+  space, channel, database or search, and the run goes on with the next. After the first such failure in a run,
+  each later request of its listing is tried twice and not five times (`listing_answer` in `listing.py`).
+- HTTP 200 alone is no whole answer. A page must hold its list, and a listing that says there is more must name
+  a next page it did not name before; else it was not read to its end. The one rule is in `listing.py`
+  (`page_fault`, `read_by_cursor`), for every connector that reads page by page.
+- A record (an issue, a page, a file's details) that comes without the fields it must have, or a text of which
+  a part cannot be read (Notion blocks, Slack replies, Jira comments), is not stored: the source counts as
+  failed, and the text that is stored stays.
+- `errors` names what was not read or not stored. `warnings` names sources that were stored although
+  their metadata did not match the connector's declared schema; such a source gets its checkpoint (#24294).
+  It also names the folders a listing passed over (next point). A run with warnings only is a `success`.
+- The **file server** connector names each subfolder that its account may not read as a warning (#24391). Such
+  a folder is often closed on purpose, and an error would keep the run `partial` for good. Files stored from it
+  earlier stay. Two things follow. A file in it that changed meanwhile is not read, and once the folder is open
+  again, an incremental run reads only the files that changed since the last sync: run a full refresh then.
+  A folder that is skipped or excluded in the settings is not named.
+- Any other error at a folder or a file, such as a share that does not answer, and a base folder that cannot be
+  listed, are a listing that was not read to its end.
+- A listing that is **refused for good** (no right to a folder, project or channel any more) keeps
+  `last_sync_at` where it is. The error names what was refused: take it out of the connector's settings,
+  or give the right back. Meanwhile what did not change is not read again: a source's mark gets another
+  30 days each time it is looked up.
+- A source without a version is read again after any run that ended with an error, since nothing tells
+  whether it changed, also when that run did not list it. Only a run that was cut off is resumed for it.
+- GitLab, Gitea and Forgejo are not asked for issues or merge requests that a project has switched off,
+  or for the files of an empty repository, as far as the project's own record says so. A GitLab
+  repository that is switched off is not asked for files or merge requests. When the record itself cannot
+  be read, everything is asked for, and the run is `partial`: nothing says what the project has.
+- A process of an external connector that ends with an error code makes the run `partial` too.
+- Jira Cloud is listed through `/rest/api/3/search/jql`, which refuses a query without a search
+  restriction. Without project keys a full run therefore asks for `updated >= "1970-01-01"`. A `jql`
+  override must carry a restriction of its own.
+
+## What an incremental run sees of older records
+
+- **Slack** lists a message under the time it was posted. An incremental run therefore lists from
+  `AUTOBOT_SLACK_LOOKBACK_DAYS` days (default 7, `0` to 365) before the last sync, and reads from that
+  span only the messages that were edited or got a new reply since then. A change to a message older
+  than the span, or an edit of a reply, is seen by a full refresh.
+- **Jira** is asked for a span relative to the current time (`updated >= "-90m"`), because Jira reads
+  a date and time in JQL in the time zone of the account that asks
+  ([Atlassian, JQL fields](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/)).
+
 ## Usage
 
 ```python
