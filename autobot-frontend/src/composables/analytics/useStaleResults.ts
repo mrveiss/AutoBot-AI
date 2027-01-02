@@ -16,11 +16,14 @@
  */
 
 import { getCurrentInstance, inject, provide, reactive, watch, type InjectionKey } from 'vue'
+import { cachedResultTime, type ResultTime } from './resultTimes'
 
 export type StaleResultKind = 'duplicates' | 'dependencies' | 'importTree'
 
 export interface StaleResultsHandle {
   flags: Record<StaleResultKind, boolean>
+  /** When each stored result was made, as its cached answer says (#20491). */
+  times: Partial<Record<StaleResultKind, ResultTime>>
   /**
    * Set the flag from a cached-route body: stale only when the route said `stale: true`.
    * `forSource` is the source key the request was made for (default: the current one): a body
@@ -38,18 +41,26 @@ export const STALE_RESULTS_KEY: InjectionKey<StaleResultsHandle> = Symbol('codeb
  */
 export function useStaleResults(currentSource: () => string): StaleResultsHandle {
   const flags = reactive<Record<StaleResultKind, boolean>>({ duplicates: false, dependencies: false, importTree: false })
+  const times = reactive<Partial<Record<StaleResultKind, ResultTime>>>({})
   const handle: StaleResultsHandle = {
     flags,
+    times,
     markFromCached: (kind, body, forSource = currentSource()) => {
       if (forSource !== currentSource()) return
       flags[kind] = !!body && typeof body === 'object' && (body as { stale?: unknown }).stale === true
+      times[kind] = cachedResultTime(body)
     },
     clear: (kind, forSource = currentSource()) => {
-      if (forSource === currentSource()) flags[kind] = false
+      if (forSource !== currentSource()) return
+      flags[kind] = false
+      delete times[kind]
     },
   }
   watch(currentSource, () => {
     flags.duplicates = flags.dependencies = flags.importTree = false
+    delete times.duplicates
+    delete times.dependencies
+    delete times.importTree
   })
   if (getCurrentInstance()) provide(STALE_RESULTS_KEY, handle)
   return handle

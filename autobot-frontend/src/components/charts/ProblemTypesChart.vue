@@ -78,7 +78,8 @@ const chartOptions = computed<ApexOptions>(() => ({
     pie: {
       expandOnClick: true,
       donut: {
-        size: '0%'
+        size: '0%',
+        labels: { show: false } // a full pie has no middle to write the total in
       }
     }
   },

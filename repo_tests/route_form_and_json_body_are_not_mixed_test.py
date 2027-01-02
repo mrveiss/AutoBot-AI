@@ -184,10 +184,11 @@ def test_the_extractor_sees_form_in_the_source_it_reads() -> None:
     spelling loses them by name here rather than silently reporting zero mixtures everywhere.
     (The agent routes that used to be the example lost their ``user_role`` Form field in #22143.)
     """
-    source = (_REPO_ROOT / "autobot-backend" / "api" / "voice.py").read_text(encoding="utf-8")
-    tree = parse_cache.parse(source)
+    api = _REPO_ROOT / "autobot-backend" / "api"
+    trees = [parse_cache.parse((api / name).read_text(encoding="utf-8")) for name in ("voice.py", "voice_synthesis.py")]
     seen = {
         node.name: _classify(node, _route_paths(node) or [])[0]
+        for tree in trees
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _route_paths(node) is not None
     }

@@ -3,12 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * The fleet diagnostic tools ToolsView and FleetToolsTab both offer (#15665).
- *
- * FleetToolsTab was extracted from ToolsView by copying its script. Once both
- * rendered the same i18n keys the two copies were token-identical and the SLM
- * duplication gate failed -- the copy was the defect; the shared keys only made
- * it visible. One implementation here; each view adds only what it alone offers.
+ * The state and shared actions of ToolsView's fleet diagnostic tools (#15665).
  */
 
 import { ref, computed } from 'vue'

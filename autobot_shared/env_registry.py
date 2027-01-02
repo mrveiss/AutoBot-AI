@@ -20,6 +20,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_admin_files,
     env_registry_agent_tools,
     env_registry_ai,
+    env_registry_analysis_results,
     env_registry_analytics,
     env_registry_approvals,
     env_registry_audit_chain,
@@ -30,6 +31,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_chat_lease,
     env_registry_code_execution,
     env_registry_config_overrides,
+    env_registry_connectors,
     env_registry_credentials,
     env_registry_deployment,
     env_registry_embedding,
@@ -168,9 +170,7 @@ register_env_var(
     )
 )
 
-# --- auth: env_registry_security.py ---
-
-# --- kb (knowledge base) ----------------------------------------------------
+# --- auth: env_registry_security.py; kb (knowledge base): here ---
 
 register_env_var(
     EnvVarSpec(

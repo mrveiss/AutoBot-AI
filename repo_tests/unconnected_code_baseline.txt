@@ -102,7 +102,6 @@ module:autobot_shared/agent_registry_protocol.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
 module:autobot_shared/declared_egress.py	#10603
 module:autobot_shared/delta_engine.py	#10603
-module:autobot_shared/eventually.py	#10603
 module:autobot_shared/isolated_git.py	#10603
 module:autobot_shared/paperclip_client.py	#10603
 module:autobot_shared/perf_work_budget.py	#10603
@@ -248,7 +247,6 @@ route:autobot-backend/api/cache_management.py:PUT /context-sufficiency/config	#1
 route:autobot-backend/api/cache_management.py:PUT /semantic-cache/config	#10603
 route:autobot-backend/api/cache_management.py:PUT /topic-cache/config	#10603
 route:autobot-backend/api/canvas.py:PATCH /{canvas_id}/cells/{cell_id}	#10603
-route:autobot-backend/api/canvas.py:POST /{canvas_id}/cells	#10603
 route:autobot-backend/api/canvas.py:POST /{canvas_id}/export	#10603
 route:autobot-backend/api/chat.py:DELETE /chat/sessions/{session_id}/approval-categories	#10603
 route:autobot-backend/api/chat.py:DELETE /chat/sessions/{session_id}/role	#10603
@@ -343,12 +341,8 @@ route:autobot-backend/api/execution_snapshots.py:POST /execution/snapshots	#1060
 route:autobot-backend/api/execution_snapshots.py:POST /execution/snapshots/{snapshot_id}/restore	#10603
 route:autobot-backend/api/files.py:GET /download/{path:path}	#10603
 route:autobot-backend/api/files.py:GET /view/{path:path}	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/resources/subscribe	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/resources/unsubscribe	#10603
 route:autobot-backend/api/git_mcp.py:GET /mcp/info	#10603
 route:autobot-backend/api/git_mcp.py:GET /mcp/service_status	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/resources/subscribe	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/resources/unsubscribe	#10603
 route:autobot-backend/api/graph_rag.py:GET /collections/{collection_id}/graph	#10603
 route:autobot-backend/api/heartbeat.py:GET /{agent_id}/runs/{run_id}	#10603
 route:autobot-backend/api/heartbeat.py:PATCH /{agent_id}/session	#10603
@@ -428,10 +422,7 @@ route:autobot-backend/api/knowledge_collections.py:PUT /collections/{collection_
 route:autobot-backend/api/knowledge_connectors.py:GET /knowledge_base/connector_types	#10603
 route:autobot-backend/api/knowledge_eval.py:GET /test/fresh_stats	#10603
 route:autobot-backend/api/knowledge_eval.py:POST /test/rebuild_index	#10603
-route:autobot-backend/api/knowledge_graph_routes.py:GET /documents/{document_id}/overview	#10603
-route:autobot-backend/api/knowledge_graph_routes.py:GET /entities/{entity_id}/relationships	#10603
 route:autobot-backend/api/knowledge_graph_routes.py:GET /events/{entity_name}/timeline	#10603
-route:autobot-backend/api/knowledge_graph_routes.py:GET /summaries/{summary_id}/drill-down	#10603
 route:autobot-backend/api/knowledge_grounding.py:POST /kb-conflicts/{conflict_id}/resolve	#10603
 route:autobot-backend/api/knowledge_maintenance.py:GET /lint/report	#10603
 route:autobot-backend/api/knowledge_maintenance.py:GET /synthesis/log	#10603
@@ -439,8 +430,6 @@ route:autobot-backend/api/knowledge_maintenance.py:POST /bulk/category	#10603
 route:autobot-backend/api/knowledge_maintenance.py:POST /deduplicate/advanced	#10603
 route:autobot-backend/api/knowledge_maintenance.py:POST /import/scan	#10603
 route:autobot-backend/api/knowledge_mcp.py:GET /mcp/schema	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/resources/subscribe	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/resources/unsubscribe	#10603
 route:autobot-backend/api/knowledge_metadata.py:DELETE /facts/{fact_id}/versions	#10603
 route:autobot-backend/api/knowledge_metadata.py:DELETE /metadata/templates/{template_id}	#10603
 route:autobot-backend/api/knowledge_metadata.py:GET /facts/{fact_id}/versions	#10603
@@ -1140,19 +1129,6 @@ route:autobot-backend/api/task_memory.py:POST /tasks	#20975
 route:autobot-backend/api/task_workspace_ws.py:GET /stats	#20976
 route:autobot-backend/api/templates.py:POST /templates/{template_id}/validate	#20973
 route:autobot-backend/api/usage.py:POST /record	#20974
-route:autobot-backend/api/user_management/organizations.py:DELETE /{org_id}	#20971
-route:autobot-backend/api/user_management/organizations.py:GET 	#20971
-route:autobot-backend/api/user_management/organizations.py:GET /{org_id}	#20971
-route:autobot-backend/api/user_management/organizations.py:GET /{org_id}/stats	#20971
-route:autobot-backend/api/user_management/organizations.py:PATCH /{org_id}	#20971
-route:autobot-backend/api/user_management/organizations.py:POST 	#20971
-route:autobot-backend/api/user_management/organizations.py:POST /{org_id}/deactivate	#20971
-route:autobot-backend/api/user_management/teams.py:DELETE /{team_id}/members/{user_id}	#20971
-route:autobot-backend/api/user_management/teams.py:GET 	#20971
-route:autobot-backend/api/user_management/teams.py:GET /{team_id}/members	#20971
-route:autobot-backend/api/user_management/teams.py:PATCH /{team_id}/members/{user_id}	#20971
-route:autobot-backend/api/user_management/teams.py:POST 	#20971
-route:autobot-backend/api/user_management/teams.py:POST /{team_id}/members/{user_id}	#20971
 route:autobot-backend/api/user_management/users.py:DELETE /{user_id}/roles/{role_id}	#20971
 route:autobot-backend/api/user_management/users.py:POST /{user_id}/roles/{role_id}	#20971
 route:autobot-backend/api/validation_dashboard.py:GET /alerts	#20973
@@ -1340,10 +1316,6 @@ frontend:autobot-frontend/src/views/DesktopView.vue	#21629
 frontend:autobot-frontend/src/views/SlmNoVncView.vue	#21629
 frontend:autobot-frontend/src/views/slm/ThemeManagerView.vue	#21629
 frontend:autobot-slm-frontend/src/components/DeploymentLogViewer.vue	#21629
-frontend:autobot-slm-frontend/src/components/DeploymentWizard.vue	#21629
-frontend:autobot-slm-frontend/src/components/fleet/FleetToolsTab.vue	#21629
-frontend:autobot-slm-frontend/src/composables/useFleetHealth.ts	#21629
-frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # The one-time addition of #21927 (frozen in unconnected_code_remeasure_21927.txt; owner ruling 2026-11-21 on #10603): the approval-gated
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
@@ -1353,4 +1325,3 @@ route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
 route:autobot-backend/api/envelope_secrets.py:GET 	#23185
 route:autobot-backend/api/envelope_secrets.py:POST 	#23185
-route:autobot-backend/api/voice.py:POST /clone-voice	#23397

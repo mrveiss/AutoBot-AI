@@ -23,6 +23,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 REPO = repo_root()
 ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui/src", "libs/autobot-ui/index.ts")
@@ -83,7 +84,7 @@ def _discover(repo: Path) -> list[Path]:
     found: set[Path] = set()
     for root in ROOTS:
         base = repo / root
-        paths = [base] if base.is_file() else [*base.rglob("*.vue"), *base.rglob("*.ts")]
+        paths = [base] if base.is_file() else tracked_paths_under(base, "*.vue", "*.ts")
         for p in paths:
             rel = p.relative_to(repo).as_posix()
             if re.search(r"\.(test|spec)\.ts$|/__tests__/|/test/|\.d\.ts$", rel):
@@ -252,7 +253,7 @@ def test_only_the_kit_imports_dompurify() -> None:
     importers = [
         _rel(p)
         for root in ("autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui/src")
-        for p in [*(REPO / root).rglob("*.vue"), *(REPO / root).rglob("*.ts")]
+        for p in tracked_paths_under(REPO / root, "*.vue", "*.ts")
         if not re.search(r"\.(test|spec)\.ts$|/__tests__/", _rel(p))
         and re.search(
             r"""from\s+['"]dompurify['"]|import\(\s*['"]dompurify['"]|require\(\s*['"]dompurify['"]""",

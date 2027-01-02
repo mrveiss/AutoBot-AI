@@ -511,15 +511,15 @@ class TestExportHelpers:
 class TestCanvasCellEvent:
     def test_canvas_cell_event_format(self):
         from api.websockets import get_canvas_cell_event
+        from canvas.events import cell_payload
 
-        cell_id = str(uuid.uuid4())
+        cell = MagicMock(id=uuid.uuid4(), version=1, content="all of it", state="streaming", owner="user")
+        cell.type, cell.position, cell.rich_payload = "code", 30, {"language": "python"}
         canvas_id = str(uuid.uuid4())
+        payload = cell_payload(canvas_id, cell)  # an updated cell is sent whole, with its owner
 
-        event = get_canvas_cell_event(cell_id, seq=1, delta="Hello", state="streaming", canvas_id=canvas_id)
-
-        assert event["type"] == "canvas_cell"
-        assert event["payload"]["cellId"] == cell_id
-        assert event["payload"]["canvasId"] == canvas_id
-        assert event["payload"]["seq"] == 1
-        assert event["payload"]["delta"] == "Hello"
-        assert event["payload"]["state"] == "streaming"
+        assert get_canvas_cell_event(str(cell.id), 1, "x", "streaming", canvas_id)["type"] == "canvas_cell"
+        assert (payload["cellId"], payload["canvasId"]) == (str(cell.id), canvas_id)
+        assert (payload["seq"], payload["state"], payload["owner"]) == (1, "streaming", "user")
+        assert payload["content"] == "all of it" and "delta" not in payload
+        assert (payload["type"], payload["position"], payload["rich_payload"]) == ("code", 30, {"language": "python"})

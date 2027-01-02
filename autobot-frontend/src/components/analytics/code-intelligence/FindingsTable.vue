@@ -49,27 +49,30 @@
             <th class="col-message">{{ $t('analytics.findings.table.message') }}</th>
           </tr>
         </thead>
-        <tbody :style="{ height: totalHeight + 'px', position: 'relative' }">
-          <!-- Virtualized findings rows -->
+        <tbody>
+          <!-- Virtualized findings rows; the rows left out above and below leave their height -->
+          <tr v-if="hiddenAbove > 0" class="spacer-row" aria-hidden="true">
+            <td colspan="4" :style="{ height: `${hiddenAbove}px` }"></td>
+          </tr>
           <template v-for="virtualItem in visibleItems" :key="virtualItem.index">
             <tr
               @click="toggleExpand(virtualItem.index)"
               :class="{ expanded: isRowExpanded(virtualItem.index) }"
               class="finding-row"
+              :style="{ height: `${ROW_HEIGHT}px` }"
               role="button"
               tabindex="0"
               :aria-expanded="isRowExpanded(virtualItem.index)"
               :aria-label="`${virtualItem.data.severity} severity finding in ${virtualItem.data.file_path}, click to expand details`"
               @keydown.enter="toggleExpand(virtualItem.index)"
               @keydown.space.prevent="toggleExpand(virtualItem.index)"
-              :style="{ transform: `translateY(${virtualItem.offset}px)` }"
             >
               <td class="col-severity">
                 <span :class="['severity-badge', virtualItem.data.severity]">
                   {{ getSeverityIcon(virtualItem.data.severity) }} {{ virtualItem.data.severity }}
                 </span>
               </td>
-              <td class="col-file">
+              <td class="col-file" :title="`${virtualItem.data.file_path}:${virtualItem.data.line_number}`">
                 <code>{{ formatFilePath(virtualItem.data.file_path) }}:{{ virtualItem.data.line_number }}</code>
               </td>
               <td class="col-type">{{ getTypeDisplay(virtualItem.data) }}</td>
@@ -104,6 +107,9 @@
               </td>
             </tr>
           </template>
+          <tr v-if="hiddenBelow > 0" class="spacer-row" aria-hidden="true">
+            <td colspan="4" :style="{ height: `${hiddenBelow}px` }"></td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -167,10 +173,17 @@ const filteredFindings = computed<(Finding & { id: string })[]>(() => {
     })) as (Finding & { id: string })[]
 })
 
+const ROW_HEIGHT = 50 // pixels
 // Virtual scrolling composable - Issue #4037
 // Each finding row is approximately 50px, expanded detail rows are ~300px
 // Use a conservative estimate to avoid layout shift
-const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, 50, 3)
+const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, ROW_HEIGHT, 3)
+
+// A height on the body is shared out among the rows shown, so a hundred findings made each row 350px high (#24015)
+const hiddenAbove = computed(() => visibleItems.value[0]?.offset ?? 0)
+const hiddenBelow = computed(
+  () => totalHeight.value - hiddenAbove.value - visibleItems.value.length * ROW_HEIGHT,
+)
 
 function getSeverityIcon(severity: Severity): string {
   const icons: Record<Severity, string> = {
@@ -278,28 +291,28 @@ function copyPath(finding: Finding): void {
 }
 
 .severity-badge.critical {
-  background: var(--color-error-bg);
-  color: var(--alert-text);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .severity-badge.high {
-  background: var(--color-warning-bg);
+  background: var(--warn-bg);
   color: var(--warn-fg);
 }
 
 .severity-badge.medium {
-  background: rgba(234, 179, 8, 0.1);
-  color: rgb(161, 98, 7);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .severity-badge.low {
-  background: var(--color-info-bg);
+  background: var(--info-bg);
   color: var(--info-fg);
 }
 
 .severity-badge.info {
-  background: var(--bg-tertiary);
-  color: var(--text-tertiary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .loading-state, .empty-state {
@@ -342,6 +355,11 @@ th {
   position: relative;
 }
 
+/* One line each: a row that wraps grows past ROW_HEIGHT, and the table scrolls sideways instead (#24015) */
+.finding-row td {
+  white-space: nowrap;
+}
+
 .finding-row:hover {
   background: var(--bg-tertiary);
 }
@@ -362,6 +380,11 @@ code {
   color: var(--text-primary);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+
+.spacer-row td {
+  padding: var(--spacing-0);
+  border: none;
 }
 
 .detail-row td {
@@ -396,7 +419,7 @@ code {
 .owasp-tag {
   display: inline-block;
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-info-bg);
+  background: var(--info-bg);
   color: var(--info-fg);
   border-radius: var(--radius-xs);
   font-size: var(--text-xs);

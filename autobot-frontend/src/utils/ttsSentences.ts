@@ -58,6 +58,47 @@ export function extractCompleteSentences(
   return { sentences, spans, consumed: lastEnd }
 }
 
+// ─── Parts that fit one request (#24405) ─────────────────────────────────
+
+/** A stretch without a sentence end that is longer than `limit`, cut at a space where there is one. */
+function cutToFit(piece: string, limit: number): string[] {
+  const cut: string[] = []
+  let rest = piece
+  while (rest.length > limit) {
+    const gap = /\s(?=\S*$)/.exec(rest.slice(0, limit + 1))?.index ?? 0
+    // No space to cut at: cut at the limit, not between the two halves of one character.
+    const end = gap > 0 ? gap : limit > 1 && /[\uD800-\uDBFF]/.test(rest[limit - 1]) ? limit - 1 : limit
+    cut.push(rest.slice(0, end))
+    rest = rest.slice(end).trimStart()
+  }
+  return rest ? [...cut, rest] : cut
+}
+
+/**
+ * `text` in parts of at most `limit` characters, as many whole sentences in each as fit; sentences end where
+ * `extractCompleteSentences` says. A sentence longer than `limit` fills the room left in its part and is cut at a
+ * space. With no `limit` (the server's is not known) the text is one part.
+ */
+export function splitForSpeech(text: string, limit: number | null): string[] {
+  if (!limit || text.length <= limit) return [text]
+  const { spans, consumed } = extractCompleteSentences(text, 0)
+  const parts: string[] = []
+  let part = ''
+  for (const span of [...spans, text.slice(consumed)]) {
+    const joined = part + span
+    if (joined.trim().length <= limit) part = joined
+    else if (span.trim().length <= limit) {
+      parts.push(part)
+      part = span
+    } else {
+      const cut = cutToFit(joined.trim(), limit)
+      part = (cut.pop() ?? '') + span.slice(span.trimEnd().length)
+      parts.push(...cut)
+    }
+  }
+  return [...parts, part].map((done) => done.trim()).filter(Boolean)
+}
+
 // ─── Speech shaping (#13102) ─────────────────────────────────────────────
 // Assistant replies carry markdown, URLs, file paths and fenced code; read
 // aloud they are symbol soup. These transforms shape ONLY the spoken copy —

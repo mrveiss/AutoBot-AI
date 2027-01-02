@@ -15,36 +15,37 @@ Architecture:
 - Knowledge watchers: detects document changes in ChromaDB
 - Event publishing: sends notifications via WebSocket channels
 
-Channel naming: mcp:resource:{uri_hash}
-Example: mcp:resource:file_2f_home_2f_user_2f_project_2f_file_2e_txt
+Channel names, the record every process reads and the access rule: ``mcp_resource_channels.py``.
+A file is watched in the process that took the subscription and in the processes whose sockets follow
+it; the holder of its lease publishes, and another takes over when it stops. A watch ends when the
+record is gone, or when the file may no longer be read (#24551).
 """
 
 import asyncio
-import hashlib
 from collections import defaultdict
+from itertools import count
 from pathlib import Path
-from typing import Dict, Set
+from typing import Awaitable, Callable, Dict, Set
 
+from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
-from live_event_manager import publish_live_event
+from constants.event_stream_constants import MCP_SUBSCRIPTIONS_PER_CALLER
+from live_event_manager import get_live_event_manager, publish_live_event
+from services.mcp_resource_channels import (
+    forget_resource,
+    forget_subscriber,
+    may_watch_file,
+    mcp_resource_channel,
+    record_subscriber,
+    still_followed,
+    watch_lease,
+)
 
 logger = get_logger(__name__)
 
-
-def _uri_to_channel(uri: str) -> str:
-    """Convert a resource URI to a channel name.
-
-    Uses SHA256 hash to create a stable, collision-resistant channel name.
-
-    Args:
-        uri: Resource URI (e.g., file:///path/to/file, git://repo/commit/sha)
-
-    Returns:
-        Channel name for LiveEventManager (e.g., mcp:resource:abc123...)
-    """
-    uri_hash = hashlib.sha256(uri.encode()).hexdigest()[:16]
-    return f"mcp:resource:{uri_hash}"
+#: Stands in the registry for the sockets this process serves, whose subscription another took.
+_SOCKET_FOLLOWERS = "socket-followers"
 
 
 class MCPSubscriptionManager:
@@ -52,16 +53,19 @@ class MCPSubscriptionManager:
 
     def __init__(self) -> None:
         self._subscriptions: Dict[str, Set[str]] = defaultdict(set)  # uri -> set of session_ids
-        self._session_subscriptions: Dict[str, Set[str]] = defaultdict(set)  # session_id -> set of uris
+        self._session_subscriptions: Dict[str, Dict[str, int]] = defaultdict(dict)  # session_id -> uri -> order made
+        self._order = count()
         self._lock = asyncio.Lock()
+        self._recorded: Set[str] = set()  # uris whose record other processes can read (#24551)
         self._file_watchers: Dict[str, asyncio.Task] = {}  # uri -> watcher task
 
-    async def subscribe(self, session_id: str, uri: str) -> bool:
+    async def subscribe(self, session_id: str, uri: str, may_read: Callable[[], Awaitable[bool]] | None = None) -> bool:
         """Subscribe a session to a resource URI.
 
         Args:
             session_id: Unique session identifier
             uri: Resource URI to subscribe to
+            may_read: The read rule of the resource for this caller, where the route has not applied it
 
         Returns:
             True if subscription was successful, False otherwise
@@ -69,17 +73,35 @@ class MCPSubscriptionManager:
         if not uri:
             logger.warning("Cannot subscribe to empty URI")
             return False
+        if may_read is not None and not await may_read():
+            return False
 
         async with self._lock:
             self._subscriptions[uri].add(session_id)
-            self._session_subscriptions[session_id].add(uri)
+            self._session_subscriptions[session_id][uri] = next(self._order)
             logger.info("Session %s subscribed to resource: %s", session_id[:8], uri)
+            # Under the lock, so that the end of a former subscription cannot drop this one.
+            if await record_subscriber(uri, session_id):
+                self._recorded.add(uri)
 
         # Start file watcher if this is a file:// URI
         if uri.startswith("file://"):
             await self._ensure_file_watcher(uri)
+        await self._end_beyond_limit(session_id)
 
         return True
+
+    async def _end_beyond_limit(self, session_id: str) -> None:
+        """End the caller's oldest subscriptions above the limit; *session_id* is ``caller:session``."""
+        caller = session_id.split(":", 1)[0]
+        held = sorted(
+            (made, session, uri)
+            for session, uris in self._session_subscriptions.items()
+            if session.split(":", 1)[0] == caller
+            for uri, made in uris.items()
+        )
+        for _, session, uri in held[: max(0, len(held) - MCP_SUBSCRIPTIONS_PER_CALLER)]:
+            await self.unsubscribe(session, uri)
 
     async def unsubscribe(self, session_id: str, uri: str) -> bool:
         """Unsubscribe a session from a resource URI.
@@ -104,8 +126,11 @@ class MCPSubscriptionManager:
                         logger.debug("Stopped file watcher for: %s", uri)
 
             if session_id in self._session_subscriptions:
-                self._session_subscriptions[session_id].discard(uri)
+                self._session_subscriptions[session_id].pop(uri, None)
+                if not self._session_subscriptions[session_id]:
+                    del self._session_subscriptions[session_id]
 
+        await forget_subscriber(uri, session_id)
         logger.info("Session %s unsubscribed from resource: %s", session_id[:8], uri)
         return True
 
@@ -119,7 +144,7 @@ class MCPSubscriptionManager:
             Number of subscriptions removed
         """
         async with self._lock:
-            uris = self._session_subscriptions.pop(session_id, set())
+            uris = self._session_subscriptions.pop(session_id, {})
             for uri in uris:
                 if uri in self._subscriptions:
                     self._subscriptions[uri].discard(session_id)
@@ -130,6 +155,8 @@ class MCPSubscriptionManager:
                             self._file_watchers[uri].cancel()
                             del self._file_watchers[uri]
 
+        for uri in uris:
+            await forget_subscriber(uri, session_id)
         logger.info("Session %s unsubscribed from %d resources", session_id[:8], len(uris))
         return len(uris)
 
@@ -151,7 +178,7 @@ class MCPSubscriptionManager:
             logger.debug("No subscribers for resource change: %s", uri)
             return 0
 
-        channel = _uri_to_channel(uri)
+        channel = mcp_resource_channel(uri)
         event_payload = {"uri": uri, "change_type": change_type, **payload}
 
         sent = await publish_live_event(channel, "mcp_resource_changed", event_payload)
@@ -164,75 +191,103 @@ class MCPSubscriptionManager:
         )
         return sent
 
+    def subscribed_uri(self, channel: str) -> str | None:
+        """The resource this process holds a subscription for under *channel*."""
+        return next((uri for uri in self._subscriptions if mcp_resource_channel(uri) == channel), None)
+
+    async def follow_recorded(self, uri: str) -> None:
+        """Watch *uri* for sockets of this process, so its watch outlives the process that took it."""
+        async with self._lock:
+            self._subscriptions[uri].add(_SOCKET_FOLLOWERS)
+            self._session_subscriptions[_SOCKET_FOLLOWERS][uri] = next(self._order)
+            self._recorded.add(uri)
+        if uri.startswith("file://"):
+            await self._ensure_file_watcher(uri)
+
+    def _drop(self, uri: str) -> None:
+        """Forget *uri* here (caller holds the lock); its watcher, the caller, then ends."""
+        for session_id in self._subscriptions.pop(uri, set()):
+            self._session_subscriptions[session_id].pop(uri, None)
+            if not self._session_subscriptions[session_id]:
+                del self._session_subscriptions[session_id]
+        self._file_watchers.pop(uri, None)
+        self._recorded.discard(uri)
+
+    async def _ended_elsewhere(self, uri: str) -> bool:
+        """Whether the last follower has gone through another process; if so, forget it here too."""
+        if uri not in self._recorded or await still_followed(uri):
+            return False
+        async with self._lock:
+            if await still_followed(uri):  # a subscription landed meanwhile
+                return False
+            self._drop(uri)
+        return True
+
     async def _ensure_file_watcher(self, uri: str) -> None:
-        """Ensure a file watcher exists for a file:// URI.
-
-        Args:
-            uri: File URI to watch
-        """
-        if uri in self._file_watchers:
-            # Watcher already exists
+        """Ensure a file watcher exists for a file:// URI; a file not there yet is reported once made."""
+        if uri in self._file_watchers or not uri.startswith("file://"):
             return
-
-        if not uri.startswith("file://"):
-            return
-
-        # Extract file path from URI
-        file_path = uri[7:]  # Remove "file://"
-        path = Path(file_path)
-
-        if not path.exists():
-            logger.warning("Cannot watch non-existent file: %s", file_path)
-            return
-
-        # Create watcher task
-        task = asyncio.create_task(self._watch_file(uri, path))
-        self._file_watchers[uri] = task
+        path = Path(uri.removeprefix("file://"))
+        self._file_watchers[uri] = asyncio.create_task(self._watch_file(uri, path))
+        get_live_event_manager().at_shutdown("mcp-watchers", self.shutdown)
         logger.info("Started file watcher for: %s", uri)
 
     async def _watch_file(self, uri: str, path: Path) -> None:
-        """Watch a file for changes and publish events.
-
-        Args:
-            uri: Resource URI
-            path: File path to watch
-        """
+        """Look at a followed file until nobody follows it."""
+        lease = watch_lease(uri)
         try:
             last_mtime = path.stat().st_mtime if path.exists() else None
-
-            while True:
+            keep_going = True
+            while keep_going:
                 await asyncio.sleep(1.0)  # Poll interval
-
-                # Check if file still has subscribers
-                async with self._lock:
-                    if uri not in self._subscriptions:
-                        logger.debug("File watcher stopping (no subscribers): %s", uri)
-                        break
-
-                # Check for changes
-                try:
-                    if not path.exists():
-                        if last_mtime is not None:
-                            # File was deleted
-                            await self.publish_change(uri, "deleted", {})
-                            last_mtime = None
-                    else:
-                        current_mtime = path.stat().st_mtime
-                        if last_mtime is None:
-                            # File was created
-                            await self.publish_change(uri, "created", {"size": path.stat().st_size})
-                            last_mtime = current_mtime
-                        elif current_mtime != last_mtime:
-                            # File was modified
-                            await self.publish_change(uri, "modified", {"size": path.stat().st_size})
-                            last_mtime = current_mtime
-                except Exception as e:
-                    logger.error("Error checking file %s: %s", path, e)
-
+                keep_going, last_mtime = await self._look(uri, path, lease, last_mtime)
         except asyncio.CancelledError:
             logger.debug("File watcher cancelled: %s", uri)
         except Exception as e:
             logger.error("File watcher error for %s: %s", uri, e)
+        finally:
+            if self._file_watchers.get(uri) is asyncio.current_task():
+                del self._file_watchers[uri]  # whatever ended it, the next follower starts a new one
+            await lease.release()
+
+    async def shutdown(self) -> None:
+        """Cancel every file watcher and wait for each to release its lease."""
+        watchers = list(self._file_watchers.values())
+        for watcher in watchers:
+            watcher.cancel()
+        await asyncio.gather(*watchers, return_exceptions=True)
+        self._file_watchers.clear()
+
+    async def _look(self, uri: str, path: Path, lease: LeaderLease, last_mtime: float | None) -> tuple:
+        """One look: ``(whether to go on, the modification time now known)``."""
+        async with self._lock:
+            followed = uri in self._subscriptions
+        if not followed or await self._ended_elsewhere(uri):
+            return False, last_mtime
+        if not may_watch_file(str(path)):  # what the path leads to can change after the subscription
+            async with self._lock:
+                self._drop(uri)
+            await forget_resource(uri)
+            return False, last_mtime
+        if await lease.hold_or_refresh() is False:
+            return True, last_mtime  # another process watches it
+        return True, await self._notice_change(uri, path, last_mtime)
+
+    async def _notice_change(self, uri: str, path: Path, last_mtime: float | None) -> float | None:
+        """Publish what happened to the file since *last_mtime*; returns the time now seen."""
+        try:
+            if not path.exists():
+                if last_mtime is not None:
+                    await self.publish_change(uri, "deleted", {})
+                return None
+            current = path.stat()
+            if current.st_mtime != last_mtime:
+                change = "created" if last_mtime is None else "modified"
+                await self.publish_change(uri, change, {"size": current.st_size})
+            return current.st_mtime
+        except Exception as e:
+            logger.error("Error checking file %s: %s", path, e)
+            return last_mtime
 
     def get_subscription_stats(self) -> dict:
         """Get subscription statistics.

@@ -32,7 +32,7 @@ import { useAnalyticsProgressState } from './useAnalyticsProgressState'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { clearDuplicateResults, duplicateSummary, readDuplicatePayload, type DuplicateScanState } from './duplicatePayload'
 import { useCodeSmellProblems } from './useCodeSmellProblems'
-import { toDeclarationPanelRows } from './declarationPanelRows'
+import { useDeclarationPages } from './useDeclarationPages'
 import { loadProjectRoot } from './projectRoot'
 import { useRunState } from './useRunState'
 import { useStaleResults } from './useStaleResults'
@@ -42,7 +42,6 @@ import { runTimed } from '@/composables/api/useTimedNotify'
 import {
   type Problem,
   type DuplicateCode,
-  type Declaration,
   type HardcodedValue,
   type ChartData,
   type DependencyGraph,
@@ -127,7 +126,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     clearDuplicateResults(duplicateAnalysis)
     duplicateScanState.value = 'failed'
   }
-  const declarationAnalysis = ref<Declaration[]>([])
+  const declarationPages = useDeclarationPages(() => sourceIdQuery.value.source_id || '')
   const hardcodeAnalysis = ref<HardcodedValue[]>([])
   const unifiedReport = ref<UnifiedReportData | null>(null)
   const selectedCategory = ref('all')
@@ -138,7 +137,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const loadingProgress = reactive({ declarations: false, duplicates: false, hardcodes: false, problems: false })
 
   const showAllProblems = ref(false)
-  const showAllDeclarations = ref(false)
   const showAllDuplicates = ref(false)
   const progressPercent = ref(0)
   const progressStatus = ref('Ready')
@@ -229,20 +227,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   )
 
   // --- Silent loaders (populate array state, no toasts) ---
-
-  const declarationsSilent = useFetchEndpoint<
-    { status?: string; declarations?: Declaration[] },
-    Declaration[]
-  >(
-    {
-      path: '/api/analytics/codebase/declarations',
-      scopeToSource: true, requireSource: true,
-      label: 'Declarations endpoint',
-      pickData: (raw) => (raw.status === 'success' || raw.status === 'no_data' ? raw.declarations ?? [] : null),
-      onSuccess: (d) => { declarationAnalysis.value = d },
-    },
-    { withSourceId },
-  )
 
   const hardcodesSilent = useFetchEndpoint<
     { status?: string; hardcodes?: HardcodedValue[] },
@@ -358,7 +342,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const loadDeclarations = async () => {
     loadingProgress.declarations = true
     try {
-      await declarationsSilent.load()
+      await declarationPages.load()
     } finally {
       loadingProgress.declarations = false
     }
@@ -439,9 +423,9 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       'declarations',
       'analytics.codebase.status.processingDeclarations',
       async () => {
-        await declarationsSilent.load()
-        if (declarationsSilent.error.value) return null
-        return { count: declarationAnalysis.value.length }
+        await declarationPages.load()
+        if (declarationPages.error.value) return null
+        return { count: declarationPages.totals.value?.total || 0 }
       },
       'analytics.codebase.notify.declarationsFound',
       'analytics.codebase.notify.declarationsFailed',
@@ -486,7 +470,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       !!(
         codebaseStats.value ||
         problemsReport.value.length > 0 ||
-        declarationAnalysis.value.length > 0 ||
+        !!declarationPages.totals.value?.total ||
         duplicateAnalysis.value.length > 0
       ),
   )
@@ -502,8 +486,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       count: Array.isArray(categories[key]) ? categories[key].length : 0,
     }))
   })
-
-  const declarationsForPanel = computed(() => toDeclarationPanelRows(declarationAnalysis.value))
 
   // --- Scan orchestration ---
 
@@ -595,11 +577,11 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     problemsReport,
     duplicateAnalysis,
     duplicateScanState,
-    declarationAnalysis,
+    declarationPages,
     hardcodeAnalysis,
     runState,
     // A failed load must not render as an empty ("none found") section.
-    problemsError: problemsEndpoint.error, declarationsError: declarationsSilent.error, hardcodesError: hardcodesSilent.error,
+    problemsError: problemsEndpoint.error, declarationsError: declarationPages.error, hardcodesError: hardcodesSilent.error,
     chartData: chartEndpoint.data,
     chartDataLoading: chartEndpoint.loading,
     chartDataError: chartEndpoint.error,
@@ -614,7 +596,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     callGraphError: callGraphEndpoint.error,
     loadingProgress,
     showAllProblems,
-    showAllDeclarations,
     showAllDuplicates,
     progressPercent,
     progressStatus,
@@ -625,7 +606,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     hasAnyResults,
     availableCategories,
     ...smells,
-    declarationsForPanel,
     // Data loaders
     loadChartData,
     loadUnifiedReport,

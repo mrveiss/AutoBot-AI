@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -30,7 +31,11 @@ _SUPPORT = "autobot-backend/llc/adapters/subprocess_support.py"
 
 
 def _modules(root: Path) -> list[Path]:
-    return sorted(p for p in (root / _LLC).rglob("*.py") if "tests" not in p.parts and not p.name.endswith("_test.py"))
+    return sorted(
+        p
+        for p in tracked_paths_under(root / _LLC, "*.py")
+        if "tests" not in p.parts and not p.name.endswith("_test.py")
+    )
 
 
 #: 216 non-test LLC modules measured at #19340; repinned by scripts/repin_reach_floors.py.

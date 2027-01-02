@@ -1,0 +1,74 @@
+/* Copyright 2025-2026 mrveiss
+ * SPDX-License-Identifier: Apache-2.0
+ * AutoBot - AI-Powered Automation Platform
+ * Author: mrveiss
+ *
+ * The header of every Codebase Analytics section (#24631). Loaded with <style scoped src>.
+ */
+.analytics-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-3);
+  width: 100%;
+  margin-bottom: var(--spacing-4);
+}
+
+.analytics-section-header__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.analytics-section-header__title :is(h3, h4) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: var(--spacing-0);
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.analytics-section-header__title :is(h3, h4) .icon {
+  color: var(--info-fg);
+}
+
+.total-count {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.analytics-section-header__state {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+/* Stays at the right, on its own line too */
+.analytics-section-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-left: auto;
+}
+
+.section-button-reason {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The kit's card heading slot gives the header the whole row */
+:deep([data-slot='card-heading']:has(> .analytics-section-header)) {
+  flex: 1;
+  min-width: 0;
+}

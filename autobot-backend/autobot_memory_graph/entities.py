@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.change_events import ADDED, REMOVED, UPDATED, note_graph_change
 
 from . import entity_upsert
 from .core import ENTITY_TYPES, AutoBotMemoryGraphCore
@@ -125,6 +126,7 @@ class EntityOperationsMixin:
         """
         entity_key = f"memory:entity:{entity_id}"
         await self.redis_client.json().set(entity_key, "$", entity)
+        note_graph_change("entity", entity_id, ADDED)
 
         if self.knowledge_base:
             await self._generate_entity_embedding(entity_id, entity)
@@ -413,6 +415,7 @@ class EntityOperationsMixin:
             await self._append_observations_to_entity(entity_key, observations)
             await self._refresh_entity_embedding(entity_id, entity_key)
 
+            note_graph_change("entity", entity_id, UPDATED)
             self.search_cache.clear()
             logger.info("Added %d observations to entity: %s", len(observations), entity_name)
             return await self.redis_client.json().get(entity_key)
@@ -450,6 +453,7 @@ class EntityOperationsMixin:
                 "$.updated_at",
                 int(datetime.now(tz=timezone.utc).timestamp() * 1000),
             )
+            note_graph_change("entity", entity_id, UPDATED)
             self.search_cache.clear()
             logger.info("Invalidated entity %s at %s", entity_id[:8] + "...", valid_to)
             return True
@@ -499,6 +503,7 @@ class EntityOperationsMixin:
             # Delete entity
             entity_key = f"memory:entity:{entity_id}"
             deleted = await self.redis_client.delete(entity_key)
+            note_graph_change("entity", entity_id, REMOVED)
             await entity_upsert.release_name(self, entity["name"], entity_id)
 
             # Clear cache

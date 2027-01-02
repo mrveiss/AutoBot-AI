@@ -28,6 +28,7 @@ from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import TTL_5_MINUTES
 from utils.io_executor import get_analytics_executor
+from utils.last_analysis_results import AnalysisSection, remember_result
 
 from ..call_graph_summary import store_call_graph_summary
 from .call_graph_shaping import build_connected_nodes as _build_connected_nodes
@@ -669,16 +670,14 @@ async def get_call_graph(
 ):
     """Get function call graph.
 
-    Issue #281/#665/#711: Refactored with caching.
-    Issue #713: Enhanced with import-aware cross-module resolution.
+    Issue #281/#665/#711: cached. Issue #713: import-aware cross-module resolution.
     Issue #12330: Scope the scan to the requested source's clone path so one
     project cannot see another's call graph. The cache key is derived from the
     resolved root (path-hashed) so each source keeps a distinct cache entry.
     Issue #13468: scans every file by default (previously hardcoded to the
     first 300 while reporting summary statistics as if they were repo-wide).
     Configurable back down via AUTOBOT_CALL_GRAPH_MAX_FILES for a deployment
-    that needs to bound scan cost; either way the response states exactly
-    how many files it covers.
+    that needs to bound scan cost; either way the response states how many files it covers.
     """
     project_root = await resolve_scan_root(source_id)
 
@@ -723,5 +722,6 @@ async def get_call_graph(
     )
     await _set_cached_call_graph(str(project_root), response_data)
     await store_call_graph_summary(source_id, response_data)  # #20945: outlives the 5-minute cache
-
-    return JSONResponse({**response_data, "source_id": source_id})
+    answer = {**response_data, "source_id": source_id}
+    await remember_result(AnalysisSection.CALL_GRAPH, source_id, answer)
+    return JSONResponse(answer)

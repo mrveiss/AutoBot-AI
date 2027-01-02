@@ -268,6 +268,7 @@ import type { ChatSession } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { useAppStore } from '@/stores/useAppStore'
 import { useNotificationBus } from '@/composables/useNotificationBus'
+import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { usePreferences } from '@/composables/usePreferences'
 import { useOverseerAgent } from '@/composables/useOverseerAgent'
 // GH#9062: migrated from useGlobalWebSocket — context events flow through
@@ -299,7 +300,7 @@ import VoiceConversationOverlay from './VoiceConversationOverlay.vue'
 import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
-import { approvalErrorMessage } from '@/utils/approvalResult'
+import { readDenialAnswer } from '@/utils/approvalResult'
 import type { WireRiskLevel } from '@/utils/riskLevel'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
@@ -459,7 +460,7 @@ const onToolDenied = async (comment?: string): Promise<void> => {
 // Voice output (#928)
 const {
   voiceOutputEnabled, isSpeaking, toggleVoiceOutput,
-  speak: _speak, speakStreaming, flushStreaming, stopSpeaking,
+  speak: _speak, speakStreaming, flushStreaming, stopSpeaking, prepareSpeech,
 } = useVoiceOutput()
 
 // Voice conversation (#1029)
@@ -493,6 +494,7 @@ function toggleVoiceConversation(): void {
 
 // Toast notifications
 const { showToast } = useNotificationBus()
+const { postComment } = useCommandPermissions()
 const notify = (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
   showToast(message, type, type === 'error' ? 0 : type === 'warning' ? 6000 : 4000)
 }
@@ -888,12 +890,14 @@ const onCommandDenied = ({ reason }: { command: string; reason: string }) => {
   // Handle command denial
 }
 
-const onCommandCommented = async (commentData: { command: string; comment: string; response: unknown }) => {
-  logger.debug('Command commented:', commentData)
-
+// The denial first, then the comment as a message: the running reply waits for the decision, and a message sent
+// before it would wait behind that reply (#16805). The dialog stays open, with the comment, until the denial is made.
+let denyingWithComment = false
+const onCommandCommented = async ({ comment }: { command: string; comment: string }) => {
+  if (denyingWithComment) return
+  denyingWithComment = true
+  const chatId = store.currentSessionId
   try {
-    // CRITICAL: Send denial with comment/feedback to agent terminal
-    // This allows the agent to receive the user's alternative approach suggestion
     if (pendingCommand.value.terminalSessionId) {
       const approvalUrl = await appConfig.getApiUrl(
         `${getApiBase()}/agent-terminal/sessions/${pendingCommand.value.terminalSessionId}/approve`
@@ -904,25 +908,21 @@ const onCommandCommented = async (commentData: { command: string; comment: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           approved: false,  // Deny the command; the server records the signed-in caller (#17052)
-          comment: commentData.comment || commentData  // User's alternative suggestion
+          comment  // the person's alternative suggestion
         })
       })
 
-      if (response.status === 409) { notify(t('chat.interface.alreadyDecided'), 'info'); showCommandDialog.value = false; return } // #19951
-      if (!response.ok) throw new Error(`Server returned ${response.status}`)
-      const refusal = approvalErrorMessage(await response.json(), t)
-      if (refusal) { notify(refusal, 'error'); return } // 200 can carry a refusal: still pending (#21174)
-      logger.debug('Command denied with user feedback/alternative approach')
-      notify(t('chat.interface.feedbackSent'), 'success')
+      const answer = await readDenialAnswer(response, t)
+      notify(answer.message, answer.type)
+      if (answer.pending) return // a refused denial leaves the command waiting
     }
-
     showCommandDialog.value = false
-
-    // The comment was already sent to chat via CommandPermissionDialog
-    // The agent will receive the denial + feedback and can propose an alternative
+    await postComment(chatId, `Command feedback: ${comment}`)
   } catch (error) {
     logger.error('Error sending command comment/denial:', error)
     notify(t('chat.interface.feedbackFailed'), 'error')
+  } finally {
+    denyingWithComment = false
   }
 }
 
@@ -1226,18 +1226,16 @@ watch(() => store.currentSessionId, (newSessionId, oldSessionId) => {
 
 // Issue #3232: clear reasoning trace when a new user turn begins (isTyping goes
 // from false → true, meaning the backend just started processing a new message).
-watch(
-  () => store.isTyping,
-  (nowTyping, wasTyping) => {
-    if (nowTyping && !wasTyping) {
-      cotClear()
-    }
-  },
-)
+watch(() => store.isTyping, (typing) => {
+  if (!typing) return
+  cotClear()
+  // #21365: a reply that is to be read aloud has its connection before its first sentence
+  if (voiceOutputEnabled.value && !voiceConversation.isActive.value) prepareSpeech()
+})
 
 // Streaming sentence-level TTS (#1319)
 // During LLM streaming: extract completed sentences and send each to TTS immediately.
-// After streaming: flush remainder. Falls back to HTTP speak() if WS unavailable.
+// After streaming: flush remainder. speakStreaming() queues for HTTP if the WS is unavailable.
 const _SPEAKABLE_TYPES = new Set(['response', 'message'])
 let _lastSpokenIdx = 0
 let _lastStreamingMsgId: string | null = null

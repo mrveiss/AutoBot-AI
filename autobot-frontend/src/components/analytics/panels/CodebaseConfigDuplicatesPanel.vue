@@ -5,53 +5,21 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Config Duplicates Detection (#538) -->
 <template>
   <div class="config-duplicates-section analytics-section">
-    <h3>
-      <Icon name="clone" /> {{ $t('analytics.codebase.duplicates.configTitle') }}
-      <span v-if="analysis" class="total-count">
-        ({{ $t('analytics.codebase.shared.duplicates', { count: analysis.duplicates_found }, analysis.duplicates_found) }})
-      </span>
-      <button
-        @click="emit('refresh')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
-      </button>
-      <div class="section-export-buttons">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-          :disabled="!analysis"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportJson')"
-          :disabled="!analysis"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="clone" result-of="config_duplicates"
+      :title="$t('analytics.codebase.duplicates.configTitle')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.duplicates', { count: analysis.duplicates_found }, analysis.duplicates_found)})` : ''"
+      :loading="loading"
+      :refresh-reason="blockedReason"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    />
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" :spin="true" />
-      {{ $t('analytics.codebase.duplicates.scanningConfig') }}
-    </div>
-
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="(analysis?.duplicates_found ?? -1) >= 0" @retry="emit('refresh')" />
 
     <div
-      v-else-if="analysis && analysis.duplicates_found > 0"
+      v-if="analysis && analysis.duplicates_found > 0"
     >
       <div class="summary-cards">
         <div class="summary-card warning">
@@ -103,7 +71,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="clone"
       :message="$t('analytics.codebase.duplicates.noConfigData')"
     />
@@ -112,6 +80,8 @@
 
 <script setup lang="ts">
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import Icon from '@/components/ui/Icon.vue'
@@ -126,6 +96,8 @@ const props = defineProps<{
   analysis: ConfigDuplicatesResult | null
   loading: boolean
   error: string | null
+  /** Why it cannot be read (no source); empty when it can. */
+  blockedReason?: string
 }>()
 
 // #12741: a capped list is expandable; the notice below it is the control.
@@ -156,20 +128,6 @@ function truncateValue(value: string, maxLength = 50): string {
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.config-duplicates-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.config-duplicates-section h3 .icon {
-  color: var(--warn-fg);
-}
 
 .config-duplicates-section .duplicates-list {
   display: flex;

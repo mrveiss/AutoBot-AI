@@ -44,7 +44,7 @@ LiveEventManager (in-memory WebSocket channel router, live_event_manager.py)
     └─ broadcasts to all WebSocket clients subscribed to "agent:{id}"
 
 LiveEventService (frontend, src/services/LiveEventService.ts)
-    └─ useLiveEvents() composable
+    └─ useEventBus() composable (its event half is useLiveEvents)
             └─ HeartbeatPanel.vue
                     └─ watch(agentId, { immediate: true }) → subscribe/unsubscribe
 ```
@@ -338,8 +338,8 @@ Valid channel prefixes (enforced by `LiveEventManager`): `agent`, `task`,
 rejected and logs a warning.
 
 Clients subscribe by sending a subscription message over the WebSocket
-connection to `/api/live-events`. The `useLiveEvents` composable handles
-connection management and channel multiplexing transparently.
+connection to `/api/live-events`. Screens subscribe through the `useEventBus`
+composable, which handles connection management and channel multiplexing.
 
 ---
 
@@ -374,7 +374,7 @@ The default timeout `_DEFAULT_MAX_DURATION_SECONDS = 600` is used when
 3. Check the browser console for a log line from `HeartbeatPanel`:
    `Subscribed to live events for agent {agentId}`. If absent, the watcher
    did not fire — ensure `agentId` was set before the component mounted and
-   that `useLiveEvents` is imported correctly.
+   that `useEventBus` is imported correctly.
 4. On the backend, look for `the agent controls answer 503` in the startup log; it is
    written when `configure_scheduler(scheduler)` could not be called.
 5. On a normal start the run is listed in the Company OS heartbeat monitor, not here.

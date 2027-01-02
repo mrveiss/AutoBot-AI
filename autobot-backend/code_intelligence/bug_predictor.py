@@ -834,16 +834,16 @@ class BugPredictor(_BaseClass):
         self._bug_history_cache_time = time.monotonic()
         try:
             # Get bug-related commits
-            grep_args = []
-            for kw in self.bug_keywords:
-                grep_args.extend(["--grep", kw])
+            grep_args = [arg for kw in self.bug_keywords for arg in ("--grep", kw)]
 
             result = run_git(
                 [
+                    "-c",
+                    "core.quotepath=off",
                     "log",
                     "--since=1 year ago",
                     *grep_args,
-                    "--all-match",
+                    "--regexp-ignore-case",  # a commit counts when its message names any one keyword
                     "--name-only",
                     "--format=%H|%ad|%s",
                     "--date=iso",

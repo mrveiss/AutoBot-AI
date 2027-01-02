@@ -46,8 +46,13 @@ def orm_column_drift(tables, migrated: dict[str, set[str]]) -> tuple[dict[str, l
 def _orm_tables():
     import canvas.models  # noqa: F401
     import llc.models  # noqa: F401
+    import models.chat_shared_link  # noqa: F401
+    import models.collaboration_event  # noqa: F401
     import models.heartbeat  # noqa: F401
+    import models.knowledge_fact  # noqa: F401
+    import models.mobile_device  # noqa: F401
     import models.process_run  # noqa: F401
+    import models.workflow  # noqa: F401
     import user_management.models  # noqa: F401
     from models.push_subscription import PushSubscription  # noqa: F401
     from user_management.models import Base
@@ -82,7 +87,17 @@ def test_every_orm_time_column_holds_a_time_zone():
         for column in table.columns
         if isinstance(column.type, DateTime)
     }
-    for column in ("agent_runtime_state.paused_at", "heartbeat_runs.started_at", "agent_wakeup_requests.consumed_at"):
+    # The last five are from models the ``models`` package does not import: each is loaded by name.
+    for column in (
+        "agent_runtime_state.paused_at",
+        "heartbeat_runs.started_at",
+        "agent_wakeup_requests.consumed_at",
+        "chat_shared_links.expires_at",
+        "collaboration_events.timestamp",
+        "desktop_mobile_devices.last_seen_at",
+        "knowledge_facts.vector_seen_at",
+        "workflows.created_at",
+    ):
         assert column in times, f"{column} was not checked"
     assert [name for name, has_zone in times.items() if not has_zone] == []
 

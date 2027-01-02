@@ -184,7 +184,24 @@ export function useCodeSmellAnalysis(deps: UseCodeIntelAnalysisDeps) {
     )
   }
 
+  // #24631: the run's own findings, in the shape the Code Smells section lists.
+  const codeSmellsRunFindings = computed(() => {
+    const report = codeSmellsReport.value as { anti_patterns?: Record<string, unknown>[] } | null
+    return (report?.anti_patterns ?? []).map((p) => ({
+      severity: String(p.severity ?? ''),
+      description: String(p.description ?? ''),
+      file_path: String(p.file_path ?? ''),
+      line_number: p.line_number as number | undefined,
+      suggestion: p.suggestion as string | undefined,
+      smell_type: String(p.pattern_type ?? ''),
+    }))
+  })
+
   return {
+    codeSmellsRunFindings,
+    codeSmellsRunError: smellsEndpoint.error,
+    codeHealthScoreError: healthEndpoint.error,
+    canRunSourceScan: computed(() => Boolean(deps.sourceIdQuery.value.source_id)),
     codeSmellsReport,
     codeHealthScore,
     analyzingCodeSmells,

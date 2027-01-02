@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 _ROOT = repo_root()
 _ROOTS = ("autobot-slm-backend", "autobot-infrastructure", "docker", "docker-compose.yml")
@@ -45,7 +46,7 @@ def _sources(root: Path) -> list[Path]:
         elif base.is_dir():
             found += [
                 p
-                for p in sorted(base.rglob("*"))
+                for p in tracked_paths_under(base)
                 if p.suffix in _SUFFIXES and not _TEST.search(p.relative_to(root).as_posix())
             ]
     return found

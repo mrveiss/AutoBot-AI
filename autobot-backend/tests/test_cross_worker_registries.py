@@ -23,7 +23,6 @@ Proven behaviours:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 from collections import defaultdict
@@ -33,42 +32,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # ---------------------------------------------------------------------------
 # Fake async-Redis stub
 # ---------------------------------------------------------------------------
-
-
-class _FakePubSub:
-    """Minimal async pub/sub stub backed by the same shared store."""
-
-    def __init__(self, store: "_FakeRedis") -> None:
-        self._store = store
-        self._channels: list[str] = []
-
-    async def subscribe(self, *channels: str) -> None:
-        for ch in channels:
-            if ch not in self._channels:
-                self._channels.append(ch)
-
-    async def unsubscribe(self, *channels: str) -> None:
-        for ch in channels:
-            if ch in self._channels:
-                self._channels.remove(ch)
-
-    async def close(self) -> None:
-        self._channels.clear()
-
-    async def listen(self):
-        """Yield messages queued for subscribed channels then stop."""
-        while True:
-            for ch in list(self._channels):
-                queue: list = self._store._pubsub_queues.get(ch, [])
-                while queue:
-                    yield {"type": "message", "data": queue.pop(0)}
-            await asyncio.sleep(0)
-            break  # one pass — tests drain manually
 
 
 class _FakeRedis:
@@ -202,8 +171,8 @@ class _FakeRedis:
         self._pubsub_queues[channel].append(self._encode(message))
         return 1
 
-    def pubsub(self) -> _FakePubSub:
-        return _FakePubSub(self)
+    def pubsub(self) -> QueuePubSub:
+        return QueuePubSub()  # the relay waits on it until stop() cancels it
 
 
 # ---------------------------------------------------------------------------

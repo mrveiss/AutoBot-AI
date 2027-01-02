@@ -17,7 +17,7 @@
  * Author: mrveiss
  */
 
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -54,13 +54,23 @@ export function useTaskLoader<T = Record<string, unknown>>(
   const data: Ref<T | null> = ref(null)
   const task = useBackgroundTask(baseUrl, clearStuckUrl)
 
+  // #24631: a result that arrives, also from a stored read, ends an earlier run's failure.
+  watch(data, (value) => {
+    if (value !== null) task.error.value = null
+  }, { flush: 'sync' })
+
   const load = async (
     body?: Record<string, unknown>,
     query?: Record<string, string>,
   ): Promise<T | null> => {
-    data.value = null
+    // #24631: the last result stays until the new one is there; a failed run leaves it.
     const ok = await task.start(body, query)
     if (ok && task.result.value) {
+      if (task.result.value.status === 'error') {
+        task.error.value = String(task.result.value.message ?? 'Task failed')
+        logger.error(`Task failed for ${baseUrl}: ${task.error.value}`)
+        return null
+      }
       if (extract) {
         const extracted = extract(task.result.value)
         data.value = extracted !== undefined ? extracted : null

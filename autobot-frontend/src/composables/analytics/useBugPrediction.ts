@@ -10,7 +10,7 @@
  * Extracted from useCodeIntelAnalysis (Issue #2260).
  */
 
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import apiClient from '@/utils/ApiClient'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
@@ -32,23 +32,34 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
     `${getApiBase()}/analytics/bug-prediction`,
   )
 
+  // #24631: a new scan empties the task's result, so the page keeps the last one it had.
+  const lastResult = ref<Record<string, unknown> | null>(null)
+  watch(bugPredictionTask.result, (r) => { if (r) lastResult.value = r }, { flush: 'sync' })
+
   const bugPredictionAnalysis = computed<BugPredictionResult | null>(
     () => {
-      const r = bugPredictionTask.result.value
+      const r = lastResult.value
       if (!r || r.status === 'no_data') return null
       return {
         timestamp:
           (r.timestamp as string) || new Date().toISOString(),
         total_files: (r.total_files as number) || 0,
         analyzed_files: (r.analyzed_files as number) || 0,
+        partial: r.partial === true,
         high_risk_count: (r.high_risk_count as number) || 0,
         files: (r.files as BugPredictionFile[]) || [],
+        completedAt: r.completed_at as string | undefined,
+        stale: r.stale === true ? true : undefined,
       }
     },
   )
 
-  const loadingBugPrediction = bugPredictionTask.running
-  const bugPredictionError = bugPredictionTask.error
+  const storedLoading = ref(false)
+  const storedError = ref('')
+  const loadingBugPrediction = computed(() => bugPredictionTask.running.value || storedLoading.value)
+  const bugPredictionError = computed(() => bugPredictionTask.error.value || storedError.value || null)
+  /** The shown failure is a scan's, so a retry scans; otherwise it reads the stored result. */
+  const bugPredictionScanFailed = computed(() => !!bugPredictionTask.error.value)
 
   // --- UI state ---
 
@@ -75,9 +86,26 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
       )
       if (data.status === 'success' && data.files) {
         bugPredictionTask.result.value = data
+        bugPredictionTask.error.value = null
       }
-    } catch {
-      // Cached data not available — silently ignore
+    } catch (e: unknown) {
+      // "Nothing stored" is a 200 `no_data`; a thrown request is a failure.
+      storedError.value = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  const startBugPrediction = () => {
+    storedError.value = ''
+    return loadBugPrediction()
+  }
+
+  const readStoredBugPrediction = async () => {
+    storedError.value = ''
+    storedLoading.value = true
+    try {
+      return await loadCachedBugPrediction()
+    } finally {
+      storedLoading.value = false
     }
   }
 
@@ -213,11 +241,13 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
     bugPredictionAnalysis,
     loadingBugPrediction,
     bugPredictionError,
+    bugPredictionScanFailed,
     bugRiskFilter,
     bugRiskVisibleCount,
     expandedBugRiskFiles,
-    loadBugPrediction,
-    loadCachedBugPrediction,
+    loadBugPrediction: startBugPrediction,
+    loadCachedBugPrediction: readStoredBugPrediction,
+    canRunBugPrediction: computed(hasSource),
     getAtRiskFilesCount,
     toggleBugRiskFilter,
     toggleBugRiskFileExpand,

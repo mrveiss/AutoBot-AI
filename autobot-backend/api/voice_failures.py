@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
 from autobot_shared.logging_manager import get_logger
+from services.speech_output import TEXT_TOO_LONG_CODE, SpeechTextTooLong, text_too_long_message
 from services.synthetic_audio import UnmarkableAudio
 from services.tts_client import TTSReferenceAudioRejected, TTSVoiceNotFound, TTSWorkerUnavailable
 from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed
@@ -57,11 +58,19 @@ def voice_not_found() -> HTTPException:
     return HTTPException(status_code=404, detail={"code": STREAM_VOICE_NOT_FOUND_CODE, "message": "Voice not found"})
 
 
+def text_too_long() -> HTTPException:
+    """The coded 413 for a text over the limit; the message names it (#24405)."""
+    return HTTPException(status_code=413, detail={"code": TEXT_TOO_LONG_CODE, "message": text_too_long_message()})
+
+
 @contextmanager
 def speech_failures() -> Iterator[None]:
-    """Answer a coded 404 for an unknown voice, and a coded 503 for a service that is down or a broken stream."""
+    """Answer a coded 404 for an unknown voice, a 413 for a text over the limit, and a 503 for a service that is
+    down or a broken stream."""
     try:
         yield
+    except SpeechTextTooLong as exc:
+        raise text_too_long() from exc
     except SPEECH_SERVICE_DOWN as exc:
         raise speech_unavailable(exc) from exc
     except TTSVoiceNotFound as exc:

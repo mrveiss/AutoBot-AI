@@ -42,6 +42,7 @@ from typing import Any, AsyncIterator, Callable
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from events.stream_config import MEMORY_MAX_EVENTS, EventStreamConfig
 from events.stream_writes import delete_task_data, write_stream_event
@@ -174,12 +175,11 @@ class RedisEventStreamManager(EventStreamManager):
         type_filter = set(t.name for t in event_types) if event_types else None
 
         try:
-            async for message in pubsub.listen():
+            async for message in subscription_messages(pubsub):
                 if message["type"] != "message":
                     continue
 
                 try:
-                    # Handle both bytes and string data
                     data = message["data"]
                     data = decode_redis_value(data)
 

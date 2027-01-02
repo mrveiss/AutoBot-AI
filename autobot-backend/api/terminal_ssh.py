@@ -169,7 +169,7 @@ ssh_terminal_manager = _SSHTerminalManager()
 # This endpoint now returns a deprecation message and redirects to SLM
 
 
-async def resolve_ssh_host_id(host_id: str) -> bool:
+async def resolve_ssh_host_id(caller: Dict[str, Any], host_id: str, chat_id: str | None = None) -> bool:
     """Resolve host_id against the infrastructure host registry (#14991 AC2).
 
     This is the decidable slice of AC2: whether host_id names a host that
@@ -180,14 +180,14 @@ async def resolve_ssh_host_id(host_id: str) -> bool:
     #14958's audit explicitly rules out inventing a capability model here).
     Inventing that policy is not this function's job.
 
-    Shares its lookup with the chat Desktop (``get_secrets_host``,
-    api/infrastructure.py). Fails closed: an unreadable secrets store raises
+    Shares its lookup with the chat Desktop (``host_of``,
+    api/user_ssh_hosts.py), which takes the caller and their chat. Fails closed: an unreadable secrets store raises
     ``SecretsStoreUnavailable`` (#14126), which propagates to the caller as a
     refusal rather than being read as "no hosts"; an unknown id is False.
     """
-    from api.infrastructure import get_secrets_host
+    from api.user_ssh_hosts import host_of
 
-    return get_secrets_host(host_id) is not None
+    return host_of(caller, host_id, chat_id) is not None
 
 
 async def _init_ssh_redis_client():

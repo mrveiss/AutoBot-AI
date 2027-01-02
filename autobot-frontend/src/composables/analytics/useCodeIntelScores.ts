@@ -19,7 +19,7 @@
  * The file no longer imports `fetchWithAuth` or `appConfig`.
  */
 
-import { computed, ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import i18n from '@/i18n'
 import { useTaskLoader } from '@/composables/useTaskLoader'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
@@ -53,6 +53,62 @@ interface PerfScoreRaw {
   files_analyzed?: number
   severity_breakdown?: Record<string, number>
   issue_type_breakdown?: Record<string, number>
+}
+
+interface RedisHealthRaw {
+  status: string
+  timestamp?: string
+  source_id?: string
+  health_score?: number
+  redis_health_score?: number
+  grade?: string
+  status_message?: string
+  total_files?: number
+  total_issues?: number
+  total_optimizations?: number
+  files_with_issues?: number
+}
+
+// The stored answers of these routes have the same shape, so they are mapped here too (#20491).
+export const toPerformanceScore = (r: PerfScoreRaw): PerformanceScoreResult | null =>
+  r.status === 'success'
+    ? {
+        performance_score: r.performance_score ?? 0,
+        grade: r.grade ?? 'N/A',
+        status_message: r.status_message ?? '',
+        total_issues: r.total_issues ?? 0,
+        files_analyzed: r.files_analyzed ?? 0,
+        severity_breakdown: r.severity_breakdown ?? {},
+        issue_type_breakdown: r.issue_type_breakdown ?? {},
+        ran_at: r.timestamp,
+        source_id: r.source_id,
+      }
+    : null
+
+export const toRedisHealth = (r: RedisHealthRaw): RedisHealthResult | null =>
+  r.status === 'success'
+    ? {
+        redis_health_score: r.health_score ?? r.redis_health_score ?? 0,
+        grade: r.grade || 'N/A',
+        status_message: r.status_message || '',
+        total_files: r.total_files,
+        total_issues: r.total_optimizations || r.total_issues || 0,
+        files_with_issues: r.files_with_issues || 0,
+        ran_at: r.timestamp,
+        source_id: r.source_id,
+      }
+    : null
+
+const findingRows = <T>(status: string, rows?: T[]): T[] => (status === 'success' ? (rows ?? []) : [])
+
+interface StoredFindings {
+  status: string
+  source_id?: string
+  timestamp?: string
+  total_findings?: number
+  findings?: unknown[]
+  optimizations?: unknown[]
+  summary?: { files_analyzed?: number; total_optimizations?: number }
 }
 
 export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
@@ -99,37 +155,10 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     path: '/api/code-intelligence/performance/score',
     scopeToSource: true,
     requireSource: true,
-    pickData: (r) =>
-      r.status === 'success'
-        ? {
-            performance_score: r.performance_score ?? 0,
-            grade: r.grade ?? 'N/A',
-            status_message: r.status_message ?? '',
-            total_issues: r.total_issues ?? 0,
-            files_analyzed: r.files_analyzed ?? 0,
-            severity_breakdown: r.severity_breakdown ?? {},
-            issue_type_breakdown: r.issue_type_breakdown ?? {},
-            ran_at: r.timestamp,
-            source_id: r.source_id,
-          }
-        : null,
+    pickData: toPerformanceScore,
   }, { withSourceId })
 
   // --- Redis health (#5235: migrated via useFetchEndpoint `onResponse`) ---
-
-  interface RedisHealthRaw {
-    status: string
-    timestamp?: string
-    source_id?: string
-    health_score?: number
-    redis_health_score?: number
-    grade?: string
-    status_message?: string
-    total_files?: number
-    total_issues?: number
-    total_optimizations?: number
-    files_with_issues?: number
-  }
 
   const redisHealthEndpoint = useFetchEndpoint<RedisHealthRaw, RedisHealthResult>(
     {
@@ -137,20 +166,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
       scopeToSource: true,
       requireSource: true,
       label: 'Redis health endpoint',
-      pickData: (r) =>
-        r.status === 'success'
-          ? {
-              redis_health_score:
-                r.health_score ?? r.redis_health_score ?? 0,
-              grade: r.grade || 'N/A',
-              status_message: r.status_message || '',
-              total_files: r.total_files,
-              total_issues: r.total_optimizations || r.total_issues || 0,
-              files_with_issues: r.files_with_issues || 0,
-              ran_at: r.timestamp,
-              source_id: r.source_id,
-            }
-          : null,
+      pickData: toRedisHealth,
       onNoData: () =>
         logger.debug('No Redis health data - run indexing first'),
       onResponse: async (response) => {
@@ -190,6 +206,42 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     findingsRuns.value = { ...findingsRuns.value, [list]: { ...findingsRuns.value[list], failed: true } }
   }
 
+  // #24631: one scanned file's findings take the place of that list's rows.
+  const takeFileFindings = (list: FindingsList, rows: unknown[], raw: { timestamp?: string; total_findings?: number }, file: string) => {
+    const lists = { security: securityFindingsEndpoint, performance: performanceFindingsEndpoint, redis: redisOptimizationsEndpoint }
+    const target = lists[list] as unknown as { data: Ref<unknown>; reset: () => void }
+    target.reset()
+    target.data.value = rows
+    recordRun(list, raw, raw.total_findings, 1)
+    findingsRuns.value = { ...findingsRuns.value, [list]: { ...findingsRuns.value[list], file } }
+  }
+
+  const isFindingsRunFailed = (list: FindingsList) => !!findingsRuns.value[list]?.failed
+
+  // #20491: the stored findings of a finished run take the place of that list's rows.
+  // A failed live run stays said: its rows are replaced only into an empty list, or when asked by name.
+  const takeStoredFindings = (list: FindingsList, raw: StoredFindings, force = false) => {
+    const lists = { security: securityFindingsEndpoint, performance: performanceFindingsEndpoint, redis: redisOptimizationsEndpoint }
+    const target = lists[list] as unknown as { data: Ref<unknown>; reset: () => void }
+    const failed = isFindingsRunFailed(list)
+    if (failed && !force && (target.data.value as unknown[] | null)?.length) return
+    if (!failed) target.reset()
+    target.data.value = findingRows(raw.status, list === 'redis' ? raw.optimizations : raw.findings)
+    const found = list === 'redis' ? raw.summary?.total_optimizations : raw.total_findings
+    recordRun(list, raw, found, raw.summary?.files_analyzed)
+    if (failed) recordFailure(list)
+  }
+
+  /** The lists that hold one file's findings, and that file. */
+  const findingsFileScopes = computed(() => {
+    const scopes: Partial<Record<FindingsList, string>> = {}
+    for (const list of ['security', 'performance', 'redis'] as const) {
+      const file = findingsRuns.value[list]?.file
+      if (file) scopes[list] = file
+    }
+    return scopes
+  })
+
   const securityFindingsEndpoint = useFetchEndpoint<
     Schemas['SecurityAnalyzeResultResponse'],
     SecurityFindingDetail[]
@@ -199,7 +251,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     scopeToSource: true,
     requireSource: true,
     body: () => ({}),
-    pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
+    pickData: (r) => findingRows(r.status, r.findings),
     onSuccess: (_rows, r) => recordRun('security', r, r.total_findings, r.summary?.files_analyzed),
     onError: () => recordFailure('security'),
   }, { withSourceId })
@@ -214,7 +266,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     scopeToSource: true,
     requireSource: true,
     body: () => ({}),
-    pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
+    pickData: (r) => findingRows(r.status, r.findings),
     onSuccess: (_rows, r) => recordRun('performance', r, r.total_findings, r.summary?.files_analyzed),
     onError: () => recordFailure('performance'),
   }, { withSourceId })
@@ -229,7 +281,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     scopeToSource: true,
     requireSource: true,
     body: () => ({}),
-    pickData: (r) => (r.status === 'success' ? (r.optimizations ?? []) : []),
+    pickData: (r) => findingRows(r.status, r.optimizations),
     onSuccess: (_rows, r) => recordRun('redis', r, r.summary?.total_optimizations, r.summary?.files_analyzed),
     onError: () => recordFailure('redis'),
   }, { withSourceId })
@@ -345,8 +397,10 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   return {
     // Scores
     securityScore,
-    loadingSecurityScore,
+    // The stored read counts as loading too, so its refresh button spins (#24631).
+    loadingSecurityScore: computed(() => loadingSecurityScore.value || cachedSecurityScoreEndpoint.loading.value),
     securityScoreError,
+    securityScanFailed: computed(() => !!liveSecurityScoreError.value),
     performanceScore: performanceScoreEndpoint.data,
     loadingPerformanceScore: performanceScoreEndpoint.loading,
     performanceScoreError: performanceScoreEndpoint.error,
@@ -359,6 +413,14 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     // Detailed findings
     securityFindings: securityFindingsEndpoint.data,
     loadingSecurityFindings: securityFindingsEndpoint.loading,
+    securityFindingsError: securityFindingsEndpoint.error,
+    performanceFindingsError: performanceFindingsEndpoint.error,
+    redisOptimizationsError: redisOptimizationsEndpoint.error,
+    takeFileFindings,
+    takeStoredFindings,
+    recordFileScanFailure: recordFailure,
+    isFindingsRunFailed,
+    findingsFileScopes,
     showSecurityDetails,
     performanceFindings: performanceFindingsEndpoint.data,
     loadingPerformanceFindings: performanceFindingsEndpoint.loading,

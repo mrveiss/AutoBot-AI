@@ -1,10 +1,21 @@
 <template>
   <span
+    v-if="assessed"
     class="quality-badge"
     :class="qualityClass"
+    role="img"
+    :aria-label="$t('knowledge.qualityScore.title', { score: (safeScore * 100).toFixed(0) })"
     :title="$t('knowledge.qualityScore.title', { score: (safeScore * 100).toFixed(0) })"
   >
     {{ (safeScore * 100).toFixed(0) }}%
+  </span>
+  <span
+    v-else
+    class="quality-badge"
+    role="img"
+    :aria-label="`${$t('knowledge.healthSummary.qualityScore')}: ${$t('knowledge.qualityScore.notAssessed')}`"
+  >
+    {{ $t('knowledge.qualityScore.notAssessed') }}
   </span>
 </template>
 
@@ -13,7 +24,13 @@ import { computed } from 'vue'
 
 const props = defineProps<{
   score: number | null | undefined
+  verificationStatus?: string
 }>()
+
+// A stored 0 is the default every new fact gets, so on an unverified one it is no assessment (#22027).
+const assessed = computed(
+  () => typeof props.score === 'number' && (props.score !== 0 || props.verificationStatus === 'verified'),
+)
 
 const safeScore = computed(() => props.score ?? 0)
 
@@ -35,6 +52,7 @@ const qualityClass = computed(() => {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   white-space: nowrap;
+  color: var(--muted);
 }
 
 .quality-high {

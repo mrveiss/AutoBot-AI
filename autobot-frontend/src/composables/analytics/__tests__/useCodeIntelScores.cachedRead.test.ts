@@ -185,3 +185,36 @@ describe('cached security score read (#20491)', () => {
     expect(scores.securityScore.value?.security_score).toBe(80)
   })
 })
+
+describe('stored findings after a failed run (#20491)', () => {
+  const stored = { status: 'success', findings: [{ title: 'stored' }], total_findings: 1 }
+  const failedRun = (rows: unknown[]) => {
+    const scores = makeScores()
+    scores.securityFindings.value = rows as never
+    scores.recordFileScanFailure('security')
+    return scores
+  }
+
+  it('leaves the rows on screen and keeps the run marked as failed', () => {
+    const scores = failedRun([{ title: 'shown' }])
+    scores.takeStoredFindings('security', stored)
+
+    expect(scores.securityFindings.value).toEqual([{ title: 'shown' }])
+    expect(scores.isFindingsRunFailed('security')).toBe(true)
+  })
+
+  it('replaces them when asked by name, and the run stays marked as failed', () => {
+    const scores = failedRun([{ title: 'shown' }])
+    scores.takeStoredFindings('security', stored, true)
+
+    expect(scores.securityFindings.value).toEqual([{ title: 'stored' }])
+    expect(scores.isFindingsRunFailed('security')).toBe(true)
+  })
+
+  it('fills an empty list', () => {
+    const scores = failedRun([])
+    scores.takeStoredFindings('security', stored)
+
+    expect(scores.securityFindings.value).toEqual([{ title: 'stored' }])
+  })
+})

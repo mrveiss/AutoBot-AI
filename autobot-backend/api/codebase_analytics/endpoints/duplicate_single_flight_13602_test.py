@@ -24,12 +24,17 @@ stacking.
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 
 import pytest
 
 import api.codebase_analytics.endpoints.duplicates as dup_mod
 import api.codebase_analytics.endpoints.report as report_mod
+from api.codebase_analytics import background_work
+from api.codebase_analytics.endpoints.scan_responses import response_for
+from initialization import lifespan_shutdown
+from initialization.lifespan import _ShutdownReport
 
 
 @pytest.fixture(autouse=True)
@@ -251,3 +256,110 @@ class TestCancellationIsNotATimeout:
             await asyncio.sleep(0.05)
         else:
             pytest.fail("the lock was never released after the cancelled scan finished")
+
+
+class _WaitsForItsToken:
+    """A scan that runs until its cancel token is set, like the real detector's loops."""
+
+    tokens: list[threading.Event] = []
+    started: threading.Event
+
+    def __init__(self, **kwargs):
+        self._cancel_token = kwargs["cancel_token"]
+        self.tokens.append(self._cancel_token)
+
+    def run_analysis(self):
+        self.started.set()
+        self._cancel_token.wait(timeout=10)
+        return "part of a result"
+
+
+class _FinishesAtOnce(_WaitsForItsToken):
+    def run_analysis(self):
+        return "whole result"
+
+
+class _Report:
+    """Runs a shutdown step the way ``_ShutdownReport.run`` does, without hiding its failure."""
+
+    def __init__(self):
+        self.labels: list[str] = []
+
+    async def run(self, label, step):
+        await step
+        self.labels.append(label)
+        return True
+
+
+class TestServerShutdownStopsTheScan:
+    @pytest.fixture(autouse=True)
+    def _fresh_scan_records(self, monkeypatch):
+        monkeypatch.setattr(_WaitsForItsToken, "tokens", [])
+        monkeypatch.setattr(_WaitsForItsToken, "started", threading.Event(), raising=False)
+
+    @pytest.mark.asyncio
+    async def test_the_shutdown_step_stops_a_running_scan(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(dup_mod, "DuplicateCodeDetector", _WaitsForItsToken)
+        task = asyncio.ensure_future(dup_mod._run_standard_analysis(str(tmp_path), 0.5))
+        assert await asyncio.to_thread(_WaitsForItsToken.started.wait, 10)
+
+        report = _Report()
+        await lifespan_shutdown.drain_source_delete_cleanups(report)
+
+        assert report.labels == ["Codebase analytics background work stop"]
+        assert _WaitsForItsToken.tokens[0].is_set()
+        # A stopped scan's partial return is never handed on as a result.
+        with pytest.raises(dup_mod.ScanStopped) as stopped:
+            await asyncio.wait_for(task, timeout=5)
+        assert response_for(stopped.value)["storage_type"] == "stopped"
+
+    @pytest.mark.asyncio
+    async def test_the_source_cleanups_are_awaited_when_the_scan_stop_fails(self, monkeypatch):
+        drained = []
+
+        def _fail():
+            raise RuntimeError("no token")
+
+        async def _drain():
+            drained.append(True)
+
+        monkeypatch.setattr(background_work, "stop_duplicate_scan", _fail)
+        monkeypatch.setattr(background_work, "drain_source_cleanups", _drain)
+
+        with pytest.raises(RuntimeError):
+            await background_work.stop_background_work()
+        assert drained == [True]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_import_is_reported_and_the_shutdown_goes_on(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "api.codebase_analytics.background_work", None)
+        report = _ShutdownReport()
+
+        await lifespan_shutdown.drain_source_delete_cleanups(report)
+
+        assert report.failed_steps == ["Codebase analytics background work stop"]
+
+    @pytest.mark.asyncio
+    async def test_the_scan_that_just_took_the_lock_is_the_one_told_to_stop(self):
+        """A scan is stoppable from the moment it holds the lock, before its work is submitted."""
+        finished, running = threading.Event(), threading.Event()
+        dup_mod._take_scan_lock(finished).release()
+        lock = dup_mod._take_scan_lock(running)
+        try:
+            dup_mod.stop_duplicate_scan()
+        finally:
+            lock.release()
+
+        assert running.is_set()
+        assert not finished.is_set()
+
+    @pytest.mark.asyncio
+    async def test_the_token_of_a_finished_scan_is_left_alone(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(dup_mod, "DuplicateCodeDetector", _FinishesAtOnce)
+        assert await dup_mod._run_standard_analysis(str(tmp_path), 0.5) == "whole result"
+
+        dup_mod.stop_duplicate_scan()
+
+        assert not _FinishesAtOnce.tokens[0].is_set()
+        assert await dup_mod._run_standard_analysis(str(tmp_path), 0.5) == "whole result"
+        assert _FinishesAtOnce.tokens[1] is not _FinishesAtOnce.tokens[0]

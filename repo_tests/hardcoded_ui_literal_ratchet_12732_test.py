@@ -9,8 +9,8 @@ The boundary, the kinds of literal and the shrink rule are in
 `repo_tests/_ui_literal_scan.py` (shared with the SLM guard #15665) and the
 enumeration `repo_tests/_hardcoded_ui_literal_detect.py`.
 
-**Second derivation (template-text and attribute).** The detector walks the
-filesystem and reads the template with `html.parser`. `_ui_literal_rederive.py`
+**Second derivation (template-text and attribute).** The detector lists the
+tracked files and reads the template with `html.parser`. `_ui_literal_rederive.py`
 enumerates with `git ls-files` and matches with regexes; the two are compared as
 SETS of (file, kind, literal). They are not equal and are not expected to be:
 the regexes are the narrower prototype. Every difference must be explained by a
@@ -60,7 +60,20 @@ from repo_tests._ui_literal_rederive import (
 )
 from repo_tests._ui_literal_scan import literals_in_source, script_literals, template_hits, ts_literals
 
+from autobot_shared.isolated_git import make_repo
+
 _PANEL = "autobot-frontend/src/components/knowledge/connectors/ConnectorHistoryPanel.vue"
+# The panel's own literals are in the locale files since #24337, so the known positive is kept here,
+# in the shape the panel had them.
+_PANEL_SHAPE = """<template>
+  <div class="history-panel">
+    <h3 class="panel-title">Sync History</h3>
+    <button class="close-btn" aria-label="Close" @click="emit('close')">✕</button>
+    <BaseBadge variant="warning" size="xs">Running</BaseBadge>
+    <div v-else-if="history.length === 0" class="empty-state">No sync history yet.</div>
+  </div>
+</template>
+"""
 _PANEL_LITERALS = {
     ("template-text", "Sync History"),
     ("template-text", "Running"),
@@ -176,8 +189,7 @@ class TestTheBoundaryDoesNotMoveSilently:
 
 class TestKnownPositive:
     def test_the_detector_finds_the_history_panel_literals(self):
-        text = (repo_root() / _PANEL).read_text(encoding="utf-8")
-        assert _PANEL_LITERALS <= set(literals_in(text))
+        assert _PANEL_LITERALS <= set(literals_in(_PANEL_SHAPE))
 
 
 class TestLabelAndZeroTextFields:
@@ -275,6 +287,7 @@ class TestLabelAndZeroTextFields:
 
     def test_a_planted_size_text_in_a_formatter_is_found(self, tmp_path):
         """A `.ts` formatter planted with the pre-#19885 shape: `scan` reports it as a script literal."""
+        make_repo(tmp_path)
         mod = tmp_path / APP_TREES[0] / "utils" / "formatPlanted.ts"
         mod.parent.mkdir(parents=True)
         mod.write_text("export const opts = { nullText: '0 B', zeroText: t('x') }\n", encoding="utf-8")
@@ -470,7 +483,7 @@ def _unexplained(root: Path) -> list[tuple[str, str, str, str]]:
 
 class TestSecondDerivation:
     def test_the_rederivation_finds_its_own_known_positive(self):
-        found = regex_literals((repo_root() / _PANEL).read_text(encoding="utf-8"))
+        found = regex_literals(_PANEL_SHAPE)
         assert _PANEL_LITERALS <= found
 
     def test_the_regexes_apply_the_predicate_on_synthetic_input(self):

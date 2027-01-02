@@ -35,6 +35,7 @@ from api.schemas_system import (
     DesktopControlReleaseRequest,
     VncProxyStatusResponse,
 )
+from api.user_ssh_hosts import HostViewer, host_viewer
 from api.vnc_handshake_bridge import get_vnc_password
 from api.vnc_host_target import DesktopVm, desktop_vm_password, find_desktop_vm, resolve_desktop_vm, resolve_host_id
 from api.ws_security import enforce_ws_desktop_auth, enforce_ws_origin, require_ws_desktop
@@ -215,6 +216,7 @@ async def acquire_desktop_control(
     vnc_type: str,
     request: DesktopControlAcquireRequest,
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ):
     """
     Human takeover: acquire the desktop control-lock (#12002, #11506 T1).
@@ -223,7 +225,7 @@ async def acquire_desktop_control(
     this is released or its idle-TTL expires.
     """
     _require_known_type(vnc_type)
-    resolve_host_id(request.session_id)  # the lock key is the selected /secrets host (#22145)
+    resolve_host_id(viewer, request.session_id)  # the lock key is the selected /secrets host (#22145)
 
     owner = current_user.get("username") or "unknown"
     result = await acquire_human_control(request.session_id, owner)
@@ -248,6 +250,7 @@ async def release_desktop_control(
     vnc_type: str,
     request: DesktopControlReleaseRequest,
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ):
     """
     Human handback: release the desktop control-lock (#12002, #11506 T1).
@@ -255,7 +258,7 @@ async def release_desktop_control(
     The agent resumes actuation immediately once released.
     """
     _require_known_type(vnc_type)
-    resolve_host_id(request.session_id)  # the lock key is the selected /secrets host (#22145)
+    resolve_host_id(viewer, request.session_id)  # the lock key is the selected /secrets host (#22145)
 
     owner = current_user.get("username") or "unknown"
     result = await release_human_control(request.session_id, owner)
@@ -280,10 +283,11 @@ async def get_desktop_control_status(
     vnc_type: str,
     session_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ):
     """Get current desktop control-lock owner/state (#12002, #11506 T1)."""
     _require_known_type(vnc_type)
-    resolve_host_id(session_id)  # the lock key is the selected /secrets host (#22145)
+    resolve_host_id(viewer, session_id)  # the lock key is the selected /secrets host (#22145)
 
     lock_state = await get_control_lock_state(session_id)
 

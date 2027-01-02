@@ -19,6 +19,7 @@ ROUTER_MODULES = [
     "api.analytics",
     "api.analytics_bug_prediction",
     "api.code_intelligence",
+    "api.codebase_analytics.endpoints.cross_language_patterns",
     "api.codebase_analytics.endpoints.dependencies",
     "api.codebase_analytics.endpoints.duplicates",
     "api.codebase_analytics.endpoints.import_tree",

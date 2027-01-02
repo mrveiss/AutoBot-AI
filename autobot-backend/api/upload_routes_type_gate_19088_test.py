@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 import archive_safety
 import plugin_install
-from api import chat_knowledge, multimodal, voice
+from api import chat_knowledge, multimodal, voice, voice_synthesis
 from autobot_shared.security import upload_filename_policy as policy
 from llc.api import agent_api, work_items
 from transcriber.routes import recordings
@@ -89,7 +89,7 @@ async def test_multimodal_combine_refuses_a_bad_image_and_a_bad_audio_name():
 async def test_voice_routes_refuse_a_bad_name(name):
     req = _security_request()
     await _refused(_unwrap(voice.voice_clone_api)(req, "hello", FakeUpload(name), current_user=_VOICE_USER))
-    await _refused(_unwrap(voice.voice_create_api)("v", FakeUpload(name)))
+    await _refused(_unwrap(voice_synthesis.voice_create_api)("v", FakeUpload(name)))
     if name in ("noextension", ""):  # transcribe is MIME-driven: an unnamed Blob is legitimate there (tested below)
         return
     await _refused(_unwrap(voice.voice_transcribe_api)(req, FakeUpload(name), "", current_user=_VOICE_USER))
@@ -308,10 +308,10 @@ async def test_knowledge_audio_upload_refuses_a_bad_name_before_reading_the_body
 
 
 def test_the_kb_name_gate_keeps_its_stable_codes_and_serves_the_folder_watcher_too():
-    from api.knowledge import _validate_file_upload, require_safe_kb_name
+    from knowledge.upload_content import require_safe_kb_name, validate_file_upload
 
     with pytest.raises(HTTPException) as unsupported:
-        _validate_file_upload("a.exe", 1)  # the kb_folder_watcher caller
+        validate_file_upload("a.exe", 1)  # the kb_folder_watcher caller
     assert unsupported.value.detail_code == "upload.unsupported_type"
     with pytest.raises(HTTPException) as invalid:
         require_safe_kb_name("a/b.txt")

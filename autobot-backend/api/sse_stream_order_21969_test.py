@@ -14,19 +14,18 @@ import pytest
 from api import a2a as a2a_mod
 from api import openai_compat as compat_mod
 from autobot_shared import redis_client
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 
 
-class _PubSub:
+class _PubSub(QueuePubSub):
     """Plays *messages*, then stays silent like a live subscription."""
 
     def __init__(self, messages):
-        self.messages = messages
-        self.subscribe, self.unsubscribe, self.close = AsyncMock(), AsyncMock(), AsyncMock()
-
-    async def listen(self):
-        for data in self.messages:
-            yield {"type": "message", "data": data}
-        await asyncio.Event().wait()
+        super().__init__()
+        self.subscribe = AsyncMock(side_effect=super().subscribe)
+        self.unsubscribe, self.close = AsyncMock(), AsyncMock()
+        for data in messages:
+            self.put(data)
 
 
 def _a2a_stream(monkeypatch, *messages, state="working", known=True):

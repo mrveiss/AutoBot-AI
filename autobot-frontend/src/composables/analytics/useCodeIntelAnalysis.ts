@@ -31,6 +31,7 @@ import { useCodeIntelScores } from './useCodeIntelScores'
 import { useCodeSmellAnalysis } from './useCodeSmellAnalysis'
 import { useBugPrediction } from './useBugPrediction'
 import { useSpecializedAnalysis } from './useSpecializedAnalysis'
+import { useFileScan } from './useFileScan'
 import { buildScoresExport, type StoredAnalyses } from './resultExports'
 
 // Re-export types and deps interface from shared types module
@@ -55,12 +56,20 @@ export function useCodeIntelAnalysis(
   const {
     isLoading: composableLoading,
     suggestions: codeIntelSuggestions,
-    healthScore: codeIntelHealthScore,
-    qualityScore: codeIntelQualityScore,
-    getHealthScore: codeIntelGetHealthScore,
-    getQualityScore: codeIntelGetQualityScore,
-    scanFile: codeIntelScanFile,
   } = useCodeIntelligence({ withSourceId })
+  // #24631: one instance per score, so each score's loading and failure are its own.
+  const healthIntel = useCodeIntelligence({ withSourceId })
+  const qualityIntel = useCodeIntelligence({ withSourceId })
+  const codeIntelHealthScore = healthIntel.healthScore
+  const codeIntelQualityScore = qualityIntel.qualityScore
+  const codeIntelGetHealthScore = () => {
+    healthIntel.clearErrors()
+    return healthIntel.getHealthScore()
+  }
+  const codeIntelGetQualityScore = () => {
+    qualityIntel.clearErrors()
+    return qualityIntel.getQualityScore()
+  }
   // #5365: codeIntel{Security,Performance,Redis}Findings are declared
   // as computed adapters further down, after `scores` is constructed.
   const codeIntelFindingsLoading = ref(false)
@@ -185,64 +194,27 @@ export function useCodeIntelAnalysis(
     }
   }
 
-  async function handleFileScan(
-    filePath: string,
-    _types: {
-      security: boolean
-      performance: boolean
-      redis: boolean
-    },
-  ) {
-    codeIntelFindingsLoading.value = true
-    try {
-      const result = await codeIntelScanFile(filePath)
-      if (!result) {
-        throw new Error('scan-file returned no result')
-      }
-      // The contract types statistics as an open dict, so narrow before comparing.
-      const issuesFound = result.statistics?.issues_found
-      if (typeof issuesFound !== 'number' || !Number.isFinite(issuesFound)) {
-        // Unknown count is not "no issues": never show the success toast for it.
-        logger.warn('scan-file returned no numeric issues_found:', result)
-        notify(t('analytics.codebase.notify.fileScanFailed'), 'error')
-        return
-      }
-      const issueCount = issuesFound
-      if (issueCount > 0) {
-        codeIntelFindingsFetched.value = {
-          security: true,
-          performance: true,
-          redis: true,
-        }
-        notify(
-          t('analytics.codebase.notify.fileScanComplete', {
-            count: issueCount,
-          }),
-          'info',
-        )
-      } else {
-        notify(
-          t('analytics.codebase.notify.fileScanNoIssues'),
-          'success',
-        )
-      }
-    } catch (e) {
-      logger.error('File scan failed:', e)
-      notify(
-        t('analytics.codebase.notify.fileScanFailed'),
-        'error',
-      )
-    } finally {
-      codeIntelFindingsLoading.value = false
-    }
-  }
-
   // --- Delegate to sub-composables ---
 
   const scores = useCodeIntelScores(deps)
   const smells = useCodeSmellAnalysis(deps)
   const bugs = useBugPrediction(deps)
   const specialized = useSpecializedAnalysis(deps)
+  const fileScan = useFileScan({
+    t,
+    notify,
+    busy: codeIntelFindingsLoading,
+    fetched: codeIntelFindingsFetched,
+    take: scores.takeFileFindings,
+    fail: scores.recordFileScanFailure,
+    isFailed: scores.isFindingsRunFailed,
+  })
+
+  /** Repeats what failed: the run over the source, or the scan of one file (#24631). */
+  const retryCodeIntelligence = () =>
+    scores.securityFindingsError.value || scores.performanceFindingsError.value || scores.redisOptimizationsError.value
+      ? runCodeIntelligenceAnalysis()
+      : fileScan.retryFileScan()
 
   // #5365: Previously these three refs were declared as empty
   // `ref<Type[]>([])` and never written — declared + returned + unwritten.
@@ -335,8 +307,15 @@ export function useCodeIntelAnalysis(
     codeIntelQualityScore,
     codeIntelGetHealthScore,
     codeIntelGetQualityScore,
+    codeIntelHealthScoreLoading: healthIntel.isLoading,
+    codeIntelHealthScoreError: computed(() => healthIntel.error.value ?? ''),
+    codeIntelQualityScoreLoading: qualityIntel.isLoading,
+    codeIntelQualityScoreError: computed(() => qualityIntel.error.value ?? ''),
     runCodeIntelligenceAnalysis,
-    handleFileScan,
+    // File scan (from useFileScan)
+    ...fileScan,
+    retryCodeIntelligence,
+    codeIntelFileScopes: scores.findingsFileScopes,
     // Cache (facade-owned)
     clearingCache,
     clearCache,

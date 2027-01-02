@@ -286,7 +286,7 @@ def test_create_token_redis_unavailable():
 
 @pytest.mark.asyncio
 async def test_server_validates_redis_token():
-    """_validate_redis_token returns scopes for a valid Redis-backed token."""
+    """_validate_redis_token returns the record of a valid Redis-backed token."""
     import time
 
     from mcp_server.autobot_server import AutoBotMCPServer
@@ -313,10 +313,10 @@ async def test_server_validates_redis_token():
 
     server = AutoBotMCPServer()
     with patch("mcp_server.autobot_server.get_async_redis_client", new=AsyncMock(return_value=redis_mock)):
-        scopes = await server._validate_redis_token(f"{secret}:kb,memory")
+        found = await server._validate_redis_token(f"{secret}:kb,memory")
 
-    assert scopes is not None
-    assert set(scopes) == {"kb", "memory"}
+    assert found is not None
+    assert set(found["scopes"]) == {"kb", "memory"}
 
 
 @pytest.mark.asyncio

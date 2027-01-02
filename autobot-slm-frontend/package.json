@@ -56,7 +56,7 @@
     "undici": ">=8.12.2",
     "domutils": ">=4.1.0",
     "glob": "^15.0.21",
-    "minimatch@10": "^11.0.8",
+    "minimatch@10": ">=11.0.25",
     "openapi-typescript": {
       "typescript": "$typescript"
     }

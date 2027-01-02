@@ -1178,79 +1178,6 @@ export function useAutobotApi() {
   }
 
   // =============================================================================
-  // Vision API (Issue #835)
-  // =============================================================================
-
-  async function getVisionStatus(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/vision/status')
-    return response
-  }
-
-  async function getVisionHealth(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/vision/health')
-    return response
-  }
-
-  async function analyzeScreen(
-    data: { image_base64?: string; url?: string }
-  ): Promise<Record<string, unknown>> {
-    const response = await client.post<Record<string, unknown>>('/vision/analyze', data)
-    return response
-  }
-
-  async function detectElements(
-    data: { image_base64?: string; url?: string }
-  ): Promise<Record<string, unknown>> {
-    const response = await client.post<Record<string, unknown>>('/vision/elements', data)
-    return response
-  }
-
-  async function extractTextOCR(
-    data: { image_base64?: string; url?: string }
-  ): Promise<Record<string, unknown>> {
-    const response = await client.post<Record<string, unknown>>('/vision/ocr', data)
-    return response
-  }
-
-  // =============================================================================
-  // Batch Jobs API (Issue #835 - at /batch-jobs prefix)
-  // =============================================================================
-
-  async function listBatchJobs(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/batch-jobs')
-    return response
-  }
-
-  async function createBatchJob(
-    data: Record<string, unknown>
-  ): Promise<Record<string, unknown>> {
-    const response = await client.post<Record<string, unknown>>('/batch-jobs', data)
-    return response
-  }
-
-  async function getBatchJob(jobId: string): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>(`/batch-jobs/${jobId}`)
-    return response
-  }
-
-  async function cancelBatchJob(jobId: string): Promise<Record<string, unknown>> {
-    const response = await client.delete<Record<string, unknown>>(`/batch-jobs/${jobId}`)
-    return response
-  }
-
-  async function getBatchJobHealth(): Promise<Record<string, unknown>> {
-    // #10429: backend exposes /batch-jobs/status (returns status: "healthy"),
-    // never /batch-jobs/health (404). Repointed to the real route.
-    const response = await client.get<Record<string, unknown>>('/batch-jobs/status')
-    return response
-  }
-
-  async function getBatchStatus(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/batch-jobs/status')
-    return response
-  }
-
-  // =============================================================================
   // Terminal API (Issue #729 - for TerminalTool)
   // =============================================================================
 
@@ -1765,19 +1692,6 @@ export function useAutobotApi() {
     browserGoBack,
     browserGoForward,
     browserRefresh,
-    // Vision (Issue #835)
-    getVisionStatus,
-    getVisionHealth,
-    analyzeScreen,
-    detectElements,
-    extractTextOCR,
-    // Batch Jobs (Issue #835)
-    listBatchJobs,
-    createBatchJob,
-    getBatchJob,
-    cancelBatchJob,
-    getBatchJobHealth,
-    getBatchStatus,
     // Terminal (Issue #729)
     executeTerminalCommand,
     // Advanced Control (#12653)

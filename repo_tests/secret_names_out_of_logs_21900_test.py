@@ -59,14 +59,9 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
         "delete_connector",
     ),
     "autobot-backend/services/trigger_service.py": ("_get_webhook_secret",),
-    "autobot-backend/slash_command_handler.py": (
-        "SecretsCommand",
-        "SecretsAddSubcommand",
-        "SecretsTransferSubcommand",
-    ),
     # Files that handle a password, a token, a key or a certificate (#23989).
     "autobot-backend/api/auth.py": ("revoke_rs256_token", "change_password", "check_authentication"),
-    "autobot-backend/api/infrastructure.py": ("_load_secrets_hosts",),
+    "autobot-backend/api/user_ssh_hosts.py": ("hosts_of",),
     "autobot-backend/api/knowledge_connector_oauth.py": ("oauth_callback",),
     "autobot-backend/api/run_jwt_router.py": ("refresh_run_jwt_endpoint",),
     "autobot-backend/api/ws_security.py": ("_resolve_ws_device_credential", "authenticate_ws_admin", "_allowed"),

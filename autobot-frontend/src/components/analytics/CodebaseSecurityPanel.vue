@@ -5,35 +5,38 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Code Intelligence Analysis section -->
 <template>
   <div class="code-intelligence-section analytics-section">
-    <h3>
-      <Icon name="brain" /> {{ $t('analytics.codebase.intelligence.title') }}
-      <span v-if="props.totalFindings > 0" class="total-count">
-        ({{ props.totalFindings.toLocaleString() }} findings)
-      </span>
-      <div class="section-actions">
-        <SectionExportButtons v-if="hasFindings || props.exportable" @export="(fmt) => emit('export', fmt)" />
-        <button
-          @click="showFileScanModal = true"
-          class="action-btn"
+    <AnalyticsSectionHeader
+      icon="brain" :result-of="['security_findings', 'performance_findings', 'redis_findings']"
+      :title="$t('analytics.codebase.intelligence.title')"
+      :count="totalFindings > 0 ? `(${totalFindings.toLocaleString()} ${$t('analytics.codebase.sectionHeader.findings')})` : ''"
+      :loading="rereading" :refresh-reason="scanReason" @refresh="emit('reread')"
+      :export-reason="hasFindings || exportable ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          icon="file-code"
+          :loading="fileScanning"
+          :label="$t('analytics.codebase.intelligence.scanFile')"
           :title="$t('analytics.codebase.intelligence.scanFileTitle')"
-        >
-          <Icon name="file-code" /> {{ $t('analytics.codebase.intelligence.scanFile') }}
-        </button>
-        <button
-          @click="emit('run-analysis')"
-          :disabled="props.analysisLoading"
-          class="action-btn primary"
+          @click="showFileScanModal = true"
+        />
+        <SectionButton
+          variant="primary"
+          icon="search"
+          :label="analysisLoading ? $t('analytics.codebase.buttons.analyzing') : $t('analytics.codebase.intelligence.analyze')"
           :title="$t('analytics.codebase.intelligence.runAnalysisTitle')"
-        >
-          <Icon :name="props.analysisLoading ? 'spinner' : 'search'" :spin="props.analysisLoading" />
-          {{
-            props.analysisLoading
-              ? $t('analytics.codebase.buttons.analyzing')
-              : $t('analytics.codebase.intelligence.analyze')
-          }}
-        </button>
-      </div>
-    </h3>
+          :loading="analysisLoading"
+          :reason="scanReason"
+          @click="emit('run-analysis')"
+        />
+      </template>
+    </AnalyticsSectionHeader>
+
+    <SectionStatus v-if="analysisLoading || error" :loading="analysisLoading" :error="error" :has-content="hasFindings" @retry="emit('retry')" />
+    <p v-for="(file, list) in fileScopes" :key="list" class="file-scope" role="status">
+      {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS[list]), file }) }}
+    </p>
 
     <!-- Code Intelligence Tabs -->
     <div v-if="hasFindings" class="code-intel-tabs">
@@ -56,29 +59,28 @@
         <SecurityFindingsPanel
           v-if="activeTab === 'security'"
           :findings="props.securityFindings"
-          :loading="props.findingsLoading"
+          :loading="props.findingsLoading && !hasFindings"
         />
         <PerformanceFindingsPanel
           v-if="activeTab === 'performance'"
           :findings="props.performanceFindings"
-          :loading="props.findingsLoading"
+          :loading="props.findingsLoading && !hasFindings"
         />
         <RedisFindingsPanel
           v-if="activeTab === 'redis'"
           :findings="props.redisFindings"
-          :loading="props.findingsLoading"
+          :loading="props.findingsLoading && !hasFindings"
         />
       </div>
     </div>
 
     <EmptyState
-      v-else-if="!props.analysisLoading"
+      v-else-if="!analysisLoading && !error"
       icon="brain"
       :message="$t('analytics.codebase.intelligence.noData')"
-      variant="info"
     >
       <template #actions>
-        <button @click="emit('run-analysis')" class="btn-link">
+        <button @click="emit('run-analysis')" class="btn-link" :disabled="!!scanReason" :title="scanReason || undefined">
           {{ $t('analytics.codebase.intelligence.runAnalysis') }}
         </button>
       </template>
@@ -107,7 +109,10 @@ import SecurityFindingsPanel from '@/components/analytics/code-intelligence/Secu
 import PerformanceFindingsPanel from '@/components/analytics/code-intelligence/PerformanceFindingsPanel.vue'
 import RedisFindingsPanel from '@/components/analytics/code-intelligence/RedisFindingsPanel.vue'
 import FileScanModal from '@/components/analytics/code-intelligence/FileScanModal.vue'
-import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import { FINDINGS_LIST_LABELS as LIST_LABELS, type FindingsList } from '@/composables/analytics/resultExports'
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { t } = useI18n()
@@ -121,12 +126,23 @@ interface Props {
   totalFindings: number
   /** A run has answered or failed, so there is something to export even with no finding. */
   exportable?: boolean
+  /** The last run failed: not the same as "not run yet". */
+  error?: string
+  fileScanning?: boolean
+  /** The stored findings are being read again. */
+  rereading?: boolean
+  /** Why a run over the source cannot start (no source); empty when it can. */
+  scanReason?: string
+  /** The lists that hold one scanned file's findings, and that file. */
+  fileScopes?: Partial<Record<FindingsList, string>>
 }
 
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
   'run-analysis': []
+  retry: []
+  reread: []
   export: [format: 'md' | 'json']
   'scan-file': [filePath: string, scanTypes: { security: boolean; performance: boolean; redis: boolean }]
 }>()
@@ -170,52 +186,15 @@ const getTabCount = (tabId: string): number => {
 </script>
 
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/file-scope.css"></style>
 <style scoped>
-.code-intelligence-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  flex-wrap: wrap;
+/* A link of its own, not part of a message: the mockup's link colour (#24015) */
+.code-intelligence-section .btn-link {
+  color: var(--text-link);
 }
 
-.code-intelligence-section .section-actions {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-left: auto;
-}
-
-.code-intelligence-section .action-btn {
-  padding: var(--spacing-1-5) var(--spacing-3);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: 0.85em;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  transition: all var(--duration-150) var(--ease-out);
-}
-
-.code-intelligence-section .action-btn:hover:not(:disabled) {
-  background: var(--bg-card);
-  border-color: var(--color-info-dark);
-}
-
-.code-intelligence-section .action-btn.primary {
-  background: var(--color-info-dark);
-  border-color: var(--color-info-dark);
-  color: white;
-}
-
-.code-intelligence-section .action-btn.primary:hover:not(:disabled) {
-  background: var(--color-info-hover);
-}
-
-.code-intelligence-section .action-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.code-intelligence-section .btn-link:hover {
+  color: var(--text-link-hover);
 }
 
 /* Code Intelligence Tabs */

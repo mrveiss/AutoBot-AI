@@ -1,39 +1,48 @@
 <template>
   <div class="code-smells-section analytics-section plain-section">
-    <div class="section-header">
-      <h3>
-        <Icon name="bug" /> {{ $t('analytics.codeSmells.title') }}
+    <AnalyticsSectionHeader
+      icon="bug"
+      :title="$t('analytics.codeSmells.title')"
+      :count="hasRows ? `(${smells.length.toLocaleString()} ${$t('analytics.codeSmells.found')})` : ''"
+      :loading="loading || running"
+      :export-reason="loading ? $t('analytics.codebase.sectionHeader.stillLoading') : hasRows ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #badge>
         <span v-if="codeHealthScore" class="health-badge" :class="getHealthGradeClass(codeHealthScore.grade)">
           {{ codeHealthScore.grade }} ({{ codeHealthScore.health_score }}/100)
         </span>
-        <span v-if="hasRows" class="total-count">
-          ({{ smells.length.toLocaleString() }} {{ $t('analytics.codeSmells.found') }})
-        </span>
-      </h3>
+      </template>
       <!-- #21784: the controls sit beside the heading, so they do not join its accessible name. -->
-      <BaseSelectMenu
-        :model-value="category"
-        :options="categoryOptions"
-        :label="$t('analytics.codeSmells.category.label')"
-        size="sm"
-        @update:model-value="(v: string) => emit('update:category', v as SmellCategory)"
-      />
-      <BaseSpinner v-if="loading" size="sm" :label="$t('analytics.codeSmells.loading')" />
-      <div v-if="hasRows" class="section-export-buttons">
-        <button :disabled="loading" @click="emit('export', 'md')" class="export-btn" :title="$t('analytics.codebase.actions.exportMarkdown')">
-          <Icon name="file-alt" /> {{ $t('analytics.codeSmells.exportMd') }}
-        </button>
-        <button :disabled="loading" @click="emit('export', 'json')" class="export-btn" :title="$t('analytics.codebase.actions.exportJson')">
-          <Icon name="file-code" /> {{ $t('analytics.codeSmells.exportJson') }}
-        </button>
+      <template #actions>
+        <BaseSelectMenu
+          :model-value="category"
+          :options="categoryOptions"
+          :label="$t('analytics.codeSmells.category.label')"
+          size="sm"
+          @update:model-value="(v: string) => emit('update:category', v as SmellCategory)"
+        />
+        <BaseSpinner v-if="loading" size="sm" :label="$t('analytics.codeSmells.loading')" />
+      </template>
+    </AnalyticsSectionHeader>
+    <SectionStatus v-if="runError || running" :loading="running" :error="runError" :has-content="latestRun" @retry="emit('run')" />
+    <SectionStatus v-if="healthError" :error="healthError" has-content @retry="emit('retry-health')" />
+    <div v-if="latestRun" class="section-content" data-testid="smells-latest-run">
+      <h4>{{ $t('analytics.codebase.smells.latestRun') }} ({{ runFindings.length.toLocaleString() }})</h4>
+      <div v-for="(smell, idx) in visible('latest-run', runFindings)" :key="idx" class="list-item" :class="getItemSeverityClass(smell.severity)">
+        <div class="item-header">
+          <span class="item-severity" :class="smell.severity?.toLowerCase()">{{ smell.severity }}</span>
+          <span class="item-name">{{ formatCodeSmellType(smell.smell_type ?? '') }}</span>
+        </div>
+        <div class="item-description">{{ smell.description }}</div>
+        <div class="item-location">{{ smell.file_path }}{{ smell.line_number ? ':' + smell.line_number : '' }}</div>
+        <div v-if="smell.suggestion" class="item-suggestion">{{ smell.suggestion }}</div>
       </div>
+      <TruncationNotice :shown="shown('latest-run', runFindings.length)" :total="runFindings.length" :step="20" @show-more="showMore('latest-run')" />
     </div>
-    <EmptyState
-      v-if="error"
-      icon="exclamation-triangle"
-      :message="$t('analytics.codebase.sectionLoadFailed', { error })"
-    />
-    <div v-else-if="hasRows" class="section-content">
+    <SectionStatus v-if="error" :error="error" :has-content="hasRows" @retry="emit('refresh')" />
+    <div v-if="hasRows" class="section-content">
       <!-- Summary Cards by Severity -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -117,10 +126,9 @@
       </div>
     </div>
     <EmptyState
-      v-else-if="!loading"
+      v-else-if="!loading && !error"
       icon="sparkles"
       :message="$t('analytics.codeSmells.emptyMessage')"
-      variant="info"
     />
   </div>
 </template>
@@ -148,6 +156,8 @@ import { SMELL_CATEGORIES, type SmellCategory } from '@/composables/analytics/us
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 interface CodeSmell {
   severity: string
@@ -173,9 +183,16 @@ interface Props {
   loading?: boolean
   /** The rows on hand are another category's (a load for the selected one is in flight): show none (#21784). */
   stale?: boolean
+  /** A run started from the page header has answered; `runFindings` are its rows. */
+  latestRun?: boolean
+  runFindings?: CodeSmell[]
+  runError?: string
+  /** The health score read failed; its Retry reads the score, not the smells. */
+  healthError?: string
+  running?: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { runFindings: () => [], error: '', runError: '', healthError: '', category: undefined })
 const { t } = useI18n()
 /** Rows of the selected category only: a previous category's rows are not shown, nor exported, while the next loads. */
 const hasRows = computed(() => props.smells.length > 0 && !props.stale)
@@ -188,6 +205,9 @@ const PAGE_SIZE = 20
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.smells)
 const emit = defineEmits<{
   export: [format: 'md' | 'json']
+  refresh: []
+  run: []
+  'retry-health': []
   'update:category': [category: SmellCategory]
 }>()
 
@@ -241,10 +261,6 @@ const getItemSeverityClass = (severity: string): string => {
 
 <style scoped>
 /* Issue #704: Migrated to CSS design tokens */
-
-.code-smells-section h3 {
-  margin: 0 auto 0 0; /* the controls beside the heading sit at the far end of the shared .section-header row */
-}
 
 .health-badge {
   padding: var(--spacing-1) var(--spacing-3);

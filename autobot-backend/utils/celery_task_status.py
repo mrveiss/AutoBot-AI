@@ -37,18 +37,34 @@ _LATEST_TASK_KEY_TTL = 86400  # 24 h
 
 
 def _latest_task_key_ttl() -> int:
+    """The default life of a latest task id."""
+    return capped_to_result_life(_LATEST_TASK_KEY_TTL)
+
+
+def capped_to_result_life(wanted: int) -> int:
     """Never longer than Celery keeps the result: an expired result reads as PENDING, like a queued task (#23729).
 
     Celery's Redis backend keeps results for ever when ``result_expires`` is 0. The id then still goes after the
-    default time, and the next read starts a new task. The default also stands in for a value that is negative or
-    no number.
+    wanted time, and the next read starts a new task. The wanted time also stands in for a value that is negative
+    or no number.
     """
     expires = current_app.conf.result_expires
     try:
         seconds = int(expires.total_seconds() if isinstance(expires, timedelta) else expires)
     except (TypeError, ValueError, OverflowError):
-        return _LATEST_TASK_KEY_TTL
-    return min(_LATEST_TASK_KEY_TTL, seconds) if seconds > 0 else _LATEST_TASK_KEY_TTL
+        return wanted
+    return min(wanted, seconds) if seconds > 0 else wanted
+
+
+def task_result(task_id: str) -> AsyncResult:
+    """The ``AsyncResult`` of *task_id*, bound to AutoBot's Celery app.
+
+    Celery's current app is per thread: a pool thread otherwise gets an unconfigured one, whose result
+    backend is disabled.
+    """
+    from celery_app import celery_app
+
+    return AsyncResult(task_id, app=celery_app)
 
 
 class LatestTaskUnreadable(RuntimeError):
@@ -65,11 +81,13 @@ async def _analytics_redis() -> Any:
     return redis
 
 
-async def store_latest_task_id(prefix: str, task_id: str) -> bool:
+async def store_latest_task_id(prefix: str, task_id: str, ttl_s: int | None = None) -> bool:
     """Persist *task_id* under ``{prefix}latest_task_id``; False when it could not be: reads do not find the task."""
     try:
         redis = await _analytics_redis()
-        await redis.set(f"{prefix}latest_task_id", task_id, ex=_latest_task_key_ttl())
+        await redis.set(
+            f"{prefix}latest_task_id", task_id, ex=capped_to_result_life(ttl_s) if ttl_s else _latest_task_key_ttl()
+        )
         return True
     except Exception as exc:
         logger.warning("Could not store the id of task %s, so reads do not find it: %s", task_id, type(exc).__name__)
@@ -82,7 +100,7 @@ async def get_latest_task_status(prefix: str) -> Dict[str, Any] | None:
         raw = await (await _analytics_redis()).get(f"{prefix}latest_task_id")
         if not raw:
             return None
-        result = AsyncResult(decode_redis_value(raw))  # here: another thread has no current Celery app
+        result = task_result(decode_redis_value(raw))
         return await asyncio.to_thread(celery_result_to_status, result)  # asks the result backend
     except Exception as exc:
         logger.warning("Could not read the latest task of %s: %s", prefix, type(exc).__name__)
@@ -104,9 +122,14 @@ async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
     Returns *None* when no completed result is available, or it cannot be read.
     """
     try:
-        return latest_result(await get_latest_task_status(prefix))
+        return await read_latest_task_result(prefix)
     except LatestTaskUnreadable:  # logged there
         return None
+
+
+async def read_latest_task_result(prefix: str) -> Dict[str, Any] | None:
+    """:func:`get_latest_task_result` for a caller that must tell "none" from "could not read": it raises."""
+    return latest_result(await get_latest_task_status(prefix))
 
 
 def latest_result(status: Dict[str, Any] | None) -> Dict[str, Any] | None:
@@ -238,7 +261,7 @@ def known_task_status_or_404(task_id: str) -> Dict[str, Any]:
     3-line check verbatim (#18557); endpoints that must return PENDING keep
     calling :func:`celery_result_to_status` directly.
     """
-    status = celery_result_to_status(AsyncResult(task_id))
+    status = celery_result_to_status(task_result(task_id))
     if status is None or status["status"] == "pending":
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     return status

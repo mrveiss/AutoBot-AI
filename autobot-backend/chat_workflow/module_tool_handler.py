@@ -19,6 +19,7 @@ from autobot_shared.auth.permissions import Permission
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.tool_dispatch_guards import llc_scope_error
 from chat_workflow.tool_permission_gate import permission_denial
+from chat_workflow.turn_marks import finish_write
 from module_connections import CHAT_TOOL_DISPATCH, CHAT_TOOL_ERROR, connections
 
 logger = get_logger(__name__)
@@ -35,7 +36,8 @@ async def _run_module_tool(
 ) -> WorkflowMessage:
     """Dispatch one module tool and turn its outcome, success or failure, into a message."""
     try:
-        result = await connections.require(CHAT_TOOL_DISPATCH)(tool_name, params, company_id, user_id)
+        dispatch = connections.require(CHAT_TOOL_DISPATCH)
+        result = await finish_write(dispatch(tool_name, params, company_id, user_id), tool_name)  # #16805
         # #14284: `output` must stay a str — the offload adapter (spill_execution_results) type-guards on str
         # before it looks at a key, so a raw dict here silently defeated it. Serialise at the producer.
         output_text = json.dumps(result, default=str, ensure_ascii=False)

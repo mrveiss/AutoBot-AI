@@ -354,10 +354,10 @@
     "reset": "إعادة الإعدادات الافتراضية",
     "appearanceDesc": "خصّص مظهر مساحة عملك",
     "voiceDesc": "اضبط صوت تحويل النص إلى كلام",
-    "languageDesc": "اختر لغتك المفضلة للواجهة",
+    "languageDesc": "اختر لغتك المفضلة للواجهة والمحادثات الصوتية",
     "languageTitle": "تفضيلات اللغة",
     "languageSelect": "لغة الواجهة",
-    "languageHint": "اختر لغتك المفضلة. ستتحوّل الواجهة فوراً إن كانت الترجمة متاحة.",
+    "languageHint": "اختر لغتك المفضلة. تتحوّل الواجهة فوراً، ويُحفظ اختيارك في حسابك. في المحادثات الصوتية، باستثناء الوضع الفوري، يُطلب من المساعد الرد بهذه اللغة. أما الدردشة المكتوبة فتتبع اللغة المحددة في شخصية المساعد.",
     "languageChanged": "تم تحديث اللغة بنجاح",
     "languageChangeFailed": "فشل تحديث اللغة",
     "memoryPrivacy": {
@@ -575,6 +575,13 @@
       },
       "shared": {
         "files": "ملف واحد ({count}) | الملفات: {count}"
+      },
+      "crossLanguage": {
+        "scanFailed": "فشل التحليل عبر اللغات.",
+        "scanLost": "حالة التحليل عبر اللغات غير معروفة: تعذر العثور على حالته أو قراءتها. قد يكون ما زال قيد التشغيل.",
+        "scanUnfinished": "لم يكتمل آخر تحليل عبر اللغات. تم إيقافه أو فُقد.",
+        "incomplete": "المقارنة الدلالية غير مكتملة: {reasons}",
+        "sectionUnread": "تعذّرت قراءة «{section}»."
       }
     },
     "patterns": {
@@ -776,7 +783,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "لا يوجد محتوى",
-      "readFailed": "تعذّر تحميل محتوى المورد."
+      "readFailed": "تعذّر تحميل محتوى المورد.",
+      "changed": "ربما تغيّر هذا المورد منذ أن فتحته.",
+      "reload": "إعادة التحميل"
     },
     "title": "قاعدة المعرفة",
     "upload": {
@@ -877,7 +886,38 @@
       },
       "reasonUnknown": "لم يُبلَّغ عن سبب"
     },
+    "projectionRepair": {
+      "title": "إعادة بناء مدخلات الحقائق",
+      "description": "يضيف من قاعدة البيانات إدخالات البحث والقوائم والمتجهات المفقودة للحقائق المخزنة ويصحح العدادات. لا يتغير النص والبيانات الوصفية المخزنة، ولا يُحذف شيء.",
+      "start": "إعادة البناء",
+      "alreadyRunning": "هناك عملية إعادة بناء قيد التشغيل بالفعل.",
+      "requestFailed": "تعذر تنفيذ إعادة البناء.",
+      "restored": "الحقائق التي تمت معالجتها: {count}",
+      "failed": "حقائق تعذرت استعادتها: {count}",
+      "counters": {
+        "consistent": "كانت العدّادات صحيحة بالفعل.",
+        "corrected": "تم تصحيح العدّادات.",
+        "unchecked": "تعذر فحص العدّادات."
+      },
+      "notRestored": "لا يمكن استعادته من قاعدة البيانات:",
+      "kinds": {
+        "category_membership": "الفئة التي وُضعت فيها الحقيقة",
+        "access_lists": "قوائم المالك والمشاركة والمؤسسة والمجموعة"
+      }
+    },
     "connectors": {
+      "loadingHistory": "جارٍ تحميل السجل...",
+      "noSyncHistory": "لا يوجد سجل مزامنة بعد.",
+      "history": {
+        "title": "سجل المزامنة",
+        "running": "قيد التشغيل",
+        "sources": "المصادر: {done} / {total}",
+        "failedSources": "فشل: {count}",
+        "errorCount": "الأخطاء: {count}",
+        "warningCount": "التحذيرات: {count}",
+        "errorsHeading": "الأخطاء",
+        "warningsHeading": "التحذيرات"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "status": {
         "edit": "تعديل",
@@ -1012,6 +1052,18 @@
     },
     "chromaExplorer": {
       "subtitle": "تصفح مجموعات المتجهات والبحث فيها"
+    },
+    "healthSummary": {
+      "qualityScore": "درجة الجودة",
+      "warnings": "التحذيرات",
+      "unavailable": "غير متاح",
+      "notAssessed": "لم يُقيَّم",
+      "warningsTip": "حقائق تحتاج إلى انتباه: لا تُقدَّم، أو بلا متجهات، أو قديمة، أو اختفى مصدرها، أو مكررة. تُحسب كل واحدة مرة واحدة.",
+      "quarantinedTip": "في الحجر وتُحسب على حدة: {count}."
+    },
+    "qualityScore": {
+      "title": "درجة الجودة: {score}%",
+      "notAssessed": "لم يُقيَّم"
     }
   },
   "workflow": {
@@ -3415,6 +3467,13 @@
     },
     "requester": {
       "named": "{id} (يسمّي نفسه: {name})"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "انتهت صلاحية هذا الطلب أو سبق البت فيه. تم تحديث القائمة.",
+      "decisionRefused": "غير مسموح لك بالبت في هذا الطلب.",
+      "decisionFailed": "تعذّر تسجيل القرار."
     }
   }
 }

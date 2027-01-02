@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { relPath } from "../kit.mjs";
+import { findOutsideComments, relPath } from "../kit.mjs";
 
 export const RULE_ID = "ds-status-colour-text";
 export const ISSUE = "#24016";
@@ -29,22 +29,11 @@ const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--(?:(?:aui-)?color-(
 const DECLARATION =
   /(?<![\w-])(?<!text-\[)color['"]?\s*:\s*['"]?var\(\s*--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)\s*[,)]/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-status-colour-text\b/;
-const COMMENT = /(?<=^|[\s;{}(,>])\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
-const COMMENT_LINE = /^\s*\/\//;
 const NOT_SHIPPED = /\.(?:test|spec)\.m?[jt]s$|\/__tests__\//;
 
 /** Every use of a status colour as a text colour in `text`, also one that goes over more than one line. */
 export function findHits(text) {
-  const lines = text.split("\n");
-  const code = text.replace(COMMENT, (m) => m.replace(/[^\n]/g, " "));
-  return [UTILITY, ARBITRARY, DECLARATION]
-    .flatMap((use) => [...code.matchAll(use)])
-    .map((m) => {
-      const before = code.slice(0, m.index).split("\n");
-      return { idx: before.length - 1, col: before.at(-1).length, line: lines[before.length - 1] };
-    })
-    .filter(({ line }) => !COMMENT_LINE.test(line) && !LINE_WAIVER.test(line))
-    .sort((a, b) => a.idx - b.idx || a.col - b.col);
+  return findOutsideComments(text, [UTILITY, ARBITRARY, DECLARATION], LINE_WAIVER);
 }
 
 export async function check(filePath) {

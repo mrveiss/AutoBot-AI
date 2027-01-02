@@ -21,9 +21,10 @@ from autobot_shared.error_boundaries import ROUTE_DEADLINE_GRACE, ErrorCategory,
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import QUALITY_MODEL
 from autobot_shared.status_enums import Severity
+from utils.last_analysis_results import AnalysisSection, names_whole_root, remember_result
 
 from ..analyzers import normalize_hardcode_record
-from .shared import resolve_scan_root
+from .shared import refused_scan_path_message, resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -69,10 +70,7 @@ def _validate_env_path_security(path: str, project_root: str) -> JSONResponse | 
         validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
-        # #13602: `path` is request-supplied and reaches a log store other
-        # systems read. Interpolating it raw lets its author write their own
-        # records (CRLF), drive a terminal (ANSI) or pad the line out.
-        logger.warning("Path traversal attempt blocked: %s", sanitize_log_value(path))
+        logger.warning("%s", sanitize_log_value(refused_scan_path_message(path, project_root)))
         return JSONResponse(
             {
                 "status": "error",
@@ -251,8 +249,6 @@ def _get_environment_analyzer():
 def _build_error_response(message: str, status: str = "error") -> dict:
     """
     Build a standard error response for environment analysis.
-
-    Issue #665: Extracted from get_environment_analysis to reduce function length.
     """
     return {
         "status": status,
@@ -299,8 +295,6 @@ async def _execute_env_analysis(
     """
     Execute environment analysis with optional LLM filtering.
 
-    Issue #665: Extracted from get_environment_analysis to reduce function length.
-
     Returns:
         Analysis result dict, or None if timed out.
     """
@@ -330,8 +324,6 @@ async def _cache_env_analysis_results(result: dict, full_result: dict, use_llm_f
 def _add_llm_filtering_metadata(result: dict, analysis: dict, use_llm_filter: bool) -> None:
     """
     Add LLM filtering metadata to result if applicable.
-
-    Issue #665: Extracted from get_environment_analysis to reduce function length.
     """
     if use_llm_filter and "llm_filtering" in analysis:
         result["llm_filtering"] = analysis["llm_filtering"]
@@ -345,6 +337,7 @@ async def _analyze_and_return_env_result(
     llm_model: str,
     filter_priority: str,
     source_id: str,
+    keep: bool = False,
 ) -> JSONResponse:
     """Helper for get_environment_analysis. Ref: #1088. Issue #12330: per-source cache."""
     analysis = await _execute_env_analysis(analyzer, path, pattern_list, use_llm_filter, llm_model, filter_priority)
@@ -357,6 +350,8 @@ async def _analyze_and_return_env_result(
     _add_llm_filtering_metadata(result, analysis, use_llm_filter)
     _add_llm_filtering_metadata(full_result, analysis, use_llm_filter)
     await _cache_env_analysis_results(result, full_result, use_llm_filter, source_id=source_id)
+    if keep:  # #20491: the whole source, unfiltered
+        await remember_result(AnalysisSection.ENVIRONMENT, source_id, {**result, "source_id": source_id})
     logger.info(
         "Environment analysis complete: %d hardcoded values, %d recommendations%s",
         result["total_hardcoded_values"],
@@ -401,16 +396,17 @@ async def get_environment_analysis(
     if not path:
         path = scan_root
 
-    error_response = _validate_env_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_env_path_security, path, scan_root)
     if error_response:
         return error_response
 
     pattern_list = [p.strip() for p in patterns.split(",")]
+    keep = not use_llm_filter and patterns == "**/*.py" and await names_whole_root(path, scan_root)
 
     try:
         analyzer = await asyncio.to_thread(_get_environment_analyzer)
         return await _analyze_and_return_env_result(
-            analyzer, path, pattern_list, use_llm_filter, llm_model, filter_priority, source_id=source_id
+            analyzer, path, pattern_list, use_llm_filter, llm_model, filter_priority, source_id=source_id, keep=keep
         )
     except _AnalyzerUnavailable as e:
         return JSONResponse(_build_error_response(_UNAVAILABLE_MESSAGES[type(e)]), status_code=503)
@@ -462,7 +458,7 @@ async def get_env_recommendations(
     if not path:
         path = scan_root
 
-    error_response = _validate_env_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_env_path_security, path, scan_root)
     if error_response:
         return error_response
 

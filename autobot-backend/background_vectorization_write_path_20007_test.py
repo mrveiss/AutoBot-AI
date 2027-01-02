@@ -18,7 +18,7 @@ from knowledge.facts import FactsMixin
 def _kb(status: str):
     kb = MagicMock(spec=["vectorize_existing_fact", "redis"])
     kb.vectorize_existing_fact = AsyncMock(return_value={"status": status, "message": "m"})
-    kb.redis.return_value = MagicMock(hset=AsyncMock(), srem=AsyncMock())
+    kb.redis.return_value = MagicMock(eval=AsyncMock(), srem=AsyncMock())
     return kb
 
 

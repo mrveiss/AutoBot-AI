@@ -196,12 +196,18 @@ class MatchPolicy(Enum):
     ``AUDIT_DETAIL`` -- ``PRECISE`` plus whole name tokens in ``AUDIT_DETAIL_TOKENS``.  For the keys of
     an audit ``details`` mapping: drops every key the retired audit list dropped, keeps ``auth_method``,
     ``keyword`` and ``bypass_reason`` (#18169).
+
+    ``SOURCE_LITERAL`` -- for a name in quoted source code: ``PRECISE`` over the name's tokens (so ``apiKey``
+    counts), plus a last token in ``BROAD_ONLY_STEMS``, ``AUTHORIZATION_TERMS`` or ``FILE_COMPOUND_NOUNS``.
+    ``SECRET_KEY``, ``PWD`` and ``DB_PASS`` match; ``CACHE_KEY_PREFIX``, ``AUTHOR``, ``KEYBOARD_LAYOUT`` do not
+    (#20491).
     """
 
     PRECISE = "precise"
     BROAD = "broad"
     CONFIG_VALUE = "config_value"
     AUDIT_DETAIL = "audit_detail"
+    SOURCE_LITERAL = "source_literal"
 
 
 def _normalized(name: str) -> str:
@@ -215,6 +221,14 @@ def _precise_match(name: str) -> bool:
     if _ends_with_whole_token_noun(name):
         return True
     return any(lowered == suffix or lowered.endswith(f"_{suffix}") for suffix in CREDENTIAL_SUFFIXES)
+
+
+def _source_name_match(name: str) -> bool:
+    tokens = name_tokens(name)
+    if not tokens:
+        return False
+    ends = BROAD_ONLY_STEMS + AUTHORIZATION_TERMS + FILE_COMPOUND_NOUNS
+    return tokens[-1] in ends or _precise_match("_".join(tokens))
 
 
 def matches_vocabulary(name: str, policy: MatchPolicy) -> bool:
@@ -231,6 +245,8 @@ def matches_vocabulary(name: str, policy: MatchPolicy) -> bool:
         return any(fragment in flat for fragment in CONFIG_VALUE_FRAGMENTS) or _ends_with_whole_token_noun(name)
     if policy is MatchPolicy.AUDIT_DETAIL and any(t in AUDIT_DETAIL_TOKENS for t in name_tokens(name)):
         return True
+    if policy is MatchPolicy.SOURCE_LITERAL:
+        return _source_name_match(name)
     return _precise_match(name)
 
 
@@ -297,3 +313,23 @@ def _marks_file(end: list[str]) -> bool:
     if word in AMBIGUOUS_FILE_NOUNS or not matches_vocabulary("_".join(end), MatchPolicy.PRECISE):
         return False
     return word not in _KEY_NOUNS or len(end) > 1
+
+
+# A name given a quoted literal: ``NAME = "x"``, ``name: str = "x"``, ``"name": "x"``, ``env["NAME"] = "x"``,
+# a keyword argument. A literal cut off before its closing quote still counts. Linear: the name starts only at a
+# boundary, the annotation is bounded and the two body branches cannot both match one character.
+_ASSIGNED_LITERAL_RE = re.compile(
+    r"(?<![\w.-])(?P<name>[A-Za-z_][\w.-]*)"
+    r"[\"']?\]?[ \t]*(?::[ \t]*[A-Za-z_][\w.\[\] |]{0,60}?[ \t]*)?"
+    r"(?:=(?!=)|:=|=>|:)[ \t]*(?:\([ \t]*)?[rRbBuUfF]{0,2}"
+    r"(?P<quote>\"\"\"|'''|[\"'`])(?P<body>(?:\\.|(?!(?P=quote))[^\\\n])*)"
+)
+
+
+def credential_literal_spans(source: str) -> list[tuple[int, int]]:
+    """Where quoted source gives a credential name (``SOURCE_LITERAL``) a literal: the spans of the literals."""
+    return [
+        match.span("body")
+        for match in _ASSIGNED_LITERAL_RE.finditer(source)
+        if match["body"] and matches_vocabulary(match["name"], MatchPolicy.SOURCE_LITERAL)
+    ]

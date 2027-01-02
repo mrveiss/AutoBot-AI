@@ -23,7 +23,11 @@ def _fake_redis():
     async def _get(key):
         return store.get(key)
 
+    async def _delete(key):
+        store.pop(key, None)
+
     client = AsyncMock()
+    client.delete.side_effect = _delete
     client.set.side_effect = _set
     client.get.side_effect = _get
     return client, store
@@ -176,3 +180,46 @@ def test_http_happy_path_returns_merged_full_preferences():
     assert prefs["ui_mode"] == "minimal" and prefs["theme"] == "dark"
     assert prefs["font_size"] == "medium" and prefs["ui_start"] == "last"
     assert store["user:u-partial:preferences:ui_mode"] == "minimal"
+
+
+# --- ui_language (#24362) -------------------------------------------------------
+
+
+def test_http_ui_language_is_null_until_chosen_then_kept_per_person():
+    client, store = _fake_redis()
+    app = _http_app()
+    tc, redis_patch = _http_client(app, client)
+    with redis_patch:
+        never = tc.get(_URL).json()["data"]["preferences"]
+        tc.patch(_URL, json={"ui_language": "lv"})
+        other = tc.patch(_URL, json={"theme": "dark"}).json()["data"]["preferences"]
+    assert never["ui_language"] is None
+    assert other["ui_language"] == "lv"  # an appearance save leaves it alone
+    assert store["user:u-partial:preferences:ui_language"] == "lv"
+
+
+def test_http_ui_language_null_forgets_the_choice():
+    client, store = _fake_redis()
+    store["user:u-partial:preferences:ui_language"] = "de"
+    tc, redis_patch = _http_client(_http_app(), client)
+    with redis_patch:
+        res = tc.patch(_URL, json={"ui_language": None})
+    assert res.status_code == 200
+    assert res.json()["data"]["preferences"]["ui_language"] is None
+    assert "user:u-partial:preferences:ui_language" not in store
+
+
+@pytest.mark.parametrize("value", ["xx", "de\n", "", "DE"])
+def test_ui_language_rejects_a_language_the_app_does_not_offer(value):
+    with pytest.raises(pydantic.ValidationError):
+        UserPreferences(ui_language=value)
+
+
+def test_http_unknown_stored_ui_language_reads_as_never_chosen():
+    client, store = _fake_redis()
+    store["user:u-partial:preferences:ui_language"] = "xx"
+    store["user:u-partial:preferences:theme"] = "dark"
+    tc, redis_patch = _http_client(_http_app(), client)
+    with redis_patch:
+        prefs = tc.get(_URL).json()["data"]["preferences"]
+    assert prefs["ui_language"] is None and prefs["theme"] == "dark"
