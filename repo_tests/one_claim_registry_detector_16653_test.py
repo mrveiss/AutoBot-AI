@@ -43,7 +43,7 @@ def test_a_create_if_absent_write_to_a_collection_is_not_a_claim() -> None:
 
 
 def test_a_lua_set_without_a_lease_token_is_not_a_claim() -> None:
-    """Keeps `redis_optimizer`'s generated example out; see the module docstring."""
+    """Keeps the generated example of `redis_analysis/examples.py` out; see the registry's docstring."""
     assert _sites_in_source(_ORDINARY_LUA, "ordinary.py") == []
 
 
