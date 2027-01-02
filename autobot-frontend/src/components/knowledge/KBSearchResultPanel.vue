@@ -107,7 +107,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseBadge, BaseButton, BaseSkeleton, BaseTooltip } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseSkeleton, BaseTooltip, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import KBSearchDocViewer from './KBSearchDocViewer.vue'
 import { KnowledgeRepository } from '@/models/repositories'
@@ -200,7 +200,7 @@ function handleKeydown(event: KeyboardEvent): void {
     Enter: openSelected,
     Escape: () => emit('close'),
   }
-  const move = moves[event.key]
+  const move = ownValue(moves, event.key, undefined)
   if (!move) return
   event.preventDefault()
   move()

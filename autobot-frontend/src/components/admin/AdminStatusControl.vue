@@ -45,7 +45,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseButton, BaseModal, BaseSwitch, httpErrorText, isHttpError } from '@autobot/ui'
+import { BaseButton, BaseModal, BaseSwitch, httpErrorText, isHttpError, ownValue } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -73,7 +73,7 @@ const LAST_ADMIN_TEXT: Record<string, string> = {
 function failureText(err: unknown): string {
   const detail = isHttpError(err) ? err.details?.detail : null
   const code = detail && typeof detail === 'object' ? (detail as { code?: unknown }).code : null
-  const key = typeof code === 'string' ? LAST_ADMIN_TEXT[code] : undefined
+  const key = ownValue(LAST_ADMIN_TEXT, typeof code === 'string' ? code : null, undefined)
   return key ? t(key) : httpErrorText(err, t('adminUsers.adminStatusFailed'))
 }
 

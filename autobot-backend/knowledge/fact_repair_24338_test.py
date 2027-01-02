@@ -78,9 +78,9 @@ def rows(monkeypatch) -> dict:
 async def test_the_entries_come_back_and_the_counters_are_corrected(rows) -> None:
     kb = _KB()
     kb.redis_client.hset("kb:stats", mapping={"total_facts": 7, "total_vectors": 7})
-    kb.redis_client.hset("fact:f1", "category_id", "c1")  # what no row holds
+    kb.redis_client.hset("fact:f1", "category_id", "c1")  # what no row holds; without a content f1 is not held
 
-    report = await repair_fact_projections(kb, **_confirm("f2"))
+    report = await repair_fact_projections(kb, **_confirm("f1", "f2"))
 
     assert report == {
         "vectors_checked": True,
@@ -428,7 +428,7 @@ async def test_a_row_that_appears_after_the_check_is_not_restored(rows, monkeypa
     monkeypatch.setattr("knowledge.fact_store.iter_facts", _iter)
     kb = _KB()
 
-    assert (await repair_fact_projections(kb, **_confirm("f2")))["rebuilt"] == 1
+    assert (await repair_fact_projections(kb, **_confirm("f1")))["rebuilt"] == 1
     assert not kb.redis_client.exists("fact:f2")
 
 

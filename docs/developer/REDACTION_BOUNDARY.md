@@ -36,7 +36,7 @@ declares no detector at all and composes the canonical ones.
 The log forwarder (`services/log_forwarding/text_guard.py`) masks private key blocks across the lines of a stream
 with the markers of `autobot_shared/key_material.py`, and everything else with the canonical redactor.
 
-## The rule: one module, four named policies
+## The rule: one module, five named policies
 
 `secret_redaction.MatchPolicy` is the precision/recall split, kept as a
 *parameter of one implementation* rather than as two modules that each claimed
@@ -55,6 +55,7 @@ that masks a superset of it (#18169).
 |---|---|---|
 | `CONFIG_VALUE` | any of `CONFIG_VALUE_FRAGMENTS` (password, passwd, pwd, secret, apikey, token, credential, auth) in the name with `_`/`-` stripped, plus whole-token nouns (`pin`); no location exemption | a config dict is masked and then READ BACK as the config (`config/async_ops.py` Redis cache): `ssl_cert_path`, `keybindings`, `seed` must survive the round trip |
 | `AUDIT_DETAIL` | `PRECISE`, plus the whole name tokens `jwt`, `cookie`, `cookies`, `authorization` | keys of an audit `details` mapping are dropped (`services/audit_logger.py`): `auth_method`, `authenticated`, `keyword`, `key_count`, `bypass_reason` stay; `BROAD` would drop them |
+| `SOURCE_LITERAL` | `PRECISE` over the name's tokens (`apiKey` counts), plus a last token among `BROAD_ONLY_STEMS`, `AUTHORIZATION_TERMS` and the one-word compounds (`apikey`, `privatekey`) | a name in quoted source code (`secret_redaction.redact_source_literals`, the kept analysis results): `SECRET_KEY`, `PWD`, `DB_PASS` match; `CACHE_KEY_PREFIX`, `AUTHOR`, `KEYBOARD_LAYOUT` stay |
 
 Why the split: `tokenizers_parallelism` and `tls_key_path` must stay readable in
 SSOT config's `__repr__`; a secret under an unanticipated key name must still

@@ -85,6 +85,15 @@ describe('StuckFileCleanupPanel (#20234)', () => {
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/approve', {})
   })
 
+  it('shows the comments of a proposal beside its details, before they are opened', async () => {
+    const comments = [{ id: 'c1', approval_id: 'a1', author: 'system', author_type: 'system', body: 'What this plan deletes: rows' }]
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.includes('/approval-gates/pending') ? [{ ...PROPOSALS[0], comments }] : STATUS)
+    )
+    const wrapper = await mountPanel()
+    expect(wrapper.get('[data-testid="approval-comments"]').text()).toBe('What this plan deletes: rows')
+  })
+
   it('rejects through the existing route', async () => {
     const wrapper = await mountPanel()
     const buttons = wrapper.findAll('[data-testid="removal-proposals"] li button')

@@ -24,9 +24,11 @@ from autobot_shared.ssot_config import config
 from background_vectorization import BackgroundVectorizer
 from knowledge import fact_store
 from knowledge.fact_content_hash import FactContentHashMixin
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
+from knowledge.search_components.tag_filter import TagFilter
 from knowledge.tags import TagsMixin
 from knowledge.versioning import VersioningMixin
 from models.knowledge_fact import KnowledgeFact
@@ -51,6 +53,10 @@ class _KB(TagsMixin, VersioningMixin, FactsMixin):
 
     async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
         return None
+
+    async def _get_fact_ids_by_tags(self, tags, match_all=True):
+        """The search mixin's read, which the composed class puts before ``TagsMixin``."""
+        return await TagFilter(self.redis()).get_fact_ids_by_tags(tags, match_all)
 
     def redis(self):
         return fakeredis.aioredis.FakeRedis(server=self.server)
@@ -354,7 +360,15 @@ async def test_sharing_a_fact_deleted_meanwhile_writes_no_hash(monkeypatch) -> N
 
     kb.redis_client.hset("fact:f1", "metadata", json.dumps({"owner_id": "u1"}))
     kb.ownership_manager = SimpleNamespace(share_fact=_share_as_it_is_deleted)
+    update, answers = kb.update_fact, []
 
-    with pytest.raises(ValueError, match="not found"):
-        await kb._share_single_fact("f1", ["u2"], "u1")
+    async def _update(*args, **kwargs) -> dict:
+        answers.append(await update(*args, **kwargs))
+        return answers[-1]
+
+    kb.update_fact = _update
+
+    with pytest.raises(RuntimeError, match="not saved"):
+        await kb._share_single_fact("f1", ["u2"], "u1", {"user_id": "u1", "role": "user"})
+    assert [answer["message"] for answer in answers] == [FACT_NOT_FOUND]
     assert not kb.redis_client.exists("fact:f1")

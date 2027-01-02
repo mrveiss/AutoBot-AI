@@ -9,6 +9,8 @@
 
 import { nextTick, ref, type Ref } from 'vue'
 
+import { ownValue } from '../utils/ownValue'
+
 export interface RovingTab<Id extends string> {
   id: Id
 }
@@ -18,7 +20,8 @@ export function useRovingTabs<Id extends string>(tabs: Readonly<Ref<readonly Rov
 
   function onTabKey(event: KeyboardEvent, index: number): void {
     const count = tabs.value.length
-    const target = ({ ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: count - 1 } as Record<string, number>)[event.key]
+    const moves: Record<string, number> = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: count - 1 }
+    const target = ownValue(moves, event.key, undefined)
     if (target === undefined) return
     event.preventDefault()
     const next = (target + count) % count

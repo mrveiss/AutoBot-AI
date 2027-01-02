@@ -163,12 +163,14 @@ async def refresh_pending_plan(
     what: str,
     audit_action: AuditAction,
     count_labels: dict[str, str],
+    note: str = "",
 ) -> None:
     """Re-propose a pending knowledge proposal: new plan, durable refresh record, same requester.
 
     The same freeze as a resubmit applies (``context_change_violation``): only ``plan`` and ``refreshed_by`` move.
     The refresher joins ``refreshed_by``, so four eyes treats them as a proposer. The durable audit entry comes
-    first; without it the plan is not changed. Shared by every knowledge proposal (#21383).
+    first; without it the plan is not changed. *note* ends the comment the decider reads beside the plan. Shared by
+    every knowledge proposal (#21383).
     """
     old = pending.context or {}
     new = {**old, "plan": plan, REFRESHED_BY_KEY: [*(old.get(REFRESHED_BY_KEY) or []), requested_by]}
@@ -182,14 +184,13 @@ async def refresh_pending_plan(
         raise RuntimeError(f"the audit entry for refreshing approval {pending.id} could not be written; plan unchanged")
     pending.context = new
     shown = ", ".join(f"{count_labels[field]} {pair}" for field, pair in counts.items())
-    body = f"Plan refreshed by {requested_by}: {shown} (before, after)."
+    body = f"Plan refreshed by {requested_by}: {shown} (before, after).{note and f' {note}'}"
     session.add(ApprovalComment(approval_id=pending.id, author="system", author_type="system", body=body))
     await session.commit()
 
 
 async def _refresh_pending(session: "AsyncSession", pending: "Approval", requested_by: str, plan: dict) -> None:
-    """Re-propose a pending wipe with its new plan, and with the text that says what it deletes now."""
-    pending.description = PROPOSAL_DESCRIPTION
+    """Re-propose a pending wipe with its new plan. The comment says what it deletes; the row's own text stays."""
     await refresh_pending_plan(
         session,
         pending,
@@ -198,6 +199,7 @@ async def _refresh_pending(session: "AsyncSession", pending: "Approval", request
         what=_WHAT,
         audit_action=AuditAction.KNOWLEDGE_WIPE_REFRESH,
         count_labels=WIPE_COUNT_LABELS,
+        note=f"What this plan deletes: {PROPOSAL_DESCRIPTION}",
     )
 
 

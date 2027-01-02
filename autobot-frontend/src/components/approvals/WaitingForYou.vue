@@ -96,6 +96,7 @@ function command(row: (typeof rows.value)[number]): string | null {
         class="mt-2"
         :open="details.isOpen(row)"
         :content="{ approval_type: row.approval_type, risk_tier: row.risk_tier, context: row.context }"
+        :comments="row.comments"
         @toggle="details.toggle(row.id)"
       />
     </ApprovalEnvelope>

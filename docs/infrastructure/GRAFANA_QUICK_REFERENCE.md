@@ -147,6 +147,7 @@ cd autobot-slm-backend/ansible && \
 # 1. Copy and edit inventory
 cp inventory-grafana-migration.ini inventory-migration.ini
 vim inventory-migration.ini  # Set monitoring_vm host
+export SLM_HOST=<slm-manager-ip>  # the inventory reads the SLM server's address from it
 
 # 2. Test connectivity
 ansible -i inventory-migration.ini monitoring_vm -m ping

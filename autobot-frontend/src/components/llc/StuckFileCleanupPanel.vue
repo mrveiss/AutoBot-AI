@@ -58,6 +58,7 @@
             class="w-full"
             :open="details.isOpen(item)"
             :content="{ approval_type: item.approval_type, risk_tier: item.risk_tier, context: item.context }"
+            :comments="item.comments"
             @toggle="details.toggle(item.id)"
           />
         </li>

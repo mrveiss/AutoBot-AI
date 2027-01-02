@@ -323,6 +323,17 @@ describe('ApiClientBase typed call layer', () => {
     expect(fillPathParams('/a/{x}/b/{y}', { x: 1, y: 'z' })).toBe('/a/1/b/z')
   })
 
+  it('leaves a run of unbalanced opening braces as it is, in linear time (#12363)', () => {
+    const hostile = '{'.repeat(100_000)
+    const started = performance.now()
+    expect(fillPathParams(hostile, undefined)).toBe(hostile)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it('fills a plain placeholder inside a path (#12363)', () => {
+    expect(fillPathParams('/a/{x}/b', { x: 1 })).toBe('/a/1/b')
+  })
+
   it('routes query through withQuery and skips null/undefined', async () => {
     fetchMock.mockResolvedValue(json([]))
     await new TypedClient().call('get', '/api/items', { query: { limit: 5, q: undefined } })
