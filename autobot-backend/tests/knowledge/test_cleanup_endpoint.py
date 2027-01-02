@@ -23,6 +23,7 @@ import pytest
 
 from knowledge.bulk import BulkOperationsMixin
 from knowledge.tags import TagsMixin
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 # #13361: eleven ``sys.modules`` stubs used to stand here — the eight
 # ``llama_index.*`` names, ``chromadb``, ``redis`` and ``redis.asyncio`` — all
@@ -93,7 +94,10 @@ class _FakeKB(TagsMixin, BulkOperationsMixin):
             fact = next(f for f in self._facts if f["key"] == key)
             return [fact.get("content", ""), fact.get("metadata_raw", "")]
 
-        return SimpleNamespace(hmget=_hmget)
+        async def _hget(key: str, _field: str) -> str:
+            return (await _hmget(key, []))[1]
+
+        return SimpleNamespace(hmget=_hmget, hget=_hget)
 
     async def delete_fact_if_unchanged(self, fact_id: str, _checked, **_kwargs) -> dict:
         self._deleted.append(fact_id)
@@ -224,6 +228,14 @@ class TestCleanupApplyFixes:
         assert "empty1" in kb._deleted
         assert result["fixes_applied"]["empty_facts_removed"] == 1
         assert result["issues_details"] is None
+        assert (result["not_deleted"], result["incomplete"]) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_an_entry_that_did_not_go_is_named(self):
+        kb = _make_kb(facts=[{"key": "fact:empty1", "content": "", "metadata_raw": "not-json!!"}])
+        result = await kb.cleanup(remove_empty=True, fix_metadata=False, dry_run=False)
+
+        assert (result["not_deleted"], kb._deleted) == (["empty1"], [])
 
     @pytest.mark.asyncio
     async def test_removes_orphaned_tags(self):
@@ -234,12 +246,25 @@ class TestCleanupApplyFixes:
         assert result["fixes_applied"]["orphaned_tags_removed"] == 1
 
     @pytest.mark.asyncio
-    async def test_fixes_malformed_metadata(self):
+    async def test_unreadable_metadata_is_restored_from_the_row(self, no_rows):
+        held = {"owner_id": "u1", "visibility": "private"}
+        no_rows.return_value = {"content": "some content", "metadata": held}
         kb = _make_kb(facts=[{"key": "fact:bad-meta", "content": "some content", "metadata_raw": "{bad json"}])
+        kb.redis_client.hmget.return_value = ["some content", json.dumps(held)]
         result = await kb.cleanup(fix_metadata=True, dry_run=False)
 
-        assert any(fid == "bad-meta" for fid, _ in kb._updated)
-        assert result["fixes_applied"]["metadata_fixed"] == 1
+        written = kb.redis_client.hset.call_args.kwargs["mapping"]
+        assert json.loads(written["metadata"]) == held
+        assert (result["fixes_applied"]["metadata_fixed"], result["metadata_not_restored"]) == (1, [])
+        assert kb._updated == []
+
+    @pytest.mark.asyncio
+    async def test_unreadable_metadata_without_a_row_is_left_and_named(self):
+        kb = _make_kb(facts=[{"key": "fact:bad-meta", "content": "some content", "metadata_raw": "[1]"}])
+        result = await kb.cleanup(fix_metadata=True, dry_run=False)
+
+        kb.redis_client.hset.assert_not_called()
+        assert (result["fixes_applied"]["metadata_fixed"], result["metadata_not_restored"]) == (0, ["bad-meta"])
 
     @pytest.mark.asyncio
     async def test_valid_metadata_not_touched(self):

@@ -35,7 +35,7 @@ from knowledge.fact_claim import deleting_under_claim
 from knowledge.fact_content_hash import drop_fact_mapping
 from knowledge.fact_projection import project_again_if_stored
 from knowledge.quarantine import not_quarantined
-from knowledge.serving import not_superseded
+from knowledge.serving import TRUST_FIELD, not_superseded
 
 logger = get_logger(__name__)
 
@@ -72,8 +72,16 @@ async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
     await asyncio.to_thread(vector_store.delete, fact_id)
 
 
+#: The trust state of an entry a person still has to review (``api/knowledge_verification.py``).
+_AWAITS_REVIEW = "pending_review"
+
+
 def is_held_back(fact_like: Any) -> bool:
-    """In quarantine, or waiting for a person to approve its removal: no clean-up takes it."""
+    """In quarantine, or waiting for a person (to review it, or to approve its removal): no clean-up takes it."""
+    metadata = fact_like.get("metadata")
+    state = metadata.get(TRUST_FIELD) if isinstance(metadata, dict) else None
+    if isinstance(state, str) and state.strip().lower() == _AWAITS_REVIEW:
+        return True
     return not (not_quarantined(fact_like) and not_superseded(fact_like))
 
 
@@ -339,8 +347,8 @@ class FactDeleteMixin:
     ) -> tuple[int, int]:
         """Delete the facts a clean-up chose, each only if it still qualifies as it stands now (#24188).
 
-        One that is held back by now (in quarantine, or waiting for a person to approve its removal) is kept, as the
-        scan would leave it out. Returns how many were deleted, and how many were kept because they changed.
+        One that is held back (``is_held_back``) by now is kept. Returns how many were deleted, and how many were
+        kept because they changed.
         A fact without its Redis hash is left alone and counted as neither: its usage counters are unknown.
         The delete names the row as it was checked, so a fact replaced meanwhile is kept as well (#24249). A write
         stores its row before its hash, so the fact is judged as each of the two holds it: the row that goes is
@@ -349,7 +357,7 @@ class FactDeleteMixin:
         from knowledge import fact_store  # lazy, as in fact_projection.py
 
         def _qualifies(fact: Dict[str, Any]) -> bool:
-            return not_quarantined(fact) and not_superseded(fact) and still_qualifies(fact)
+            return not is_held_back(fact) and still_qualifies(fact)
 
         pruned = kept = 0
         for fact_id in fact_ids:

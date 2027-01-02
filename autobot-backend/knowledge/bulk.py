@@ -1215,16 +1215,13 @@ class BulkOperationsMixin:
             if isinstance(metadata_raw, bytes):
                 metadata_raw = metadata_raw.decode("utf-8", errors="replace")
 
-            from knowledge.cleanup_rules import empty_row  # lazy: pulls in the delete path
+            from knowledge.cleanup_rules import empty_row, stored_metadata  # lazy: pulls in the delete path
 
             if remove_empty and await empty_row(fact_id, content_raw, metadata_raw) is not False:
                 empty_ids.append(fact_id)
 
-            if fix_metadata and metadata_raw.strip():
-                try:
-                    json.loads(metadata_raw)
-                except (json.JSONDecodeError, ValueError):
-                    malformed_ids.append(fact_id)
+            if fix_metadata and stored_metadata(metadata_raw) is None:
+                malformed_ids.append(fact_id)
 
         return empty_ids, malformed_ids
 
@@ -1238,7 +1235,6 @@ class BulkOperationsMixin:
         remove_orphaned_tags: bool = True,
         fix_metadata: bool = True,
         dry_run: bool = True,
-        # Legacy kwargs — previously accepted; kept for backward compatibility
         remove_orphaned_vectors: bool = True,
         verify_integrity: bool = True,
     ) -> Dict[str, Any]:
@@ -1251,10 +1247,9 @@ class BulkOperationsMixin:
         Args:
             remove_empty: Delete facts whose text is blank in Redis and in the stored row.
             remove_orphaned_tags: Delete tag index keys that reference no facts.
-            fix_metadata: Reset malformed (non-JSON) metadata fields to ``{}``.
+            fix_metadata: Restore unreadable metadata from the stored row; an entry without one is left and named.
             dry_run: Report counts only — do not apply any fixes.
-            remove_orphaned_vectors: Legacy kwarg, accepted but unused.
-            verify_integrity: Legacy kwarg, accepted but unused.
+            remove_orphaned_vectors, verify_integrity: Legacy kwargs, accepted but unused.
 
         Returns:
             Dict matching ``CleanupKnowledgeBaseResponse`` shape.
@@ -1282,15 +1277,11 @@ class BulkOperationsMixin:
                     "fixes_applied": None,
                 }
 
-            from knowledge.cleanup_rules import delete_empty_entries
+            from knowledge.cleanup_rules import delete_empty_entries, restore_unreadable_metadata
 
-            removed_empty = (await delete_empty_entries(self, empty_ids)).deleted  # each judged again
+            removal = await delete_empty_entries(self, empty_ids)  # each judged again, what stayed is named
 
-            fixed_metadata = 0
-            for fact_id in malformed_ids:
-                r = await self.update_fact(fact_id, metadata={})
-                if r.get("status") == "success":
-                    fixed_metadata += 1
+            fixed_metadata, not_restored = await restore_unreadable_metadata(self, malformed_ids)
 
             removed_tags = 0
             for tag_name in orphaned_tag_names:
@@ -1303,8 +1294,11 @@ class BulkOperationsMixin:
                 "dry_run": False,
                 "issues_found": issues_found,
                 "issues_details": None,
+                "not_deleted": removal.not_deleted,
+                "incomplete": removal.incomplete,
+                "metadata_not_restored": not_restored,
                 "fixes_applied": {
-                    "empty_facts_removed": removed_empty,
+                    "empty_facts_removed": removal.deleted,
                     "orphaned_tags_removed": removed_tags,
                     "metadata_fixed": fixed_metadata,
                 },

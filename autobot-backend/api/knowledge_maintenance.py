@@ -88,7 +88,7 @@ from knowledge.schemas import (
     UpdateFactResponse,
 )
 from knowledge.search_filters import parse_fact_metadata
-from knowledge.source_file import FILE_MISSING, NOT_A_FILE, root_problem, source_file_state
+from knowledge.source_file import FILE_MISSING, NOT_A_FILE, source_file_state
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
@@ -193,7 +193,7 @@ async def deduplicate_facts(
         "incomplete": removal.incomplete,
         "awaiting_confirmation": 0 if confirmed else len(ids),
         "awaiting_digest": digest if ids and not confirmed else None,
-        "duplicates": [_duplicate_report(copies) for copies in groups[:50]],
+        "duplicates": [_duplicate_report(copies) for copies in groups],
     }
 
 
@@ -832,7 +832,7 @@ async def cleanup_orphaned_facts(
         "not_deleted": removal.not_deleted,
         "awaiting_confirmation": 0 if confirmed else len(ids),
         "awaiting_digest": digest if ids and not confirmed else None,
-        "orphaned_facts": orphaned_facts[:20],  # Return first 20 for preview
+        "orphaned_facts": orphaned_facts,
     }
 
 
@@ -926,19 +926,16 @@ def _scan_redis_for_session_orphans(redis_client, existing_session_ids: set) -> 
 
 
 async def _existing_session_ids(chat_manager) -> set:
-    """The ids of the chats there are. Raises 503 when that cannot be established.
+    """The ids of the chats there are, which may be none. Raises 503 when the chats folder cannot be read.
 
-    The folder is looked at before the listing, which creates a missing one and answers ``[]`` when it fails.
+    The folder is read before the listing, which creates a missing one and answers ``[]`` when it fails.
     """
-    folder = PathLib(chat_manager._get_chats_directory())
-    problem = await asyncio.to_thread(root_problem, folder)
-    sessions = [] if problem else await chat_manager.list_sessions_fast()
-    if not sessions:
-        raise HTTPException(
-            status_code=503,
-            detail="The chat sessions could not be listed, so no entry was judged or removed.",
-        )
-    return {s["id"] for s in sessions}
+    try:
+        await asyncio.to_thread(os.listdir, chat_manager._get_chats_directory())
+    except OSError:
+        detail = "The chat folder cannot be read, so no entry was judged or removed."
+        raise HTTPException(status_code=503, detail=detail) from None
+    return {s["id"] for s in await chat_manager.list_sessions_fast()}
 
 
 def _named_on_disk(folder: str, session_ids) -> set:
@@ -1583,7 +1580,7 @@ async def cleanup_knowledge_base(
     Request body:
     - remove_empty: Remove facts with empty content (default: True)
     - remove_orphaned_tags: Remove tags with no facts (default: True)
-    - fix_metadata: Fix malformed metadata JSON (default: True)
+    - fix_metadata: Restore unreadable metadata from the stored row (default: True)
     - dry_run: Only report issues without fixing (default: True)
 
     Returns:
