@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from agents import npu_code_search_scan as scan_module
 from agents.development_speedup_agent import DevelopmentSpeedupAgent
 from agents.npu_code_search_agent import NpuCodeSearchResult
-from agents import npu_code_search_scan as scan_module
 from agents.npu_code_search_scan import CodeIndexStale, count_names
 from agents.npu_code_search_scan_test import _SHOP, _declarations, _lose_entries, _put, _write, indexer  # noqa: F401
 from api import code_search as mod
