@@ -4,8 +4,7 @@
 """Advanced control system: desktop streaming, takeover management and the control API (#23563).
 
 Every check asserts on the result it gets. The streaming-session test needs a VNC server and an X display and is
-skipped, visibly and by name, on a host that has neither; the job that runs this file on a host with them fails on
-that skip like on any other.
+skipped, visibly and by name, on a host that has neither. The control API needs an administrator login.
 """
 
 import sys
@@ -20,7 +19,7 @@ sys.path.append(str(Path(__file__).parent))
 from desktop_streaming_manager import VNCServerManager, get_desktop_streaming
 from memory import TaskPriority
 from takeover_manager import TakeoverTrigger, get_takeover_manager
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 
 desktop_streaming = get_desktop_streaming()
 takeover_manager = get_takeover_manager()
@@ -28,8 +27,12 @@ REQUEST_TIMEOUT_SECONDS = 5
 
 
 def _get_json(path: str):
-    response = requests.get(live_backend_url() + "/api/control" + path, timeout=REQUEST_TIMEOUT_SECONDS)
-    assert response.status_code == 200, f"/api/control{path} answered {response.status_code}"
+    response = requests.get(
+        live_backend_url() + "/api/advanced-control" + path,
+        headers=live_auth_headers(),
+        timeout=REQUEST_TIMEOUT_SECONDS,
+    )
+    assert response.status_code == 200, f"/api/advanced-control{path} answered {response.status_code}"
     return response.json()
 
 
@@ -92,7 +95,7 @@ async def test_takeover_manager():
 @pytest.mark.parametrize("path", ["/streaming/capabilities", "/takeover/status", "/system/status"])
 def test_api_endpoints(path):
     """Each control endpoint answers 200 with a non-empty body."""
-    assert _get_json(path), f"/api/control{path} returned an empty body"
+    assert _get_json(path), f"/api/advanced-control{path} returned an empty body"
 
 
 def test_api_info():

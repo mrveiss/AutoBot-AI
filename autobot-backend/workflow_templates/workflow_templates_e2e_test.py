@@ -13,7 +13,7 @@ from autobot_shared.ssot_config import config
 sys.path.append(config.project_root)
 
 from autobot_types import TaskComplexity
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 from workflow_templates import WorkflowTemplateCategory, workflow_template_manager
 
 SECURITY_TEMPLATES = ["network_security_scan", "vulnerability_assessment", "security_audit"]
@@ -88,11 +88,16 @@ async def test_specific_templates(template_id):
 
 @pytest.mark.parametrize(
     "endpoint",
-    ["/api/templates", "/api/templates/categories", "/api/templates/stats", "/api/templates/network_security_scan"],
+    [
+        "/api/templates/templates",
+        "/api/templates/templates/categories",
+        "/api/templates/templates/stats",
+        "/api/templates/templates/network_security_scan",
+    ],
 )
 async def test_template_api_integration(endpoint):
     """Each template endpoint answers 200."""
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(headers=live_auth_headers()) as session:
         async with session.get(live_backend_url() + endpoint) as response:
             assert response.status == 200, f"{endpoint} answered {response.status}"
             await response.json()

@@ -17,7 +17,8 @@ sys.path.append(config.project_root)
 
 from agents.network_discovery_agent import network_discovery_agent
 from agents.security_scanner_agent import security_scanner_agent
-from tests.test_helpers import live_backend_url
+from tests._live_backend_flows import orchestrated_workflow
+from tests.test_helpers import live_auth_headers
 
 
 def _assert_outcome(result: dict, success_keys: tuple[str, ...]) -> None:
@@ -84,10 +85,6 @@ async def test_network_discovery_asset_inventory():
 
 
 async def test_workflow_integration():
-    """A security scan request to the workflow endpoint answers 200 with a workflow id."""
-    request = {"message": "scan localhost for open ports and vulnerabilities", "chat_id": "test_security_scan"}
-    async with aiohttp.ClientSession() as session:
-        async with session.post(live_backend_url() + "/api/workflow/execute", json=request) as response:
-            assert response.status == 200, f"execute answered {response.status}: {await response.text()}"
-            result = await response.json()
-    assert result.get("workflow_id") or result.get("workflow_response"), f"no workflow came back: {result}"
+    """A port scan request to the workflow endpoint is planned and then reported by the backend."""
+    async with aiohttp.ClientSession(headers=live_auth_headers()) as session:
+        await orchestrated_workflow(session, "scan localhost for open ports")

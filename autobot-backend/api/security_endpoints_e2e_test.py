@@ -15,7 +15,7 @@ import aiohttp
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 
 REQUEST_TIMEOUT_SECONDS = 5
 # endpoint -> the keys its JSON object must carry
@@ -31,7 +31,7 @@ SECURITY_ENDPOINTS = {
 async def test_security_endpoints(endpoint):
     """Each security endpoint answers 200 with a JSON object carrying its documented keys."""
     timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with aiohttp.ClientSession(headers=live_auth_headers(), timeout=timeout) as session:
         async with session.get(live_backend_url() + endpoint) as response:
             assert response.status == 200, f"{endpoint} answered {response.status}: {await response.text()}"
             data = await response.json()

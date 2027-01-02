@@ -17,7 +17,7 @@ sys.path.insert(0, os.getcwd())
 
 from config import config_manager
 from services.config_service import ConfigService
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 
 SETTINGS_TIMEOUT_SECONDS = 10
 
@@ -38,7 +38,7 @@ async def test_global_config_manager():
 async def test_api_endpoint():
     """GET /api/settings/ answers 200 with a JSON object inside the timeout."""
     timeout = aiohttp.ClientTimeout(total=SETTINGS_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with aiohttp.ClientSession(headers=live_auth_headers(), timeout=timeout) as session:
         async with session.get(live_backend_url() + "/api/settings/") as response:
             assert response.status == 200, f"/api/settings/ answered {response.status}"
             data = await response.json()

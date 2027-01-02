@@ -4,7 +4,7 @@
 """The workflow scheduler and queue, asserted on their own results (#23563)."""
 
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import aiohttp
 import pytest
@@ -13,15 +13,16 @@ from autobot_shared.ssot_config import config
 
 sys.path.append(config.project_root)
 
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 from workflow_scheduler import WorkflowPriority, WorkflowScheduler, WorkflowStatus, get_workflow_scheduler
 
 workflow_scheduler = get_workflow_scheduler()
-STORAGE_PATH = "data/scheduled_workflows.json"
 
 
 def _schedule(message: str, delta: timedelta, **kwargs) -> str:
-    return workflow_scheduler.schedule_workflow(user_message=message, scheduled_time=datetime.now() + delta, **kwargs)
+    return workflow_scheduler.schedule_workflow(
+        user_message=message, scheduled_time=datetime.now(tz=timezone.utc) + delta, **kwargs
+    )
 
 
 async def test_workflow_scheduling():
@@ -61,7 +62,7 @@ async def test_workflow_scheduling():
         assert workflow_scheduler.get_workflow(workflow_id) is not None, f"{workflow_id} was not stored"
     assert workflow_scheduler.get_workflow(immediate).priority == WorkflowPriority.HIGH
     assert workflow_scheduler.get_workflow(dependent).dependencies == [immediate]
-    assert workflow_scheduler.get_workflow(natural).scheduled_time > datetime.now() + timedelta(hours=1)
+    assert workflow_scheduler.get_workflow(natural).scheduled_time > datetime.now(tz=timezone.utc) + timedelta(hours=1)
 
 
 async def test_workflow_management():
@@ -87,7 +88,7 @@ async def test_workflow_management():
 async def test_workflow_rescheduling():
     """Rescheduling moves the time and priority; cancelling leaves the workflow in a cancelled state."""
     workflow_id = _schedule("Test workflow for rescheduling", timedelta(hours=2), tags=["test", "reschedule"])
-    new_time = datetime.now() + timedelta(hours=3)
+    new_time = datetime.now(tz=timezone.utc) + timedelta(hours=3)
 
     assert workflow_scheduler.reschedule_workflow(workflow_id, new_time, WorkflowPriority.HIGH)
     updated = workflow_scheduler.get_workflow(workflow_id)
@@ -133,11 +134,11 @@ async def test_scheduler_status():
 
 
 async def test_persistence():
-    """A scheduler built on the saved storage file loads at least as many workflows as were saved."""
-    saved = len(workflow_scheduler.scheduled_workflows)
-    workflow_scheduler._save_workflows()
-    reloaded = WorkflowScheduler(storage_path=STORAGE_PATH)
-    assert len(reloaded.scheduled_workflows) >= saved
+    """A scheduler built on the saved storage file loads what was saved, under the same id and priority."""
+    workflow_id = _schedule("Test persistence", timedelta(hours=1), priority=WorkflowPriority.URGENT)
+    reloaded = WorkflowScheduler(storage_path=workflow_scheduler.storage_path).get_workflow(workflow_id)
+    assert reloaded is not None, f"{workflow_id} was not loaded from the storage file"
+    assert reloaded.priority == WorkflowPriority.URGENT
 
 
 @pytest.mark.parametrize(
@@ -146,7 +147,7 @@ async def test_persistence():
 )
 async def test_scheduler_api_integration(endpoint):
     """Each scheduler endpoint answers 200."""
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(headers=live_auth_headers()) as session:
         async with session.get(live_backend_url() + endpoint) as response:
             assert response.status == 200, f"{endpoint} answered {response.status}"
             await response.json()

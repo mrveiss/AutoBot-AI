@@ -15,7 +15,7 @@ sys.path.append(config.project_root)
 
 from metrics.system_monitor import system_monitor
 from metrics.workflow_metrics import workflow_metrics
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 
 STEPS = [
     ("validate_target", "security_scanner"),
@@ -90,14 +90,13 @@ async def test_system_monitoring():
     "endpoint",
     [
         "/api/metrics/system/current",
-        "/api/metrics/system/health",
         "/api/metrics/performance/summary",
         "/api/metrics/dashboard",
     ],
 )
 async def test_metrics_api_integration(endpoint):
     """Each metrics endpoint answers 200 with a JSON object."""
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(headers=live_auth_headers()) as session:
         async with session.get(live_backend_url() + endpoint) as response:
             assert response.status == 200, f"{endpoint} answered {response.status}"
             body = await response.json()

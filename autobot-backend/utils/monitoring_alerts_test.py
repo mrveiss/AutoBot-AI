@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""The advanced monitoring alerts system, asserted on its own results (#23563)."""
+"""The advanced monitoring alerts system, asserted on its own results (#23563).
+
+No live backend is dialed: the alerts API these tests once probed was removed (#69).
+"""
 
 from datetime import datetime
 
-import aiohttp
-
-from tests.test_helpers import live_backend_url
 from utils.monitoring_alerts import (
     Alert,
     AlertSeverity,
@@ -80,13 +80,3 @@ async def test_log_channel_delivers_alert_and_recovery():
     alert = _alert("test_notification", rule_name="Test Notification Alert")
     assert await channel.send_alert(alert), "the log channel did not deliver the alert"
     assert await channel.send_recovery(alert), "the log channel did not deliver the recovery"
-
-
-async def test_api_integration():
-    """GET /api/alerts/health answers 200 with a status and both counters."""
-    async with aiohttp.ClientSession() as session:
-        async with session.get(live_backend_url() + "/api/alerts/health") as response:
-            assert response.status == 200, f"/api/alerts/health answered {response.status}"
-            data = await response.json()
-    assert data.get("status"), f"/api/alerts/health carries no status: {data}"
-    assert "active_alerts_count" in data and "alert_rules_count" in data, data
