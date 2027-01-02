@@ -17,6 +17,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { appendConsent } from '@/composables/voiceConsentForm'
 
 const logger = createLogger('useVoiceProfiles')
 
@@ -163,8 +164,7 @@ export function useVoiceProfiles() {
       const formData = new FormData()
       formData.append('name', name)
       formData.append('audio', audioBlob, filename)
-      formData.append('consent_self', consent.self ? 'true' : 'false')
-      if (!consent.self) formData.append('consent_speaker', consent.speaker)
+      appendConsent(formData, consent)
       await api.post(`${getApiBase()}/voice/voices/create`, formData)
       await fetchVoices()
       return true

@@ -21,6 +21,8 @@ Protocol (JSON messages):
   The connection asks the same right and offers the same voices as the routes (api/voice_access.py, #24385):
   without the right it is closed with 4003, and a frame naming a voice that is not offered is answered with an
   error "voice.not_offered" and its "tts_end", and is not spoken.
+  A "speak" or "speak_sentence" text over AUTOBOT_VOICE_MAX_TEXT_CHARS is answered with an error
+  "voice.text_too_long" and a "tts_end", and is not spoken (#24405).
   "speak" and "speak_sentence" may carry "sentence_id" (a string, at most 64 characters); every answer about
   that sentence carries it back, a refusal included.
 
@@ -57,9 +59,8 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 from autobot_shared.websocket_subprotocol import accept_websocket
-from services.personality_service import resolve_voice_id
-from services.synthetic_audio import mark_synthetic, mark_wav_synthetic
-from services.tts_client import get_tts_client
+from services import speech_output
+from services.synthetic_audio import mark_synthetic
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -125,8 +126,7 @@ async def _stream_chunks_pipelined(
     Shared by both ``_synthesize_and_stream`` (full-duplex ``speak``)
     and ``_tts_queue_worker`` (streaming ``speak_sentence``).
 
-    ``stream_or_synthesize`` (not ``synthesize_stream``) is used so a worker
-    without the streaming route degrades to the whole-utterance one (#12886).
+    The chunks come from ``services/speech_output.py``, marked as synthetic (#24405).
 
     Sends ``tts_start`` before the first chunk and ``tts_end`` after the
     last, keeping the WS protocol consistent (#1535, #1536).
@@ -147,15 +147,13 @@ async def _stream_chunks_pipelined(
 
     index = 0
     try:
-        tts = get_tts_client()  # inside: a sentence that has started must be ended
-        async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
+        # inside the try: a sentence that has started must be ended
+        async with aclosing(speech_output.wav_chunks(text, voice_id=voice_id, language=language)) as stream:
             async for wav_bytes in stream:
                 if cancel_event.is_set():
                     logger.debug("TTS cancelled mid-stream at chunk %d", index)
                     break
-                if not wav_bytes:
-                    continue
-                audio_b64 = base64.b64encode(mark_wav_synthetic(wav_bytes)).decode("ascii")
+                audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
                 if not await _send_json(ws, {"type": "tts_audio", "data": audio_b64, "chunk": index + 1, **ref}):
                     break
                 index += 1
@@ -307,7 +305,7 @@ async def _queue_sentence(msg: dict, ws: WebSocket, queue: BoundedEventQueue) ->
         return
     language = msg.get("language", "")
     try:
-        queue.put_nowait((text, resolve_voice_id(msg.get("voice_id", ""), language), language, _sentence_ref(msg)))
+        queue.put_nowait((text, msg.get("voice_id", ""), language, _sentence_ref(msg)))
     except asyncio.QueueFull:
         record_message_dropped(DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL)  # #23256: a rejected sentence is a counted drop
         refusal = {"type": "error", "code": "sentence_queue_full", "message": "Sentence queue is full"}
@@ -334,6 +332,24 @@ async def _asks_offered_voice(msg: dict, ws: WebSocket, ctx: dict) -> bool:
     await _send_json(ws, {**refusal, **_sentence_ref(msg)})
     await _send_json(ws, {"type": "tts_end", **_sentence_ref(msg)})  # a page opened before this waits for it
     return False
+
+
+async def _fits_limit(msg: dict, ws: WebSocket) -> bool:
+    """False, with the client told and the sentence ended, for a text over the limit (#24405)."""
+    try:
+        speech_output.admit(msg.get("text", "").strip())
+    except speech_output.SpeechTextTooLong:
+        ref = _sentence_ref(msg)
+        refusal = {"type": "error", "code": speech_output.TEXT_TOO_LONG_CODE}
+        await _send_json(ws, {**refusal, "message": speech_output.text_too_long_message(), **ref})
+        await _send_json(ws, {"type": "tts_end", **ref})  # the page waits until the sentence ends
+        return False
+    return True
+
+
+async def _admits(msg: dict, ws: WebSocket, ctx: dict) -> bool:
+    """Whether this frame's sentence is spoken: the access rule first, then the length limit."""
+    return await _asks_offered_voice(msg, ws, ctx) and await _fits_limit(msg, ws)
 
 
 async def _handle_ws_message(
@@ -371,7 +387,7 @@ async def _handle_ws_message(
         if text:  # it replaces a "speak" still streaming; the sentence queue goes on
             ctx["reply_seq"] = ctx.get("reply_seq", 0) + 1  # before anything of the old one can run
             await _stop_task(tts_task)
-        if not await _asks_offered_voice(msg, ws, ctx):
+        if not await _admits(msg, ws, ctx):
             text = ""  # refused: nothing starts
             await ctx["set_state"]("idle")
         seq = ctx.get("reply_seq", 0)
@@ -381,7 +397,7 @@ async def _handle_ws_message(
             ctx["cancel_tts"],
             ctx["set_state"],
             ctx["get_state"],
-            voice_id=resolve_voice_id(msg.get("voice_id", ""), language),
+            voice_id=msg.get("voice_id", ""),
             language=language,
             ref=_sentence_ref(msg),
             is_latest=lambda: ctx.get("reply_seq", 0) == seq,
@@ -389,7 +405,7 @@ async def _handle_ws_message(
         if result is not None:
             tts_task = result
 
-    elif msg_type == "speak_sentence" and await _asks_offered_voice(msg, ws, ctx):
+    elif msg_type == "speak_sentence" and await _admits(msg, ws, ctx):
         await _queue_sentence(msg, ws, ctx["sentence_queue"])
 
     elif msg_type == "flush":
@@ -468,7 +484,7 @@ async def voice_stream_ws(websocket: WebSocket) -> None:
         "queue_worker_task": queue_worker_task,
         "set_state": _set_state,
         "get_state": lambda: current_state,
-        "offered_voices": OfferedVoices(user, get_tts_client),
+        "offered_voices": OfferedVoices(user, speech_output.resolve_tts_provider),
     }
 
     try:

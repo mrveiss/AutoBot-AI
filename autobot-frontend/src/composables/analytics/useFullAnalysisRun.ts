@@ -59,15 +59,12 @@ export function useFullAnalysisRun(deps: FullAnalysisDeps) {
   const scans = (): ScanDefinition[] => [
     { id: 'indexing', label: t('analytics.codebase.scans.indexing'), run: async () => { await deps.indexCodebase() } },
     { id: 'patterns', label: t('analytics.codebase.scans.patterns'), run: runPatterns },
-    {
-      id: 'crossLanguage',
-      label: t('analytics.codebase.scans.crossLanguage'),
-      run: async () => { await deps.runCrossLanguageAnalysis() },
-    },
   ]
 
   const runFullAnalysis = async (): Promise<void> => {
     await scanRunner.runAll(scans())
+    // A background task, so not a counted step: the panel shows how it ends. Not started after Stop.
+    if (!scanRunner.cancelled.value) void deps.runCrossLanguageAnalysis()
     deps.reportScanRun(scanRunner)
     if (scanRunner.failedCount.value > 0) {
       const failed = scanRunner.results.value.filter((r) => r.status === 'failed')

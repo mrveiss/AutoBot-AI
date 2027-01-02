@@ -218,7 +218,7 @@ class TestProblemScanIsPaged:
 
         assert [p["type"] for p in problems] == [f"t{i}" for i in range(total)]
         paged = [c for c in collection.calls if "ids" not in c]
-        assert all(c["where"] == problem_where("abc123", None, None) for c in paged)
+        assert all(c["where"] == problem_where("abc123") for c in paged)
         assert [c["offset"] for c in paged] == [2 * k for k in range(total // 2 + 1)]
 
 

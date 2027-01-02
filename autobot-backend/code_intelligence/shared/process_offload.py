@@ -40,9 +40,12 @@ given only ``project_root`` and ``exclude_patterns``.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import multiprocessing
 import os
-from concurrent.futures import ProcessPoolExecutor
+import sys
+import threading
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from typing import Any, List, Tuple, Type
 
 from autobot_shared.env_utils import env_int_clamped
@@ -84,6 +87,31 @@ def _lower_worker_priority() -> None:
         logger.debug("Could not lower the code-analysis worker's priority: %s", exc)
 
 
+def _lower_thread_priority() -> None:
+    """Runs once in each scan thread. Linux only: there a thread id names that thread alone."""
+    if sys.platform != "linux":
+        return
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), _WORKER_NICE)
+    except OSError as exc:
+        logger.debug("Could not lower the code-analysis thread's priority: %s", exc)
+
+
+#: Threads for the scans of a process that may start no children. They run nothing else: a lowered
+#: priority cannot be raised again, so the event loop's shared threads must not take it.
+_scan_threads = ThreadPoolExecutor(
+    max_workers=_MAX_WORKERS, thread_name_prefix="code-analysis-scan", initializer=_lower_thread_priority
+)
+
+
+async def _run_in_thread(function: Any, *args: Any) -> Any:
+    """Run *function* off the loop; in a worker process, at the priority the pool's processes have."""
+    if not multiprocessing.current_process().daemon:
+        return await asyncio.to_thread(function, *args)
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(_scan_threads, context.run, function, *args)
+
+
 def _scan_in_child(
     analyzer_cls: Type[Any],
     project_root: str | None,
@@ -110,6 +138,8 @@ async def _get_pool() -> ProcessPoolExecutor | None:
     """Lazily create the shared pool; ``None`` means run in-thread instead."""
     global _pool, _pool_unavailable_reason
 
+    if multiprocessing.current_process().daemon:
+        return None  # a Celery worker process: it may start no children, and it is apart from the API already (#22612)
     if _pool is not None:
         return _pool
     if _pool_unavailable_reason is not None:
@@ -183,7 +213,7 @@ async def run_isolated(
     target = getattr(cls(**init_kwargs), method_name) if pool is None else None
 
     if pool is None:
-        return await asyncio.to_thread(lambda: target(*args, **kwargs))
+        return await _run_in_thread(lambda: target(*args, **kwargs))
 
     loop = asyncio.get_running_loop()
     try:
@@ -204,7 +234,7 @@ async def run_directory_scan(analyzer: Any, directory: str | None = None) -> Lis
     pool = await _get_pool()
 
     if pool is None:
-        return await asyncio.to_thread(analyzer.analyze_directory, directory)
+        return await _run_in_thread(analyzer.analyze_directory, directory)
 
     loop = asyncio.get_running_loop()
     try:

@@ -122,7 +122,7 @@ def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:
     return scoped_prefix(prefix, require_source_id(source_id, "task-result prefix"), "source_id")
 
 
-async def _predates_last_sync(source_id: str, completed_at: "str | None") -> bool:
+async def predates_last_sync(source_id: str, completed_at: "str | None") -> bool:
     """Whether the source was re-synced after a stored result completed (#17982).
 
     ``completed_at`` is written by ``tasks/analytics_tasks._wrap`` and ``last_synced`` by
@@ -185,7 +185,7 @@ async def cached_task_result(prefix: str, source_id: str) -> dict:
         _refuse_a_failed_scan(prefix, source_id, cached["error"])
     if cached and cached.get("result"):
         # #17982: a result older than the source's last sync is served, flagged, not hidden.
-        stale = await _predates_last_sync(source_id, cached.get("completed_at"))
+        stale = await predates_last_sync(source_id, cached.get("completed_at"))
         # The stored payload is spread FIRST: it carries the scan's own ``from_cache: False``, which
         # must not override what this reply is (#18030).
         return {

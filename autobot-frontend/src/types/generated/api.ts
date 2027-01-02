@@ -6980,16 +6980,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/voice/clone-voice": {
+    "/api/voice/limits": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["voice_limits_api_api_voice_limits_get"];
         put?: never;
-        post: operations["voice_clone_api_api_voice_clone_voice_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7039,6 +7039,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["voice_delete_api_api_voice_voices__voice_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/clone-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voice_clone_api_api_voice_clone_voice_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14526,6 +14542,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["run_cross_language_analysis_api_analytics_codebase_cross_language_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/codebase/cross-language/status/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_cross_language_status_api_analytics_codebase_cross_language_status__task_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -53362,6 +53394,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DocIndexRunStatus */
+        DocIndexRunStatus: {
+            /** Attempts */
+            attempts: number;
+            /** Running */
+            running: boolean;
+            /** Complete */
+            complete: boolean;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Another Attempt Follows */
+            another_attempt_follows: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** DockerContainerSpec */
         DockerContainerSpec: {
             /** Name */
@@ -53576,6 +53623,7 @@ export interface components {
              */
             success: boolean;
             stats?: components["schemas"]["DocsStatsEnvelope"];
+            doc_index_run?: components["schemas"]["DocIndexRunStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -60228,6 +60276,7 @@ export interface components {
             vectorization_stats?: {
                 [key: string]: unknown;
             } | null;
+            doc_index_run?: components["schemas"]["DocIndexRunStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -77830,6 +77879,11 @@ export interface components {
             status: "cancelled" | "no_active_turn" | "unconfirmed";
             /** Cancelled Turns */
             cancelled_turns: number;
+            /**
+             * Finishing
+             * @default false
+             */
+            finishing: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -79494,6 +79548,13 @@ export interface components {
         VoiceDeleteResponse: {
             /** Deleted */
             deleted: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** VoiceLimitsResponse */
+        VoiceLimitsResponse: {
+            /** Max Text Chars */
+            max_text_chars: number;
         } & {
             [key: string]: unknown;
         };
@@ -95383,6 +95444,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -95414,38 +95481,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    voice_clone_api_api_voice_clone_voice_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_voice_clone_api_api_voice_clone_voice_post"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            400: {
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -95457,6 +95493,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_limits_api_api_voice_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceLimitsResponse"];
                 };
             };
         };
@@ -95545,6 +95600,49 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_clone_api_api_voice_clone_voice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_voice_clone_api_api_voice_clone_voice_post"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -108875,6 +108973,8 @@ export interface operations {
             query: {
                 source_id: string;
                 declaration_type?: string | null;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -109504,6 +109604,37 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cross_language_status_api_analytics_codebase_cross_language_status__task_id__get: {
+        parameters: {
+            query: {
+                source_id: string;
+            };
+            header?: never;
+            path: {
+                task_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -112352,8 +112483,8 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
-                limit?: number;
+                include_pattern?: string | null;
+                limit?: number | null;
                 refresh?: boolean;
             };
             header?: never;
@@ -112384,8 +112515,8 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
-                limit?: number;
+                include_pattern?: string | null;
+                limit?: number | null;
             };
             header?: never;
             path?: never;
@@ -112415,7 +112546,7 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -112444,7 +112575,7 @@ export interface operations {
     get_bug_prediction_status_api_analytics_bug_prediction_status__task_id__get: {
         parameters: {
             query?: {
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path: {
@@ -112476,7 +112607,7 @@ export interface operations {
         parameters: {
             query?: {
                 force?: boolean;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -112508,7 +112639,7 @@ export interface operations {
                 source_id: string;
                 threshold?: number;
                 limit?: number;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -112538,7 +112669,7 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path: {
@@ -112571,7 +112702,7 @@ export interface operations {
             query: {
                 source_id: string;
                 grouping?: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -112603,7 +112734,7 @@ export interface operations {
             query: {
                 source_id: string;
                 period?: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -112633,8 +112764,8 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
-                limit?: number;
+                include_pattern?: string | null;
+                limit?: number | null;
             };
             header?: never;
             path?: never;
@@ -112663,7 +112794,7 @@ export interface operations {
     get_risk_factors_api_analytics_bug_prediction_factors_get: {
         parameters: {
             query?: {
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -112696,7 +112827,7 @@ export interface operations {
                 file_path?: string;
                 description?: string;
                 severity?: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -143519,7 +143650,9 @@ export interface operations {
     };
     cancel_chat_turn_api_chat_sessions__session_id__turn_cancel_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "chat" | "own";
+            };
             header?: never;
             path: {
                 session_id: string;

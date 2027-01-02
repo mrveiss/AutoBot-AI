@@ -44,9 +44,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -510,6 +515,18 @@ async def test_a_failed_scan_does_not_poison_every_later_request():
     assert analyzer.total_files_scanned == 7, "the pool did not recover after a failed scan"
 
 
+async def test_a_celery_worker_process_scans_in_a_thread(monkeypatch):
+    """Its processes are daemonic, and a daemonic process may start no children (#22612)."""
+    await shutdown_scan_pool()
+    monkeypatch.setattr(process_offload.multiprocessing, "current_process", lambda: SimpleNamespace(daemon=True))
+
+    assert await run_isolated(_FakeAnalyzer, {"project_root": "/tmp/example"}, "analyze_directory") == [
+        "finding:example",
+        "dir:None",
+    ]
+    assert process_offload._pool is None
+
+
 async def test_falls_back_in_thread_when_the_pool_cannot_start():
     """Some sandboxes forbid process creation.
 
@@ -551,3 +568,32 @@ async def test_pool_workers_run_at_a_lowered_priority_and_the_backend_does_not()
     await process_offload.shutdown_scan_pool()
     assert worker == min(before + process_offload._WORKER_NICE, _NICE_CEILING)
     assert os.nice(0) == before
+
+
+class _ThreadNiceness:
+    def read(self) -> int:
+        return os.getpriority(os.PRIO_PROCESS, threading.get_native_id())
+
+
+def _fresh_scan_threads(monkeypatch) -> None:
+    monkeypatch.setattr(process_offload.multiprocessing, "current_process", lambda: SimpleNamespace(daemon=True))
+    threads = ThreadPoolExecutor(max_workers=1, initializer=process_offload._lower_thread_priority)
+    monkeypatch.setattr(process_offload, "_scan_threads", threads)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a thread's own priority is a Linux facility")
+async def test_a_worker_process_scans_on_a_thread_of_lowered_priority(monkeypatch):
+    await shutdown_scan_pool()
+    _fresh_scan_threads(monkeypatch)
+    before = _ThreadNiceness().read()
+
+    assert await run_isolated(_ThreadNiceness, {}, "read") >= process_offload._WORKER_NICE
+    assert _ThreadNiceness().read() == before, "only the scan thread is lowered"
+
+
+async def test_a_priority_that_cannot_be_lowered_does_not_fail_the_scan(monkeypatch):
+    await shutdown_scan_pool()
+    _fresh_scan_threads(monkeypatch)
+    monkeypatch.setattr(process_offload.os, "setpriority", MagicMock(side_effect=PermissionError), raising=False)
+
+    assert await run_isolated(_FakeAnalyzer, {"project_root": "/tmp/example"}, "analyze_directory")

@@ -29,8 +29,9 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker, close_subscription
+from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker
 
 logger = get_logger(__name__)
 
@@ -45,7 +46,7 @@ CHAT_TURN_CANCEL_ACK_TIMEOUT_SECONDS: float = env_float_clamped(
 #: This process's identity on the bus; a message it published itself is not re-run.
 WORKER_ID: str = uuid.uuid4().hex
 
-LocalCancel = Callable[[str, str], Awaitable[int]]
+LocalCancel = Callable[..., Awaitable[int]]  # (session_id, reason, **scope)
 
 
 @dataclass(frozen=True)
@@ -64,13 +65,13 @@ def _decode(raw: Any) -> dict:
 async def _serve(pubsub: Any, redis: Any, session_id: str, on_cancel: LocalCancel) -> None:
     """Handle cancels published for *session_id* until cancelled."""
     listener = uuid.uuid4().hex  # not the worker's id: two turns of one session can run here
-    async for message in pubsub.listen():
+    async for message in subscription_messages(pubsub):
         if message.get("type") != "message":
             continue
         try:
             request = _decode(message["data"])
             own = request["origin"] == WORKER_ID
-            cancelled = 0 if own else await on_cancel(session_id, request["reason"])
+            cancelled = 0 if own else await on_cancel(session_id, request["reason"], **(request.get("scope") or {}))
             ack = json.dumps({"worker": WORKER_ID, LISTENER_FIELD: listener, "cancelled": cancelled})
             await redis.publish(ACK_PREFIX + request["request_id"], ack)
         except Exception as exc:  # noqa: BLE001 - one bad message must not end the listener
@@ -87,10 +88,12 @@ async def listening(session_id: str, on_cancel: LocalCancel) -> AsyncIterator[No
     pubsub, task = None, None
     channel = CHANNEL_PREFIX + session_id
     try:
-        redis = await get_async_redis_client(database="main")
-        if redis is not None:
-            pubsub = redis.pubsub()
-            await pubsub.subscribe(channel)
+        async with asyncio.timeout(CHAT_TURN_CANCEL_ACK_TIMEOUT_SECONDS):  # a hanging Redis must not hold the turn
+            redis = await get_async_redis_client(database="main")
+            if redis is not None:
+                pubsub = redis.pubsub()
+                await pubsub.subscribe(channel)
+        if pubsub is not None:
             task = asyncio.create_task(_serve(pubsub, redis, session_id, on_cancel))
     except Exception as exc:  # noqa: BLE001
         logger.warning("turn-cancel bus unavailable for session %s: %s", session_id, exc)
@@ -104,12 +107,12 @@ async def listening(session_id: str, on_cancel: LocalCancel) -> AsyncIterator[No
             await close_subscription(pubsub, "turn-cancel")
 
 
-async def _publish_and_collect(session_id: str, reason: str, origin: str) -> tuple[int, bool]:
+async def _publish_and_collect(session_id: str, reason: str, origin: str, scope: dict) -> tuple[int, bool]:
     replies = await ask_every_worker(
         await get_async_redis_client(database="main"),
         CHANNEL_PREFIX + session_id,
         ACK_PREFIX,
-        {"origin": origin, "reason": reason},
+        {"origin": origin, "reason": reason, "scope": scope},
         read=lambda ack: int(ack["cancelled"]),
         timeout=CHAT_TURN_CANCEL_ACK_TIMEOUT_SECONDS,
         what="turn-cancel",
@@ -119,12 +122,16 @@ async def _publish_and_collect(session_id: str, reason: str, origin: str) -> tup
 
 
 async def request_cancel(
-    session_id: str, reason: str, local_cancel: LocalCancel, worker_id: str | None = None
+    session_id: str, reason: str, local_cancel: LocalCancel, worker_id: str | None = None, scope: dict | None = None
 ) -> CancelOutcome:
-    """Cancel *session_id*'s turn on this worker, then on every other worker holding one."""
-    local = await local_cancel(session_id, reason)
+    """Cancel *session_id*'s turn on this worker, then on every other worker holding one.
+
+    *scope* narrows which turns each worker stops (``turn_control.cancel_turn``'s ``before`` and ``user``).
+    """
+    scope = scope or {}
+    local = await local_cancel(session_id, reason, **scope)
     try:
-        remote, confirmed = await _publish_and_collect(session_id, reason, worker_id or WORKER_ID)
+        remote, confirmed = await _publish_and_collect(session_id, reason, worker_id or WORKER_ID, scope)
     except Exception as exc:  # noqa: BLE001
         logger.warning("turn-cancel bus failed for session %s: %s", session_id, exc)
         remote, confirmed = 0, False

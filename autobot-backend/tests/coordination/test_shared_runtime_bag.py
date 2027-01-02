@@ -12,7 +12,6 @@ pub/sub fanout, using a fake in-memory Redis to avoid real network deps.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
 from unittest.mock import patch
 
 import pytest
@@ -23,6 +22,7 @@ from autobot_shared.coordination.shared_runtime_bag import (
     _changes_channel,
     _value_key,
 )
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # ---------------------------------------------------------------------------
@@ -69,26 +69,18 @@ class _FakeRedis:
         return _FakePubSub(self._published)
 
 
-class _FakePubSub:
-    """Yields pre-seeded messages from _published list."""
+class _FakePubSub(QueuePubSub):
+    """Delivers the messages pre-seeded in the ``_published`` list, once subscribed."""
 
     def __init__(self, published: list[tuple[str, str]]) -> None:
+        super().__init__()
         self._published = published
-        self._channel: str | None = None
 
     async def subscribe(self, channel: str) -> None:
-        self._channel = channel
-
-    async def unsubscribe(self, channel: str) -> None:
-        pass
-
-    async def aclose(self) -> None:
-        pass
-
-    async def listen(self) -> AsyncIterator[dict]:
+        await super().subscribe(channel)
         for ch, msg in self._published:
-            if ch == self._channel:
-                yield {"type": "message", "data": msg.encode()}
+            if ch == channel:
+                self.put(msg.encode(), ch)
 
 
 # ---------------------------------------------------------------------------

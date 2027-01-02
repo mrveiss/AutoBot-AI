@@ -1107,7 +1107,12 @@
         "dryViolation": "DRY pārkāpums",
         "semanticPatternMatches": "Semantisko modeļu atbilstības",
         "aiDetected": "AI konstatēts",
-        "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana."
+        "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana.",
+        "scanFailed": "Starpvalodu analīze neizdevās.",
+        "scanLost": "Starpvalodu analīzes stāvoklis nav zināms: tās statusu neizdevās atrast vai nolasīt. Iespējams, tā vēl darbojas.",
+        "scanUnfinished": "Pēdējā starpvalodu analīze netika pabeigta. Tā tika apturēta vai pazaudēta.",
+        "incomplete": "Semantiskā salīdzināšana ir nepilnīga: {reasons}",
+        "sectionUnread": "Neizdevās nolasīt „{section}”."
       },
       "bugPrediction": {
         "title": "Kļūdu prognozēšanas analīze",

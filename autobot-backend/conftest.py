@@ -45,6 +45,7 @@ from testkit.redis_standin import ScopedRedisClient, import_real_redis_client, w
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
+from testkit.turn_claims import fake_turn_claims  # noqa: F401 -- autouse (#16805)
 from testkit.workspace_registries import empty_workspace_registries  # noqa: F401 -- autouse (#23221)
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
@@ -64,10 +65,8 @@ for _chromadb_mod in [
     "chromadb.config",
     "chromadb.telemetry",
     "chromadb.telemetry.opentelemetry",
-    # #13920: production code catches chromadb.errors.NotFoundError to tell
-    # "this collection does not exist" from every other failure. Without this
-    # entry the stub has no such submodule and the import raises inside the
-    # method under test.
+    # #13920: production code catches chromadb.errors.NotFoundError to tell "this collection does not exist"
+    # from every other failure. Without this entry the import raises inside the method under test.
     "chromadb.errors",
 ]:
     if _chromadb_mod not in sys.modules:
@@ -722,9 +721,9 @@ sys.modules["code_intelligence.anti_pattern_detector"] = _ci_anti_stub
 # and code_intelligence.shared.scoring — it bypasses code_intelligence/__init__.py, which
 # stays stubbed. _real_load_and_bind falls back to a package stub if the load ever fails,
 # so import-time behaviour for api/*.py is never worse than the old hand-written stub.
-# #21004: merge_conflict_resolver imports the canonical code_intelligence.python_files, so that
-# leaf is real-loaded first (the real package __init__ stays unexecuted).
-# #13181: redis_optimizer and precommit_analyzer too, as api/ route modules bind their names at import.
+# #21004/#13181: python_files (merge_conflict_resolver imports it) and the analyzers api/ binds at import. #24524:
+# redis_analysis first, or redis_optimizer's import of it would run code_intelligence/__init__ here.
+_real_load_and_bind("code_intelligence.redis_analysis", backend_root / "code_intelligence/redis_analysis/__init__.py")
 for _leaf in ("python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
     _real_load_and_bind(f"code_intelligence.{_leaf}", backend_root / "code_intelligence" / f"{_leaf}.py")
 

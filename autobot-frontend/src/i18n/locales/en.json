@@ -1311,6 +1311,8 @@
     "speaking": "Speaking...",
     "speechUnavailable": "Speech is not available right now.",
     "voiceNotOffered": "That voice is not available to you, so the default voice is used.",
+    "textTooLong": "Part of the text is longer than the server speaks in one request, so it was not spoken.",
+    "replyShortened": "The reply is long, so only its beginning is spoken.",
     "speechNotPermitted": "Your account is not permitted to use speech.",
     "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
@@ -1349,6 +1351,12 @@
     "browserSpeech": {
       "label": "Use the browser's speech recognition",
       "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+    },
+    "tryOut": {
+      "label": "Text to try",
+      "button": "Try this voice",
+      "running": "Generating…",
+      "failed": "The voice could not be tried. Try again."
     },
     "consent": {
       "title": "Speaker consent",
@@ -1659,7 +1667,12 @@
         "dryViolation": "DRY Violation",
         "semanticPatternMatches": "Semantic Pattern Matches",
         "aiDetected": "AI Detected",
-        "noData": "No cross-language analysis data. Click Full Scan to analyze."
+        "noData": "No cross-language analysis data. Click Full Scan to analyze.",
+        "scanFailed": "The cross-language analysis failed.",
+        "scanLost": "The state of the cross-language analysis is not known: its status could not be found or read. It may still be running.",
+        "scanUnfinished": "The last cross-language analysis did not finish. It was stopped or lost.",
+        "incomplete": "The semantic comparison is incomplete: {reasons}",
+        "sectionUnread": "\"{section}\" could not be read."
       },
       "bugPrediction": {
         "title": "Bug Prediction Analysis",

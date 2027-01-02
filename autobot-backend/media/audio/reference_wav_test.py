@@ -124,7 +124,7 @@ def _upload(data: bytes, name: str) -> UploadFile:
 
 @pytest.mark.asyncio
 async def test_the_route_sends_the_worker_wav_for_an_m4a_and_the_wav_unchanged_for_a_wav():
-    from api.voice import voice_create_api
+    from api.voice_synthesis import voice_create_api
 
     sent = []
 
@@ -136,7 +136,7 @@ async def test_the_route_sends_the_worker_wav_for_an_m4a_and_the_wav_unchanged_f
     converted = _wav_bytes(rate=24000)
     service = type("S", (), {"extract_audio": staticmethod(_fake_extract(converted))})()
     with (
-        patch("api.voice.resolve_tts_provider", return_value=Tts()),
+        patch("services.speech_output.resolve_tts_provider", return_value=Tts()),
         patch.object(reference_wav, "get_ffmpeg_service", return_value=service),
     ):
         await voice_create_api(name="n", audio=_upload(b"\x00\x00\x00\x20ftypM4A..", "memo.m4a"), **_CONSENTED)
@@ -148,12 +148,12 @@ async def test_the_route_sends_the_worker_wav_for_an_m4a_and_the_wav_unchanged_f
 
 @pytest.mark.asyncio
 async def test_the_route_answers_garbage_with_a_4xx_and_never_calls_the_worker():
-    from api.voice import voice_create_api
+    from api.voice_synthesis import voice_create_api
 
     tts = AsyncMock()
     service = type("S", (), {"extract_audio": AsyncMock(side_effect=RuntimeError("FFmpeg extraction failed: bad"))})()
     with (
-        patch("api.voice.resolve_tts_provider", return_value=tts),
+        patch("services.speech_output.resolve_tts_provider", return_value=tts),
         patch.object(reference_wav, "get_ffmpeg_service", return_value=service),
     ):
         with pytest.raises(HTTPException) as caught:
@@ -164,11 +164,11 @@ async def test_the_route_answers_garbage_with_a_4xx_and_never_calls_the_worker()
 
 @pytest.mark.asyncio
 async def test_a_worker_422_becomes_the_same_4xx():
-    from api.voice import voice_create_api
+    from api.voice_synthesis import voice_create_api
     from services.tts_client import TTSReferenceAudioRejected
 
     tts = type("T", (), {"create_voice": AsyncMock(side_effect=TTSReferenceAudioRejected("Format not recognised"))})()
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         with pytest.raises(HTTPException) as caught:
             await voice_create_api(name="n", audio=_upload(_wav_bytes(), "ref.wav"), **_CONSENTED)
     assert caught.value.status_code == 422 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
@@ -176,7 +176,7 @@ async def test_a_worker_422_becomes_the_same_4xx():
 
 @pytest.mark.asyncio
 async def test_the_upload_size_cap_still_applies_before_any_conversion():
-    from api.voice import voice_create_api
+    from api.voice_synthesis import voice_create_api
 
     with (
         patch("media.audio.upload_limits.max_upload_bytes", return_value=10),
@@ -308,7 +308,7 @@ def _clone_request():
 async def _clone(tts, audio: UploadFile):
     from api.voice import voice_clone_api
 
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         return await voice_clone_api(
             _clone_request(), text="t", reference_audio=audio, current_user={"role": "user"}, **_CONSENT_FIELDS
         )

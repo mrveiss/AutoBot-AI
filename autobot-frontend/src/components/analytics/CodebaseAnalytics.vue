@@ -199,7 +199,8 @@
         :analysis="crossLanguageAnalysis"
         :loading="loadingCrossLanguage"
         :error="crossLanguageError"
-        @refresh="getCrossLanguageAnalysis"
+        @refresh="retryCrossLanguage"
+        @read-again="getCrossLanguageAnalysis"
         @run-full-scan="runCrossLanguageAnalysis"
         @export="(fmt: string) => exportSection('cross-language', fmt as 'md' | 'json')"
       />
@@ -659,7 +660,7 @@ const {
   loadingCrossLanguage,
   crossLanguageError,
   getCrossLanguageAnalysis,
-  runCrossLanguageAnalysis,
+  runCrossLanguageAnalysis, retryCrossLanguage,
 } = useCodeIntelAnalysis({
   rootPath,
   sourceIdParam,

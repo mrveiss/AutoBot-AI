@@ -10,6 +10,7 @@ the source it belongs to.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 
@@ -24,7 +25,7 @@ BUG_PREDICTION_CACHE_PREFIX = "codebase:bug_prediction:cache"
 BUG_PREDICTION_CACHE_TTL = TTL_5_MINUTES
 
 
-def cache_key_for(source_id: str, include_pattern: str, limit: int) -> str:
+def cache_key_for(source_id: str, include_pattern: str | None, limit: int | None) -> str:
     """
     Generate parameter-specific cache key for bug prediction.
 
@@ -36,7 +37,7 @@ def cache_key_for(source_id: str, include_pattern: str, limit: int) -> str:
     return f"{BUG_PREDICTION_CACHE_PREFIX}:{param_hash}"
 
 
-async def get_cached_prediction(source_id: str, include_pattern: str, limit: int) -> dict | None:
+async def get_cached_prediction(source_id: str, include_pattern: str | None, limit: int | None) -> dict | None:
     """
     Get cached bug prediction from Redis.
 
@@ -46,10 +47,10 @@ async def get_cached_prediction(source_id: str, include_pattern: str, limit: int
     try:
         cache_key = cache_key_for(source_id, include_pattern, limit)
         redis_client = get_redis_client(async_client=False, database="cache")
-        cached = redis_client.get(cache_key)
+        cached = await asyncio.to_thread(redis_client.get, cache_key)
         if cached:
             logger.debug("Bug prediction cache hit for source: %s", source_id)
-            return json.loads(cached)
+            return await asyncio.to_thread(json.loads, cached)
     except Exception as e:
         logger.debug("Cache read error (non-critical): %s", e)
     return None
@@ -57,8 +58,8 @@ async def get_cached_prediction(source_id: str, include_pattern: str, limit: int
 
 async def set_cached_prediction(
     source_id: str,
-    include_pattern: str,
-    limit: int,
+    include_pattern: str | None,
+    limit: int | None,
     data: dict,
 ) -> None:
     """
@@ -69,11 +70,8 @@ async def set_cached_prediction(
     try:
         cache_key = cache_key_for(source_id, include_pattern, limit)
         redis_client = get_redis_client(async_client=False, database="cache")
-        redis_client.setex(
-            cache_key,
-            BUG_PREDICTION_CACHE_TTL,
-            json.dumps(data, default=str),
-        )
+        encoded = await asyncio.to_thread(json.dumps, data, default=str)
+        await asyncio.to_thread(redis_client.setex, cache_key, BUG_PREDICTION_CACHE_TTL, encoded)
         logger.debug(
             "Bug prediction cached for %d seconds (source: %s)",
             BUG_PREDICTION_CACHE_TTL,
