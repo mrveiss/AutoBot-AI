@@ -75,4 +75,8 @@ ALLOWLIST = {
     # guard (#15296) -- not a call this test script itself makes. The guard
     # under test is required to ALLOW exactly this shape.
     ".claude/hooks/block-dangerous-commands_test.sh",
+    # Its `git ls-files -s` reads the mode in the index being committed. For
+    # `git commit -a` or a commit of named paths that index is the temporary one
+    # GIT_INDEX_FILE names, so the call needs the hook environment intact.
+    "autobot-infrastructure/shared/scripts/hooks/pre-commit-no-tracked-symlink",
 }

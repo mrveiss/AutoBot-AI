@@ -42,6 +42,11 @@ source "$SCRIPT_DIR/lib/_common.sh" || {
     echo "FATAL: cannot load lib/_common.sh — refusing to report clean" >&2
     exit 1
 }
+# shellcheck source=../../../../scripts/lib/git-root.sh
+source "$SCRIPT_DIR/../../../../scripts/lib/git-root.sh" || {
+    echo "FATAL: cannot load scripts/lib/git-root.sh — refusing to report clean" >&2
+    exit 1
+}
 
 REACH_FLOOR=50
 ARCH_DIR="docs/architecture"
@@ -58,7 +63,7 @@ main() {
     fi
 
     local tracked_count
-    tracked_count=$(git ls-files -- "$ARCH_DIR/*.md" | wc -l | tr -d ' ')
+    tracked_count=$(git_tracked_files . -- "$ARCH_DIR/*.md" | wc -l | tr -d ' ')
 
     if (( tracked_count < REACH_FLOOR )); then
         echo -e "${RED}FATAL: only $tracked_count tracked .md files under $ARCH_DIR (expected >= $REACH_FLOOR).${NC}" >&2

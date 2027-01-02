@@ -26,9 +26,8 @@ gate sat at exactly 600 of 600, so every line added to widen it had to come
 back out of the same file. `iter_shell_files` is generic, and it now lives
 beside `tracked_paths`.
 
-Mutation check: narrow `EXTENSIONLESS_SHELL_GLOBS` to `()` and
-`test_every_tracked_hook_is_in_the_population` names the hooks that vanished;
-restore the bare call in `tools/git-hooks/pre-push` and
+`tracked_shell_scripts` answers which tracked files are shell scripts (#16214).
+Restore the bare call in `tools/git-hooks/pre-push` and
 `test_the_gate_reports_a_bare_call_in_a_hook` fails.
 """
 
@@ -37,15 +36,20 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _scan_helpers import (  # noqa: E402
-    EXTENSIONLESS_SHELL_GLOBS,
+    GitEnumerationFailed,
     has_shell_shebang,
     iter_shell_files,
     tracked_paths,
+    tracked_shell_scripts,
 )
 from check_git_toplevel_env_scrubbed import scan_shell  # noqa: E402
+
+from autobot_shared.isolated_git import git, make_repo  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOOK_DIR = REPO_ROOT / "tools" / "git-hooks"
@@ -86,7 +90,7 @@ def test_every_tracked_shell_hook_is_in_the_population() -> None:
 
 
 def test_a_non_shell_file_in_the_hook_directory_is_not_scanned() -> None:
-    """The other half: the globs must not drag in every file in that directory.
+    """The other half: not every file in that directory is a script.
 
     `tools/git-hooks/README.md` is tracked there and is not a script. A
     population that swallowed it would report findings against prose.
@@ -95,9 +99,26 @@ def test_a_non_shell_file_in_the_hook_directory_is_not_scanned() -> None:
     assert "tools/git-hooks/README.md" not in _population()
 
 
-def test_the_globs_are_not_empty() -> None:
-    """The mechanism itself, so an empty tuple cannot pass as coverage."""
-    assert EXTENSIONLESS_SHELL_GLOBS, "no extensionless globs declared — hooks are invisible again"
+@pytest.mark.parametrize("hook", ["tools/git-hooks/pre-commit", "tools/git-hooks/pre-push"])
+def test_the_shared_helper_reaches_the_hook_by_name(hook: str) -> None:
+    """A count can stay healthy while every hook is missing (#16214)."""
+    assert hook in tracked_shell_scripts(REPO_ROOT)
+
+
+def test_a_file_without_a_suffix_is_a_script_by_its_first_line_only(tmp_path) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "hook").write_bytes(b"#!/bin/sh\n")
+    (tmp_path / "notes").write_bytes(b"prose\n#!/bin/sh\n")
+    (tmp_path / "run.sh").write_bytes(b"echo\n")
+    (tmp_path / "data.txt").write_bytes(b"#!/bin/bash\n")
+    git(tmp_path, "add", "-A")
+
+    assert sorted(tracked_shell_scripts(tmp_path)) == ["hook", "run.sh"]
+
+
+def test_a_failed_listing_raises(tmp_path) -> None:
+    with pytest.raises(GitEnumerationFailed):
+        tracked_shell_scripts(tmp_path)
 
 
 class TestTheShebangDetector:

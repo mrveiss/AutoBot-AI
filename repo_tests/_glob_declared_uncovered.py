@@ -89,13 +89,10 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
     ),
     "*.sh": (
         {
-            "repo_tests/ansible_inventory_path_exists_test.py",
             "repo_tests/browser_port_single_home_19324_test.py",
             "repo_tests/chromadb_bind_not_hardcoded_15317_test.py",
-            "repo_tests/deployment_script_scan.py",
             "repo_tests/embedded_python_dependency_declared_test.py",
             "repo_tests/git_merge_rejects_pull_only_flags_15938_test.py",
-            "repo_tests/git_repo_root_calls_are_guarded_17418_test.py",
             "repo_tests/hook_decision_exit_codes_15956_test.py",
             "repo_tests/hooks_path_override_15961_test.py",
             "repo_tests/install_and_code_sync_modes_19503_test.py",
@@ -106,7 +103,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
             "repo_tests/shell_lib_test.py",
             "repo_tests/slm_admin_password_one_home_19318_test.py",
             "repo_tests/slm_frontend_publish_contract_test.py",
-            "repo_tests/slm_frontend_shell_publish_test.py",
             "repo_tests/user_mode_values_19437_test.py",
         },
         "root-relative `*.sh` sweep; the matching files live outside the python filter's trees",

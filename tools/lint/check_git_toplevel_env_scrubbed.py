@@ -58,7 +58,7 @@ SCOPE, AND WHAT IS DELIBERATELY NOT SCOPED
 ------------------------------------------
 * **Python AND shell, two different scanners.** #15176 covered only ``.py``
   files, noting fourteen shell call sites as an unclosed gap; #15245 closed
-  it. Shell has no ``ast`` module available here, so ``.sh`` files are
+  it. Shell has no ``ast`` module available here, so shell scripts are
   scanned as text for ``rev-parse`` and ``--show-toplevel`` appearing
   together on one non-comment line (:func:`scan_shell`), rather than parsed.
   The shell fix is ``scripts/lib/git-root.sh``'s ``git_repo_root`` — the same

@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _check_harness import repo_root_or_exit  # noqa: E402
 from _comment_syntax import code_lines  # noqa: E402
-from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_paths  # noqa: E402
+from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_shell_scripts  # noqa: E402
 
 _FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*PORT):-([0-9]+)\}")
 _HOST_FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*HOST):-([^}$]+)\}")
@@ -147,7 +147,7 @@ def _library_defaults(text: str, ssot: dict[str, str]) -> list[str]:
 def _shell_files(root: Path) -> list[str]:
     """Tracked shell scripts, or die rather than scan nothing."""
     try:
-        return tracked_paths(root, "*.sh")
+        return tracked_shell_scripts(root)
     except EmptyEnumeration:
         sys.exit("FATAL: git ls-files listed no shell scripts — refusing to report clean on an empty scope")
     except GitEnumerationFailed as exc:

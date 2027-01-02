@@ -37,6 +37,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_shell_scripts
 
 #: `repo_root()`, never `__file__.parents[N]` -- #15925 pins one spelling so a
 #: guard cannot silently bind a different tree than the rest of the suite.
@@ -70,30 +71,30 @@ def _code_lines(path: pathlib.Path):
         yield line.lineno, line.text
 
 
-def _shell_files() -> list[pathlib.Path]:
-    found: list[pathlib.Path] = []
-    for d in _SCAN_DIRS:
-        base = _ROOT / d
-        if base.is_dir():
-            found.extend(sorted(base.rglob("*.sh")))
-    return found
+def _shell_files(base: pathlib.Path = _ROOT) -> list[pathlib.Path]:
+    """Tracked shell scripts under :data:`_SCAN_DIRS`, suffixed or not.
+
+    Narrower than the shared helper on purpose: this guard polices the tooling
+    directories, not the scripts of a deployed component.
+    """
+    try:
+        scripts = tracked_shell_scripts(base)
+    except EmptyEnumeration:
+        return []
+    return [base / rel for rel in scripts if rel.split("/", 1)[0] in _SCAN_DIRS]
 
 
 def _files_calling_git_repo_root(root: str | pathlib.Path | None = None) -> tuple[str, ...]:
-    """Every shell file that calls `git_repo_root`, relative to *root*."""
+    """Every scanned shell script that calls `git_repo_root`, relative to *root*."""
     base = pathlib.Path(root) if root else _ROOT
     hits: list[str] = []
-    for d in _SCAN_DIRS:
-        top = base / d
-        if not top.is_dir():
+    for path in _shell_files(base):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
             continue
-        for path in sorted(top.rglob("*.sh")):
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            if "git_repo_root" in text:
-                hits.append(str(path.relative_to(base)))
+        if "git_repo_root" in text:
+            hits.append(str(path.relative_to(base)))
     return tuple(hits)
 
 
