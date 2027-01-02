@@ -148,10 +148,14 @@ async def stop_connector_and_skill_schedulers(app: FastAPI, report: "_ShutdownRe
 
 
 async def drain_source_delete_cleanups(report: "_ShutdownReport") -> None:
-    """Let deleted code sources' cleanups finish while their stores are still up (#23514)."""
-    from api.codebase_analytics.source_service import drain_source_cleanups
+    """Codebase Analytics stops its scan and lets deleted sources' cleanups finish, stores still up (#14102, #23514)."""
 
-    await report.run("Source delete cleanup drain", drain_source_cleanups())
+    async def _stop() -> None:
+        from api.codebase_analytics.background_work import stop_background_work  # a failed import lands in the report
+
+        await stop_background_work()
+
+    await report.run("Codebase analytics background work stop", _stop())
 
 
 async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> None:

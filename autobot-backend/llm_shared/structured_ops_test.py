@@ -230,6 +230,83 @@ def test_extract_json_syntax_tier_still_raises_on_garbage() -> None:
         extract_json_object("still {not json")
 
 
+def test_extract_json_never_takes_another_block_for_a_broken_json_block() -> None:
+    from .json_utils import extract_json_object
+
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_object('```json\n{"a": \n```\nor\n```\n[]\n```')
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ('{"code": "```[1]```", "note": "line1\nline2"}', {"code": "```[1]```", "note": "line1\nline2"}),
+        ("{'code': '```[1]```'}", {"code": "```[1]```"}),
+        ('[null, "```[]```\n"]', [None, "```[]```\n"]),
+        ('[true, "```[]```\n"]', [True, "```[]```\n"]),
+        ('[false, "```[]```\n"]', [False, "```[]```\n"]),
+    ],
+)
+def test_extract_json_keeps_a_fence_inside_a_string_value(raw: str, expected: object) -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"code": "```[1]``` and then',
+        "{'code': '```[]``` and then",
+        '{"a": "say \\"hi\\" ```[1]``` and then',
+        '["it\'s", "```[1]``` and then',
+    ],
+)
+def test_extract_json_never_returns_the_block_inside_a_cut_off_string(raw: str) -> None:
+    from .json_utils import extract_json_object
+
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_object(raw)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        '[Note: pipe is 5" wide]',
+        '{Note: pipe is 5" wide}',
+        "[Note: 'draft]",
+        "[true story, 'draft]",
+        "[1] don't use the first one",
+        '{"note": "done"} and the rest:',
+        '{"note": "done"}\n[Note: \'draft]',
+        '{"note": ["a]", "b"]}, \'draft',
+    ],
+)
+def test_extract_json_takes_the_block_after_a_bracketed_note(prose: str) -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object(f'{prose}\n```json\n[{{"name": "a"}}]\n```') == [{"name": "a"}]
+
+
+@pytest.mark.parametrize(
+    "raw, value",
+    [
+        ("{\"a\": 'b'}", "b"),
+        ("{'a': \"it's\"}", "it's"),
+        (r"{'a': 'it\'s'}", "it's"),
+        ("{'a': 'say \"hi\"'}", 'say "hi"'),
+        ("{'a': 'say \"hi\", }'}", 'say "hi", }'),
+        ('{"a\': "x, }"}', "x, }"),
+        ("{\"a': 1}", 1),
+        ('{"a": "it\\\'s"}', "it's"),
+    ],
+)
+def test_extract_json_rewrites_single_quoted_strings_without_changing_their_text(raw: str, value: object) -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object(raw) == {"a": value}
+
+
 def test_repair_json_syntax_is_textual_only() -> None:
     from .json_utils import repair_json_syntax
 

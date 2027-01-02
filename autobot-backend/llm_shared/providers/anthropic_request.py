@@ -16,8 +16,8 @@ response in it.
 
 ``anthropic.py`` re-exports these names, so
 ``from llm_shared.providers.anthropic import _route_sampling_kwargs`` keeps
-resolving for its existing importers (``providers/vertexai.py``,
-``modern_ai_integration.py``, and the two sampling-kwargs test modules) —
+resolving for its existing importers (``providers/vertexai.py``
+and the two sampling-kwargs test modules) —
 the ``agent_loop/pre_action_verifier.py`` precedent, where the decision
 surface moved and the old module stayed a true re-export.
 """

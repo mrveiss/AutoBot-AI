@@ -787,7 +787,7 @@ class LLMService(LLMResponseCacheMixin):
         compressed_messages: List[Dict[str, str]] = []
         for msg in messages:
             content = msg.get("content")
-            if not content or len(content) < min_chars:
+            if not content or not isinstance(content, str) or len(content) < min_chars:
                 compressed_messages.append(msg)
                 continue
             try:
