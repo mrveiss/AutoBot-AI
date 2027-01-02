@@ -108825,6 +108825,8 @@ export interface operations {
             query: {
                 source_id: string;
                 declaration_type?: string | null;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;

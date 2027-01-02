@@ -230,3 +230,127 @@ async def test_a_caller_that_saw_another_state_gets_rows_read_after_it_asked():
 
     assert {row["written"] for row in (await later)["metadatas"]} == {"after"}
     assert (await earlier)["metadatas"][0]["written"] == "before"
+
+
+# --- rows kept for a slot, and what is worked out from them (#24627) ------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _nothing_kept():
+    chroma_shared_read._kept.clear()
+    yield
+    chroma_shared_read._kept.clear()
+
+
+def _open(collection_id="c1", fail_first=False):
+    collection = _Gated(collection_id, fail_first)
+    collection.release.set()
+    return collection
+
+
+def _kept_read(collection, slot="s1", seen=SEEN):
+    return read_rows_shared(collection, WHERE, seen=seen, keep_for=slot)
+
+
+@pytest.mark.asyncio
+async def test_kept_rows_answer_a_later_caller_that_saw_the_same_state():
+    collection = _open()
+    first = await _kept_read(collection)
+
+    assert await _kept_read(collection) is first
+    assert collection.offsets == ALL_PAGES
+
+
+@pytest.mark.asyncio
+async def test_kept_rows_never_answer_another_state_or_another_collection():
+    collection, rebuilt = _open("c1"), _open("c2")
+    await _kept_read(collection)
+    collection.written = "after"
+
+    newer = await _kept_read(collection, seen="run-2 completed")
+    await _kept_read(rebuilt, seen="run-2 completed")
+
+    assert newer["metadatas"][0]["written"] == "after"
+    assert collection.offsets == ALL_PAGES * 2 and rebuilt.offsets == ALL_PAGES
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_names_no_slot_is_not_given_kept_rows():
+    collection = _open()
+    await _kept_read(collection)
+    await read_rows_shared(collection, WHERE, seen=SEEN)
+
+    assert collection.offsets == ALL_PAGES * 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_is_not_kept():
+    collection = _open(fail_first=True)
+    with pytest.raises(ConnectionError):
+        await _kept_read(collection)
+
+    assert len((await _kept_read(collection))["ids"]) == ROWS
+
+
+@pytest.mark.asyncio
+async def test_dropping_a_slot_forgets_its_rows_and_leaves_the_other():
+    one, two = _open("c1"), _open("c2")
+    await _kept_read(one, "s1")
+    await _kept_read(two, "s2")
+
+    chroma_shared_read.drop_kept_rows("s1")
+    await _kept_read(one, "s1")
+    await _kept_read(two, "s2")
+
+    assert one.offsets == ALL_PAGES * 2 and two.offsets == ALL_PAGES
+
+
+@pytest.mark.asyncio
+async def test_a_read_still_running_when_its_slot_is_dropped_keeps_nothing():
+    collection = _Gated()
+    caller = asyncio.create_task(_kept_read(collection))
+    await asyncio.sleep(0)
+    assert await asyncio.to_thread(collection.entered.wait, 10)
+    chroma_shared_read.drop_kept_rows("s1")
+    collection.release.set()
+    await caller
+
+    assert "s1" not in chroma_shared_read._kept
+
+
+@pytest.mark.asyncio
+async def test_no_more_slots_are_kept_than_the_limit():
+    for number in range(chroma_shared_read.KEEP_SLOTS + 2):
+        await _kept_read(_open(f"c{number}"), f"s{number}")
+
+    assert len(chroma_shared_read._kept) == chroma_shared_read.KEEP_SLOTS
+
+
+@pytest.mark.asyncio
+async def test_overlapping_callers_work_something_out_once_and_off_the_loop():
+    rows = await read_rows_shared(_open(), WHERE, seen=SEEN)
+    threads = []
+
+    def work(read):
+        threads.append(threading.current_thread().name)
+        return len(read["ids"])
+
+    assert await asyncio.gather(rows.once("count", work), rows.once("count", work)) == [ROWS, ROWS]
+    assert await rows.once("count", work) == ROWS
+    assert len(threads) == 1 and threads[0].startswith("analytics_")
+
+
+@pytest.mark.asyncio
+async def test_work_that_failed_is_done_again():
+    rows = await read_rows_shared(_open(), WHERE, seen=SEEN)
+    attempts = []
+
+    def work(_read):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError("disk gone")
+        return "done"
+
+    with pytest.raises(OSError):
+        await rows.once("check", work)
+    assert await rows.once("check", work) == "done"

@@ -82,7 +82,9 @@ from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.code_generations import is_nameable, pointer_id, pointer_of
+from utils.io_executor import run_in_analytics_executor
 
+from .answer_timing import start_timing, timed
 from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT, _SUBPROCESS_PROGRESS_TIMEOUT
 from .run_marker import note_seen_run
 from .storage import get_run_collection_async
@@ -489,7 +491,8 @@ async def run_response_fields(source_id: str | None) -> dict:
     except Exception as exc:
         logger.warning("Run state unreadable for %s (#21003): %s", source_id, exc)
         run = None
-    note_seen_run(run)
+    completed = bool(run) and run["status"] == STATUS_COMPLETED
+    note_seen_run(run, (source_id or "") if completed else "")
     return run_fields(run)
 
 
@@ -498,13 +501,15 @@ def run_fields(run: dict | None) -> dict:
     return {"partial": bool(run and run["partial"]), "run": run}
 
 
-def with_run_state(handler):
+def with_run_state(handler, *, large: bool = False):
     """Route decorator: add ``partial`` and ``run`` to a handler that returns its body as a ``dict``.
 
     The fields are merged into the dict and the response is built once, so a large
     body is encoded once.  Anything else the handler returns (an error response, a
     redirect, a download) is passed through untouched, ``background`` included.
-    The handler must receive ``source_id`` (by name or by position).
+    The handler must receive ``source_id`` (by name or by position).  A ``large``
+    body (:data:`with_large_run_state`) is encoded in the analytics pool, and the
+    request's time is logged by its parts (#24627).
 
     The run state is read BEFORE the handler reads the findings.  This closes one
     race: a run records ``completed`` only after its last write, so when a run
@@ -521,6 +526,8 @@ def with_run_state(handler):
     async def wrapper(*args, **kwargs):
         source_id = signature.bind_partial(*args, **kwargs).arguments.get("source_id")
         fields = await run_response_fields(source_id)
+        if large:
+            return await _answer_large(handler, args, kwargs, fields)
         result = await handler(*args, **kwargs)
         if not isinstance(result, dict):
             return result
@@ -528,6 +535,22 @@ def with_run_state(handler):
 
     wrapper.labels_run_state = True  # functools.wraps in the outer decorators carries it to the route
     return wrapper
+
+
+async def _answer_large(handler, args: tuple, kwargs: dict, fields: dict):
+    """The handler's body with the run fields, encoded off the event loop and timed."""
+    timing = start_timing()
+    try:
+        result = await handler(*args, **kwargs)
+        if not isinstance(result, dict):
+            return result
+        with timed("encode"):
+            return await run_in_analytics_executor(JSONResponse, {**result, **fields})
+    finally:
+        timing.log(handler.__name__)
+
+
+with_large_run_state = functools.partial(with_run_state, large=True)
 
 
 def partial_report_banner(run: dict | None) -> str:

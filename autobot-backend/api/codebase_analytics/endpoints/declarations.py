@@ -7,22 +7,28 @@ Code declarations endpoints
 """
 
 import asyncio
+from collections import Counter
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from utils.io_executor import run_in_analytics_executor
 
-from ..run_marker import read_rows_as_seen
-from ..run_status import with_run_state
+from ..answer_timing import note_rows, timed
+from ..run_marker import read_rows_as_seen, seen_run_marker
+from ..run_status import with_large_run_state
 from ..storage import get_code_collection
 from .store_state import index_state, store_unavailable
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+#: The most declarations one page can ask for.
+DECLARATIONS_PAGE_MAX = 1000
 
 
 def _declaration_filter(source_id: str) -> dict:
@@ -44,9 +50,19 @@ def _declaration_from_metadata(metadata: dict) -> dict:
     }
 
 
-def _declarations_from_rows(rows) -> list:
-    """Every stored row as the panel reads it."""
-    return [_declaration_from_metadata(m) for m in rows]
+def _line_of(metadata: dict) -> int:
+    return int(metadata.get("start_line", 0)) if metadata.get("start_line") else 0
+
+
+def _declaration_order(metadata: dict) -> tuple:
+    """A total order, so a page never repeats or skips a row of the page before it."""
+    return (metadata.get("file_path", ""), _line_of(metadata), metadata.get("name", ""), metadata.get("type", ""))
+
+
+def _ordered_declarations(results) -> tuple:
+    """The stored rows of one read in their order, and how many there are of each type."""
+    rows = sorted(results.get("metadatas", ()), key=_declaration_order)
+    return rows, Counter(row.get("type", "") for row in rows)
 
 
 async def _query_chromadb_declarations(code_collection, source_id: str) -> tuple:
@@ -56,28 +72,35 @@ async def _query_chromadb_declarations(code_collection, source_id: str) -> tuple
     as an empty list, which the panel could not tell from "nothing declared".
 
     Returns:
-        Tuple of (declarations_list, storage_type_str)
+        Tuple of (rows of the read, storage_type_str)
     """
-    results = await read_rows_as_seen(code_collection, _declaration_filter(source_id))
-    all_declarations = await run_in_analytics_executor(_declarations_from_rows, results.get("metadatas", []))
-    logger.info("Retrieved %s declarations from ChromaDB", len(all_declarations))
-    return all_declarations, "chromadb"
+    with timed("read"):
+        results = await read_rows_as_seen(code_collection, _declaration_filter(source_id))
+    note_rows(len(results.get("metadatas", ())))
+    logger.info("Retrieved %s declarations from ChromaDB", len(results.get("metadatas", ())))
+    return results, "chromadb"
 
 
-def _build_declarations_response(all_declarations: list, storage_type: str, state: dict | None = None) -> dict:
-    """Helper for get_code_declarations. Count types, sort, and build response dict. Ref: #1088."""
-    functions = sum(1 for d in all_declarations if d.get("type") == "function")
-    classes = sum(1 for d in all_declarations if d.get("type") == "class")
-    variables = sum(1 for d in all_declarations if d.get("type") == "variable")
-    all_declarations.sort(key=lambda x: x.get("usage_count", 0), reverse=True)
+def _page_of(rows: list, declaration_type: str | None, limit: int | None, offset: int) -> dict:
+    """The asked-for declarations, and the offset of the next page (``None``: this is the last)."""
+    if declaration_type:
+        rows = [row for row in rows if row.get("type") == declaration_type]
+    end = len(rows) if limit is None else offset + limit
+    page = [_declaration_from_metadata(row) for row in rows[offset:end]]
+    return {"declarations": page, "returned_count": len(page), "next_offset": end if end < len(rows) else None}
+
+
+def _build_declarations_response(
+    ordered: tuple, storage_type: str, declaration_type: str | None, limit: int | None, offset: int
+) -> dict:
+    """The response body; the totals are the source's, whatever part of the list was asked for."""
+    rows, counts = ordered
     return {
-        "status": "success",
-        **(state or {}),
-        "declarations": all_declarations,
-        "total_count": len(all_declarations),
-        "functions": functions,
-        "classes": classes,
-        "variables": variables,
+        **_page_of(rows, declaration_type, limit, offset),
+        "total_count": len(rows),
+        "functions": counts["function"],
+        "classes": counts["class"],
+        "variables": counts["variable"],
         "storage_type": storage_type,
     }
 
@@ -89,20 +112,31 @@ def _build_declarations_response(all_declarations: list, storage_type: str, stat
     operation="get_code_declarations",
     error_code_prefix="CODEBASE",
 )
-@with_run_state
+@with_large_run_state
 async def get_code_declarations(
     source_id: SourceIdQuery,
     declaration_type: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=DECLARATIONS_PAGE_MAX)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    """Get code declarations (#1710: per-source filtering)."""
+    """Get code declarations (#1710: per-source filtering).
+
+    Without ``limit`` the list is complete. With it, ``next_offset`` asks for the next page; pages
+    belong together while ``run_marker`` stays the same.
+    """
     code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         logger.error("declarations: the code index store could not be opened")
         raise store_unavailable()
     try:
-        all_declarations, storage_type = await _query_chromadb_declarations(code_collection, source_id)
-        state = await asyncio.to_thread(index_state, code_collection, source_id, bool(all_declarations))
+        results, storage_type = await _query_chromadb_declarations(code_collection, source_id)
+        with timed("work"):
+            ordered = await results.once("declarations", _ordered_declarations)
+            body = await run_in_analytics_executor(
+                _build_declarations_response, ordered, storage_type, declaration_type, limit, offset
+            )
+        state = await asyncio.to_thread(index_state, code_collection, source_id, bool(body["total_count"]))
     except Exception as store_error:
         logger.error("declarations: the code index store read failed: %s", store_error)
         raise store_unavailable() from store_error
-    return {**_build_declarations_response(all_declarations, storage_type, state), "source_id": source_id}
+    return {**body, **state, "run_marker": seen_run_marker(), "source_id": source_id}

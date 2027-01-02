@@ -11,7 +11,13 @@ only the await on it.  :func:`read_rows_shared` therefore
 * lets callers that ask for the same collection and ``where`` filter, having seen the same
   state of it, while a read runs share that read;
 * stops the read before its next page once every caller has stopped waiting;
-* keeps nothing: a finished read, failed or not, is gone, and the next caller reads again.
+* keeps nothing, unless the caller names a slot in ``keep_for`` (#24627): then the rows of
+  that read stay, one read per slot, for ``KEEP_SECONDS`` at most and ``KEEP_SLOTS`` slots at
+  most, and answer a caller with the same collection, filter and ``seen``.  A failed or
+  stopped read is never kept.  A caller names a slot only when ``seen`` says the rows are
+  finished.  :func:`drop_kept_rows` empties a slot.  Each worker process keeps its own;
+* returns :class:`SharedRows`, whose :meth:`SharedRows.once` also shares what is worked out
+  from the rows.
 
 The caller does its access checks before calling.  The ``where`` filter is part of the
 key, so callers whose filters differ never share a read.  So is ``seen``, the caller's
@@ -28,47 +34,86 @@ import json
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType, SimpleNamespace
-from typing import Any, Mapping
+from typing import Any, Callable, Hashable, Iterator, Mapping
 
+from cachetools import TTLCache
+
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.single_flight import SingleFlight
 from utils.cancel_tokens import raise_if_cancelled
 from utils.chromadb_client import get_all_paginated
 from utils.io_executor import run_in_analytics_executor
 
-
-@dataclass
-class _Audience:
-    """Who waits for one running read, and the token that stops it."""
-
-    stop: threading.Event
-    waiting: int = 0
+#: How long the rows of a finished read stay for their slot, and how many slots are kept.
+KEEP_SECONDS = env_float_clamped("AUTOBOT_SHARED_ROWS_KEEP_SECONDS", 300.0, 1.0, 3600.0)
+KEEP_SLOTS = env_int_clamped("AUTOBOT_SHARED_ROWS_KEEP_SLOTS", 2, 1, 16)
 
 
-_flight: SingleFlight[tuple[str, str, str], Mapping[str, tuple]] = SingleFlight()
-_audiences: dict[asyncio.Task, _Audience] = {}
+class SharedRows(Mapping[str, tuple]):
+    """The rows of one read, read-only, and what was worked out from them."""
 
-
-def _read_only(rows: Mapping[str, list]) -> Mapping[str, tuple]:
-    """The result as every waiter gets it: no waiter can change what another reads."""
-    return MappingProxyType(
-        {
+    def __init__(self, rows: Mapping[str, list]) -> None:
+        self._rows = {
             field: tuple(MappingProxyType(value) if isinstance(value, dict) else value for value in values)
             for field, values in rows.items()
         }
-    )
+        self._derived: dict[Hashable, Any] = {}
+        self._working: SingleFlight[Hashable, None] = SingleFlight()
+
+    def __getitem__(self, field: str) -> tuple:
+        return self._rows[field]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._rows)
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    async def once(self, key: Hashable, work: Callable[..., Any], *args: Any) -> Any:
+        """``work(self, *args)`` in the analytics pool, once for these rows and *key*; a failure is not kept."""
+        if key not in self._derived:
+            await self._working.run(key, functools.partial(self._derive, key, work, args))
+        return self._derived[key]
+
+    async def _derive(self, key: Hashable, work: Callable[..., Any], args: tuple) -> None:
+        self._derived[key] = await run_in_analytics_executor(work, self, *args)
 
 
-def _read_all(collection: Any, where: dict, stop: threading.Event) -> Mapping[str, tuple]:
+@dataclass
+class _Audience:
+    """Who waits for one running read, the token that stops it, and the slot its rows go to."""
+
+    stop: threading.Event
+    waiting: int = 0
+    keep_for: str | None = None
+
+
+_Key = tuple[str, str, str]
+_flight: SingleFlight[_Key, SharedRows] = SingleFlight()
+_audiences: dict[asyncio.Task, _Audience] = {}
+_kept: TTLCache[str, tuple[_Key, SharedRows]] = TTLCache(maxsize=KEEP_SLOTS, ttl=KEEP_SECONDS)
+
+
+def _read_all(collection: Any, where: dict, stop: threading.Event) -> SharedRows:
     """The blocking read; ``stop`` is looked at before each page."""
 
     def _page(limit: int, offset: int, **query: Any) -> Mapping[str, Any]:
         raise_if_cancelled(stop, what="collection read")
         return collection.get(limit=limit, offset=offset, **query)
 
-    return _read_only(get_all_paginated(SimpleNamespace(get=_page), where=where, include=["metadatas"]))
+    return SharedRows(get_all_paginated(SimpleNamespace(get=_page), where=where, include=["metadatas"]))
 
 
-def _start(key: tuple[str, str, str], collection: Any, where: dict) -> asyncio.Task:
+def _finish(key: _Key, task: asyncio.Task) -> None:
+    """A read has ended; keep its rows when a caller named a slot for them."""
+    audience = _audiences.pop(task)
+    if audience.keep_for is None or task.cancelled() or task.exception() is not None:
+        return
+    _kept[audience.keep_for] = (key, task.result())
+    task.get_loop().call_later(KEEP_SECONDS, _kept.expire)  # frees the rows when no later call does
+
+
+def _start(key: _Key, collection: Any, where: dict) -> asyncio.Task:
     """The running read for *key*, or a new one with its own audience."""
     if task := _flight.live(key):
         return task
@@ -76,11 +121,11 @@ def _start(key: tuple[str, str, str], collection: Any, where: dict) -> asyncio.T
     read = functools.partial(run_in_analytics_executor, _read_all, collection, where, stop)
     task = _flight.start(key, read)
     _audiences[task] = _Audience(stop)
-    task.add_done_callback(_audiences.pop)
+    task.add_done_callback(functools.partial(_finish, key))
     return task
 
 
-def _leave(key: tuple[str, str, str], task: asyncio.Task, audience: _Audience) -> None:
+def _leave(key: _Key, task: asyncio.Task, audience: _Audience) -> None:
     """One waiter is gone; the last one to leave an unfinished read stops it."""
     audience.waiting -= 1
     if audience.waiting or task.done():
@@ -90,16 +135,21 @@ def _leave(key: tuple[str, str, str], task: asyncio.Task, audience: _Audience) -
         _flight.forget(key)  # a later caller must not join a read that is stopping
 
 
-async def read_rows_shared(collection: Any, where: dict, *, seen: str) -> Mapping[str, tuple]:
+async def read_rows_shared(collection: Any, where: dict, *, seen: str, keep_for: str | None = None) -> SharedRows:
     """Every ``metadatas`` row of *collection* that matches *where*, with its ``ids``; read-only.
 
     *seen* is the state of the stored rows as the caller saw it; another state, another read.
+    *keep_for* names the slot that keeps the rows, for a state in which they are finished.
     """
     # The store's id is the same on every handle of one collection; without one, only this handle.
-    identity = str(getattr(collection, "id", None) or id(collection))
-    key = (identity, json.dumps(where, sort_keys=True), seen)
+    store_id = getattr(collection, "id", None)
+    key = (str(store_id or id(collection)), json.dumps(where, sort_keys=True), seen)
+    slot = keep_for if store_id else None  # an object's id() can be reused once it is gone
+    if slot is not None and (kept := _kept.get(slot)) and kept[0] == key:
+        return kept[1]
     task = _start(key, collection, where)
     audience = _audiences[task]
+    audience.keep_for = slot or audience.keep_for
     audience.waiting += 1
     try:
         await _flight.wait(task)
@@ -108,4 +158,12 @@ async def read_rows_shared(collection: Any, where: dict, *, seen: str) -> Mappin
         _leave(key, task, audience)
 
 
-__all__ = ["read_rows_shared"]
+def drop_kept_rows(slot: str) -> None:
+    """Forget what *slot* keeps, and keep nothing of a read for it that still runs."""
+    _kept.pop(slot, None)
+    for audience in _audiences.values():
+        if audience.keep_for == slot:
+            audience.keep_for = None
+
+
+__all__ = ["SharedRows", "drop_kept_rows", "read_rows_shared"]
