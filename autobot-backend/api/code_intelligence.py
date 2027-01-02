@@ -954,6 +954,14 @@ async def analyze_redis_usage_endpoint(
         raise_internal_error("Redis analysis failed")
 
 
+async def _judged_file_findings(analyzer: Any, file_path: str) -> list:
+    """One file's findings. A file not read or parsed is refused: an empty answer would read as clean (#24524)."""
+    results = await asyncio.to_thread(analyzer.analyze_file, file_path)
+    if getattr(results, "files_not_analysed", 0):
+        raise_invalid_input("file_path", "the file could not be read as Python, so it was not judged")
+    return results
+
+
 @router.post("/redis/scan-file", response_model=DataResponse[RedisScanFileResultResponse])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -976,10 +984,8 @@ async def scan_redis_file(
     if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python (.py) files are supported")
 
+    results = await _judged_file_findings(RedisOptimizer(), file_path)
     try:
-        optimizer = RedisOptimizer()
-        results = await asyncio.to_thread(optimizer.analyze_file, file_path)
-
         return JSONResponse(
             status_code=200,
             content={
@@ -1201,17 +1207,11 @@ async def security_scan_file(
     if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
+    results = await _judged_file_findings(SecurityAnalyzer(), file_path)
     try:
-        analyzer = SecurityAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
-
-        # Group by vulnerability type
-        by_type = {}
+        by_type: Dict[str, list] = {}  # by vulnerability type
         for result in results:
-            vtype = result.vulnerability_type.value
-            if vtype not in by_type:
-                by_type[vtype] = []
-            by_type[vtype].append(result.to_dict())
+            by_type.setdefault(result.vulnerability_type.value, []).append(result.to_dict())
 
         return JSONResponse(
             status_code=200,
@@ -1442,17 +1442,11 @@ async def performance_scan_file(
     if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
+    results = await _judged_file_findings(PerformanceAnalyzer(), file_path)
     try:
-        analyzer = PerformanceAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
-
-        # Group by issue type
-        by_type = {}
+        by_type: Dict[str, list] = {}  # by issue type
         for result in results:
-            itype = result.issue_type.value
-            if itype not in by_type:
-                by_type[itype] = []
-            by_type[itype].append(result.to_dict())
+            by_type.setdefault(result.issue_type.value, []).append(result.to_dict())
 
         return JSONResponse(
             status_code=200,
