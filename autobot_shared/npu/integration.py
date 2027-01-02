@@ -31,10 +31,10 @@ import yaml
 if TYPE_CHECKING:  # backend-only type, annotation-only usage
     from utils.service_client import ServiceHTTPClient
 
+import autobot_shared.npu.worker_requests as wire
 from autobot_shared.egress_allowlist import register_internal_origin_source
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.npu import worker_requests as wire
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults
 
