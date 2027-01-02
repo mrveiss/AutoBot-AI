@@ -1,0 +1,78 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Whether the running Prometheus loaded the alert rules. Run after prometheus_rules.yml, by the same two callers.
+---
+
+# #14531: everything above proves the rule FILES were found, copied and pointed
+# at by the config. None of it proves the running Prometheus read any of them.
+# The deployed host carried `rule_files: []` and 0 loaded rules for four months
+# while every task here reported changed/ok — so no alert could fire, and an
+# alerting stack with no rules is indistinguishable from a fleet in perfect
+# health. Both produce silence.
+#
+# Ask the server what it actually loaded, after the restart it needed.
+- name: "Prometheus | Apply the pending restart before verifying what loaded (#14531)"
+  ansible.builtin.meta: flush_handlers
+
+# A run that changes no file restarts nothing, and the files may never have been read: a run without restarts, or
+# one cut off before its handlers, put them there. So every run that may restart has the server read them again.
+# SIGHUP to the main process: a host holds the unit of its install time, which may have no ExecReload. Only once
+# it is ready: a server that is still starting has no handler for the signal yet, and dies of it.
+- name: "Prometheus | Wait until the server is ready for a reload (#13767)"
+  ansible.builtin.uri:
+    url: "http://{{ monitoring_local_host }}:{{ prometheus_port }}/-/ready"
+  register: _prometheus_ready
+  retries: "{{ prometheus_rules_check_retries | default(12) }}"
+  delay: "{{ prometheus_rules_check_delay | default(5) }}"
+  until: _prometheus_ready.status | default(0) == 200
+  changed_when: false
+  when: autobot_restart_services | default(true) | bool
+
+- name: "Prometheus | Have the running server read its config and rules again (#13767)"
+  ansible.builtin.command:
+    argv: [systemctl, kill, --kill-who=main, --signal=HUP, prometheus]
+  changed_when: false
+  when: autobot_restart_services | default(true) | bool
+
+# The reload takes a moment, so the query is repeated until the rules are there. Where they are required, running
+# out of attempts is left to the assert below, which says what it means.
+- name: "Prometheus | Ask the running server which rules it loaded (#14531)"
+  ansible.builtin.uri:
+    url: "http://{{ monitoring_local_host }}:{{ prometheus_port }}/api/v1/rules"
+    return_content: true
+  register: _prometheus_loaded_rules
+  retries: "{{ prometheus_rules_check_retries | default(12) }}"
+  delay: "{{ prometheus_rules_check_delay | default(5) }}"
+  until: >-
+    _prometheus_loaded_rules.status | default(0) == 200 and
+    (not prometheus_alert_rules_required | bool or
+    (((_prometheus_loaded_rules.json | default({})).data | default({})).groups | default([])
+    | map(attribute='rules', default=[]) | map('length') | sum) > 0)
+  ignore_errors: "{{ prometheus_alert_rules_required | bool }}"
+  changed_when: false
+
+- name: "Prometheus | Assert the rules reached the server, not just the disk (#14531)"
+  # Counts RULES, not groups. A group that parsed but contained nothing would
+  # satisfy a groups-only check while alerting on nothing — the same shape as
+  # the rule files existing on disk and never being read.
+  ansible.builtin.assert:
+    that:
+      - >-
+        (((_prometheus_loaded_rules.json | default({})).data | default({})).groups | default([])
+         | map(attribute='rules', default=[]) | map('length') | sum) > 0
+    fail_msg: >-
+      Prometheus did not answer, or has loaded 0 alert rules. The files under
+      {{ prometheus_config_dir }}/rules were installed and rule_files points at
+      them, so the gap is between the config and the server — check that
+      rule_files is not [] in the rendered prometheus.yml, and that the server
+      restarted after the config changed. Until this passes, no alert on this
+      host can fire and nothing else reports that (#14531).
+    success_msg: >-
+      Prometheus loaded
+      {{ _prometheus_loaded_rules.json.data.groups | default([])
+         | map(attribute='rules', default=[]) | map('length') | sum }} alert rule(s)
+      in {{ _prometheus_loaded_rules.json.data.groups | default([]) | length }} group(s).
+  when: prometheus_alert_rules_required | bool
