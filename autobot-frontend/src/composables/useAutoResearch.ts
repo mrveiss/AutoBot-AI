@@ -87,6 +87,7 @@ export interface ApprovalMetrics {
 /** A pending `autoresearch` row of the approval record, as the experiment views need it (#13421). */
 export interface ApprovalRequest {
   id: string
+  session_id: string
   experiment_id: string
   risk_tier?: RiskTier
   metrics?: ApprovalMetrics
@@ -95,9 +96,14 @@ export interface ApprovalRequest {
 type ApprovalRow = components['schemas']['ApprovalGateResponse']
 
 function toApprovalRequest(row: ApprovalRow): ApprovalRequest {
-  const context = (row.context ?? {}) as { experiment_id?: string; details?: { metrics?: ApprovalMetrics } }
+  const context = (row.context ?? {}) as {
+    session_id?: string
+    experiment_id?: string
+    details?: { metrics?: ApprovalMetrics }
+  }
   return {
     id: row.id,
+    session_id: context.session_id ?? '',
     experiment_id: context.experiment_id ?? '',
     risk_tier: row.risk_tier ?? undefined,
     metrics: context.details?.metrics,
@@ -237,8 +243,15 @@ export function useAutoResearch() {
 
   // --- Approvals ---
 
+  let approvalReads = 0
+  let appliedApprovalRead = 0
+
+  /** An answer older than one already shown is dropped, so a slow poll cannot bring back a decided card. */
   async function fetchPendingApprovals(): Promise<void> {
+    const read = ++approvalReads
     const rows = await api.get<ApprovalRow[]>(`${getApiBase()}/approval-gates/pending?source=autoresearch`)
+    if (read < appliedApprovalRead) return
+    appliedApprovalRead = read
     pendingApprovals.value = rows.map(toApprovalRequest)
   }
 

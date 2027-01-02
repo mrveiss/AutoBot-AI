@@ -33,7 +33,13 @@ from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from services.approval_gate_service import ApprovalGateService
-from skills.approval_rows import find_skill_record, pending_skill_approvals, skill_has_approved_record
+from skills.approval_rows import (
+    HUB_REQUESTER,
+    find_skill_record,
+    pending_skill_approvals,
+    skill_record_decisions,
+    skill_record_id,
+)
 from skills.db import skills_session_context
 from skills.generator import SkillGenerator
 from skills.models import (
@@ -54,6 +60,8 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 _GOVERNANCE_SINGLETON_ID = 1
 #: An approved row of the older ``skill_approvals`` table still allows its promotion.
 _STATUS_APPROVED = "approved"
+_STATUS_REJECTED = "rejected"
+_STATUS_PENDING = "pending"
 
 
 async def _get_skill_draft(session: AsyncSession, skill_id: str) -> SkillPackage:
@@ -66,13 +74,27 @@ async def _get_skill_draft(session: AsyncSession, skill_id: str) -> SkillPackage
 
 
 async def _is_approved(session: AsyncSession, db: AsyncSession, skill_id: str) -> bool:
-    """Whether the approval record, or an older row in the skills store, approves this skill."""
-    if await skill_has_approved_record(db, skill_id):
-        return True
-    older = await session.scalar(
-        select(SkillApproval).where(SkillApproval.skill_id == skill_id).where(SkillApproval.status == _STATUS_APPROVED)
+    """Whether a promotion request for this skill is approved and neither store holds a rejection of it."""
+    approved, rejected = await skill_record_decisions(db, skill_id)
+    older = await session.execute(
+        select(SkillApproval)
+        .where(SkillApproval.skill_id == skill_id)
+        .where(SkillApproval.requested_by != HUB_REQUESTER)
     )
-    return older is not None
+    for row in older.scalars():
+        if row.status == _STATUS_APPROVED:
+            approved.add(skill_record_id(row.id))
+        elif row.status == _STATUS_REJECTED:
+            rejected.add(skill_record_id(row.id))
+    return bool(approved - rejected)
+
+
+async def _refuse_if_decided_in_older_store(record_id: str) -> None:
+    """409 when the older row this record row is a copy of is no longer pending: that decision stands."""
+    async with skills_session_context() as session:
+        older = await session.get(SkillApproval, record_id)
+    if older is not None and older.status != _STATUS_PENDING:
+        raise fixed_refusal(status.HTTP_409_CONFLICT)
 
 
 def _governance_default() -> Dict[str, Any]:
@@ -260,6 +282,7 @@ async def decide_approval(
     record = await find_skill_record(db, approval_id)
     if record is None:
         raise HTTPException(status_code=404, detail=f"Approval {approval_id} not found")
+    await _refuse_if_decided_in_older_store(str(record.id))
     service = ApprovalGateService(db)
     decide = service.approve if body.approved else service.reject
     try:

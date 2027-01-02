@@ -26,6 +26,7 @@ from models.approval import Approval
 from services.approval_gate_service import ApprovalGateService
 from skills import approval_rows
 from skills.governance import GovernanceEngine
+from skills.hub import SkillHub
 from skills.models import GovernanceMode, SkillApproval, SkillPackage, SkillsBase, SkillState
 from tests.conftest import load_real_auth_middleware
 from tests.migrations.conftest import requires_postgres, run_alembic
@@ -97,8 +98,8 @@ async def _rows(maker) -> list:
         return list((await session.execute(select(Approval))).scalars().all())
 
 
-async def _older_row(skill_id="skill-old", state="pending") -> str:
-    row = SkillApproval(id=str(uuid.uuid4()), skill_id=skill_id, requested_by="hub", reason="r", status=state)
+async def _older_row(skill_id="skill-old", state="pending", requested_by="autobot-self") -> str:
+    row = SkillApproval(id=str(uuid.uuid4()), skill_id=skill_id, requested_by=requested_by, reason="r", status=state)
     async with skills_db.skills_session_context() as session:
         session.add(row)
     return row.id
@@ -203,16 +204,83 @@ async def test_two_copies_that_both_miss_the_row_still_make_one(env, monkeypatch
     _, maker, _, _ = env
     await _older_row()
     await approval_rows.copy_pending_skill_approvals()
-    seen = approval_rows._is_recorded
-    answers = iter([False])
+    seen = approval_rows._ids_in_record
+    answers = iter([set()])
 
-    async def _stale_first(approval_id):
-        return next(answers, None) is None and await seen(approval_id)
+    async def _stale_first(db, ids):
+        stale = next(answers, None)
+        return await seen(db, ids) if stale is None else stale
 
-    monkeypatch.setattr(approval_rows, "_is_recorded", _stale_first)
+    monkeypatch.setattr(approval_rows, "_ids_in_record", _stale_first)
 
     assert await approval_rows.copy_pending_skill_approvals() == 0
     assert len(await _rows(maker)) == 1
+
+
+async def test_a_later_start_creates_nothing_for_rows_already_in_the_record(env, monkeypatch):
+    await _older_row()
+    await _older_row("skill-done", "approved")
+    await approval_rows.copy_pending_skill_approvals()
+    create = AsyncMock()
+    monkeypatch.setattr(ApprovalGateService, "create_approval", create)
+    withdraw = AsyncMock()
+    monkeypatch.setattr(ApprovalGateService, "withdraw", withdraw)
+
+    assert await approval_rows.copy_pending_skill_approvals() == 0
+
+    create.assert_not_awaited()
+    withdraw.assert_not_awaited()
+
+
+async def _set_older(older_id: str, state: str) -> None:
+    async with skills_db.skills_session_context() as session:
+        (await session.get(SkillApproval, older_id)).status = state
+
+
+@pytest.mark.parametrize("state", ["rejected", "approved"])
+async def test_a_copy_whose_older_row_is_decided_takes_no_other_decision(env, state):
+    client, maker, _, _ = env
+    older_id = await _older_row()
+    await approval_rows.copy_pending_skill_approvals()
+    await _set_older(older_id, state)
+
+    assert (await _decide(client, older_id, state == "rejected")).status_code == 409
+    assert (await _rows(maker))[0].status == "pending"
+
+
+@pytest.mark.parametrize("rejected_in", ["record", "older table"])
+async def test_a_rejection_of_the_same_request_in_either_store_blocks_promotion(env, monkeypatch, rejected_in):
+    client, _, _, _ = env
+    promote = AsyncMock(return_value="skills/builtin/skill-1")
+    monkeypatch.setattr(skill_routes.SkillPromoter, "promote", promote)
+    await _draft("skill-1")
+    older_id = await _older_row("skill-1")
+    await approval_rows.copy_pending_skill_approvals()
+    assert (await _decide(client, older_id, rejected_in == "older table")).status_code == 200
+    await _set_older(older_id, "approved" if rejected_in == "record" else "rejected")
+
+    assert (await client.post(f"{_BASE}/drafts/skill-1/promote")).status_code == 403
+    promote.assert_not_awaited()
+
+
+@pytest.mark.parametrize("approved_in", ["record", "older table"])
+async def test_an_approved_hub_install_request_promotes_no_draft(env, monkeypatch, approved_in):
+    client, maker, _, _ = env
+    monkeypatch.setattr(skill_routes.SkillPromoter, "promote", AsyncMock(return_value="p"))
+    community = SkillHub(hub_url="")
+    monkeypatch.setattr(community, "_find_entry", AsyncMock(return_value={"id": "reg-1", "name": "demo"}))
+    await _draft("demo")
+
+    if approved_in == "record":
+        with pytest.raises(PermissionError):
+            await community.install("reg-1")
+        (row,) = await _rows(maker)
+        assert row.context["skill_id"] == "demo"
+        assert (await _decide(client, str(row.id), True)).status_code == 200
+    else:
+        await _older_row("demo", "approved", requested_by="hub")
+
+    assert (await client.post(f"{_BASE}/drafts/demo/promote")).status_code == 403
 
 
 @pytest.mark.parametrize("approved_in", ["record", "older table"])

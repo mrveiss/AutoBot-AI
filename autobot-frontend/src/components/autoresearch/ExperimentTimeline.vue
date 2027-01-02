@@ -34,8 +34,11 @@ const sortedExperiments = computed(() =>
 
 const formatTime = createDateFormatter({ unit: 'seconds' })
 
-function getApproval(experimentId: string) {
-  return props.pendingApprovals.find((a) => a.experiment_id === experimentId)
+/** The newest pending request (the list is newest first) of this experiment in its own session. */
+function getApproval(experiment: Experiment) {
+  return props.pendingApprovals.find(
+    (a) => a.experiment_id === experiment.id && experiment.tags.includes(`session:${a.session_id}`),
+  )
 }
 </script>
 
@@ -79,13 +82,13 @@ function getApproval(experimentId: string) {
 
       <!-- Inline approval card -->
       <ApprovalCard
-        v-if="getApproval(exp.id)"
+        v-if="getApproval(exp)"
         :approval="{
-          id: getApproval(exp.id)!.id,
-          riskTier: getApproval(exp.id)!.risk_tier,
-          metrics: getApproval(exp.id)!.metrics,
+          id: getApproval(exp)!.id,
+          riskTier: getApproval(exp)!.risk_tier,
+          metrics: getApproval(exp)!.metrics,
         }"
-        :deciding="decidingIds?.has(getApproval(exp.id)!.id)"
+        :deciding="decidingIds?.has(getApproval(exp)!.id)"
         class="mt-3"
         @approve="(id: string) => emit('approve', id)"
         @reject="(id: string) => emit('reject', id)"

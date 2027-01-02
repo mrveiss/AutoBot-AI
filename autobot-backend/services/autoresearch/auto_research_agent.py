@@ -53,7 +53,7 @@ from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 from services.plateau_detector import plateau_reached
 from services.web_search_privacy import outbound_query
 
-from .approval_gate import ApprovalGate
+from .approval_gate import ApprovalGate, settle_held_experiment
 from .config import AutoResearchConfig
 from .hypothesis_helpers import _extract_themes, _summarise_prior_results, _themes_to_hyperparams
 from .models import Experiment, ExperimentResult, HyperParams
@@ -640,41 +640,44 @@ class AutoResearchAgent(AsyncRedisClientMixin):
 
         # 4. Checkpoint: draft conclusions — let the user review the hypothesis
         if self.config.checkpoints_enabled:
-            result = await self._pause_at_checkpoint(
-                session=session,
-                cp_type=ResearchCheckpointType.DRAFT_CONCLUSIONS,
-                context={
-                    "iteration": iteration,
-                    "hypothesis": hypothesis.to_dict(),
-                    "description": "Review the hypothesis before running the experiment.",
-                },
-            )
-            if result.decision == CheckpointDecision.CANCELLED:
-                session.status = SessionStatus.CANCELLED
+            hypothesis = await self._review_hypothesis(session, iteration, hypothesis)
+            if hypothesis is None:
                 return
-            if result.decision == CheckpointDecision.REDIRECT and result.redirect_instructions:
-                hypothesis = ResearchHypothesis(
-                    statement=(f"[User override: {result.redirect_instructions}] " f"{hypothesis.statement}"),
-                    rationale=hypothesis.rationale,
-                    suggested_hyperparams=hypothesis.suggested_hyperparams,
-                    tags=hypothesis.tags,
-                )
-                # Update the hypothesis already appended to the session
-                session.hypotheses[-1] = hypothesis
 
         # 5. Run experiment
         experiment = self._build_experiment(hypothesis, session)
-        experiment = await self._run_experiment(experiment)
+        experiment = await self._run_experiment(experiment, approval_threshold_pct)
 
         # 6. Evaluate
         metrics = self._evaluate_results(experiment)
         session.results.append(metrics)
 
         # 7. Approval gate for significant improvements
-        if metrics.improved and self.approval_gate.check_approval_needed(
-            metrics.improvement_pct, approval_threshold_pct
-        ):
+        if self._needs_approval(metrics, approval_threshold_pct):
             await self._handle_approval_gate(session, experiment, metrics)
+
+    async def _review_hypothesis(
+        self, session: ExperimentSession, iteration: int, hypothesis: ResearchHypothesis
+    ) -> ResearchHypothesis | None:
+        """Pause for a review of *hypothesis*; None when the session was cancelled there."""
+        result = await self._pause_at_checkpoint(
+            session=session,
+            cp_type=ResearchCheckpointType.DRAFT_CONCLUSIONS,
+            context={
+                "iteration": iteration,
+                "hypothesis": hypothesis.to_dict(),
+                "description": "Review the hypothesis before running the experiment.",
+            },
+        )
+        if result.decision == CheckpointDecision.CANCELLED:
+            session.status = SessionStatus.CANCELLED
+            return None
+        if result.decision == CheckpointDecision.REDIRECT and result.redirect_instructions:
+            reviewed = f"[User override: {result.redirect_instructions}] {hypothesis.statement}"
+            hypothesis = dataclasses.replace(hypothesis, statement=reviewed)
+            # Update the hypothesis already appended to the session
+            session.hypotheses[-1] = hypothesis
+        return hypothesis
 
     # ------------------------------------------------------------------
     # Private: web search
@@ -779,21 +782,22 @@ class AutoResearchAgent(AsyncRedisClientMixin):
             tags=hypothesis.tags + [f"session:{session.id}"],
         )
 
-    async def _run_experiment(self, experiment: Experiment) -> Experiment:
-        """Delegate to ExperimentRunner (M1) and return the completed experiment.
+    def _needs_approval(self, outcome: Experiment | ImprovementMetrics, threshold_pct: float) -> bool:
+        """Whether a person must say yes to *outcome*; the runner holds exactly these."""
+        if outcome.improvement is None or outcome.improvement <= _PLATEAU_NO_IMPROVEMENT:
+            return False
+        return self.approval_gate.check_approval_needed(outcome.improvement_pct, threshold_pct)
 
-        Args:
-            experiment: Experiment to execute.
-
-        Returns:
-            Experiment with result populated.
-        """
+    async def _run_experiment(self, experiment: Experiment, threshold_pct: float) -> Experiment:
+        """Run on the ExperimentRunner; a result that needs approval comes back held, not kept."""
         logger.info(
             "_run_experiment: launching experiment %s — hypothesis: %s",
             experiment.id,
             experiment.hypothesis[:80],
         )
-        return await self.runner.run_experiment(experiment)
+        return await self.runner.run_experiment(
+            experiment, hold_for_approval=lambda done: self._needs_approval(done, threshold_pct)
+        )
 
     # ------------------------------------------------------------------
     # Private: evaluation
@@ -857,16 +861,10 @@ class AutoResearchAgent(AsyncRedisClientMixin):
         experiment: Experiment,
         metrics: ImprovementMetrics,
     ) -> None:
-        """Request and await human approval for a significant improvement.
+        """Ask for approval of a held experiment and settle it with the answer.
 
-        Does NOT block the loop indefinitely — uses the configured timeout in
-        ApprovalGate.wait_for_approval.  If timeout or rejection occurs, the
-        baseline is NOT updated (which the ExperimentRunner already handles).
-
-        Args:
-            session: Parent session.
-            experiment: Completed experiment with significant improvement.
-            metrics: Improvement metrics for the approval request.
+        The wait is bounded by ApprovalGate.wait_for_approval. The experiment is kept, and the
+        baseline moves, only on ``approved``.
         """
         details: Dict[str, Any] = {
             "topic": session.topic,
@@ -882,11 +880,11 @@ class AutoResearchAgent(AsyncRedisClientMixin):
             )
         except Exception:
             logger.exception("Could not file experiment %s for approval; it is not approved", experiment.id)
+            await settle_held_experiment(self.store, experiment, metrics, approved=False)
             return
         logger.info("_handle_approval_gate: improvement %.2f%% — awaiting approval", metrics.improvement_pct)
         await self._notify_approval_needed(session, experiment, metrics)
 
-        # Bounded wait: the row expires and the loop goes on without a yes
         decision = await self.approval_gate.wait_for_approval(approval)
         if decision != "approved":
             logger.info(
@@ -894,6 +892,7 @@ class AutoResearchAgent(AsyncRedisClientMixin):
                 experiment.id,
                 decision,
             )
+        await settle_held_experiment(self.store, experiment, metrics, approved=decision == "approved")
 
     async def _notify_approval_needed(
         self, session: ExperimentSession, experiment: Experiment, metrics: ImprovementMetrics

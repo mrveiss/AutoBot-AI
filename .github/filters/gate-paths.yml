@@ -52,6 +52,7 @@ migrations:
   - 'autobot-backend/skills/approval_rows.py'
   - 'autobot-backend/skills/db.py'
   - 'autobot-backend/skills/governance.py'
+  - 'autobot-backend/skills/hub.py'
   - 'autobot-backend/skills/models.py'
   # #17219: the audit-chain test imports the chain, its writer, the row builder, the model and the verifier
   - 'autobot_shared/__init__.py'

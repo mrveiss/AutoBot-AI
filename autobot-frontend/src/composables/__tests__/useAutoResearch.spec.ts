@@ -126,8 +126,21 @@ describe('useAutoResearch', () => {
 
     expect(mockGet).toHaveBeenCalledWith('/approval-gates/pending?source=autoresearch')
     expect(pendingApprovals.value).toEqual([
-      { id: 'ap-1', experiment_id: 'e1', risk_tier: 'medium', metrics: { improvement_pct: 6.8 } },
+      { id: 'ap-1', session_id: 's1', experiment_id: 'e1', risk_tier: 'medium', metrics: { improvement_pct: 6.8 } },
     ])
+  })
+
+  it('drops an older read that ends after a newer one', async () => {
+    let endOlderRead: (rows: unknown[]) => void = () => {}
+    mockGet.mockReturnValueOnce(new Promise((resolve) => (endOlderRead = resolve))).mockResolvedValueOnce([])
+    const research = useAutoResearch()
+
+    const older = research.fetchPendingApprovals()
+    await research.fetchPendingApprovals()
+    endOlderRead([{ id: 'ap-1', context: { session_id: 's1', experiment_id: 'e1' } }])
+    await older
+
+    expect(research.pendingApprovals.value).toEqual([])
   })
 
   it.each(['approve', 'reject'] as const)('%s decides the record and reads the list again', async (verb) => {

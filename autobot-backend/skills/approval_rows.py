@@ -6,14 +6,15 @@
 
 The row is the decision: ``api/skills_governance.py`` lists, decides and promotes from it. Older rows
 of the ``skill_approvals`` table (the skills SQLite store) are only read here, never written: pending
-ones are copied into the record at startup, and an approved one still allows its promotion.
+ones are copied into the record at startup, and an approved one still allows its promotion unless either
+store holds a rejection of the same request.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List, Sequence, Set, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -33,8 +34,10 @@ logger = get_logger(__name__)
 SOURCE = ApprovalSource.SKILL_GOVERNANCE.value
 #: Generic on purpose, like every sourced approval's title.
 SKILL_APPROVAL_TITLE = "Skill activation waiting for approval"
-#: Rows read per query while collecting every pending request.
+#: Rows read or matched per query.
 _PAGE_SIZE = 200
+#: ``requested_by`` of a community hub install request, in both stores. Such a request promotes no draft.
+HUB_REQUESTER = "hub"
 
 
 def skill_record_id(approval_id: str) -> uuid.UUID:
@@ -52,9 +55,22 @@ async def file_skill_approval(
     reason: str,
     *,
     skill_name: str | None = None,
-    requested_at: datetime | None = None,
 ) -> None:
     """Write the pending row. A failed write raises, so no caller gets an id without a row (#8734)."""
+    async with get_async_session_factory()() as db:
+        await _create_row(db, approval_id, skill_id, requested_by, reason, skill_name=skill_name)
+
+
+async def _create_row(
+    db: AsyncSession,
+    approval_id: str,
+    skill_id: str,
+    requested_by: str,
+    reason: str,
+    *,
+    skill_name: str | None = None,
+    requested_at: datetime | None = None,
+) -> None:
     asked_at = requested_at or now_utc()
     if asked_at.tzinfo is None:  # SQLite hands back the UTC time without its zone
         asked_at = asked_at.replace(tzinfo=timezone.utc)
@@ -62,17 +78,16 @@ async def file_skill_approval(
     context["requested_at"] = asked_at.isoformat()
     if skill_name:
         context["skill_name"] = skill_name
-    async with get_async_session_factory()() as db:
-        await ApprovalGateService(db).create_approval(
-            title=SKILL_APPROVAL_TITLE,
-            approval_type=ApprovalType.WORKFLOW_GATE.value,
-            requested_by_agent=requested_by,
-            description=reason,
-            context=context,
-            source=SOURCE,
-            risk_tier=RiskTier.HIGH.value,
-            approval_id=skill_record_id(approval_id),
-        )
+    await ApprovalGateService(db).create_approval(
+        title=SKILL_APPROVAL_TITLE,
+        approval_type=ApprovalType.WORKFLOW_GATE.value,
+        requested_by_agent=requested_by,
+        description=reason,
+        context=context,
+        source=SOURCE,
+        risk_tier=RiskTier.HIGH.value,
+        approval_id=skill_record_id(approval_id),
+    )
 
 
 def _list_item(row: Approval) -> Dict[str, Any]:
@@ -105,39 +120,76 @@ async def find_skill_record(db: AsyncSession, approval_id: str) -> Approval | No
     return row if row is not None and row.source == SOURCE else None
 
 
-async def skill_has_approved_record(db: AsyncSession, skill_id: str) -> bool:
-    """Whether the record holds an approved request for this skill."""
-    rows = await ApprovalGateService(db).list_approvals(
-        status=ApprovalStatus.APPROVED.value,
-        source=SOURCE,
-        limit=1,
-        extra_where=(Approval.context["skill_id"].astext == skill_id,),
+async def skill_record_decisions(db: AsyncSession, skill_id: str) -> Tuple[Set[uuid.UUID], Set[uuid.UUID]]:
+    """Ids of the approved and of the rejected promotion requests the record holds for this skill."""
+    query = select(Approval.id, Approval.status).where(
+        Approval.source == SOURCE,
+        Approval.company_id.is_(None),
+        Approval.context["skill_id"].astext == skill_id,
+        Approval.context["requested_by"].astext != HUB_REQUESTER,
+        Approval.status.in_((ApprovalStatus.APPROVED.value, ApprovalStatus.REJECTED.value)),
     )
-    return bool(rows)
+    rows = (await db.execute(query)).all()
+    approved = {row_id for row_id, state in rows if state == ApprovalStatus.APPROVED.value}
+    return approved, {row_id for row_id, _ in rows} - approved
 
 
-async def _is_recorded(approval_id: str) -> bool:
-    async with get_async_session_factory()() as db:
-        return await db.get(Approval, skill_record_id(approval_id)) is not None
+def _record_batches(items: Sequence[Any]) -> Iterator[Sequence[Any]]:
+    return (items[start : start + _PAGE_SIZE] for start in range(0, len(items), _PAGE_SIZE))
 
 
-async def _copy_one(row: SkillApproval) -> bool:
-    """Copy one older pending row; False when the record already has it."""
-    if await _is_recorded(row.id):
-        return False
+async def _ids_in_record(db: AsyncSession, ids: List[uuid.UUID]) -> Set[uuid.UUID]:
+    """Which of *ids* the record already holds, in any status."""
+    return set((await db.execute(select(Approval.id).where(Approval.id.in_(ids)))).scalars())
+
+
+async def _copy_one(db: AsyncSession, row: SkillApproval) -> bool:
+    """Copy one older pending row; False when it was not copied."""
     try:
-        await file_skill_approval(row.id, row.skill_id, row.requested_by, row.reason, requested_at=row.requested_at)
+        await _create_row(db, row.id, row.skill_id, row.requested_by, row.reason, requested_at=row.requested_at)
     except IntegrityError:
-        if not await _is_recorded(row.id):
-            raise
-        return False  # another process copied it between the read and the write
+        await db.rollback()
+        if await _ids_in_record(db, [skill_record_id(row.id)]):
+            return False  # another process copied it between the read and the write
+        logger.exception("Skill approval %s not copied into the approval record", row.id)
+        return False
+    except Exception:
+        await db.rollback()
+        logger.exception("Skill approval %s not copied into the approval record", row.id)
+        return False
     return True
 
 
-async def _withdraw_copy(approval_id: str) -> None:
-    """Withdraw the copy of an older row that is no longer pending; a no-op unless a pending copy exists."""
-    async with get_async_session_factory()() as db:
-        await ApprovalGateService(db).withdraw(skill_record_id(approval_id))
+async def _copy_missing(db: AsyncSession, older_db: AsyncSession) -> int:
+    """Copy the older pending rows the record does not hold yet."""
+    query = select(SkillApproval).where(SkillApproval.status == ApprovalStatus.PENDING.value)
+    copied = 0
+    for batch in _record_batches((await older_db.execute(query)).scalars().all()):
+        recorded = await _ids_in_record(db, [skill_record_id(row.id) for row in batch])
+        for row in batch:
+            if skill_record_id(row.id) not in recorded:
+                copied += await _copy_one(db, row)
+    return copied
+
+
+async def _withdraw_decided_copies(db: AsyncSession, older_db: AsyncSession) -> None:
+    """Withdraw each copy still pending whose older row has since been decided."""
+    open_query = select(Approval.id).where(
+        Approval.source == SOURCE,
+        Approval.company_id.is_(None),
+        Approval.status == ApprovalStatus.PENDING.value,
+    )
+    for batch in _record_batches((await db.execute(open_query)).scalars().all()):
+        decided = select(SkillApproval.id).where(
+            SkillApproval.id.in_([str(row_id) for row_id in batch]),
+            SkillApproval.status != ApprovalStatus.PENDING.value,
+        )
+        for older_id in (await older_db.execute(decided)).scalars().all():
+            try:
+                await ApprovalGateService(db).withdraw(skill_record_id(older_id))
+            except Exception:
+                await db.rollback()
+                logger.exception("Copy of skill approval %s not withdrawn", older_id)
 
 
 async def copy_pending_skill_approvals() -> int:
@@ -146,17 +198,10 @@ async def copy_pending_skill_approvals() -> int:
     A copy still pending whose older row has since been decided is withdrawn. The older rows are read and
     left as they are. Returns how many were copied.
     """
-    async with skills_session_context() as session:
-        older = (await session.execute(select(SkillApproval))).scalars().all()
-    copied = 0
-    for row in older:
-        try:
-            if row.status == ApprovalStatus.PENDING.value:
-                copied += await _copy_one(row)
-            else:
-                await _withdraw_copy(row.id)
-        except Exception:
-            logger.exception("Skill approval %s not brought into step with the approval record", row.id)
+    async with skills_session_context() as older_db:
+        async with get_async_session_factory()() as db:
+            await _withdraw_decided_copies(db, older_db)
+            copied = await _copy_missing(db, older_db)
     if copied:
         logger.info("Copied %d pending skill approvals into the approval record", copied)
     return copied

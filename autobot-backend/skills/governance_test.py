@@ -4,12 +4,15 @@
 # Author: mrveiss
 """Tests for the Governance Engine and Skill Promoter (Phase 6 / Issue #951)."""
 
+import asyncio
 import os
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from initialization import background_workers
 from skills.governance import GovernanceEngine
 from skills.models import GovernanceMode
 from skills.promoter import SkillPromoter
@@ -104,6 +107,19 @@ async def test_full_auto_does_not_persist_approval():
         engine = GovernanceEngine(mode=GovernanceMode.FULL_AUTO)
         await engine.request_activation("auto-skill", "autobot-self", "auto")
     mock_persist.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_the_start_does_not_wait_for_the_copy_of_older_approvals(monkeypatch):
+    release = asyncio.Event()
+    monkeypatch.setattr(background_workers, "copy_skill_approvals_into_record", release.wait)
+    app = SimpleNamespace(state=SimpleNamespace())
+
+    background_workers.start_skill_approval_copy(app)
+
+    assert not app.state.skill_approval_copy_task.done()
+    release.set()
+    await app.state.skill_approval_copy_task
 
 
 @pytest.mark.anyio

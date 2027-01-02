@@ -20,7 +20,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Sequence, Tuple
 
 from autobot_shared.container_hardening import EXECUTION_SCRATCH_PATH, execution_hardening_cli_flags
 from autobot_shared.logging_manager import get_logger
@@ -247,11 +247,14 @@ class ExperimentRunner:
         """
         return build_task_inference_params(task, experiment)
 
-    async def run_experiment(self, experiment: Experiment) -> Experiment:
+    async def run_experiment(
+        self, experiment: Experiment, hold_for_approval: Callable[[Experiment], bool] | None = None
+    ) -> Experiment:
         """Execute a single experiment and persist results.
 
         Args:
             experiment: Experiment with hypothesis and hyperparams set.
+            hold_for_approval: See ``_evaluate_result``.
 
         Returns:
             Updated experiment with result and final state.
@@ -274,7 +277,7 @@ class ExperimentRunner:
             if result.success:
                 experiment.state = ExperimentState.COMPLETED
                 # _evaluate_result sets state to KEPT or DISCARDED
-                await self._evaluate_result(experiment)
+                await self._evaluate_result(experiment, hold_for_approval)
             else:
                 experiment.state = ExperimentState.FAILED
                 logger.warning(
@@ -526,8 +529,14 @@ class ExperimentRunner:
             if isinstance(val, str) and (len(val) > 256 or "--" in val):
                 raise ValueError(f"Extra param '{key}': string values must be ≤256 chars " "and cannot contain '--'")
 
-    async def _evaluate_result(self, experiment: Experiment) -> None:
-        """Decide whether to keep or discard based on improvement threshold."""
+    async def _evaluate_result(
+        self, experiment: Experiment, hold_for_approval: Callable[[Experiment], bool] | None = None
+    ) -> None:
+        """Decide whether to keep or discard based on improvement threshold.
+
+        A result to keep for which *hold_for_approval* is true stays ``completed`` and leaves the
+        baseline as it is, until the caller has the answer (``settle_held_experiment``).
+        """
         if experiment.result is None or experiment.result.val_bpb is None:
             return
 
@@ -547,6 +556,8 @@ class ExperimentRunner:
         improvement = baseline - experiment.result.val_bpb
 
         if improvement >= self.config.improvement_threshold:
+            if hold_for_approval is not None and hold_for_approval(experiment):
+                return
             experiment.state = ExperimentState.KEPT
             await self.store.set_baseline(experiment.result.val_bpb)
             logger.info(

@@ -47,6 +47,20 @@ async def test_reads_that_fail_until_the_deadline_are_not_a_yes(service, monkeyp
     assert await approval_wait.wait_for_decision(uuid.uuid4(), _in(0.05), 0.01) == "pending"
 
 
+async def _stall(*_args):
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_stalled_database_calls_end_the_wait_without_a_yes(service, monkeypatch):
+    monkeypatch.setattr(approval_wait, "_MIN_CALL_SECONDS", 0.05)
+    monkeypatch.setattr(approval_wait, "_status_of", _stall)
+    service.expire_if_pending.side_effect = _stall
+    waiter = approval_wait.wait_for_decision(uuid.uuid4(), _in(0.05), 0.01)
+
+    assert await asyncio.wait_for(waiter, timeout=30) == "pending"
+
+
 @pytest.mark.asyncio
 async def test_the_deadline_expires_this_row_and_no_other(service, monkeypatch):
     monkeypatch.setattr(approval_wait, "_status_of", AsyncMock(side_effect=["pending", "expired"]))

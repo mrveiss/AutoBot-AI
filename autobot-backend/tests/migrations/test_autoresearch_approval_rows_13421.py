@@ -22,7 +22,7 @@ from autobot_shared.time_utils import now_utc
 from models.approval import Approval
 from services import approval_wait
 from services.approval_gate_service import ApprovalGateService
-from services.autoresearch import approval_gate
+from services.autoresearch import approval_gate, approval_records
 from tests.migrations.conftest import requires_postgres, run_alembic
 
 pytestmark = [pytest.mark.migration_gate, requires_postgres]
@@ -161,6 +161,18 @@ async def test_the_old_addresses_answer_from_the_row_and_move_it(env):
     assert (await client.get("/autoresearch/approvals/pending")).json() == {"approvals": []}
     again = await client.post("/autoresearch/approvals/s1/e1", json={"decision": "rejected"})
     assert again.status_code == 404
+
+
+async def test_a_request_beyond_the_listed_page_can_still_be_decided(env, monkeypatch):
+    client, maker, _ = env
+    monkeypatch.setattr(approval_records, "_PAGE_LIMIT", 1)
+    older = await _file(experiment="e1")
+    await _file(experiment="e2")
+
+    resp = await client.post("/autoresearch/approvals/s1/e1", json={"decision": "approved"})
+
+    assert resp.status_code == 200, resp.text
+    assert (await _row(maker, older.id)).status == "approved"
 
 
 async def test_the_old_decide_address_needs_a_person(env):

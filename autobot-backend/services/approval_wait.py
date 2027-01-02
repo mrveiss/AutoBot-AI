@@ -8,7 +8,8 @@ For a run whose state lives in one process's memory: a decision may reach any pr
 holder reads its own row instead of registering a resume handler. The row is the only decision.
 If the holder dies, the row still carries ``expires_at``: a late decision is refused and the
 expiry sweep marks it. A read that fails is logged and tried again until the deadline, and a
-cancelled wait withdraws its row.
+cancelled wait withdraws its row. Each database call is given the time left, and never less than
+``_MIN_CALL_SECONDS``, so a stalled one cannot hold the wait open.
 """
 
 from __future__ import annotations
@@ -18,12 +19,16 @@ import uuid
 from datetime import datetime
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.time_utils import now_utc
 from models.approval import ApprovalStatus
 from services.approval_gate_service import ApprovalGateService
 from user_management.database import get_async_session_factory
 
 logger = get_logger(__name__)
+
+#: The least a database call is given, so a decision committed just before the deadline is still read.
+_MIN_CALL_SECONDS: float = TimingConstants.MEDIUM_DELAY
 
 
 async def _status_of(approval_id: uuid.UUID) -> str:
@@ -33,23 +38,31 @@ async def _status_of(approval_id: uuid.UUID) -> str:
     return "missing" if approval is None else approval.status
 
 
-async def _read(approval_id: uuid.UUID) -> str:
-    """:func:`_status_of`, answering ``pending`` (never a yes) when the read fails."""
+def _call_limit(deadline: datetime) -> float:
+    return max((deadline - now_utc()).total_seconds(), _MIN_CALL_SECONDS)
+
+
+async def _read(approval_id: uuid.UUID, deadline: datetime) -> str:
+    """:func:`_status_of`, answering ``pending`` (never a yes) when the read fails or stalls."""
     try:
-        return await _status_of(approval_id)
+        return await asyncio.wait_for(_status_of(approval_id), timeout=_call_limit(deadline))
     except Exception:
         logger.warning("Could not read approval %s", approval_id, exc_info=True)
         return ApprovalStatus.PENDING.value
 
 
-async def _expire(approval_id: uuid.UUID) -> str:
+async def _expire_row(approval_id: uuid.UUID) -> None:
+    async with get_async_session_factory()() as db:
+        await ApprovalGateService(db).expire_if_pending(approval_id)
+
+
+async def _expire(approval_id: uuid.UUID, deadline: datetime) -> str:
     """Expire this one row through the service, then read what it ended as."""
     try:
-        async with get_async_session_factory()() as db:
-            await ApprovalGateService(db).expire_if_pending(approval_id)
+        await asyncio.wait_for(_expire_row(approval_id), timeout=_call_limit(deadline))
     except Exception:
         logger.warning("Could not expire approval %s; the expiry sweep will", approval_id, exc_info=True)
-    return await _read(approval_id)
+    return await _read(approval_id, deadline)
 
 
 async def _withdraw(approval_id: uuid.UUID) -> None:
@@ -69,10 +82,10 @@ async def wait_for_decision(approval_id: uuid.UUID, deadline: datetime, poll: fl
     """
     pending = ApprovalStatus.PENDING.value
     try:
-        while (status := await _read(approval_id)) == pending:
+        while (status := await _read(approval_id, deadline)) == pending:
             left = (deadline - now_utc()).total_seconds()
             if left <= 0:
-                return await _expire(approval_id)
+                return await _expire(approval_id, deadline)
             await asyncio.sleep(min(poll, left))
         return status
     except asyncio.CancelledError:

@@ -3,6 +3,7 @@ type: feat
 scope: backend
 issue: 13421
 ---
+A research-loop result that needs approval is kept, and becomes the baseline, only after an approval.
 Autoresearch experiment approvals are rows of the one approval record: they appear in the Approvals inbox for
 administrators, carry the decider, and expire with the run's wait
 (`AUTOBOT_AUTORESEARCH_APPROVAL_WAIT_SECONDS`, default 60). The `/autoresearch/approvals` addresses answer

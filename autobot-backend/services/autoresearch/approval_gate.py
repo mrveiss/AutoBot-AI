@@ -25,6 +25,8 @@ from services.approval_wait import wait_for_decision
 from user_management.database import get_async_session_factory
 
 from .config import AutoResearchConfig
+from .models import Experiment, ExperimentState
+from .store import ExperimentStore
 
 logger = get_logger(__name__)
 
@@ -34,6 +36,24 @@ APPROVAL_WAIT_SECONDS: float = env_float_clamped(
 SOURCE = ApprovalSource.AUTORESEARCH.value
 #: Generic on purpose: the title travels on the ``global`` event, which reaches every client.
 TITLE = "Autoresearch experiment waiting for approval"
+
+
+async def settle_held_experiment(store: ExperimentStore, experiment: Experiment, metrics: Any, approved: bool) -> None:
+    """Give a held (``completed``) experiment its answer: only a yes keeps it and moves the baseline.
+
+    A baseline that became better during the wait stays.
+    """
+    if experiment.state != ExperimentState.COMPLETED:
+        return
+    if approved:
+        experiment.state = ExperimentState.KEPT
+        baseline = await store.get_baseline()
+        if baseline is None or experiment.result.val_bpb < baseline:
+            await store.set_baseline(experiment.result.val_bpb)
+    else:
+        experiment.state = ExperimentState.DISCARDED
+    metrics.state = experiment.state.value
+    await store.save_experiment(experiment, old_state=ExperimentState.COMPLETED)
 
 
 class ApprovalGate:

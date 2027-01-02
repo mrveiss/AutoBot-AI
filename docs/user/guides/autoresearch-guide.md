@@ -198,8 +198,8 @@ The full lifecycle for a single experiment:
    hyperparams. Progress is logged; state transitions to `running`.
 4. **Completed** — The runner finishes and records the raw val_bpb result.
 5. **Evaluation** — The result is compared against the stored baseline.
-   - If improvement exceeds the significance threshold and approval is required,
-     state becomes `completed` and an approval request is created.
+   - In the research loop, if the improvement needs approval, the state stays
+     `completed`, an approval request is created and the baseline does not move.
    - If improvement is below threshold or approval is not required, state
      transitions immediately to `kept` or `discarded`.
 6. **Indexed** — The completed experiment is indexed in ChromaDB for future
@@ -257,7 +257,7 @@ Experiments that do not exceed this threshold are automatically discarded.
 | `running` | Actively executing |
 | `completed` | Finished, awaiting approval decision |
 | `kept` | Accepted as an improvement |
-| `discarded` | Rejected — did not meet the improvement threshold |
+| `discarded` | Rejected: below the improvement threshold, or not approved |
 | `failed` | Errored or cancelled before completion |
 
 ### 6.4 Filtering Experiments
@@ -283,7 +283,9 @@ The idea is to give a human a final check before treating the change as
 canonical.
 
 When an approval is required:
-- The experiment state is set to `completed` and held there.
+- The experiment stays `completed` and the baseline stays as it is while the request is open.
+- Only an approval makes the experiment `kept` and its val_bpb the baseline (unless a better baseline was set
+  in the meantime). A rejection, an expired wait or a request that cannot be written makes it `discarded`.
 - A pending request with source `autoresearch` and risk tier `medium` is written to the `approvals` table.
   If it cannot be written, the experiment is not approved.
 - A notification is dispatched via the notification service (Slack, email, or

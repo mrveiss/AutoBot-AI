@@ -139,7 +139,7 @@ export const WithPendingApproval: Story = {
           error_message: null,
         },
         baseline_val_bpb: 2.4812,
-        tags: ['architecture'],
+        tags: ['architecture', 'session:s-001'],
         created_at: now - 900,
         started_at: now - 800,
         completed_at: now - 400,
@@ -148,6 +148,7 @@ export const WithPendingApproval: Story = {
     pendingApprovals: [
       {
         id: 'approval-001',
+        session_id: 's-001',
         experiment_id: 'exp-approve-001',
         risk_tier: 'medium',
         metrics: { baseline_val_bpb: 2.4812, result_val_bpb: 2.3124, improvement_pct: 6.8 },
