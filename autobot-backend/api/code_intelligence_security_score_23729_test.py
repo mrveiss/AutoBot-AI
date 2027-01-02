@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -122,6 +123,26 @@ async def test_the_stored_task_id_does_not_outlive_its_result(world, monkeypatch
     body = await _read()
 
     assert (body["status"], body["task_id"]) == ("pending", "scan-2")
+
+
+@pytest.mark.parametrize(
+    "kept_for,seconds",
+    [
+        ("600", 600),
+        (timedelta(hours=1), 3600),
+        (10**9, 86400),
+        ("0", 86400),
+        (0, 86400),
+        ("-5", 86400),
+        ("soon", 86400),
+        (None, 86400),
+    ],
+)
+def test_the_stored_task_id_always_has_a_lifetime_redis_takes(monkeypatch, kept_for, seconds):
+    conf = SimpleNamespace(result_expires=kept_for)
+    monkeypatch.setattr(celery_task_status, "current_app", SimpleNamespace(conf=conf))
+
+    assert celery_task_status._latest_task_key_ttl() == seconds
 
 
 def _no_backend(_task_id):

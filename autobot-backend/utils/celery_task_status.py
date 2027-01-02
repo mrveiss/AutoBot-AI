@@ -37,11 +37,18 @@ _LATEST_TASK_KEY_TTL = 86400  # 24 h
 
 
 def _latest_task_key_ttl() -> int:
-    """Never longer than Celery keeps the result: an expired result reads as PENDING, like a queued task (#23729)."""
+    """Never longer than Celery keeps the result: an expired result reads as PENDING, like a queued task (#23729).
+
+    Celery's Redis backend keeps results for ever when ``result_expires`` is 0. The id then still goes after the
+    default time, and the next read starts a new task. The default also stands in for a value that is negative or
+    no number.
+    """
     expires = current_app.conf.result_expires
-    if isinstance(expires, timedelta):
-        expires = expires.total_seconds()
-    return min(_LATEST_TASK_KEY_TTL, int(expires)) if expires else _LATEST_TASK_KEY_TTL
+    try:
+        seconds = int(expires.total_seconds() if isinstance(expires, timedelta) else expires)
+    except (TypeError, ValueError, OverflowError):
+        return _LATEST_TASK_KEY_TTL
+    return min(_LATEST_TASK_KEY_TTL, seconds) if seconds > 0 else _LATEST_TASK_KEY_TTL
 
 
 class LatestTaskUnreadable(RuntimeError):
