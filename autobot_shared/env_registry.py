@@ -283,7 +283,6 @@ register_env_var(
 )
 
 # --- tls, network: env_registry_tls.py (#18765); voice / speech-to-text: env_registry_voice.py (#22280) ---
-
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 
 register_env_var(
