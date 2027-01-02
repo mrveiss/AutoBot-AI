@@ -46,6 +46,7 @@ import asyncio
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -508,6 +509,18 @@ async def test_a_failed_scan_does_not_poison_every_later_request():
     analyzer = _FakeAnalyzer(project_root="/tmp/example")
     await run_directory_scan(analyzer)
     assert analyzer.total_files_scanned == 7, "the pool did not recover after a failed scan"
+
+
+async def test_a_celery_worker_process_scans_in_a_thread(monkeypatch):
+    """Its processes are daemonic, and a daemonic process may start no children (#22612)."""
+    await shutdown_scan_pool()
+    monkeypatch.setattr(process_offload.multiprocessing, "current_process", lambda: SimpleNamespace(daemon=True))
+
+    assert await run_isolated(_FakeAnalyzer, {"project_root": "/tmp/example"}, "analyze_directory") == [
+        "finding:example",
+        "dir:None",
+    ]
+    assert process_offload._pool is None
 
 
 async def test_falls_back_in_thread_when_the_pool_cannot_start():
