@@ -66,13 +66,14 @@ def _item_list(parsed: Any, item_field: str | None) -> List[Any]:
     """Return the list a parsed reply stands for, or raise (see ``reply_items``)."""
     if isinstance(parsed, list):
         return parsed
-    if isinstance(parsed, dict):
-        value = parsed.get(item_field) if item_field is not None else None
-        if isinstance(value, str) and value:
-            return [parsed]
+    if isinstance(parsed, dict) and not parsed.get("error"):
         if not parsed:
             return []
-        lists = [v for v in parsed.values() if isinstance(v, list)]
+        lists = [value for value in parsed.values() if isinstance(value, list)]
+        name = parsed.get(item_field) if item_field is not None else None
+        holds_objects = any(isinstance(entry, dict) for entries in lists for entry in entries)
+        if isinstance(name, str) and name and not holds_objects:
+            return [parsed]
         if len(lists) == 1:
             return lists[0]
     raise json.JSONDecodeError("reply holds no list of items", "", 0)
@@ -81,9 +82,10 @@ def _item_list(parsed: Any, item_field: str | None) -> List[Any]:
 def reply_items(parsed: Any, item_field: str | None) -> List[Dict[str, Any]]:
     """Return the items of a parsed reply, in this order of reading.
 
-    A list is itself. An object whose ``item_field`` is a non-empty string is one
-    bare item. An empty object is "nothing found" (a provider that only emits
-    objects answers so). An object with exactly one list value is that list,
+    A list is itself. An object with a non-empty ``error`` is unreadable. An empty
+    object is "nothing found" (a provider that only emits objects answers so). An
+    object whose ``item_field`` is a non-empty string and that holds no list of
+    objects is one bare item. An object with exactly one list value is that list,
     whatever scalar keys sit beside it. Entries that are not objects are dropped
     with a warning, and a non-empty list with no object in it is unreadable.
 

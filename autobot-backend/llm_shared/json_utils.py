@@ -35,8 +35,11 @@ _STRING_RE = re.compile(r"""\\.|"(?:[^"\\]|\\.)*"|'((?:[^'\\]|\\.)*)'""", re.DOT
 #: What a single-quoted string's text needs changed to stand between double quotes.
 _REQUOTE_RE = re.compile(r'\\.|"', re.DOTALL)
 
-#: An unescaped double quote (an even run of backslashes before it).
-_UNESCAPED_QUOTE_RE = re.compile(r'(?<!\\)(?:\\\\)*"')
+#: The start of a reply that is itself JSON; prose in brackets (``[Note: ...]``) is not.
+_STARTS_AS_JSON_RE = re.compile(r"""\s*(?:\{|\[\s*["'{\[\d-])""")
+
+#: A string where JSON may hold one: after a bracket, comma or colon. Group 2 is its closing quote, if it has one.
+_VALUE_STRING_RE = re.compile(r"""[{\[,:]\s*(["'])(?:(?!\1)[^\\]|\\.)*(\1|\\?\Z)""", re.DOTALL)
 
 
 def _escape_controls_in_strings(text: str) -> str:
@@ -100,24 +103,18 @@ def _parse_with_repairs(text: str) -> Any:
 
     The bare-key regex can touch colon-bearing string values, so it runs only
     when the trailing-comma fix alone was not enough. Single-quoted strings
-    (python-repr text) are rewritten last.
+    (python-repr text) are rewritten after that, and plain quotes swapped last.
     """
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
     escaped = _escape_controls_in_strings(text)
     without_commas = _TRAILING_COMMA_RE.sub("", escaped)
-    for attempt in (escaped, without_commas):
+    bare_keys = _BARE_KEY_RE.sub(r'\1"\2"\3', without_commas)
+    requoted = repair_json_syntax(_escape_controls_in_strings(_single_to_double_quotes(text)))
+    for attempt in (text, escaped, without_commas, bare_keys, requoted):
         try:
             return json.loads(attempt)
         except json.JSONDecodeError:
             pass
-    try:
-        return json.loads(_BARE_KEY_RE.sub(r'\1"\2"\3', without_commas))
-    except json.JSONDecodeError:
-        requoted = _escape_controls_in_strings(_single_to_double_quotes(text))
-        return json.loads(repair_json_syntax(requoted))
+    return json.loads(repair_json_syntax(escaped.replace("'", '"')))
 
 
 def _fenced_block(text: str) -> str:
@@ -136,12 +133,12 @@ def _candidates(text: str) -> list[str]:
     A reply that starts as an object or array is tried whole first. When its first
     fence stands inside a string, that fence is text and no block is taken from it.
     """
-    if "```" not in text:
+    fence = text.find("```")
+    if fence < 0:
         return [text]
-    if not text.lstrip().startswith(("{", "[")):
+    if not _STARTS_AS_JSON_RE.match(text):
         return [_fenced_block(text)]
-    before_fence = text[: text.index("```")]
-    if len(_UNESCAPED_QUOTE_RE.findall(before_fence)) % 2:
+    if any(string[2] != string[1] for string in _VALUE_STRING_RE.finditer(text, 0, fence)):
         return [text]
     return [text, _fenced_block(text)]
 
@@ -155,7 +152,7 @@ def extract_json_object(raw_text: str) -> Any:
 
     1. Direct ``json.loads``.
     2. Markdown fence strip (#10672); a ``json``-tagged fence wins over an earlier untagged one,
-       and a fence inside a string value is not a wrapper (#17274).
+       and in a reply that starts as JSON a fence inside a string value is not a wrapper (#17274).
     3. Raw control characters inside string literals escaped (#11587).
     4. Common syntax repair — trailing commas, bare keys, then, as a last resort,
        single-quoted strings rewritten for python-repr style objects (#11688).

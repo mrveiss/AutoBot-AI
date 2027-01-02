@@ -244,11 +244,48 @@ def test_extract_json_keeps_a_fence_inside_a_string_value() -> None:
     assert extract_json_object(raw) == {"code": "```[1]```", "note": "line1\nline2"}
 
 
-def test_extract_json_never_returns_the_block_inside_a_cut_off_string() -> None:
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"code": "```[1]``` and then',
+        "{'code': '```[]``` and then",
+        '{"a": "say \\"hi\\" ```[1]``` and then',
+        '["it\'s", "```[1]``` and then',
+    ],
+)
+def test_extract_json_never_returns_the_block_inside_a_cut_off_string(raw: str) -> None:
     from .json_utils import extract_json_object
 
     with pytest.raises(json.JSONDecodeError):
-        extract_json_object('{"code": "```[1]``` and then')
+        extract_json_object(raw)
+
+
+def test_extract_json_keeps_a_fence_inside_a_single_quoted_value() -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object("{'code': '```[1]```'}") == {"code": "```[1]```"}
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        '[Note: pipe is 5" wide]',
+        '{Note: pipe is 5" wide}',
+        "[Note: 'draft]",
+        "[1] don't use the first one",
+        '{"note": "done"} and the rest:',
+    ],
+)
+def test_extract_json_takes_the_block_after_a_bracketed_note(prose: str) -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object(f'{prose}\n```json\n[{{"name": "a"}}]\n```') == [{"name": "a"}]
+
+
+def test_extract_json_reads_mismatched_quotes() -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object("{\"a': 1}") == {"a": 1}
 
 
 def test_extract_json_reads_an_escaped_single_quote() -> None:

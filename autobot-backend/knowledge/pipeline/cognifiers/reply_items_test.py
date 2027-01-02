@@ -93,6 +93,9 @@ def test_a_reply_that_does_not_parse_raises(reply):
         ({"name": [{"name": "a"}]}, [{"name": "a"}]),
         ({"facts": [{"name": "a"}]}, [{"name": "a"}]),
         ({"entities": [], "note": "none"}, []),
+        ({"entities": [], "error": None}, []),
+        ({"name": "result", "entities": [{"name": "a"}]}, [{"name": "a"}]),
+        ({"name": "a", "aliases": ["b"]}, [{"name": "a", "aliases": ["b"]}]),
     ],
 )
 def test_reply_items_reads_every_readable_shape(parsed, items):
@@ -101,7 +104,17 @@ def test_reply_items_reads_every_readable_shape(parsed, items):
 
 @pytest.mark.parametrize(
     "parsed",
-    [{"error": "no"}, {"name": ""}, {"a": [], "b": []}, {"facts": {"x": []}}, ["Redis"], "text", 3, None],
+    [
+        {"error": "no"},
+        {"error": "cannot process", "details": []},
+        {"name": ""},
+        {"a": [], "b": []},
+        {"facts": {"x": []}},
+        ["Redis"],
+        "text",
+        3,
+        None,
+    ],
 )
 def test_reply_items_rejects_any_other_shape(parsed):
     with pytest.raises(json.JSONDecodeError):
