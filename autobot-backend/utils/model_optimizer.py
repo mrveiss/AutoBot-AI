@@ -20,13 +20,13 @@ performance requirements, and system resources.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Dict, List
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_tags_url
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from config.manager import get_config_manager
@@ -91,8 +91,8 @@ class ModelOptimizer:
         _ollama_url = ssot_config.ollama_url or ""
         self._ollama_base_url = _ollama_url.replace("//0.0.0.0:", "//127.0.0.1:").replace("//0.0.0.0/", "//127.0.0.1/")
 
-        # Issue #378: Lock for Redis client initialization
-        self._redis_init_lock = asyncio.Lock()
+        # Issue #378: concurrent first uses share one Redis client setup
+        self._redis_flight: SingleFlight[None, None] = SingleFlight()
 
         # Configuration
         self._performance_threshold = config.get_nested("llm.optimization.performance_threshold", 0.8)
@@ -183,30 +183,24 @@ class ModelOptimizer:
         }
 
     async def _get_redis_client(self):
-        """Get Redis client for caching performance data.
-
-        Issue #378: Uses double-checked locking to prevent race condition
-        when multiple coroutines try to initialize the client simultaneously.
-        """
+        """Get Redis client for caching performance data."""
         if self._redis_client is None:
-            async with self._redis_init_lock:
-                # Double-check after acquiring lock
-                if self._redis_client is None:
-                    try:
-                        self._redis_client = await get_async_redis_client(
-                            database="analytics",
-                        )
-
-                        # Initialize performance tracker once Redis is ready
-                        if self._redis_client and self._performance_tracker is None:
-                            self._performance_tracker = ModelPerformanceTracker(
-                                self._redis_client, self._cache_ttl, self.logger
-                            )
-
-                    except Exception as e:
-                        self.logger.error(f"Failed to initialize Redis client for model optimization: {e}")
-                        self._redis_client = None
+            await self._redis_flight.run(None, self._open_redis_client)
         return self._redis_client
+
+    async def _open_redis_client(self) -> None:
+        try:
+            self._redis_client = await get_async_redis_client(
+                database="analytics",
+            )
+
+            # Initialize performance tracker once Redis is ready
+            if self._redis_client and self._performance_tracker is None:
+                self._performance_tracker = ModelPerformanceTracker(self._redis_client, self._cache_ttl, self.logger)
+
+        except Exception as e:
+            self.logger.error(f"Failed to initialize Redis client for model optimization: {e}")
+            self._redis_client = None
 
     async def refresh_available_models(self) -> List[ModelInfo]:
         """Refresh the list of available models from Ollama."""

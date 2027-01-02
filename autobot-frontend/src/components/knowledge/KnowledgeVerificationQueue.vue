@@ -238,7 +238,7 @@ import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
 import type { VerificationConfig } from '@/types/knowledgeBase'
 import { formatDate } from '@/utils/formatHelpers'
 import { useBatchSelection } from '@/composables/useBatchSelection'
-import { BaseButton, BaseSegmented, type SegmentedOption } from '@autobot/ui'
+import { BaseButton, BaseSegmented, ownValue, type SegmentedOption } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import QualityScoreBadge from './QualityScoreBadge.vue'
 import { createLogger } from '@/utils/debugUtils'
@@ -436,7 +436,7 @@ function formatSourceType(type: string): string {
     web_research: t('knowledge.verification.typeResearch'),
     connector: t('knowledge.verification.typeConnector')
   }
-  return typeMap[type] || type
+  return ownValue(typeMap, type, type)
 }
 
 const formatTimestamp = formatDate

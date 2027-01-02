@@ -179,7 +179,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { createRecencyFormatter } from '@autobot/ui'
+import { createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useSourcesListEndpoint } from '@/composables/analytics/useSourcesListEndpoint'
@@ -295,7 +295,7 @@ function getStatusIcon(status: string): IconName {
     ready: 'check-circle',
     error: 'exclamation-circle'
   }
-  return icons[status] ?? 'question-circle'
+  return ownValue(icons, status, 'question-circle')
 }
 
 function getAccessIcon(access: string): IconName {
@@ -304,7 +304,7 @@ function getAccessIcon(access: string): IconName {
     shared: 'users',
     public: 'globe'
   }
-  return icons[access] ?? 'lock'
+  return ownValue(icons, access, 'lock')
 }
 
 // ---- Source Actions (#1468, #5153 B) ---------------------------------------

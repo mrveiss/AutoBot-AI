@@ -34,7 +34,7 @@ class Hook(str, Enum):
     # System lifecycle hooks
     ON_STARTUP = "on_startup"
     ON_SHUTDOWN = "on_shutdown"
-    ON_CONFIG_CHANGE = "on_config_change"
+    ON_CONFIG_CHANGE = "on_config_change"  # not fired: nothing calls it
 
     # Agent execution hooks
     ON_AGENT_EXECUTE = "on_agent_execute"
@@ -44,21 +44,21 @@ class Hook(str, Enum):
     # Tool execution hooks
     ON_TOOL_CALL = "on_tool_call"
     ON_TOOL_COMPLETE = "on_tool_complete"
-    ON_TOOL_ERROR = "on_tool_error"
+    ON_TOOL_ERROR = "on_tool_error"  # not fired: nothing calls it
 
     # Chat hooks
     ON_MESSAGE_RECEIVED = "on_message_received"
-    ON_MESSAGE_SENT = "on_message_sent"
+    ON_MESSAGE_SENT = "on_message_sent"  # not fired: nothing calls it
 
     # Knowledge base hooks (Issue #3278)
     ON_KB_SEARCH = "on_kb_search"
-    ON_KB_DOCUMENT_ADDED = "on_kb_document_added"
-    ON_KB_DOCUMENT_REMOVED = "on_kb_document_removed"
+    ON_KB_DOCUMENT_ADDED = "on_kb_document_added"  # not fired: nothing calls it
+    ON_KB_DOCUMENT_REMOVED = "on_kb_document_removed"  # not fired: nothing calls it
 
     # Workflow hooks (Issue #3278)
-    ON_WORKFLOW_START = "on_workflow_start"
-    ON_WORKFLOW_COMPLETE = "on_workflow_complete"
-    ON_WORKFLOW_ERROR = "on_workflow_error"
+    ON_WORKFLOW_START = "on_workflow_start"  # not fired: nothing calls it
+    ON_WORKFLOW_COMPLETE = "on_workflow_complete"  # not fired: nothing calls it
+    ON_WORKFLOW_ERROR = "on_workflow_error"  # not fired: nothing calls it
 
     # Custom hooks (plugins can define their own)
     CUSTOM = "custom"
@@ -213,6 +213,16 @@ def is_plugin_active(plugin_name: str | None) -> bool:
     return plugin is None or plugin.status == PluginStatus.ENABLED
 
 
+def is_package_running(plugin_name: str) -> bool:
+    """For an entry recorded as a package's: whether that package is loaded and ENABLED (#23844).
+
+    Unlike :func:`is_plugin_active`, a name the plugin registry does not know is no: an entry that outlived its
+    package, because removing it failed, must not look active.
+    """
+    plugin = PluginRegistry().get_plugin(plugin_name)
+    return plugin is not None and plugin.status == PluginStatus.ENABLED
+
+
 ActivityRefresher = Callable[[], Awaitable[None]]
 _activity_refresher: ActivityRefresher | None = None
 
@@ -260,6 +270,8 @@ class HookRegistry:
     ) -> None:
         """
         Register a callback for a hook.
+
+        A callback on a hook marked "not fired" on :class:`Hook` never runs.
 
         Args:
             hook_name: Hook name (use Hook enum values)

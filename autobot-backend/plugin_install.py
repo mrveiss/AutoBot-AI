@@ -30,6 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import hardened_clone_args, strict_git_env
 from autobot_shared.plugin_sdk.base import PluginManifest, base_version_refusal
 from autobot_shared.plugin_sdk.manifest_reading import manifest_fault
+from autobot_shared.plugin_sdk.package_order import plugin_form_refusal
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
 from security.upload_filename_policy import ZIP_EXTENSIONS, is_safe_file
@@ -117,7 +118,8 @@ def _read_manifest(plugin_root: Path) -> PluginManifest:
     except Exception as exc:
         logger.warning("Plugin manifest refused at install", exc_info=True)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=manifest_fault(exc)) from exc
-    if reason := base_version_refusal(manifest.base_version):  # #23843: never installed to be refused later
+    # Never installed to be refused at load (#23843, #23844).
+    if reason := base_version_refusal(manifest.base_version) or plugin_form_refusal(manifest):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Plugin {manifest.name} {reason}")
     return manifest
 

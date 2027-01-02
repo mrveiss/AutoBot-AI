@@ -196,11 +196,11 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 // GH#9164 - Template Browser UI for Company Creation Wizard
-
 import { ref, computed, onMounted } from 'vue'
 import { useCompanyTemplates, type CompanyTemplate, type TemplateCategory } from '@/composables/llc/useCompanyTemplates'
 import Icon from '@/components/ui/Icon.vue'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
+import { ownValue } from '@autobot/ui'
 
 const props = withDefaults(
   defineProps<{
@@ -268,7 +268,7 @@ function getCategoryLabel(cat: TemplateCategory | 'all'): string {
     startup: 'Startup',
     custom: 'Custom',
   }
-  return labels[cat] || cat
+  return ownValue(labels, cat, cat)
 }
 
 function getCategoryCount(cat: TemplateCategory | 'all'): number {
@@ -289,7 +289,7 @@ function getDefaultIcon(cat: TemplateCategory): string {
     startup: 'rocket',
     custom: 'cog',
   }
-  return icons[cat] || 'briefcase'
+  return ownValue(icons, cat, 'briefcase')
 }
 
 function selectTemplate(template: CompanyTemplate) {

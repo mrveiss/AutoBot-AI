@@ -23,7 +23,6 @@ Architecture:
     └─ sem_cache:<uuid> → JSON-serialised response payload
 """
 
-import asyncio
 import hashlib
 import json
 import time
@@ -35,6 +34,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from utils.async_initializable import AsyncInitializable
 from utils.chroma_paging import METADATA_PAGE_SIZE, fold_pages
@@ -545,16 +545,16 @@ class SemanticQueryCache(AsyncInitializable):
 # Global singleton
 # ---------------------------------------------------------------------------
 
-_instance: SemanticQueryCache | None = None
-_instance_lock = asyncio.Lock()
+
+async def _build_semantic_query_cache() -> SemanticQueryCache:
+    """The cache once its setup was tried, kept even without its collection (a choice, #24257).
+
+    Without Chroma it is degraded by design: every lookup is a miss, the management routes still
+    answer, and no query repeats a connect that just failed.
+    """
+    cache = SemanticQueryCache()
+    await cache.initialize()
+    return cache
 
 
-async def get_semantic_query_cache() -> SemanticQueryCache:
-    """Get or create the global SemanticQueryCache singleton."""
-    global _instance
-    if _instance is None:
-        async with _instance_lock:
-            if _instance is None:
-                _instance = SemanticQueryCache()
-                await _instance.initialize()
-    return _instance
+get_semantic_query_cache = async_lazy_singleton(_build_semantic_query_cache)

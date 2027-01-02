@@ -25,7 +25,7 @@ def world(monkeypatch):
     monkeypatch.setattr(indexing, "find_queued", AsyncMock(return_value=None))
     collection = MagicMock()
     collection.get.return_value = {"metadatas": []}
-    monkeypatch.setattr(stats, "get_code_collection", lambda: collection)
+    monkeypatch.setattr(stats, "get_code_collection", lambda *_: collection)
     monkeypatch.setitem(scanner.indexing_tasks, TASK, {})
     return redis, run
 
