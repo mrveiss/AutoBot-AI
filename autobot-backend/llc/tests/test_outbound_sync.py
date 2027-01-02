@@ -418,6 +418,32 @@ async def test_the_subscriber_hands_on_published_messages_only():
 
 
 @pytest.mark.asyncio
+async def test_a_lost_subscription_is_followed_by_a_new_one():
+    """The leader goes on holding its lease, so its subscriber must not end."""
+    lost, renewed = QueuePubSub(), QueuePubSub()
+    lost.fail(ConnectionError("connection lost"))
+    redis = MagicMock()
+    redis.pubsub = MagicMock(side_effect=[lost, renewed])
+    service = LLCOutboundSyncService()
+    service._handle_message = AsyncMock()
+
+    with (
+        patch("llc.sync.outbound_sync._LEADER_POLL_S", 0.01),
+        patch("llc.sync.outbound_sync.get_async_redis_client", AsyncMock(side_effect=[None, redis, redis])),
+    ):
+        running = asyncio.create_task(service._run())
+        try:
+            await eventually(lambda: renewed.channels, watch=running)
+            renewed.put(b"{}", b"llc:work_item:created", kind="pmessage")
+            await eventually(lambda: service._handle_message.await_count == 1, watch=running)
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    assert not lost.subscribed, "the lost subscription is closed"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("wire", [str, str.encode], ids=["text", "bytes"])
 async def test_the_event_is_read_from_the_channel_name(wire):
     """The client gives text with ``decode_responses``, which is the default, and bytes without."""

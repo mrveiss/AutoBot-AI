@@ -552,7 +552,7 @@ class TriggerService:
                 await asyncio.sleep(max(delay, 0))
 
                 # Reload to pick up any enable/disable changes
-                current = await self._load_trigger(tdef.id)
+                current = await self._read_trigger(tdef.id)
                 if current is None or not current.enabled:
                     logger.info("Cron trigger %s disabled — stopping loop", tdef.id)
                     return
@@ -606,7 +606,11 @@ class TriggerService:
             async for message in subscription_messages(pubsub):
                 if message["type"] != "message":
                     continue
-                current = await self._load_trigger(tdef.id)
+                try:
+                    current = await self._read_trigger(tdef.id)
+                except Exception:
+                    logger.exception("%s trigger %s could not be read; this message does not fire it", kind, tdef.id)
+                    continue
                 if current is None or not current.enabled:
                     logger.info("%s trigger %s disabled — stopping loop", kind, tdef.id)
                     return True
@@ -637,7 +641,7 @@ class TriggerService:
             try:
                 await asyncio.sleep(poll_interval)
 
-                current = await self._load_trigger(tdef.id)
+                current = await self._read_trigger(tdef.id)
                 if current is None or not current.enabled:
                     logger.info("FileWatch trigger %s disabled — stopping loop", tdef.id)
                     return
@@ -725,16 +729,17 @@ class TriggerService:
             logger.warning("_update_fire_metadata failed for %s: %s", trigger_id, exc)
 
     async def _load_trigger(self, trigger_id: str) -> TriggerDefinition | None:
-        """Load and deserialise a single TriggerDefinition from Redis."""
+        """The stored trigger; None when it is not there, and also when it cannot be read."""
         try:
-            redis = get_redis_client(database="workflows")
-            raw = redis.get(f"{_KEY_PREFIX}{trigger_id}")
-            if not raw:
-                return None
-            return TriggerDefinition.from_dict(json.loads(raw))
+            return await self._read_trigger(trigger_id)
         except Exception as exc:
             logger.error("_load_trigger %s failed: %s", trigger_id, exc)
             return None
+
+    async def _read_trigger(self, trigger_id: str) -> TriggerDefinition | None:
+        """The stored trigger, None only when it is not there: a failed read must not end a trigger's loop."""
+        raw = get_redis_client(database="workflows").get(f"{_KEY_PREFIX}{trigger_id}")
+        return TriggerDefinition.from_dict(json.loads(raw)) if raw else None
 
     async def _load_all_triggers(self) -> List[TriggerDefinition]:
         """Load all persisted TriggerDefinitions from Redis."""

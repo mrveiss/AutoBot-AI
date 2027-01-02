@@ -9,7 +9,7 @@ import contextlib
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import redis
@@ -17,7 +17,7 @@ import redis.asyncio
 
 from autobot_shared import redis_subscription
 from autobot_shared.redis_subscription import subscription_messages, subscription_messages_sync
-from autobot_shared.testkit.fake_pubsub import QueuePubSub
+from autobot_shared.testkit.fake_pubsub import QueuePubSub, QueueSyncPubSub
 
 _CHANNEL = b"news"
 # Both over a second, so a stall of one on a loaded runner turns nothing red.
@@ -138,10 +138,10 @@ async def _read_until_message(protocol: int, **server_options) -> tuple[_Server,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", [2, 3], ids=["resp2", "resp3"])
 async def test_a_quiet_subscription_keeps_its_connection_and_receives(short_wait, protocol):
-    server, seen = await _read_until_message(protocol, publish_after=1)
+    server, seen = await _read_until_message(protocol, publish_after=2)
 
     assert server.connections == 1
-    assert seen == ["subscribe", "pong", "message"]
+    assert seen == ["subscribe", "pong", "pong", "message"]
 
 
 @pytest.mark.asyncio
@@ -194,8 +194,8 @@ def threaded_server():
 @pytest.mark.parametrize(
     "protocol,options,seen_types",
     [
-        (2, {"publish_after": 1}, ["subscribe", "pong", "message"]),
-        (3, {"publish_after": 1}, ["subscribe", "pong", "message"]),
+        (2, {"publish_after": 2}, ["subscribe", "pong", "pong", "message"]),
+        (3, {"publish_after": 2}, ["subscribe", "pong", "pong", "message"]),
         (2, {"mute_first": True}, ["subscribe", "subscribe", "message"]),
     ],
     ids=["quiet-resp2", "quiet-resp3", "dead-link"],
@@ -277,3 +277,43 @@ async def test_a_subscription_closed_meanwhile_ends_without_a_new_connection(ins
 
     assert pubsub.pings == pings
     pubsub.connection.disconnect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_message_behind_the_clients_own_health_check_replies_is_not_lost(instant_wait):
+    pubsub = _Unread()
+    pubsub.channels = ["news"]
+    for received in (None, None, {"type": "message", "data": "hello"}):  # None: what the client makes of such a reply
+        pubsub.queue.put_nowait(received)
+
+    async with asyncio.timeout(_DEADLINE):
+        first = await anext(subscription_messages(pubsub))
+
+    assert first["type"] == "message"
+    pubsub.connection.disconnect.assert_not_awaited()
+
+
+class _UnreadSync(QueueSyncPubSub):
+    """:class:`_Unread` for the synchronous client."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.connection = SimpleNamespace(disconnect=Mock())
+
+    def get_message(self, ignore_subscribe_messages=False, timeout=0.0):
+        if timeout == 0:
+            return super().get_message(timeout=0)
+        time.sleep(timeout)
+        return None
+
+
+def test_the_synchronous_client_does_not_lose_it_either(instant_wait):
+    pubsub = _UnreadSync()
+    pubsub.channels = ["news"]
+    for received in (None, None, {"type": "message", "data": "hello"}):
+        pubsub.queue.put_nowait(received)
+
+    first = next(subscription_messages_sync(pubsub))
+
+    assert first["type"] == "message"
+    pubsub.connection.disconnect.assert_not_called()

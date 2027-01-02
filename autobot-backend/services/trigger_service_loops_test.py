@@ -30,13 +30,15 @@ async def test_a_message_fires_the_trigger_and_the_loop_stays_free(monkeypatch, 
     monkeypatch.setattr(trigger_service, "get_async_redis_client", AsyncMock(return_value=redis))
     tdef = TriggerDefinition("t1", kind, "wf-1", config, conditions=[], enabled=True, created_at="2026-01-01T00:00:00")
     service = TriggerService()
-    service._load_trigger = AsyncMock(return_value=tdef)
+    # The first message meets a failed read: it fires nothing, and the loop goes on with the next one.
+    service._read_trigger = AsyncMock(side_effect=[ConnectionError("Redis is away"), tdef])
     service.fire_trigger = AsyncMock()
 
     serving = asyncio.create_task(getattr(service, loop_name)(tdef))
     try:
         await eventually(lambda: pubsub.channels, watch=serving)
-        pubsub.put(json.dumps({"n": 1}))  # from the event loop, which runs while the trigger waits
+        pubsub.put(json.dumps({"n": 0}))  # from the event loop, which runs while the trigger waits
+        pubsub.put(json.dumps({"n": 1}))
         await eventually(lambda: service.fire_trigger.await_count == 1, watch=serving)
     finally:
         serving.cancel()

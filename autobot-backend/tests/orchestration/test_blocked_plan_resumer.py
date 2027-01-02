@@ -15,6 +15,7 @@ import pytest
 
 from autobot_shared.eventually import eventually
 from autobot_shared.testkit.fake_pubsub import QueuePubSub
+from constants.threshold_constants import TimingConstants
 from orchestration.blocked_plan_resumer import BlockedPlanResumer
 
 
@@ -90,16 +91,45 @@ async def test_stop_cancels_running_task():
 
 
 @pytest.mark.asyncio
-async def test_loop_exits_silently_when_redis_disabled():
-    resumer = BlockedPlanResumer(_runner_with_plans({}))
+@pytest.mark.parametrize("first", [None, ConnectionError("Redis unreachable")], ids=["no-client", "refused"])
+async def test_redis_that_comes_later_is_followed_and_the_blocked_plans_are_tried(monkeypatch, first):
+    """What was published before the first subscription was not heard either."""
+    monkeypatch.setattr(TimingConstants, "ERROR_RECOVERY_LONG_DELAY", 0.01)
+    runner = _runner_with_plans({"p1": _plan_stub("blocked")})
+    resumer = BlockedPlanResumer(runner)
+    client = MagicMock()
+    client.pubsub = MagicMock(return_value=QueuePubSub())
+
     with patch(
-        "autobot_shared.redis_client.get_async_redis_client",
-        new_callable=AsyncMock,
-        return_value=None,
+        "autobot_shared.redis_client.get_async_redis_client", new_callable=AsyncMock, side_effect=[first, client]
     ):
         await resumer.start()
-        await asyncio.sleep(0.01)
-    await resumer.stop()
+        try:
+            await eventually(lambda: runner.try_resume_blocked_plan.await_count == 1, watch=resumer._task)
+        finally:
+            await resumer.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_subscription_is_followed_by_a_new_one(monkeypatch):
+    monkeypatch.setattr(TimingConstants, "ERROR_RECOVERY_LONG_DELAY", 0.01)
+    runner = _runner_with_plans({"p1": _plan_stub("blocked")})
+    resumer = BlockedPlanResumer(runner)
+    lost, renewed = QueuePubSub(), QueuePubSub()
+    client = MagicMock()
+    client.pubsub = MagicMock(side_effect=[lost, renewed])
+    lost.fail(ConnectionError("connection lost"))
+
+    with patch("autobot_shared.redis_client.get_async_redis_client", new_callable=AsyncMock, return_value=client):
+        await resumer.start()
+        try:
+            await eventually(lambda: runner.try_resume_blocked_plan.await_count == 1, watch=resumer._task)
+            renewed.put(json.dumps({"event": "skill_promoted", "skill_name": "x"}))
+            await eventually(lambda: runner.try_resume_blocked_plan.await_count == 2, watch=resumer._task)
+        finally:
+            await resumer.stop()
+
+    assert not lost.subscribed, "the lost subscription is closed"
 
 
 @pytest.mark.asyncio
@@ -113,19 +143,6 @@ async def test_loop_exits_silently_when_redis_module_missing():
 
     resumer = BlockedPlanResumer(_runner_with_plans({}))
     with patch("builtins.__import__", side_effect=_fake_import):
-        await resumer.start()
-        await asyncio.sleep(0.01)
-    await resumer.stop()
-
-
-@pytest.mark.asyncio
-async def test_loop_exits_silently_when_redis_client_raises():
-    resumer = BlockedPlanResumer(_runner_with_plans({}))
-    with patch(
-        "autobot_shared.redis_client.get_async_redis_client",
-        new_callable=AsyncMock,
-        side_effect=ConnectionError("Redis unreachable"),
-    ):
         await resumer.start()
         await asyncio.sleep(0.01)
     await resumer.stop()

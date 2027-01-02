@@ -28,6 +28,10 @@ SUBSCRIPTION_WAIT_SECONDS: float = SOCKET_TIMEOUT_S
 
 _SHORTEST_WAIT_SECONDS = 0.001
 
+#: Reads in the last look: the client answers None for the reply to each of its own health checks as well, and
+#: sends at most one per wait, so a received message can stand behind a few of them.
+_LAST_LOOKS = 4
+
 _NO_ANSWER = "A Redis subscription gave no answer to a PING; connecting again"
 
 
@@ -74,11 +78,13 @@ async def _after_quiet_stretch(pubsub: Any, quiet: _Quiet) -> dict | None:
     if not quiet.next_stretch():
         await pubsub.ping()
         return None
-    message = await pubsub.get_message(timeout=0)  # what a stalled process has not read yet
-    if message is None and pubsub.subscribed:  # closed meanwhile: take no new connection
-        logger.warning(_NO_ANSWER)
-        await pubsub.connection.disconnect(nowait=True)  # do not wait on a link that is gone
-    return message
+    for _ in range(_LAST_LOOKS):  # what a stalled process has not read yet
+        message = await pubsub.get_message(timeout=0)
+        if message is not None or not pubsub.subscribed:  # closed meanwhile: take no new connection
+            return message
+    logger.warning(_NO_ANSWER)
+    await pubsub.connection.disconnect(nowait=True)  # do not wait on a link that is gone
+    return None
 
 
 def _after_quiet_stretch_sync(pubsub: Any, quiet: _Quiet) -> dict | None:
@@ -86,11 +92,13 @@ def _after_quiet_stretch_sync(pubsub: Any, quiet: _Quiet) -> dict | None:
     if not quiet.next_stretch():
         pubsub.ping()
         return None
-    message = pubsub.get_message(timeout=0)
-    if message is None and pubsub.subscribed:
-        logger.warning(_NO_ANSWER)
-        pubsub.connection.disconnect()
-    return message
+    for _ in range(_LAST_LOOKS):
+        message = pubsub.get_message(timeout=0)
+        if message is not None or not pubsub.subscribed:
+            return message
+    logger.warning(_NO_ANSWER)
+    pubsub.connection.disconnect()
+    return None
 
 
 async def subscription_messages(pubsub: Any, *, stopped: Callable[[], bool] | None = None) -> AsyncIterator[dict]:

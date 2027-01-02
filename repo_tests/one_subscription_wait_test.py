@@ -5,7 +5,7 @@
 """Subscription messages are waited for in one place: ``autobot_shared/redis_subscription.py`` (#24624).
 
 Refused in every tracked Python file outside tests: a ``.listen()`` without arguments, which is a pub/sub
-``listen`` unless its object is named as a socket ("sock"), and a pubsub's own ``get_message``, ``parse_response``
+``listen`` unless its object is named as a socket, and a pubsub's own ``get_message``, ``parse_response``
 and ``run_in_thread`` anywhere but in the helper. What is not seen: these three on a pubsub whose name lacks
 "pubsub" (``get_message`` with ``timeout`` or ``run_in_thread`` with ``sleep_time`` still is), a method
 taken as a value or through ``getattr``, code in test files and in ``tests`` folders, and code that is not Python.
@@ -45,7 +45,7 @@ def _refused_call(call: ast.Call, path: str) -> bool:
     if not isinstance(call.func, ast.Attribute):
         return False
     if call.func.attr == "listen":
-        named_socket = "sock" in _receiver_name(call.func.value).lower()
+        named_socket = _receiver_name(call.func.value).lower().split("_")[-1] in ("sock", "socket")
         return not named_socket and not call.args and not call.keywords
     if call.func.attr not in _OWN_WAITS or path == _HELPER:
         return False
@@ -110,6 +110,7 @@ def _planted(tmp_path: Path, path: str, line: str) -> list[str]:
     [
         "async for m in pubsub.listen(): pass",
         "for m in self._pubsub.listen(): pass",
+        "async for m in websocket_pubsub.listen(): pass",
         "await pubsub.get_message()",
         "await channel.get_message(timeout=1.0)",
         "await redis.pubsub().get_message(ignore_subscribe_messages=True)",
@@ -117,7 +118,17 @@ def _planted(tmp_path: Path, path: str, line: str) -> list[str]:
         "pubsub.run_in_thread()",
         "channel.run_in_thread(sleep_time=1.0)",
     ],
-    ids=["async-listen", "sync-listen", "bare-get", "timed-get", "fresh-pubsub-get", "parse", "thread", "timed-thread"],
+    ids=[
+        "async-listen",
+        "sync-listen",
+        "socket-pubsub-listen",
+        "bare-get",
+        "timed-get",
+        "fresh-pubsub-get",
+        "parse",
+        "thread",
+        "timed-thread",
+    ],
 )
 def test_a_planted_wait_is_refused(tmp_path, line):
     assert _planted(tmp_path, "service.py", line) == ["service.py:2"]
