@@ -13,20 +13,11 @@ from __future__ import annotations
 import ast
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from autobot_shared.ssot_config import config as ssot_config
-
-
-def test_network_constants_websocket_url_delegates_to_ssot_config(monkeypatch):
-    import autobot_shared.ssot_config as ssot_module
-    from constants.network_constants import NetworkConstants
-
-    monkeypatch.setattr(ssot_module, "config", SimpleNamespace(websocket_url="ws://kept.example/api/ws"))
-    assert NetworkConstants.get_websocket_url() == "ws://kept.example/api/ws"
 
 
 def test_frontend_config_reads_the_ssot_websocket_url():
@@ -197,11 +188,10 @@ async def test_task_status_response_not_found_and_found(monkeypatch):
 
 
 def test_chat_and_dedup_share_one_public_timestamp_parser():
-    """api.chat uses the public chat_history parser; no private cross-module import (#18731 G076)."""
-    from api import chat
-    from chat_history import deduplication
+    """The copy rules of chat and dedup use the public parser; no private cross-module import (#18731 G076)."""
+    from chat_history import deduplication, message_times, partial_copies
 
-    assert chat.parse_message_timestamp is deduplication.parse_message_timestamp
+    assert partial_copies.parse_message_timestamp is message_times.parse_message_timestamp
     assert not hasattr(deduplication, "_parse_timestamp")
 
 

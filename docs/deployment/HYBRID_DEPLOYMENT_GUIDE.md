@@ -12,11 +12,11 @@ This guide shows how to deploy AutoBot with optimal hardware utilization:
 ┌─────────────── WINDOWS HOST ────────────────┐
 │  ┌─────────────────┐    ┌──────────────────┐ │
 │  │   NPU Worker    │    │   Docker Desktop │ │
-│  │  (Port 8080)    │    │                  │ │
+│  │  (Port 8082)    │    │                  │ │
 │  │                 │    │  ┌─────────────┐ │ │
-│  │ • Chat (1B)     │    │  │ Research    │ │ │
-│  │ • Embeddings    │    │  │ (Playwright)│ │ │
-│  │ • Classification│    │  └─────────────┘ │ │
+│  │ • Embeddings    │    │  │ Research    │ │ │
+│  │                 │    │  │ (Playwright)│ │ │
+│  │                 │    │  └─────────────┘ │ │
 │  └─────────────────┘    └──────────────────┘ │
 │           │                       │           │
 │ ┌─────────────────────────────────────────── │
@@ -76,23 +76,22 @@ pip install openvino-npu --upgrade
 python -c "from openvino.runtime import Core; print(Core().available_devices)"
 ```
 
-#### 1.3 Deploy NPU Worker
-```powershell
-# Copy npu_worker.py to Windows
-# Install dependencies
-pip install fastapi uvicorn redis aiohttp
+#### 1.3 Install the NPU Worker
+Install the Windows NPU worker package from
+`autobot-npu-worker/resources/windows-npu-worker/`. Its
+[installation guide](../../autobot-npu-worker/resources/windows-npu-worker/INSTALLATION.md)
+covers the installer, the Windows service and the port; the main host then pairs
+with the worker.
 
-# Start NPU worker (pointing to WSL2 Redis)
-python npu_worker.py --host 0.0.0.0 --port 8080 --redis-host <WSL2_IP>
-```
-
-#### 1.4 Create Windows Service (Optional)
-```powershell
-# Create service for auto-start
-nssm install "AutoBot NPU Worker" "python" "C:\path\to\npu_worker.py"
-nssm set "AutoBot NPU Worker" AppParameters "--host 0.0.0.0 --port 8080 --redis-host 172.16.0.1"
-nssm start "AutoBot NPU Worker"
-```
+The older script `autobot-infrastructure/shared/scripts/utilities/npu_worker.py`
+only simulates its answers. Do not install it.
+Where somebody fills its queue anyway, it needs Redis 6.2 or newer. A taken task
+stays in `npu_tasks_processing` until its outcome is published. The script moves
+nothing back on its own, because another worker may be working on it: at start it
+logs how many tasks are there, and an operator who knows that no other worker runs
+moves each back with `LMOVE npu_tasks_processing npu_tasks_pending RIGHT LEFT`.
+An outcome is published by a script that first looks for the task's processing
+entry and removes it in the same step, so a task has one outcome at most.
 
 ### Step 2: Configure WSL2 Main System
 
@@ -110,11 +109,9 @@ cat >> src/config.yaml << EOF
 npu_worker:
   enabled: true
   host: $(ip route | grep default | awk '{print $3}')
-  port: 8080
+  port: 8082
   task_types:
-    - chat_inference
     - embedding_generation
-    - text_classification
 EOF
 ```
 
@@ -167,7 +164,7 @@ source npu_env_config.sh
 python3 system_monitor.py
 
 # Test NPU worker connection
-curl http://$(ip route | grep default | awk '{print $3}'):8080/health
+curl http://$(ip route | grep default | awk '{print $3}'):8082/health
 ```
 
 ## 📊 Monitoring and Verification
@@ -190,10 +187,7 @@ watch -n 1 "nvidia-smi; echo '---'; curl -s http://localhost:8001/api/monitoring
 ## 🔧 Task Distribution Logic
 
 ### NPU Worker Handles:
-- **Chat conversations** (1B model) → 0.5-1.5s response
 - **Text embeddings** → 10-50ms per text
-- **System commands** → Fast NLP processing
-- **Text classification** → <100ms processing
 
 ### WSL2 GPU Handles:
 - **Document analysis (RAG)** → Complex reasoning

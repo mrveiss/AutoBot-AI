@@ -8,16 +8,23 @@ One read path: the stored page, then the card of a stall question the paused gra
 person who reloaded while it was open sees it again.
 """
 
-from typing import List
+from typing import TYPE_CHECKING, Any, Dict, List
+
+from fastapi import Request
 
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.stall_pending import with_pending_question
 from exceptions import get_exceptions_lazy
 
+if TYPE_CHECKING:
+    from chat_history import ChatHistoryManager
+
 logger = get_logger(__name__)
 
 
-async def _fetch_or_raise(chat_history_manager, session_id: str, limit: int, offset: int = 0) -> List:
+async def _fetch_or_raise(
+    chat_history_manager: "ChatHistoryManager", session_id: str, limit: int, offset: int = 0
+) -> List[Dict[str, Any]]:
     """
     Fetch session messages and raise ResourceNotFoundError if session not found.
 
@@ -63,7 +70,9 @@ async def _fetch_or_raise(chat_history_manager, session_id: str, limit: int, off
     return messages
 
 
-async def fetch_session_messages(request, chat_history_manager, session_id: str, limit: int, offset: int = 0) -> List:
+async def fetch_session_messages(
+    request: Request, chat_history_manager: "ChatHistoryManager", session_id: str, limit: int, offset: int = 0
+) -> List[Dict[str, Any]]:
     """The session's stored messages (see ``_fetch_or_raise``) plus the open stall question's card, if any.
 
     The card belongs to the tail of history, where the stalled turn is: only the newest page (``offset == 0``, since

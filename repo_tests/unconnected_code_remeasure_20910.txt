@@ -145,7 +145,6 @@ route:autobot-backend/api/code_search.py:DELETE /cache
 route:autobot-backend/api/code_search.py:GET /examples
 route:autobot-backend/api/code_search.py:GET /search
 route:autobot-backend/api/code_search.py:GET /status
-route:autobot-backend/api/code_search.py:POST /index
 route:autobot-backend/api/code_search.py:POST /search
 route:autobot-backend/api/coordination.py:GET /claims
 route:autobot-backend/api/coordination_issue_claims.py:DELETE /{number}
@@ -161,15 +160,9 @@ route:autobot-backend/api/developer.py:GET /endpoints
 route:autobot-backend/api/developer.py:GET /system-info
 route:autobot-backend/api/developer.py:POST /config
 route:autobot-backend/api/development_speedup.py:GET /analyze
-route:autobot-backend/api/development_speedup.py:GET /dead-code
-route:autobot-backend/api/development_speedup.py:GET /duplicates
 route:autobot-backend/api/development_speedup.py:GET /examples
-route:autobot-backend/api/development_speedup.py:GET /imports
-route:autobot-backend/api/development_speedup.py:GET /patterns
-route:autobot-backend/api/development_speedup.py:GET /quality
 route:autobot-backend/api/development_speedup.py:GET /recommendations
 route:autobot-backend/api/development_speedup.py:GET /refactoring
-route:autobot-backend/api/development_speedup.py:GET /status
 route:autobot-backend/api/development_speedup.py:POST /analyze
 route:autobot-backend/api/elevation.py:GET /pending
 route:autobot-backend/api/embeddings.py:GET /settings

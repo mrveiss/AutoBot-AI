@@ -815,6 +815,8 @@
     "confirmDeleteVoice": "Usunąć głos „{name}”?",
     "languageVoicesActive": "Skonfigurowano głosy specyficzne dla języka {count}",
     "confirmDeleteVoiceTitle": "Usuń profil głosu",
+    "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
+    "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "speech": {
       "url": "link",
@@ -1363,6 +1365,12 @@
         "complexity": "Złożoność",
         "maintainability": "Łatwość utrzymania",
         "documentation": "Dokumentacja"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła.",
+        "saveFailed": "Zapisywanie nie powiodło się: {error}"
       }
     }
   },
@@ -4477,6 +4485,9 @@
       "severity": "Powaga",
       "unavailable": "Zasady ustaleń niedostępne — skanowanie nie może zostać udostępnione.",
       "forbidden": "Nie masz uprawnień do skanowania tego projektu."
+    },
+    "repo": {
+      "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
     }
   },
   "admin": {

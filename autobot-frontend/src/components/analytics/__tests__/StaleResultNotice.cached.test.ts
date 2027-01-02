@@ -129,6 +129,8 @@ describe('stale cached results (#17982)', () => {
     await flushPromises()
     expect(wrapper.findAll(NOTICE)).toHaveLength(2)
     expect(fetchers.dependencyData.value).not.toBeNull()
+    // #24509: the export names the source by its id, not by the `source_id=` query text
+    expect((fetchers.dependencyData.value as { run?: { source_id?: string } }).run?.source_id).toBe('s1')
     expect(fetchers.importTreeData.value).toHaveLength(1)
   })
 })

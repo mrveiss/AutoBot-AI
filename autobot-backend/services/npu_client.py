@@ -145,19 +145,9 @@ class NPUClient:
         self._lock = asyncio.Lock()
 
     async def _get_session(self) -> aiohttp.ClientSession:
-        """Get or create aiohttp session.
-
-        #12979 RAW carve-out (long-lived category): reused across every
-        NPUClient call (``is_available``, ``get_device_info``,
-        ``generate_embeddings``, ``transcribe_audio``, ``get_stats``) for the
-        lifetime of this client instance, and explicitly torn down via
-        ``close()``/``cleanup_npu_client()`` — not a per-request construction.
-        Each call site already passes its own per-request ``timeout=``, so
-        converting to the shared pool would not change behaviour, but doing so
-        is a separate judgment call (dropping this client's private session
-        model) outside this batch's mechanical scope.
-        """
+        """Get or create this client's own session, closed by ``close()``."""
         if self._session is None or self._session.closed:
+            # raw-session: held across calls for the life of this client (#12979)
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=EMBEDDING_TIMEOUT))
         return self._session
 
@@ -231,16 +221,16 @@ class NPUClient:
             ) as response:
                 if response.status == 200:
                     data = await response.json()
-                    manager = data.get("model_manager", {})
+                    manager = data.get("model_manager") or {}
 
                     self._device_info = NPUDeviceInfo(
-                        selected_device=data.get("selected_device", "UNKNOWN"),
+                        selected_device=data.get("selected_device") or "UNKNOWN",
                         available_devices=data.get("available_devices", []),
                         is_npu=manager.get("is_npu", False),
                         is_gpu=manager.get("is_gpu", False),
-                        is_cpu=manager.get("is_cpu", True),
+                        is_cpu=manager.get("is_cpu", False),
                         real_inference=data.get("real_inference_enabled", False),
-                        device_name=manager.get("device_name", ""),
+                        device_name=manager.get("device_name") or "",
                     )
                     return self._device_info
         except Exception as e:
@@ -301,7 +291,7 @@ class NPUClient:
                         embeddings=data.get("embeddings", []),
                         model_used=data.get("model_used", model_name),
                         processing_time_ms=data.get("processing_time_ms", 0),
-                        device=data.get("device", "UNKNOWN"),
+                        device=data.get("device") or "UNKNOWN",
                         real_inference=data.get("real_inference", False),
                         texts_processed=data.get("texts_processed", len(texts)),
                         from_npu_worker=True,

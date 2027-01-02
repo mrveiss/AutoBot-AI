@@ -3,7 +3,6 @@
 # SSOT: IPs derived from complete.yaml → .env.network → ssot-config.sh (#808)
 
 redis:
-  enabled: true
   host: ""  # Set via AUTOBOT_REDIS_HOST env var at deploy time
   port: 6379
   password: null

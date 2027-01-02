@@ -803,34 +803,34 @@ async def _execute_on_node(
     """
     import aiohttp  # lazy import — not available in all environments
 
+    from autobot_shared.http_client import get_http_client
+
     url = rest_url(slm_url, f"/api/nodes/{node_id}/execute")
     payload = {"command": script, "timeout": timeout}
-    headers = {"Authorization": f"Bearer {auth_token}"}
-    ssl_ctx = get_internal_tls_context()
-    connector = aiohttp.TCPConnector(ssl=ssl_ctx)
+    options = {"headers": {"Authorization": f"Bearer {auth_token}"}, "ssl": get_internal_tls_context()}
+    limit = aiohttp.ClientTimeout(total=timeout + 30)
 
     try:
-        async with aiohttp.ClientSession(headers=headers, connector=connector) as session:
-            async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=timeout + 30)) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    return {
-                        "node_id": node_id,
-                        "exit_code": data.get("exit_code", -1),
-                        "stdout": data.get("stdout", ""),
-                        "stderr": data.get("stderr", ""),
-                        "duration_ms": data.get("duration_ms", 0),
-                        "success": data.get("exit_code", -1) == 0,
-                    }
-                body = await resp.text()
+        async with get_http_client().tracked_request("POST", url, json=payload, timeout=limit, **options) as resp:
+            if resp.status == 200:
+                data = await resp.json()
                 return {
                     "node_id": node_id,
-                    "exit_code": -1,
-                    "stdout": "",
-                    "stderr": f"HTTP {resp.status}: {body[:500]}",
-                    "duration_ms": 0,
-                    "success": False,
+                    "exit_code": data.get("exit_code", -1),
+                    "stdout": data.get("stdout", ""),
+                    "stderr": data.get("stderr", ""),
+                    "duration_ms": data.get("duration_ms", 0),
+                    "success": data.get("exit_code", -1) == 0,
                 }
+            body = await resp.text()
+            return {
+                "node_id": node_id,
+                "exit_code": -1,
+                "stdout": "",
+                "stderr": f"HTTP {resp.status}: {body[:500]}",
+                "duration_ms": 0,
+                "success": False,
+            }
     except Exception as exc:
         logger.error("distributed_shell: node %s raised %s", node_id, exc)
         return {

@@ -152,10 +152,11 @@ def redis_client_is_stubbed() -> bool:
 
     ``autobot-backend/conftest.py`` owns ``sys.modules[REDIS_CLIENT_MODULE]`` for
     the whole backend directory and installs a socket-free stand-in whose
-    ``get_redis_client`` returns ``None`` unconditionally. That is correct for
-    the PR unit gate, which must never dial Redis, but it is applied to every
-    backend item including the ``integration`` ones that exist *because* they
-    need a real Redis — see #14932.
+    ``get_redis_client`` returns ``None`` unconditionally, as the PR unit gate
+    must never dial Redis. An ``integration`` or ``distributed`` item in a run
+    that opted into live services gets the real module for its duration
+    (#14932). Any other item keeps the stand-in, and so does a name or a client
+    a module bound at import.
 
     The stand-in is a bare ``types.ModuleType`` built in memory, so it has no
     ``__file__``; the genuine module was loaded from disk and has one. File
@@ -176,8 +177,8 @@ def require_real_redis_client(what: str) -> None:
     """Skip the calling test iff the Redis client module is a stand-in.
 
     This is a *structural* precondition — "is the real module installed" — not an
-    observation of the test's own failure. When #14932 removes the stand-in for
-    marked items, this stops skipping on its own and the test runs for real.
+    observation of the test's own failure. It does not skip where the real
+    module is installed, as for a marked item in an opted-in run (#14932).
     """
     if not redis_client_is_stubbed():
         return
@@ -187,5 +188,5 @@ def require_real_redis_client(what: str) -> None:
     pytest.skip(
         f"{what} needs a real Redis client, but {REDIS_CLIENT_MODULE} is the "
         f"backend conftest's socket-free stand-in (get_redis_client() always "
-        f"returns None) — tracked as #14932"
+        f"returns None); a marked test gets the real client only in a run that sets {LIVE_TESTS_ENV} (#14932)"
     )

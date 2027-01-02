@@ -193,9 +193,11 @@ async def apply_role_config(
         logger.error("Config apply of %s failed: %s", playbook, exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal server error") from exc
     logger.info("Config applied: playbook=%s nodes=%d success=%s", playbook, node_count, play_result.get("success"))
+    success = play_result.get("success", False)
     return {
-        "success": play_result.get("success", False),
-        "message": play_result.get("message", "Apply complete"),
+        "success": success,
+        # #24399: a failed run says nothing here rather than "complete"; the pages then show their own failure text.
+        "message": play_result.get("message") or ("Apply complete" if success else ""),
         "node_count": node_count,
         "output": play_result.get("output"),
     }

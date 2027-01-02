@@ -292,3 +292,15 @@ class TestCompletionEvent:
         approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
 
         await approval_execution.run_post_approval_actions(_approval({"action": "act"}), FakeAsyncSession())
+
+
+async def test_add_system_comment_adds_one_system_row_and_commits():
+    """#22561: the one approval-action note helper."""
+    approval = _approval({})
+    session = FakeAsyncSession()
+
+    await approval_execution.add_system_comment(approval, session, "Done.")
+
+    [row] = session.added
+    assert (row.approval_id, row.author, row.author_type, row.body) == (approval.id, "system", "system", "Done.")
+    assert session.commits == 1

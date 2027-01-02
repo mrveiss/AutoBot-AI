@@ -37,9 +37,8 @@ _ASYNC_FUNC_RE = re.compile(r"async\s+def\s+(\w+)")
 
 NO_MODEL_NOTICE = "No language model is available, so no explanation was made."
 NO_ANSWER_NOTICE = "The language model gave no explanation for this code."
-NOT_EXPLAINED_NOTICE = (
-    "No explanation was made for this result: a search explains only its first few results, within a time limit."
-)
+NOT_EXPLAINED_NOTICE = "No explanation was made for this result: a search explains only its first few results."
+TIMED_OUT_NOTICE = "The language model did not answer in time, so no explanation was made for this result."
 
 #: How many results of one search are sent to the model, and how long all of them together may take.
 EXPLAIN_LIMIT: int = env_int_clamped("AUTOBOT_NL_SEARCH_EXPLAIN_LIMIT", 3, 0, QueryDefaults.MAX_SEARCH_LIMIT)
@@ -180,13 +179,16 @@ CONCEPTS: <comma-separated list>
 
         # Parse response using extracted helper (Issue #315 - reduced depth)
         parsed = _parse_llm_explanation_response(response)
+        if not (parsed["summary"] and parsed["explanation"]):
+            logger.warning("Code explanation: the model's answer is not in the requested form")
+            raise ExplanationUnavailable(False)
 
         return CodeExplanation(
             code_snippet=code[:500],
             file_path=file_path,
             line_number=line_number,
-            summary=parsed.get("summary") or "Code snippet",
-            detailed_explanation=parsed.get("explanation") or "No detailed explanation available",
+            summary=parsed["summary"],
+            detailed_explanation=parsed["explanation"],
             purpose=parsed.get("purpose") or "Unknown purpose",
             key_concepts=parsed.get("concepts") or ["code"],
             related_code=[],
@@ -264,7 +266,7 @@ async def _explain_one(result: Dict[str, Any], explainer: CodeExplainer) -> bool
 
 
 async def explain_results(results: List[Dict[str, Any]], explainer: CodeExplainer) -> None:
-    """Explain the first :data:`EXPLAIN_LIMIT` results within one time budget; the others say they were not."""
+    """Explain the first :data:`EXPLAIN_LIMIT` results within one time budget; each other one says why not."""
     for result in results:
         result["explanation"] = NOT_EXPLAINED_NOTICE
         result["key_concepts"] = explainer.structural_concepts(
@@ -280,3 +282,6 @@ async def explain_results(results: List[Dict[str, Any]], explainer: CodeExplaine
                     return
     except TimeoutError:
         logger.warning("Code explanations stopped at the %.0fs budget", EXPLAIN_BUDGET_SECONDS)
+        for result in asked:
+            if result["explanation"] == NOT_EXPLAINED_NOTICE:
+                result["explanation"] = TIMED_OUT_NOTICE

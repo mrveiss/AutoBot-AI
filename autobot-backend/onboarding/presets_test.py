@@ -6,7 +6,9 @@
 Unit tests for onboarding preset loader (Issue #5061).
 """
 
+from knowledge.connectors.registry import ConnectorRegistry
 from onboarding.presets import get_all_presets, get_preset
+from skills.registry import SkillRegistry
 
 REQUIRED_FIELDS = {"name", "title", "description", "agents", "skills", "connectors", "system_prompt", "llm_tier"}
 VALID_TIERS = {"fast", "balanced", "powerful"}
@@ -61,3 +63,32 @@ class TestGetPreset:
             found = get_preset(p["name"])
             assert found is not None, f"get_preset('{p['name']}') returned None"
             assert found["name"] == p["name"]
+
+
+class TestPresetsNameWhatExists:
+    """A preset names only registered skills, agents and connector types (#24557)."""
+
+    def test_every_skill_is_registered_and_needs_no_required_setting(self):
+        registry = SkillRegistry()
+        registry.discover_builtin_skills()
+
+        for preset in get_all_presets():
+            for name in preset["skills"]:
+                skill = registry.get(name)
+                assert skill is not None, f"Preset '{preset['name']}' names unknown skill '{name}'"
+                required = [key for key, field in skill.get_manifest().config.items() if field.required]
+                assert not required, f"Skill '{name}' needs configuration first: {required}"
+
+    def test_every_agent_is_configured(self):
+        from api.agent_config import DEFAULT_AGENT_CONFIGS
+
+        for preset in get_all_presets():
+            unknown = set(preset["agents"]) - set(DEFAULT_AGENT_CONFIGS)
+            assert not unknown, f"Preset '{preset['name']}' names unknown agents: {unknown}"
+
+    def test_every_connector_type_is_registered(self):
+        known = set(ConnectorRegistry.list_types())
+
+        for preset in get_all_presets():
+            unknown = set(preset["connectors"]) - known
+            assert not unknown, f"Preset '{preset['name']}' names unknown connectors: {unknown}"

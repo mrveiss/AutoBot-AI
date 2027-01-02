@@ -37,6 +37,7 @@ class InferenceHarness(WorkerInferenceMixin):
     _use_real_inference = True
     _model_manager = FailingModelManager()
     _allow_mock_inference = False
+    loaded_models: dict = {}
 
 
 def test_real_inference_failure_is_not_replaced_with_mock_vector():
@@ -135,8 +136,16 @@ def test_mixed_batch_marks_cached_mock_and_new_real_embedding():
     worker._allow_mock_inference = True
     client = TestClient(worker.app)
     client.post("/embedding/generate", json=["cached"], params={"model_name": "model"})
+    query = {"model_name": "nomic-embed-text"}
+    vector = client.post("/embedding/generate", json=["q"], params=query).json()["embeddings"][0]
+    documents = {"document_embeddings": [vector], "document_metadata": [{}]}
 
     class Manager:
+        selected_device = "CPU"
+
+        def device_of(self, model_name):
+            return self.selected_device
+
         def generate_embedding(self, text, model_name):
             return [1.0, 0.0]
 
@@ -144,9 +153,18 @@ def test_mixed_batch_marks_cached_mock_and_new_real_embedding():
     response = client.post("/embedding/generate", json=["cached", "real"], params={"model_name": "model"})
     assert response.status_code == 200
     assert response.json()["mock"] is True
+    assert response.json()["device"] is None  # one of the two vectors was made on no device
     real = client.post("/embedding/generate", json=["real"], params={"model_name": "model"}).json()
-    assert real["mock"] is False
+    assert (real["mock"], real["device"]) == (False, "CPU")
     assert real["embeddings"] == [[1.0, 0.0]]
+    # What was made up stays made on no device, however it is asked for again (#24280)
+    task = {"task_type": "embedding_generation", "model_name": "model", "input_data": {"text": "cached"}}
+    assert client.post("/inference", json=task).json()["result"]["device"] is None
+    search = client.post("/search/semantic", params={"query_text": "q"}, json=documents).json()
+    assert (search["mock"], search["device"]) == (True, None)
+    documents = {"document_embeddings": [[1.0, 0.0]], "document_metadata": [{}]}
+    search = client.post("/search/semantic", params={"query_text": "fresh"}, json=documents).json()
+    assert (search["mock"], search["device"]) == (False, "CPU")
 
 
 def test_failed_preload_is_unhealthy_until_a_model_loads(monkeypatch):

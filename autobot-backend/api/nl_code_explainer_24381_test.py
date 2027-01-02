@@ -51,6 +51,7 @@ def _error(text):
         ({"side_effect": ConnectionError("model host down")}, explainer_module.NO_MODEL_NOTICE),
         ({"return_value": LLMResponse(content="", error="content policy")}, explainer_module.NO_ANSWER_NOTICE),
         ({"return_value": LLMResponse(content="  ")}, explainer_module.NO_ANSWER_NOTICE),
+        ({"return_value": LLMResponse(content="This code fetches.")}, explainer_module.NO_ANSWER_NOTICE),
         (_error("openai circuit breaker open"), explainer_module.NO_MODEL_NOTICE),
         (_error("HTTP 401 Unauthorized"), explainer_module.NO_MODEL_NOTICE),
         (_error("You exceeded your current quota"), explainer_module.NO_MODEL_NOTICE),
@@ -61,6 +62,7 @@ def _error(text):
         "connection-fails",
         "refused",
         "empty-answer",
+        "another-form",
         "breaker-open",
         "bad-key",
         "quota-spent",
@@ -126,11 +128,12 @@ async def test_the_results_come_back_when_the_time_budget_is_used_up(monkeypatch
 
     _model(monkeypatch, side_effect=_never)
     monkeypatch.setattr(explainer_module, "EXPLAIN_BUDGET_SECONDS", 0.01)
-    results = _results(2)
+    results = _results(explainer_module.EXPLAIN_LIMIT + 1)
 
     await asyncio.wait_for(explainer_module.explain_results(results, explainer_module.CodeExplainer()), 5)
 
-    assert {r["explanation"] for r in results} == {explainer_module.NOT_EXPLAINED_NOTICE}
+    assert {r["explanation"] for r in results[:-1]} == {explainer_module.TIMED_OUT_NOTICE}
+    assert results[-1]["explanation"] == explainer_module.NOT_EXPLAINED_NOTICE
 
 
 def test_a_search_request_is_bounded_and_asks_for_no_explanation_unless_told():

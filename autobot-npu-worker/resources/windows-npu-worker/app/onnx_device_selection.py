@@ -17,6 +17,7 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
 import logging
+import threading
 from typing import List
 
 from worker_settings import DEFAULT_NPU_THREADS, get_device_priority, get_parallel_device_config
@@ -27,11 +28,23 @@ logger = logging.getLogger(__name__)
 class OpenVINODeviceSelectionMixin:
     """Device discovery and provider selection for :class:`ONNXModelManager`."""
 
-    def _initialize_onnx_runtime(self):
-        """Lazy initialize ONNX Runtime and detect available providers"""
-        if self._initialized:
-            return
+    #: OpenVINO gave no list of devices, so whatever it is asked to run on is a guess (#24280).
+    _devices_unlisted = False
+    #: What OpenVINO listed at detection; None when it listed nothing. No later call lists again (#24371): the
+    #: selection is made once too, so a device that appears or goes is seen after a restart of the worker.
+    _listed_devices: List[str] | None = None
 
+    #: Held while detecting, so that threads that ask at the same time list the devices once (#24371).
+    _detection_lock = threading.Lock()
+
+    def _initialize_onnx_runtime(self):
+        """Detect the providers and devices once. It blocks: call it from a thread, not from the event loop."""
+        with self._detection_lock:
+            if not self._initialized:
+                self._detect_runtime()
+
+    def _detect_runtime(self):
+        """Lazy initialize ONNX Runtime and detect available providers"""
         try:
             import onnxruntime as ort
 
@@ -77,6 +90,9 @@ class OpenVINODeviceSelectionMixin:
             core = Core()
             available_devices = core.available_devices
             logger.info(f"OpenVINO available devices: {available_devices}")
+            self._listed_devices = list(available_devices)
+            if not available_devices:
+                raise RuntimeError("OpenVINO listed no device")  # handled below: no list, so nothing is known
 
             # Get full device names for each device
             for device in available_devices:
@@ -113,12 +129,31 @@ class OpenVINODeviceSelectionMixin:
         except ImportError:
             # OpenVINO not installed separately, use EP defaults
             logger.info("OpenVINO EP available, will auto-detect device")
-            self._selected_device = "OpenVINO"
+            self._selected_device = None  # asked for, never confirmed
             self._openvino_device = "NPU"  # Try NPU first
+            self._devices_unlisted = True
         except Exception as e:
             logger.warning(f"OpenVINO device detection failed: {e}")
-            self._selected_device = "OpenVINO"
+            self._selected_device = None
             self._openvino_device = "CPU"
+            self._devices_unlisted = True
+
+    def _record_session_device(self, model_name: str, providers: list, actual_providers: List[str]) -> None:
+        """Keep the device of the new session, from the provider it really uses, and make it the selection.
+
+        Runs in the loading thread, so the selection is written once: a reader never sees a guess half recorded.
+        """
+        if "OpenVINOExecutionProvider" in actual_providers:
+            # The device this session asked for; parallel mode asks for another one per workload (#24280).
+            device = None if self._devices_unlisted else providers[0][1]["device_type"]
+        elif "DmlExecutionProvider" in actual_providers:
+            device = "DirectML"
+        elif "CUDAExecutionProvider" in actual_providers:
+            device = "CUDA"
+        else:
+            device = "CPU"
+        self._session_devices[model_name] = device
+        self._selected_device = device
 
     def _get_device_for_model_type(self, model_type: str = "default") -> str:
         """
@@ -139,13 +174,7 @@ class OpenVINODeviceSelectionMixin:
             # Parallel mode disabled, use default device
             return self._openvino_device
 
-        # Get available devices
-        try:
-            from openvino import Core
-
-            available_devices = Core().available_devices
-        except Exception:
-            available_devices = ["CPU"]
+        available_devices = ["CPU"] if self._listed_devices is None else self._listed_devices
 
         # Select device based on model type
         if model_type == "embedding":

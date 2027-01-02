@@ -10,7 +10,6 @@
 """Image processing pipeline for visual content."""
 
 import asyncio
-import base64
 import io
 from typing import Any, Dict
 
@@ -103,25 +102,17 @@ class ImagePipeline(BasePipeline):
         }
 
     async def _load_pil_image(self, data: Any) -> Any:
-        """Load PIL Image from bytes, base64 string, or file path."""
+        """Load PIL Image from bytes, a base64 string, or a PIL Image."""
         raw_bytes = await asyncio.to_thread(self._decode_input, data)
         return await asyncio.to_thread(lambda b: Image.open(io.BytesIO(b)).convert("RGB"), raw_bytes)
 
     def _decode_input(self, data: Any) -> bytes:
-        """Normalize input data to bytes."""
-        if isinstance(data, bytes):
-            return data
+        """A PIL Image as PNG bytes; anything else by the rule all pipelines share."""
         if hasattr(data, "convert"):  # already a PIL Image
             buf = io.BytesIO()
             data.save(buf, format="PNG")
             return buf.getvalue()
-        if isinstance(data, str):
-            try:
-                return base64.b64decode(data)
-            except Exception:
-                with open(data, "rb") as fh:
-                    return fh.read()
-        raise ValueError(f"Unsupported image data type: {type(data)}")
+        return super()._decode_input(data)
 
     def _extract_basic_metadata(self, img: Any) -> Dict[str, Any]:
         """Extract size, format, mode, and EXIF from a PIL Image."""

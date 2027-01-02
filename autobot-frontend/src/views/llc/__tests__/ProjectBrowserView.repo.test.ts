@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
@@ -203,5 +204,26 @@ describe('ProjectBrowserView repo linkage (GH#11129)', () => {
     // The aria-label contains the i18n key text for copy clone path
     const ariaLabel = copyBtn.attributes('aria-label') ?? ''
     expect(ariaLabel.length).toBeGreaterThan(0)
+  })
+
+  it('shows its own translated sentence when the credential is refused (#24471)', async () => {
+    get.mockImplementation((url?: string) => {
+      if (url?.endsWith('/projects')) return Promise.resolve([PROJECT_NO_REPO])
+      if (url?.includes('/velocity')) return Promise.resolve({ sprints: [] })
+      return Promise.resolve([])
+    })
+    const detail = { code: 'source_credential_refused', message: 'server wording' }
+    post.mockRejectedValue(HttpError.withDetail(400, 'Bad Request', detail))
+
+    const wrapper = mount(ProjectBrowserView, mountOpts)
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text().includes('Attach repo'))!.trigger('click')
+    await wrapper.find('input').setValue('acme-org/new')
+    const attachBtns = wrapper.findAll('button').filter(b => b.text() === 'Attach')
+    await attachBtns[attachBtns.length - 1].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(en.llcBrowser.repo.credentialRefused)
+    expect(wrapper.text()).not.toContain('server wording')
   })
 })

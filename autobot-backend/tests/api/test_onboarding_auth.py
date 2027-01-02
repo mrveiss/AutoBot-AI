@@ -20,13 +20,18 @@ mid-flight failure could leave a half-applied state. The fix wraps all writes
 in a single MULTI/EXEC pipeline (``transaction=True``).
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api import onboarding as onboarding_api
 from auth_middleware import check_admin_permission, get_current_user
+from skills.base_skill import SkillManifest
+from skills.manager import SkillManager
+from skills.registry import SkillRegistry
 from tests.fixtures import make_async_redis, make_redis_pipeline
 
 
@@ -130,7 +135,7 @@ class TestApplyAuth:
 
         with (
             patch("api.onboarding.get_preset", return_value={"agents": [], "skills": []}),
-            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=[])),
+            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=([], {}))),
             patch(
                 "autobot_shared.redis_client.get_async_redis_client",
                 new=AsyncMock(return_value=mock_redis),
@@ -215,7 +220,7 @@ class TestApplyPresetTransaction:
 
         with (
             patch("api.onboarding.get_preset", return_value=preset),
-            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=[])),
+            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=([], {}))),
             patch(
                 "autobot_shared.redis_client.get_async_redis_client",
                 new=AsyncMock(return_value=mock_redis),
@@ -239,7 +244,7 @@ class TestApplyPresetTransaction:
 
         with (
             patch("api.onboarding.get_preset", return_value=preset),
-            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=[])),
+            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=([], {}))),
             patch(
                 "autobot_shared.redis_client.get_async_redis_client",
                 new=AsyncMock(return_value=mock_redis),
@@ -260,35 +265,29 @@ class TestApplyPresetTransaction:
         }
         pipe.execute.assert_awaited_once()
 
-    def test_redis_transaction_failure_rolls_back_skills(self):
-        """If the Redis EXEC raises, in-memory skill state is restored and a 500 is returned."""
+    def test_redis_transaction_failure_rolls_back_skills(self, skill_workers):
+        """A failed EXEC switches off again what this run switched on, and nothing else."""
         pipe = _make_mock_pipe()
         pipe.execute = AsyncMock(side_effect=RuntimeError("Redis EXEC failed"))
-        mock_redis = _make_mock_redis(pipe)
 
-        # Simulate a skill that was enabled; track rollback calls
-        rollback_calls: list[str] = []
-
-        async def _fake_activate(skill_names, rollback_stack):
-            rollback_stack.append(("skill_enabled", _FakeManager(rollback_calls), "my-skill", False))
-            return ["my-skill"]
-
-        with (
-            patch(
-                "api.onboarding.get_preset",
-                return_value={"agents": [], "skills": ["my-skill"]},
-            ),
-            patch("api.onboarding._activate_skills", side_effect=_fake_activate),
-            patch(
-                "autobot_shared.redis_client.get_async_redis_client",
-                new=AsyncMock(return_value=mock_redis),
-            ),
-        ):
-            resp = TestClient(self._app()).post("/api/onboarding/apply", json={"preset_name": "starter"})
+        resp = _apply(self._app(), ["fresh", "already-on"], _make_mock_redis(pipe))
 
         assert resp.status_code == 500
-        # Skill rollback was triggered
-        assert "my-skill" in rollback_calls
+        assert not skill_workers.registry.get("fresh").enabled
+        assert skill_workers.registry.get("already-on").enabled
+
+    def test_rollback_leaves_no_disabled_record_where_there_was_none(self, skill_workers):
+        """A recorded "disabled" would make ``auto_enable`` refuse the skill for good (#24534)."""
+        pipe = _make_mock_pipe()
+        pipe.execute = AsyncMock(side_effect=RuntimeError("Redis EXEC failed"))
+        skill_workers.store.data["skills:enabled:off"] = "false"
+
+        _apply(self._app(), ["fresh", "off", "already-on"], _make_mock_redis(pipe))
+
+        stored = skill_workers.store.data
+        assert "skills:enabled:fresh" not in stored
+        assert (stored["skills:enabled:off"], stored["skills:enabled:already-on"]) == ("false", "true")
+        assert not skill_workers.registry.get("off").enabled
 
     def test_no_redis_writes_on_transaction_failure(self):
         """With a failing pipeline, pipe.execute() is called but raises — no individual
@@ -302,7 +301,7 @@ class TestApplyPresetTransaction:
                 "api.onboarding.get_preset",
                 return_value={"agents": ["a1"], "skills": []},
             ),
-            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=[])),
+            patch("api.onboarding._activate_skills", new=AsyncMock(return_value=([], {}))),
             patch(
                 "autobot_shared.redis_client.get_async_redis_client",
                 new=AsyncMock(return_value=mock_redis),
@@ -316,26 +315,88 @@ class TestApplyPresetTransaction:
         pipe.execute.assert_awaited_once()
 
 
-class _FakeManager:
-    """Minimal stand-in for SkillManager in rollback tests."""
+class TestApplyPresetSkills:
+    """A preset's skills are enabled through ``SkillManager.set_enabled`` (#24534)."""
 
-    def __init__(self, rollback_log: list[str]) -> None:
-        self._log = rollback_log
+    def test_without_redis_for_the_config_the_skills_are_switched_off_again(self, skill_workers):
+        app = _build_app()
+        _grant_admin(app)
 
-    class _Skill:
-        def __init__(self, log: list[str], name: str, initial: bool) -> None:
-            self._log = log
-            self._name = name
-            self.enabled = initial
+        resp = _apply(app, ["fresh"], None)
 
-        def __setattr__(self, attr: str, value: object) -> None:
-            object.__setattr__(self, attr, value)
-            if attr == "enabled":
-                self._log.append(self._name)  # type: ignore[attr-defined]
+        assert resp.status_code == 500
+        assert not skill_workers.registry.get("fresh").enabled
+        assert "skills:enabled:fresh" not in skill_workers.store.data
 
-    @property
-    def registry(self):
-        return self
+    def test_a_rollback_leaves_a_disable_made_meanwhile(self, skill_workers):
+        pipe = _make_mock_pipe()
 
-    def get(self, name: str):
-        return _FakeManager._Skill(self._log, name, True)
+        async def _disabled_elsewhere():
+            skill_workers.store.data["skills:enabled:fresh"] = "false"
+            raise RuntimeError("Redis EXEC failed")
+
+        pipe.execute = AsyncMock(side_effect=_disabled_elsewhere)
+
+        _apply(TestApplyPresetTransaction()._app(), ["fresh"], _make_mock_redis(pipe))
+
+        assert skill_workers.store.data["skills:enabled:fresh"] == "false"
+
+    def test_the_skills_are_stored_and_refusals_are_answered(self, skill_workers):
+        app = _build_app()
+        _grant_admin(app)
+        mock_redis = _make_mock_redis(_make_mock_pipe())
+
+        resp = _apply(app, ["fresh", "needs-off", "unknown"], mock_redis)
+
+        applied = resp.json()["data"]["applied"]
+        assert applied["skills"] == ["fresh"]
+        assert set(applied["skills_refused"]) == {"needs-off", "unknown"}
+        assert "off" in applied["skills_refused"]["needs-off"]
+        assert skill_workers.store.data["skills:enabled:fresh"] == "true"
+        assert "skills:enabled:needs-off" not in skill_workers.store.data
+
+
+def _apply(app: FastAPI, skills: list, mock_redis):
+    with (
+        patch("api.onboarding.get_preset", return_value={"agents": [], "skills": skills}),
+        patch("autobot_shared.redis_client.get_async_redis_client", new=AsyncMock(return_value=mock_redis)),
+    ):
+        return TestClient(app).post("/api/onboarding/apply", json={"preset_name": "starter"})
+
+
+class _SkillStore:
+    """The Redis calls skill state makes, over a dict."""
+
+    def __init__(self) -> None:
+        self.data: dict = {"skills:enabled:already-on": "true"}
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.data[key] = value
+
+    async def mget(self, keys):
+        return [self.data.get(key) for key in keys]
+
+    async def delete(self, key):
+        self.data.pop(key, None)
+
+
+@pytest.fixture
+def skill_workers(monkeypatch):
+    """The process's skill manager, on a real registry over a fake store."""
+    store = _SkillStore()
+
+    async def _client():
+        return store
+
+    registry = SkillRegistry()
+    for name, dependencies in (("fresh", []), ("already-on", []), ("off", []), ("needs-off", ["off"])):
+        registry.register_declarative(
+            SkillManifest(name=name, version="1.0.0", description=name, dependencies=dependencies)
+        )
+    manager = SkillManager(registry=registry)
+    monkeypatch.setattr("skills.manager._get_redis", _client)
+    monkeypatch.setattr("skills.manager.get_skill_manager", lambda: manager)
+    return SimpleNamespace(registry=registry, store=store)
