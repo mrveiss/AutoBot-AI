@@ -98,6 +98,15 @@ def _auth_required() -> bool:
         return True
 
 
+def _principal_without_sign_in(websocket: WebSocket) -> dict | None:
+    """The person the sign-in layer answers for a caller while sign-in is off; ``None`` while it is on."""
+    if _auth_required():
+        return None
+    from auth_middleware import get_auth_middleware
+
+    return get_auth_middleware().get_user_from_request(websocket)
+
+
 def _coerce_last_event_id(raw: object) -> int:
     """Return a usable ``last_event_id``, or 0 when absent or unusable.
 
@@ -544,7 +553,7 @@ async def live_events_endpoint(websocket: WebSocket):
             return
         user_payload = {**user_payload, ACTIVE_COMPANY_KEY: company.active}
     # #23560: who filtered channels deliver to; with auth off the anonymous socket reads as HTTP does there
-    websocket.state.live_principal = user_payload or (None if _auth_required() else {"role": "admin"})
+    websocket.state.live_principal = user_payload or _principal_without_sign_in(websocket)
     await accept_websocket(websocket)
     logger.info(
         "Live events WebSocket connected: %s (user=%s)",

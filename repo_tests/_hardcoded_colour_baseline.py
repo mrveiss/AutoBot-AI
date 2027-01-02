@@ -84,7 +84,7 @@ HARDCODED_COLOUR_LITERALS: dict[str, int] = {
     "#ffeaa7": 1,
     "#fff": 3,
     "#fff3cd": 1,
-    "#ffffff": 2,
+    "#ffffff": 1,
 }
 
 #: ``lowercased hex literal -> times written instead of resolved`` in `autobot-slm-frontend/src`

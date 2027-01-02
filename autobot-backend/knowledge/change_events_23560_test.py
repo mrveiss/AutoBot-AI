@@ -8,13 +8,13 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from starlette.websockets import WebSocketState
 
 import live_event_manager as lem
-from api.live_events import _authorize_channel
+from api.live_events import _authorize_channel, _principal_without_sign_in
 from autobot_memory_graph.entities import EntityOperationsMixin
 from autobot_memory_graph.relations import RelationOperationsMixin
 from autobot_shared.eventually import eventually
@@ -390,6 +390,16 @@ async def test_a_relation_to_a_quarantined_fact_is_told_to_nobody(sockets, monke
     await sockets.deliver()
 
     assert sockets.admin.messages == [] and sockets.alice.messages == []
+
+
+@pytest.mark.parametrize("sign_in", [True, False], ids=["on", "off"])
+def test_a_socket_without_an_account_has_the_principal_of_the_sign_in_layer(monkeypatch, sign_in) -> None:
+    socket, answer = object(), MagicMock(return_value=_ADMIN)
+    layer = SimpleNamespace(enable_auth=sign_in, get_user_from_request=answer)
+    monkeypatch.setattr("auth_middleware.get_auth_middleware", lambda: layer)
+
+    assert _principal_without_sign_in(socket) == (None if sign_in else _ADMIN)
+    assert answer.call_args_list == ([] if sign_in else [call(socket)])
 
 
 @pytest.mark.parametrize("role_now, ids", [("admin", ["e1"]), ("user", []), (None, [])])
