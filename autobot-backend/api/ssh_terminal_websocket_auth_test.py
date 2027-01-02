@@ -27,10 +27,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from api.secrets import get_secrets_manager
 from api.terminal import ssh_terminal_websocket
 from api.terminal_ssh import resolve_ssh_host_id
-from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
+from testkit.fresh_secrets_manager import fresh_secrets_manager, secrets_manager_in_use  # noqa: F401 -- autouse
 
 _ADMIN = {"username": "admin-bob", "role": "admin"}
 _STORED_HOSTS = [{"id": "prod-host-1", "name": "prod-host-1", "type": "infrastructure_host"}]
@@ -150,12 +149,12 @@ class TestResolveSshHostId:
         resolve positively before the absence case below means anything --
         see ``terminal_websocket_route_test.py`` for why a fail-closed store
         makes 'unknown' and 'unreachable' look identical otherwise."""
-        with patch.object(get_secrets_manager(), "list_secrets", return_value=_STORED_HOSTS):
+        with patch.object(secrets_manager_in_use(), "list_secrets", return_value=_STORED_HOSTS):
             assert await resolve_ssh_host_id(_ADMIN, "prod-host-1") is True
 
     @pytest.mark.asyncio
     async def test_unknown_host_id_resolves_false(self):
-        with patch.object(get_secrets_manager(), "list_secrets", return_value=_STORED_HOSTS):
+        with patch.object(secrets_manager_in_use(), "list_secrets", return_value=_STORED_HOSTS):
             assert await resolve_ssh_host_id(_ADMIN, "no-such-host") is False
 
     @pytest.mark.asyncio
@@ -164,5 +163,5 @@ class TestResolveSshHostId:
         An empty store answers ``[]`` -- this asserts the caller-visible
         contract holds through that boundary, not just the implementation
         detail of how it holds."""
-        with patch.object(get_secrets_manager(), "list_secrets", return_value=[]):
+        with patch.object(secrets_manager_in_use(), "list_secrets", return_value=[]):
             assert await resolve_ssh_host_id(_ADMIN, "prod-host-1") is False

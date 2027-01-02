@@ -19,3 +19,10 @@ def fresh_secrets_manager():
     getter = secrets_api.get_secrets_manager
     yield
     getter.reset()
+
+
+def secrets_manager_in_use() -> secrets_api.SecretsManager:
+    """The manager the code under test will ask: like that code, it looks the getter up when called (#14812)."""
+    from api.secrets import get_secrets_manager
+
+    return get_secrets_manager()

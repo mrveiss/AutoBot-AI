@@ -46,12 +46,11 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSock
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from api.secrets import get_secrets_manager
 from api.terminal import check_admin_permission
 from api.terminal import router as terminal_router
 from api.terminal import session_manager, ssh_terminal_manager
 from services.terminal_session_store import SessionConfigStore
-from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
+from testkit.fresh_secrets_manager import fresh_secrets_manager, secrets_manager_in_use  # noqa: F401 -- autouse
 
 _original_accept = WebSocket.accept
 
@@ -286,7 +285,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "admin-bob", "role": "admin"}),
             ),
-            patch.object(get_secrets_manager(), "list_secrets", return_value=self._known_hosts()),
+            patch.object(secrets_manager_in_use(), "list_secrets", return_value=self._known_hosts()),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock(return_value=fake_terminal)),
             patch.object(ssh_terminal_manager, "close_session", new=AsyncMock()),
             _accept_spy() as calls,
@@ -311,7 +310,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "admin-bob", "role": "admin"}),
             ),
-            patch.object(get_secrets_manager(), "list_secrets", new=list_secrets),
+            patch.object(secrets_manager_in_use(), "list_secrets", new=list_secrets),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock(return_value=fake_terminal)),
             patch.object(ssh_terminal_manager, "close_session", new=AsyncMock()),
             _accept_spy() as calls,
@@ -349,7 +348,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "admin-bob", "role": "admin"}),
             ),
-            patch.object(get_secrets_manager(), "list_secrets", return_value=self._known_hosts()),
+            patch.object(secrets_manager_in_use(), "list_secrets", return_value=self._known_hosts()),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock()) as mock_setup,
             caplog.at_level(logging.WARNING, logger="api.terminal"),
             _accept_spy() as calls,
@@ -374,7 +373,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "alice", "role": "user"}),
             ),
-            patch.object(get_secrets_manager(), "list_secrets", return_value=self._known_hosts()),
+            patch.object(secrets_manager_in_use(), "list_secrets", return_value=self._known_hosts()),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock()) as mock_setup,
             caplog.at_level(logging.WARNING, logger="api.terminal"),
             _accept_spy() as calls,
