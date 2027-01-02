@@ -228,9 +228,11 @@ async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     from live_event_manager import get_live_event_manager
 
     try:
-        await stop_change_events()  # noted knowledge changes are published while the writers still run
-        # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
-        await get_live_event_manager().shutdown()
+        try:
+            await stop_change_events()  # noted knowledge changes are published while the writers still run
+        finally:
+            # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
+            await get_live_event_manager().shutdown()
         logger.info("✅ Event client senders stopped")
     except Exception as sender_error:
         report.failed("Event client sender shutdown", sender_error)
