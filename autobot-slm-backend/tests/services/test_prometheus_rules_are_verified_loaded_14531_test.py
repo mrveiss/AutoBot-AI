@@ -26,7 +26,9 @@ from pathlib import Path
 
 import yaml
 
-_TASKS = Path(__file__).resolve().parents[2] / "ansible" / "roles" / "monitoring" / "tasks" / "prometheus.yml"
+_TASKS = (
+    Path(__file__).resolve().parents[2] / "ansible" / "roles" / "monitoring" / "tasks" / "prometheus_rules_loaded.yml"
+)
 
 
 def _tasks() -> list[dict]:
@@ -132,3 +134,16 @@ def test_the_retry_budget_has_a_default_so_an_unset_var_cannot_disable_it():
         value = str(task.get(field, ""))
         if not value.isdigit():
             assert "default(" in value, f"{field} is templated without a default: {value!r}"
+
+
+def test_unchanged_files_with_no_rules_loaded_are_still_read_again():
+    """A run without restarts, or a cut-off one, leaves files nothing notifies about (#13767)."""
+    tasks = _tasks()
+    query_index, _ = _rules_query()
+    (reload_index,) = [i for i, t in enumerate(tasks) if "--signal=HUP" in _module(t, "command").get("argv", [])]
+    flush_index = next(i for i, t in enumerate(tasks) if t.get("ansible.builtin.meta") == "flush_handlers")
+    assert flush_index < reload_index < query_index
+    assert tasks[reload_index]["when"] == "autobot_restart_services | default(true) | bool"
+    assert "--kill-who=main" in _module(tasks[reload_index], "command")["argv"]
+    assert "/-/ready" in str(tasks[reload_index - 1]), "a starting server dies of the signal"
+    assert "sum" in str(tasks[query_index]["until"]), "the query does not wait for the reload"

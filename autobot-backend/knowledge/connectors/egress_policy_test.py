@@ -37,8 +37,8 @@ _MODULE_FLOOR = 18
 _OUTBOUND_FLOOR = 8
 
 #: A bare ``aiohttp.ClientSession`` is forbidden by Rule 8. This one is the
-#: documented exception, counted by ``tests/test_raw_client_session_ceiling_12992.py``
-#: with its reason there: the OAuth token exchange passes an explicit pinned
+#: documented exception, recorded by ``repo_tests/raw_aiohttp_session_inventory_12979_test.py``
+#: with its reason at the site: the OAuth token exchange passes an explicit pinned
 #: ``connector`` for DNS-rebind safety, which the shared client does not expose.
 #: An entry here is a claim that a reason is recorded elsewhere, not a pass.
 _RAW_SESSION_EXCEPTIONS = {"oauth_flow.py"}
