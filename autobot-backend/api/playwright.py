@@ -38,6 +38,7 @@ from api.schemas_system import PlaywrightEmbeddedResultResponse
 from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_utils import user_facing_detail
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
@@ -789,7 +790,7 @@ async def ai_propose_regions(request: SnapshotWithRegionsRequest, current_user: 
         with llm_principal_scope_for(current_user):
             proposed = await propose_page_regions(screenshot_b64, request.goal, regions)
     except ModelAnswerError as exc:
-        raise HTTPException(status_code=502, detail=exc.message) from exc
+        raise HTTPException(status_code=502, detail=user_facing_detail(exc)) from exc  # written for the user
 
     logger.info("ai-propose-regions: proposed %d regions for session %s", len(proposed), request.session_id)
     return DataResponse(data=AiProposeRegionsResponse(proposed_regions=[PageRegion(**region) for region in proposed]))
