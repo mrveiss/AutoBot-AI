@@ -180,6 +180,35 @@ def test_every_cache_key_is_content_only() -> None:
     assert [s["name"] for s in steps if UNSTABLE_KEY.search(str(s["run"]) + str(s.get("env", "")))] == []
 
 
+def _content_hash(pins_hash: str) -> bool:
+    """True when a caller's ``pins-hash`` is a ``hashFiles(...)`` expression and nothing else."""
+    return bool(re.fullmatch(r"\$\{\{ hashFiles\([^)]*\) \}\}", pins_hash))
+
+
+@pytest.mark.parametrize(
+    ("pins_hash", "accepted"),
+    [
+        ("${{ hashFiles('a.yml', 'b.txt') }}", True),
+        ("${{ github.sha }}", False),
+        ("${{ hashFiles('a.yml') }}-${{ github.sha }}", False),
+    ],
+    ids=["hash-files", "commit-sha", "hash-plus-sha"],
+)
+def test_the_pins_hash_detector(pins_hash: str, accepted: bool) -> None:
+    assert _content_hash(pins_hash) is accepted
+
+
+def test_every_caller_keys_the_tool_venv_on_file_content() -> None:
+    passed = [
+        str(s.get("with", {}).get("pins-hash", ""))
+        for leg in LEGS
+        for s in _jobs()[leg]["steps"]
+        if str(s.get("uses", "")).endswith("quality-tools-venv")
+    ]
+    assert passed, "the population (callers of the venv action) must not read as empty"
+    assert [value for value in passed if not _content_hash(value)] == []
+
+
 def test_tools_come_from_the_cached_virtualenv_never_a_bare_install_per_run() -> None:
     installs = 0
     for leg in LEGS:
