@@ -13,11 +13,8 @@
         <SectionButton class="section-scan-btn" icon="search" :label="$t('analytics.codebase.sectionHeader.newScan')" :disabled="loading" @click="emit('scan')" />
       </template>
     </AnalyticsSectionHeader>
-    <div v-if="loading" class="section-loading">
-      <Icon name="spinner" class="animate-spin" />
-      <span>{{ $t('analytics.codebase.actions.loading') }}</span>
-    </div>
-    <div v-else-if="duplicates && duplicates.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!duplicates?.length" @retry="emit('refresh')" />
+    <div v-if="duplicates && duplicates.length > 0" class="section-content">
       <StaleResultNotice kind="duplicates" />
       <!-- Similarity Summary Cards -->
       <div class="summary-cards">
@@ -102,7 +99,7 @@
     </div>
     <!-- #17983: a failed or never-run scan is not "no duplicates found" -->
     <EmptyState
-      v-else-if="scanState === 'failed'"
+      v-else-if="!loading && !error && scanState === 'failed'"
       icon="exclamation-triangle"
       :message="$t('analytics.duplicates.scanFailed')"
     >
@@ -111,12 +108,12 @@
       </template>
     </EmptyState>
     <EmptyState
-      v-else-if="scanState === 'not_scanned'"
+      v-else-if="!loading && !error && scanState === 'not_scanned'"
       icon="search"
       :message="$t('analytics.duplicates.notScanned')"
     />
     <!-- #17982: "none found" from a cached result older than the last sync says so too -->
-    <template v-else-if="!loading">
+    <template v-else-if="!loading && !error">
       <StaleResultNotice kind="duplicates" />
       <EmptyState
         icon="check-circle"
@@ -147,6 +144,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import SectionButton from '@/components/analytics/SectionButton.vue'
 import type { DuplicateScanState } from '@/composables/analytics/duplicatePayload'
 import { useAggregationMemo } from '@/composables/useComputedMemo'
@@ -173,6 +171,8 @@ interface Props {
   duplicates: Duplicate[]
   /** #5368: render a spinner during the scan instead of empty-state. */
   loading?: boolean
+  /** The load failed: said above the rows on hand, or in their place. */
+  error?: string
   /** #17983: done | not_scanned | failed -- only "done" may show "none found". */
   scanState?: DuplicateScanState
 }

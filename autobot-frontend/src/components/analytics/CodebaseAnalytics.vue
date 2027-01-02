@@ -122,7 +122,7 @@
         :call-graph-summary="callGraphSummary"
         :call-graph-orphaned="callGraphOrphaned"
         :call-graph-loading="callGraphLoading"
-        :call-graph-error="callGraphError"
+        :call-graph-error="callGraphError" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @load-dependency-data="loadDependencyData"
         @load-import-tree="loadImportTreeData"
         @load-call-graph="loadCallGraphData"
@@ -144,7 +144,7 @@
       <!-- Code Intelligence: Anti-Pattern / Code Smells Report (#1469, #184) -->
       <CodeSmellsSection
         :smells="smellsForPanel" :error="smellsError" :loading="smellsLoading" :stale="smellsStale" :code-health-score="codeHealthScore"
-        :category="smellCategory" @update:category="selectSmellCategory" @refresh="loadSmellProblems" @run="runCodeSmellAnalysis" :latest-run="!!codeSmellsReport" :run-findings="codeSmellsRunFindings" :run-error="codeSmellsRunError || codeHealthScoreError" :running="analyzingCodeSmells"
+        :category="smellCategory" @update:category="selectSmellCategory" @refresh="loadSmellProblems" @run="runCodeSmellAnalysis" :latest-run="!!codeSmellsReport" :run-findings="codeSmellsRunFindings" :run-error="codeSmellsRunError" :health-error="codeHealthScoreError" @retry-health="getCodeHealthScore" :running="analyzingCodeSmells"
         @export="(fmt: string) => exportSection('code-smells', fmt as 'md' | 'json')"
       />
 
@@ -156,7 +156,7 @@
         :findings-loading="codeIntelFindingsLoading"
         :analysis-loading="codeIntelLoading"
         :total-findings="codeIntelTotalFindings" :exportable="!!codeFindingsExport"
-        @run-analysis="runCodeIntelligenceAnalysis"
+        @run-analysis="runCodeIntelligenceAnalysis" @retry="retryCodeIntelligence" :file-scopes="codeIntelFileScopes" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @scan-file="handleFileScan" :file-scanning="fileScanRunning"
         :error="securityFindingsError || performanceFindingsError || redisOptimizationsError || fileScanError || ''"
         @export="(fmt: string) => exportSection('code-findings', fmt as 'md' | 'json')"
@@ -267,7 +267,7 @@
         @refresh-all="() => { reread('security', loadCachedSecurityScore); loadPerformanceScore(); loadRedisHealth(); codeIntelGetHealthScore(); codeIntelGetQualityScore() }"
         @refresh-security="reread('security', loadCachedSecurityScore)" @scan-security="loadSecurityScore" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         :health-loading="codeIntelHealthScoreLoading" :health-error="codeIntelHealthScoreError" :quality-loading="codeIntelQualityScoreLoading" :quality-error="codeIntelQualityScoreError"
-        :security-findings-error="securityFindingsError ?? ''" :performance-findings-error="performanceFindingsError ?? ''" :redis-optimizations-error="redisOptimizationsError ?? ''"
+        :security-findings-error="securityFindingsError ?? ''" :performance-findings-error="performanceFindingsError ?? ''" :redis-optimizations-error="redisOptimizationsError ?? ''" :file-scopes="codeIntelFileScopes"
         @refresh-performance="loadPerformanceScore"
         @refresh-redis="loadRedisHealth"
         @load-security-findings="loadSecurityFindings"
@@ -670,7 +670,7 @@ const {
   getCrossLanguageAnalysis,
   runCrossLanguageAnalysis, loadStoredCrossLanguage, loadingFullScan,
   canRunSourceScan, canRunBugPrediction, canRunEnvironmentAnalysis, canRunOwnershipAnalysis,
-  codeIntelHealthScoreLoading, codeIntelHealthScoreError, codeIntelQualityScoreLoading, codeIntelQualityScoreError, securityFindingsError, performanceFindingsError, redisOptimizationsError, fileScanError, fileScanRunning,
+  codeIntelHealthScoreLoading, codeIntelHealthScoreError, codeIntelQualityScoreLoading, codeIntelQualityScoreError, securityFindingsError, performanceFindingsError, redisOptimizationsError, fileScanError, fileScanRunning, retryCodeIntelligence, codeIntelFileScopes,
   codeSmellsRunFindings, codeSmellsRunError, codeSmellsReport, codeHealthScoreError,
 } = useCodeIntelAnalysis({
   rootPath,
@@ -704,8 +704,8 @@ const {
   withSourceId,
   additionalRefreshCallbacks: () => [
     getCodebaseStats, getProblemsReport, loadDeclarations, loadSmellProblems, loadCachedDuplicates, loadHardcodes, loadChartData,
-    loadCachedDependencies, loadCachedImportTree, loadCachedBugPrediction, loadCachedSecurityScore, loadStoredCrossLanguage,
-  ].map(async (load) => { await load() }),
+    loadCachedDependencies, loadCachedImportTree, loadCachedBugPrediction, loadCachedSecurityScore, loadStoredCrossLanguage, async () => patternAnalysisRef.value?.loadCachedData(),
+  ].map(async (load) => { await load() }), liveReads: () => [getCodebaseStats()],
 })
 
 // =============================================
@@ -811,7 +811,7 @@ const codeIntelFullScans = (): ScanDefinition[] => [
 
 // Issue #208: Pattern Analysis component ref
 interface PatternAnalysisComponent {
-  runAnalysis: () => Promise<void>
+  runAnalysis: () => Promise<void>; loadCachedData: () => Promise<boolean>
   error?: string
 }
 const patternAnalysisRef = ref<PatternAnalysisComponent | null>(null)

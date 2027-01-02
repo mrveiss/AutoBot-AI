@@ -4,18 +4,19 @@
   AutoBot - AI-Powered Automation Platform
   Author: mrveiss
 
-  A button of a Codebase Analytics section header (#24631). When it is off for a reason, the reason is its
-  title and its accessible description.
+  A button of a Codebase Analytics section header (#24631). Off, it stays focusable: `aria-disabled` with the
+  click held back. A reason switches it off and is its title and its accessible description.
 -->
 <template>
   <BaseButton
     size="sm"
     :variant="variant"
     :loading="loading"
-    :disabled="disabled || !!reason"
+    :aria-disabled="off ? 'true' : undefined"
     :title="reason || label || undefined"
     :aria-describedby="reason ? reasonId : undefined"
     v-bind="$attrs"
+    @click="press"
   >
     <template v-if="icon" #icon-left><Icon :name="icon" /></template>
     <slot>{{ label }}</slot>
@@ -24,13 +25,13 @@
 </template>
 
 <script setup lang="ts">
-import { useId } from 'vue'
+import { computed, useId } from 'vue'
 import { BaseButton, type ButtonVariant } from '@autobot/ui'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 
 defineOptions({ inheritAttrs: false })
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     label?: string
     icon?: IconName
@@ -42,6 +43,12 @@ withDefaults(
   }>(),
   { label: '', icon: undefined, variant: 'secondary', loading: false, disabled: false, reason: '' },
 )
+
+const emit = defineEmits<{ click: [event: MouseEvent] }>()
+const off = computed(() => props.disabled || !!props.reason)
+const press = (event: MouseEvent) => {
+  if (!off.value) emit('click', event)
+}
 
 const reasonId = `section-button-reason-${useId()}`
 </script>

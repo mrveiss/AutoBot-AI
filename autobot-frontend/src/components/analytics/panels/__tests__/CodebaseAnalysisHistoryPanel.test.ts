@@ -155,10 +155,10 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
     client.confirm.mockResolvedValue(true)
     await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
     await flushPromises()
-    expect(refresh.attributes('disabled')).toBeDefined()
+    expect(refresh.attributes('aria-disabled')).toBe('true')
     finish(true)
     await flushPromises()
-    expect(refresh.attributes('disabled')).toBeUndefined()
+    expect(refresh.attributes('aria-disabled')).toBeUndefined()
   })
 
   it('drops a compare result that finishes after the selection changed', async () => {

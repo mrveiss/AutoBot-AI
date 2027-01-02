@@ -31,6 +31,8 @@ export interface UseDashboardLoadersDeps {
   withSourceId: (url: string) => string
   /** Additional refresh callbacks to run during refreshAllMetrics. */
   additionalRefreshCallbacks: () => Promise<void>[]
+  /** What the 30 s live timer reads besides the overview cards. */
+  liveReads?: () => Promise<unknown>[]
 }
 
 export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
@@ -167,6 +169,9 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     )
   }
 
+  // "Refresh All": every section that has a stored read. These have none yet (#20491 adds them): the code
+  // intelligence findings, the performance, Redis, health and quality scores, the call graph, change impact,
+  // config duplicates, API endpoint coverage, environment and ownership.
   const refreshAllMetrics = async () => {
     await Promise.all([
       loadSystemOverview(),
@@ -177,9 +182,20 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     ])
   }
 
+  // #24631: the 30 s timer reads the live cards and statistics only, without a toast.
+  const refreshLiveMetrics = async () => {
+    await Promise.all([
+      loadSystemOverview(),
+      loadCommunicationPatterns(),
+      loadCodeQuality(),
+      loadPerformanceMetrics(),
+      ...(deps.liveReads?.() ?? []),
+    ])
+  }
+
   const toggleRealTime = () => {
     if (realTimeEnabled.value) {
-      refreshInterval.value = setInterval(refreshAllMetrics, 30000)
+      refreshInterval.value = setInterval(refreshLiveMetrics, 30000)
     } else {
       if (refreshInterval.value) {
         clearInterval(refreshInterval.value)

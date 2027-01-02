@@ -205,3 +205,36 @@ describe('scans', () => {
     expect(useEnvironmentAnalysis(deps()).canRunEnvironmentAnalysis.value).toBe(true)
   })
 })
+
+describe('#24631: a section is not emptied while it loads again', () => {
+  beforeEach(() => { fetchWithAuth.mockReset(); cachedBug.get.mockReset() })
+
+  it('puts the cross-language result in place once its details have arrived', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    fetchWithAuth.mockImplementation(async (url: string) => {
+      if (url.includes('/cross-language/summary')) return ok({ status: 'success', summary: { issues: { total: 1 } } })
+      await gate
+      return ok({ status: 'success', mismatches: [{ id: 'm1' }] })
+    })
+    const cross = useCrossLanguageAnalysis(deps())
+    const read = cross.loadStoredCrossLanguage()
+    await vi.waitFor(() => expect(fetchWithAuth.mock.calls.length).toBeGreaterThan(1))
+    expect(cross.crossLanguageAnalysis.value).toBeNull()
+    expect(cross.loadingCrossLanguage.value).toBe(true)
+    release()
+    await read
+    expect(cross.crossLanguageAnalysis.value?.dto_mismatches).toHaveLength(1)
+    expect(cross.loadingCrossLanguage.value).toBe(false)
+  })
+
+  it('a stored read of the bug prediction ends the failure of a scan', async () => {
+    fetchWithAuth.mockImplementation(async () => down)
+    cachedBug.get.mockResolvedValue({ status: 'success', files: [], total_files: 2 })
+    const bugs = useBugPrediction(deps())
+    await bugs.loadBugPrediction()
+    expect(bugs.bugPredictionError.value).toBeTruthy()
+    await bugs.loadCachedBugPrediction()
+    expect(bugs.bugPredictionError.value).toBeNull()
+  })
+})

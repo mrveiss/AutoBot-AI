@@ -466,7 +466,7 @@ watch(() => props.rootPath, async (newPath) => {
 
 // Expose methods for parent component access (Issue #208)
 defineExpose({
-  runAnalysis,
+  runAnalysis, loadCachedData,
   getSummary,
   getDuplicates,
   getRegexOpportunities,

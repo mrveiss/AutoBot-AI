@@ -16,7 +16,7 @@
  * per-call patterns established in #5208 + #5235.
  */
 
-import { ref, reactive } from 'vue'
+import { computed, ref, reactive } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { runTimed } from '@/composables/api/useTimedNotify'
 import { createLogger } from '@/utils/debugUtils'
@@ -133,14 +133,12 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     { withSourceId },
   )
 
-  const loadingCrossLanguage = summaryEndpoint.loading
+  const loadingDetails = ref(false)
+  const loadingCrossLanguage = computed(() => summaryEndpoint.loading.value || loadingDetails.value)
   const crossLanguageError = summaryEndpoint.error
 
-  const loadCrossLanguageDetails = async () => {
-    if (!crossLanguageAnalysis.value) return
+  const fillDetails = async (analysis: CrossLanguageAnalysisResult) => {
     try {
-      const analysis = crossLanguageAnalysis.value
-
       analysis.dto_mismatches = (await _fetchCrossLanguageSection(
         'dto-mismatches',
         withSourceId,
@@ -179,6 +177,18 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     }
   }
 
+  // #24631: the result is assigned once, with its details; the last one stays until then.
+  const showSummary = async (summary: Record<string, unknown>) => {
+    const next = _mapCrossLanguageSummary(summary) as CrossLanguageAnalysisResult
+    loadingDetails.value = true
+    try {
+      await fillDetails(next)
+      crossLanguageAnalysis.value = next
+    } finally {
+      loadingDetails.value = false
+    }
+  }
+
   const getCrossLanguageAnalysis = () =>
     runTimed(
       async () => {
@@ -186,11 +196,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         if (summaryEndpoint.error.value) {
           throw new Error(summaryEndpoint.error.value)
         }
-        if (summaryEndpoint.data.value) {
-          crossLanguageAnalysis.value = _mapCrossLanguageSummary(
-            summaryEndpoint.data.value,
-          ) as CrossLanguageAnalysisResult
-        }
+        if (summaryEndpoint.data.value) await showSummary(summaryEndpoint.data.value)
       },
       async (_result, responseTime) => {
         if (!summaryEndpoint.data.value) return // no-data path already logged
@@ -206,7 +212,6 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
           }),
           'success',
         )
-        await loadCrossLanguageDetails()
       },
       (message, responseTime) => {
         notify(
@@ -286,12 +291,11 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     }
   }
 
-  // The stored result without a toast, for Refresh All and the live timer.
+  // The stored result without a toast, for Refresh All.
   const loadStoredCrossLanguage = async () => {
     await summaryEndpoint.load()
     if (summaryEndpoint.error.value || !summaryEndpoint.data.value) return
-    crossLanguageAnalysis.value = _mapCrossLanguageSummary(summaryEndpoint.data.value) as CrossLanguageAnalysisResult
-    await loadCrossLanguageDetails()
+    await showSummary(summaryEndpoint.data.value)
   }
 
   const getCrossLanguageSeverityClass = (severity: string): string => {

@@ -11,6 +11,7 @@
       :title="$t('analytics.codebase.intelligence.scoresTitle')"
       :loading="securityLoading || performanceLoading || redisLoading || !!healthLoading || !!qualityLoading"
       :export-reason="hasResults ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="scanReason"
       @refresh="emit('refresh-all')"
       @export="(fmt) => emit('export', fmt)"
     />
@@ -38,14 +39,7 @@
             />
           </template>
         </AnalyticsSectionHeader>
-        <div v-if="securityLoading" class="score-loading">
-          <Icon name="spinner" class="animate-spin" />
-        </div>
-        <div v-if="securityError && !securityLoading" class="score-error">
-          <Icon name="exclamation-triangle" />
-          <span>{{ securityError }}</span>
-          <button class="btn-link" @click="emit('refresh-security')">{{ $t('analytics.codebase.actions.retry') }}</button>
-        </div>
+        <SectionStatus v-if="securityLoading || securityError" :loading="securityLoading" :error="securityError" :has-content="!!securityScore" @retry="emit('refresh-security')" />
         <div v-if="securityScore" class="score-content">
           <HealthScoreGauge
             :score="securityScore.security_score"
@@ -90,17 +84,11 @@
           :title="$t('analytics.codebase.intelligence.performanceLabel')"
           :loading="performanceLoading"
           :exportable="false"
+          :refresh-reason="scanReason"
           @refresh="emit('refresh-performance')"
         />
-        <div v-if="performanceLoading" class="score-loading">
-          <Icon name="spinner" class="animate-spin" />
-        </div>
-        <div v-else-if="performanceError" class="score-error">
-          <Icon name="exclamation-triangle" />
-          <span>{{ performanceError }}</span>
-          <button class="btn-link" @click="emit('refresh-performance')">{{ $t('analytics.codebase.actions.retry') }}</button>
-        </div>
-        <div v-else-if="performanceScore" class="score-content">
+        <SectionStatus v-if="performanceLoading || performanceError" :loading="performanceLoading" :error="performanceError" :has-content="!!performanceScore" @retry="emit('refresh-performance')" />
+        <div v-if="performanceScore" class="score-content">
           <HealthScoreGauge
             :score="performanceScore.performance_score"
             :grade="performanceScore.grade"
@@ -128,7 +116,7 @@
             }}
           </button>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!performanceLoading && !performanceError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
@@ -141,17 +129,11 @@
           :title="$t('analytics.codebase.intelligence.redisUsage')"
           :loading="redisLoading"
           :exportable="false"
+          :refresh-reason="scanReason"
           @refresh="emit('refresh-redis')"
         />
-        <div v-if="redisLoading" class="score-loading">
-          <Icon name="spinner" class="animate-spin" />
-        </div>
-        <div v-else-if="redisError" class="score-error">
-          <Icon name="exclamation-triangle" />
-          <span>{{ redisError }}</span>
-          <button class="btn-link" @click="emit('refresh-redis')">{{ $t('analytics.codebase.actions.retry') }}</button>
-        </div>
-        <div v-else-if="redisHealth" class="score-content">
+        <SectionStatus v-if="redisLoading || redisError" :loading="redisLoading" :error="redisError" :has-content="!!redisHealth" @retry="emit('refresh-redis')" />
+        <div v-if="redisHealth" class="score-content">
           <HealthScoreGauge
             :score="redisHealth.redis_health_score"
             :grade="redisHealth.grade"
@@ -179,7 +161,7 @@
             }}
           </button>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!redisLoading && !redisError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
@@ -192,10 +174,11 @@
           :title="$t('analytics.codebase.intelligence.healthScore')"
           :loading="!!healthLoading"
           :exportable="false"
+          :refresh-reason="scanReason"
           @refresh="emit('load-health-score')"
         />
-        <SectionStatus v-if="healthLoading || healthError" :loading="healthLoading" :error="healthError" @retry="emit('load-health-score')" />
-        <div v-else-if="healthScore" class="score-content">
+        <SectionStatus v-if="healthLoading || healthError" :loading="healthLoading" :error="healthError" :has-content="!!healthScore" @retry="emit('load-health-score')" />
+        <div v-if="healthScore" class="score-content">
           <HealthScoreGauge
             :score="healthScore.health_score"
             :grade="getHealthGrade(healthScore.health_score)"
@@ -216,7 +199,7 @@
             </span>
           </div>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!healthLoading && !healthError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
@@ -229,10 +212,11 @@
           :title="$t('analytics.codebase.intelligence.qualityScore')"
           :loading="!!qualityLoading"
           :exportable="false"
+          :refresh-reason="scanReason"
           @refresh="emit('load-quality-score')"
         />
-        <SectionStatus v-if="qualityLoading || qualityError" :loading="qualityLoading" :error="qualityError" @retry="emit('load-quality-score')" />
-        <div v-else-if="qualityScore" class="score-content">
+        <SectionStatus v-if="qualityLoading || qualityError" :loading="qualityLoading" :error="qualityError" :has-content="!!qualityScore" @retry="emit('load-quality-score')" />
+        <div v-if="qualityScore" class="score-content">
           <HealthScoreGauge
             :score="qualityScore.overall_score"
             :grade="qualityScore.grade"
@@ -300,7 +284,7 @@
             {{ qualityScore.trend }}
           </div>
         </div>
-        <div v-else class="score-empty">
+        <div v-else-if="!qualityLoading && !qualityError" class="score-empty">
           <span>{{ $t('analytics.codebase.intelligence.noScoreData') }}</span>
         </div>
       </div>
@@ -315,12 +299,15 @@
         </h4>
         <span class="findings-count">{{ $t('analytics.codebase.intelligence.findingsCount', { count: securityFindings?.length ?? 0 }, securityFindings?.length ?? 0) }}</span>
       </div>
-      <div v-if="securityFindingsLoading" class="findings-loading">
+      <p v-if="fileScopes?.security" class="file-scope" role="status">
+        {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS.security), file: fileScopes.security }) }}
+      </p>
+      <div v-if="securityFindingsLoading && !securityFindings?.length" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
         {{ $t('analytics.codebase.intelligence.loadingSecurityFindings') }}
       </div>
-      <SectionStatus v-else-if="securityFindingsError" :error="securityFindingsError" @retry="emit('load-security-findings')" />
-      <div v-else-if="!securityFindings?.length" class="findings-empty">
+      <SectionStatus v-else :error="securityFindingsError" :has-content="!!securityFindings?.length" @retry="emit('load-security-findings')">
+        <div v-if="!securityFindings?.length" class="findings-empty">
         <Icon name="check-circle" />
         {{ $t('analytics.codebase.intelligence.noSecurityVulnerabilities') }}
       </div>
@@ -337,6 +324,7 @@
           :owasp-category="finding.owasp_category"
         />
       </div>
+      </SectionStatus>
     </div>
 
     <!-- Expandable Performance Findings Panel -->
@@ -348,12 +336,15 @@
         </h4>
         <span class="findings-count">{{ $t('analytics.codebase.intelligence.issuesCount', { count: performanceFindings?.length ?? 0 }, performanceFindings?.length ?? 0) }}</span>
       </div>
-      <div v-if="performanceFindingsLoading" class="findings-loading">
+      <p v-if="fileScopes?.performance" class="file-scope" role="status">
+        {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS.performance), file: fileScopes.performance }) }}
+      </p>
+      <div v-if="performanceFindingsLoading && !performanceFindings?.length" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
         {{ $t('analytics.codebase.intelligence.loadingPerformanceIssues') }}
       </div>
-      <SectionStatus v-else-if="performanceFindingsError" :error="performanceFindingsError" @retry="emit('load-performance-findings')" />
-      <div v-else-if="!performanceFindings?.length" class="findings-empty">
+      <SectionStatus v-else :error="performanceFindingsError" :has-content="!!performanceFindings?.length" @retry="emit('load-performance-findings')">
+        <div v-if="!performanceFindings?.length" class="findings-empty">
         <Icon name="check-circle" />
         {{ $t('analytics.codebase.intelligence.noPerformanceIssues') }}
       </div>
@@ -369,6 +360,7 @@
           :recommendation="finding.recommendation"
         />
       </div>
+      </SectionStatus>
     </div>
 
     <!-- Expandable Redis Optimizations Panel -->
@@ -380,12 +372,15 @@
         </h4>
         <span class="findings-count">{{ $t('analytics.codebase.intelligence.suggestionsCount', { count: redisOptimizations?.length ?? 0 }, redisOptimizations?.length ?? 0) }}</span>
       </div>
-      <div v-if="redisOptimizationsLoading" class="findings-loading">
+      <p v-if="fileScopes?.redis" class="file-scope" role="status">
+        {{ $t('analytics.codebase.intelligence.fileScope', { list: $t(LIST_LABELS.redis), file: fileScopes.redis }) }}
+      </p>
+      <div v-if="redisOptimizationsLoading && !redisOptimizations?.length" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
         {{ $t('analytics.codebase.intelligence.loadingRedisOptimizations') }}
       </div>
-      <SectionStatus v-else-if="redisOptimizationsError" :error="redisOptimizationsError" @retry="emit('load-redis-optimizations')" />
-      <div v-else-if="!redisOptimizations?.length" class="findings-empty">
+      <SectionStatus v-else :error="redisOptimizationsError" :has-content="!!redisOptimizations?.length" @retry="emit('load-redis-optimizations')">
+        <div v-if="!redisOptimizations?.length" class="findings-empty">
         <Icon name="check-circle" />
         {{ $t('analytics.codebase.intelligence.noRedisOptimizations') }}
       </div>
@@ -401,6 +396,7 @@
           :recommendation="opt.suggestion"
         />
       </div>
+      </SectionStatus>
     </div>
 
     <CodeSuggestionsList :suggestions="suggestions" />
@@ -421,7 +417,7 @@ import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeade
 import SectionButton from '@/components/analytics/SectionButton.vue'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import CodeSuggestionsList from './CodeSuggestionsList.vue'
-import type { StoredAnalyses } from '@/composables/analytics/resultExports'
+import { FINDINGS_LIST_LABELS as LIST_LABELS, type FindingsList, type StoredAnalyses } from '@/composables/analytics/resultExports'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
 import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
@@ -468,6 +464,8 @@ const props = defineProps<{
   redisOptimizationsError?: string
   /** Why a new security scan cannot start (no source); empty when it can. */
   scanReason?: string
+  /** The lists that hold one scanned file's findings, and that file. */
+  fileScopes?: Partial<Record<FindingsList, string>>
 }>()
 
 const emit = defineEmits<{
@@ -532,6 +530,7 @@ function getHealthGrade(score: number): string {
 
 </script>
 
+<style scoped src="@/components/analytics/styles/file-scope.css"></style>
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>

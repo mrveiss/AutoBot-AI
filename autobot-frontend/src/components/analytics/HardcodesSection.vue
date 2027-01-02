@@ -9,20 +9,8 @@
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
     />
-    <div v-if="loading" class="section-loading">
-      <Icon name="spinner" :spin="true" />
-      <span>{{ $t('analytics.codebase.actions.loading') }}</span>
-    </div>
-    <EmptyState
-      v-else-if="error"
-      icon="exclamation-triangle"
-      :message="$t('analytics.codebase.sectionLoadFailed', { error })"
-    >
-      <template #actions>
-        <BaseButton variant="link" size="sm" @click="emit('refresh')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
-      </template>
-    </EmptyState>
-    <div v-else-if="hardcodes && hardcodes.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!hardcodes?.length" @retry="emit('refresh')" />
+    <div v-if="hardcodes && hardcodes.length > 0" class="section-content">
       <!-- Summary Cards -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -102,7 +90,7 @@
       </div>
     </div>
     <EmptyState
-      v-else-if="!loading"
+      v-else-if="!loading && !error"
       icon="check-circle"
       :message="$t('analytics.hardcodes.emptyMessage')"
     />
@@ -121,14 +109,14 @@
  */
 
 import { computed } from 'vue'
-import { BaseButton, useShowMore } from '@autobot/ui'
+import { useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
-import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 

@@ -29,8 +29,10 @@ export interface UseFileScanDeps {
   notify: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void
   busy: Ref<boolean>
   fetched: Ref<FileScanKinds>
-  take: (list: FindingsList, rows: unknown[], raw: FileScanRaw) => void
+  take: (list: FindingsList, rows: unknown[], raw: FileScanRaw, file: string) => void
   fail: (list: FindingsList) => void
+  /** The list's last run, of either kind, failed. A later run that succeeds ends the file scan's failure. */
+  isFailed: (list: FindingsList) => boolean
 }
 
 const KINDS: readonly FindingsList[] = ['security', 'performance', 'redis']
@@ -65,7 +67,7 @@ export function useFileScan(deps: UseFileScanDeps) {
       deps.fail(kind)
       return null
     }
-    deps.take(kind, (kind === 'redis' ? raw.optimizations : raw.findings) ?? [], raw)
+    deps.take(kind, (kind === 'redis' ? raw.optimizations : raw.findings) ?? [], raw, filePath)
     deps.fetched.value = { ...deps.fetched.value, [kind]: true }
     return raw.total_findings ?? 0
   }
@@ -99,7 +101,14 @@ export function useFileScan(deps: UseFileScanDeps) {
     }
   }
 
-  const fileScanError = computed(() => KINDS.map((k) => endpoints[k].error.value).find(Boolean) ?? '')
+  const failedKinds = () => KINDS.filter((k) => endpoints[k].error.value && deps.isFailed(k))
+  const fileScanError = computed(() => failedKinds().map((k) => endpoints[k].error.value)[0] ?? '')
 
-  return { handleFileScan, fileScanRunning, fileScanError }
+  /** Scans the same file again, with the kinds that failed. */
+  const retryFileScan = () => {
+    const failed = failedKinds()
+    return handleFileScan(filePath, Object.fromEntries(KINDS.map((k) => [k, failed.includes(k)])) as FileScanKinds)
+  }
+
+  return { handleFileScan, retryFileScan, fileScanRunning, fileScanError }
 }

@@ -64,7 +64,7 @@ export const Empty: Story = {
 export const StaticData: Story = {
   args: {
     systemOverview: {
-      api_requests_per_minute: 0,
+      api_requests_total: 0,
       average_response_time: 0,
       active_connections: 0,
       system_health: 'Unknown',

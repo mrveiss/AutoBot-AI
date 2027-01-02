@@ -16,18 +16,9 @@
       @export="(fmt) => emit('export', fmt)"
     />
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" :spin="true" /> {{ $t('analytics.codebase.apiCoverage.scanning') }}
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
 
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
-
-    <div v-else-if="analysis">
+    <div v-if="analysis">
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">{{ analysis.backend_endpoints || 0 }}</div>
@@ -197,7 +188,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="plug"
       :message="$t('analytics.codebase.apiCoverage.noData')"
     />
@@ -207,6 +198,7 @@
 <script setup lang="ts">
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { useExpansion } from '@/composables/useExpansion'

@@ -26,7 +26,8 @@
         <BaseSpinner v-if="loading" size="sm" :label="$t('analytics.codeSmells.loading')" />
       </template>
     </AnalyticsSectionHeader>
-    <SectionStatus v-if="runError || running" :loading="running" :error="runError" @retry="emit('run')" />
+    <SectionStatus v-if="runError || running" :loading="running" :error="runError" :has-content="latestRun" @retry="emit('run')" />
+    <SectionStatus v-if="healthError" :error="healthError" has-content @retry="emit('retry-health')" />
     <div v-if="latestRun" class="section-content" data-testid="smells-latest-run">
       <h4>{{ $t('analytics.codebase.smells.latestRun') }} ({{ runFindings.length.toLocaleString() }})</h4>
       <div v-for="(smell, idx) in visible('latest-run', runFindings)" :key="idx" class="list-item" :class="getItemSeverityClass(smell.severity)">
@@ -40,16 +41,8 @@
       </div>
       <TruncationNotice :shown="shown('latest-run', runFindings.length)" :total="runFindings.length" :step="20" @show-more="showMore('latest-run')" />
     </div>
-    <EmptyState
-      v-if="error"
-      icon="exclamation-triangle"
-      :message="$t('analytics.codebase.sectionLoadFailed', { error })"
-    >
-      <template #actions>
-        <BaseButton variant="link" size="sm" @click="emit('refresh')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
-      </template>
-    </EmptyState>
-    <div v-else-if="hasRows" class="section-content">
+    <SectionStatus v-if="error" :error="error" :has-content="hasRows" @retry="emit('refresh')" />
+    <div v-if="hasRows" class="section-content">
       <!-- Summary Cards by Severity -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -133,7 +126,7 @@
       </div>
     </div>
     <EmptyState
-      v-else-if="!loading"
+      v-else-if="!loading && !error"
       icon="sparkles"
       :message="$t('analytics.codeSmells.emptyMessage')"
     />
@@ -154,7 +147,7 @@
  */
 
 import Icon from '@/components/ui/Icon.vue'
-import { BaseButton, BaseSelectMenu, BaseSpinner, useShowMore, ownValue } from '@autobot/ui'
+import { BaseSelectMenu, BaseSpinner, useShowMore, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import TruncationNotice from './TruncationNotice.vue'
 import { computed } from 'vue'
@@ -194,10 +187,12 @@ interface Props {
   latestRun?: boolean
   runFindings?: CodeSmell[]
   runError?: string
+  /** The health score read failed; its Retry reads the score, not the smells. */
+  healthError?: string
   running?: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), { runFindings: () => [], error: '', runError: '', category: undefined })
+const props = withDefaults(defineProps<Props>(), { runFindings: () => [], error: '', runError: '', healthError: '', category: undefined })
 const { t } = useI18n()
 /** Rows of the selected category only: a previous category's rows are not shown, nor exported, while the next loads. */
 const hasRows = computed(() => props.smells.length > 0 && !props.stale)
@@ -212,6 +207,7 @@ const emit = defineEmits<{
   export: [format: 'md' | 'json']
   refresh: []
   run: []
+  'retry-health': []
   'update:category': [category: SmellCategory]
 }>()
 

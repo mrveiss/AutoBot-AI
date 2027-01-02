@@ -41,15 +41,24 @@ describe('AnalyticsSectionHeader', () => {
     const w = mountIt({ exportReason: 'Nothing here', refreshReason: 'No source' })
     for (const [selector, reason] of [['.section-refresh-btn', 'No source'], ['.export-btn', 'Nothing here']]) {
       const button = w.get(selector)
-      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.attributes('aria-disabled')).toBe('true')
+      expect(button.attributes('disabled')).toBeUndefined()
       expect(button.attributes('title')).toBe(reason)
       expect(w.get(`#${button.attributes('aria-describedby')}`).text()).toBe(reason)
     }
   })
 
+  it('emits nothing from a button that is off', async () => {
+    const w = mountIt({ exportReason: 'Nothing here', refreshReason: 'No source' })
+    await w.get('.section-refresh-btn').trigger('click')
+    for (const button of w.findAll('.export-btn')) await button.trigger('click')
+    expect(w.emitted('refresh')).toBeUndefined()
+    expect(w.emitted('export')).toBeUndefined()
+  })
+
   it('leaves the buttons on when there is no reason', () => {
     const w = mountIt()
-    expect(w.get('.section-refresh-btn').attributes('disabled')).toBeUndefined()
+    expect(w.get('.section-refresh-btn').attributes('aria-disabled')).toBeUndefined()
     expect(w.get('.export-btn').attributes('aria-describedby')).toBeUndefined()
   })
 })

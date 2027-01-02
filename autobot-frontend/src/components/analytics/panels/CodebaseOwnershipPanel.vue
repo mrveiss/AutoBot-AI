@@ -16,19 +16,9 @@
       @export="(fmt) => emit('export', fmt)"
     />
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" class="animate-spin" />
-      {{ $t('analytics.codebase.ownership.analyzing') }}
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="analysis?.status === 'success'" @retry="emit('refresh')" />
 
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
-
-    <div v-else-if="analysis && analysis.status === 'success'">
+    <div v-if="analysis && analysis.status === 'success'">
       <!-- View Mode Tabs -->
       <div class="ownership-tabs">
         <button
@@ -319,7 +309,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="users-cog"
       :message="$t('analytics.codebase.ownership.noData')"
     />
@@ -333,6 +323,7 @@ import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 interface OwnershipContributor {
   name: string

@@ -82,6 +82,7 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
       )
       if (data.status === 'success' && data.files) {
         bugPredictionTask.result.value = data
+        bugPredictionTask.error.value = null
       }
     } catch (e: unknown) {
       // "Nothing stored" is a 200 `no_data`; a thrown request is a failure.

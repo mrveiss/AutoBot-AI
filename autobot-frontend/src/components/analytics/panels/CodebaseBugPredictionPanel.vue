@@ -47,12 +47,7 @@
     </div>
 
     <!-- Error State -->
-    <div v-else-if="!loading && error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
+    <SectionStatus v-else-if="!loading && error" :error="error" :has-content="!!analysis?.files.length" @retry="emit('refresh')" />
 
     <!-- Analysis Results -->
     <div v-if="analysis && analysis.files.length > 0">
@@ -314,6 +309,7 @@ import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import SectionButton from '@/components/analytics/SectionButton.vue'
 import { useShowMore, ownValue } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'

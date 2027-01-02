@@ -33,22 +33,16 @@
       </BaseButton>
     </form>
 
-    <div v-if="error" class="impact-error">
-      <Icon name="exclamation-triangle" />
-      <span>{{ error }}</span>
-      <BaseButton variant="link" size="sm" @click="run">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!result" @retry="run" />
 
     <!-- "The graph was never built" is a different answer from "no callers",
          and must not render as an empty result. -->
     <EmptyState
-      v-else-if="notIndexed"
+      v-if="notIndexed"
       icon="database"
       :title="$t('analytics.codebase.impact.notIndexedTitle')"
       :message="$t('analytics.codebase.impact.notIndexedBody')"
     />
-
-    <SectionStatus v-else-if="loading" loading />
 
     <div v-else-if="result" class="impact-result">
       <!-- #13468: the whole point of the contract. A depth-capped or
@@ -123,7 +117,7 @@
       </details>
     </div>
 
-    <EmptyState v-else icon="sitemap" :message="$t('analytics.codebase.sectionHeader.impactNotRun')" />
+    <EmptyState v-else-if="!loading && !error" icon="sitemap" :message="$t('analytics.codebase.sectionHeader.impactNotRun')" />
   </div>
 </template>
 
@@ -179,16 +173,6 @@ async function run(): Promise<void> {
   background: var(--color-bg);
   color: var(--text-primary);
   font-family: var(--font-mono, monospace);
-}
-
-.impact-error {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--color-danger);
-  border-radius: 6px;
-  color: var(--alert-text);
 }
 
 /* Deliberately loud: this is the difference between a complete answer and a

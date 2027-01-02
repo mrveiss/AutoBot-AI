@@ -17,7 +17,7 @@
  * Author: mrveiss
  */
 
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -53,6 +53,11 @@ export function useTaskLoader<T = Record<string, unknown>>(
 ): TaskLoaderReturn<T> {
   const data: Ref<T | null> = ref(null)
   const task = useBackgroundTask(baseUrl, clearStuckUrl)
+
+  // #24631: a result that arrives, also from a stored read, ends an earlier run's failure.
+  watch(data, (value) => {
+    if (value !== null) task.error.value = null
+  }, { flush: 'sync' })
 
   const load = async (
     body?: Record<string, unknown>,

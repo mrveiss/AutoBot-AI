@@ -15,8 +15,8 @@
         @refresh="emit('refresh-stats')"
         @export="(fmt) => emit('export-section', 'statistics', fmt)"
       />
-      <SectionStatus v-if="statsLoading" loading />
-      <div v-else-if="codebaseStats" class="stats-grid">
+      <SectionStatus v-if="statsLoading || statsError" :loading="statsLoading" :error="statsError" :has-content="!!codebaseStats" @retry="emit('refresh-stats')" />
+      <div v-if="codebaseStats" class="stats-grid">
         <BaseCard scrollable variant="elevated" size="sm">
           <div class="stat-value">{{ codebaseStats.total_files || 0 }}</div>
           <div class="stat-label">{{ $t('analytics.codebase.stats.totalFiles') }}</div>
@@ -35,7 +35,7 @@
         </BaseCard>
       </div>
       <EmptyState
-        v-else
+        v-else-if="!statsLoading && !statsError"
         icon="chart-bar"
         :message="$t('analytics.codebase.stats.noData')"
       />
@@ -96,20 +96,8 @@
         </button>
       </div>
 
-      <div v-if="chartDataLoading" class="charts-loading">
-        <Icon name="spinner" class="animate-spin" />
-        <span>{{ $t('analytics.codebase.problems.loadingChartData') }}</span>
-      </div>
-
-      <div v-else-if="chartDataError" class="charts-error">
-        <Icon name="exclamation-triangle" />
-        <span>{{ chartDataError }}</span>
-        <button @click="emit('load-chart-data')" class="btn-link">
-          {{ $t('analytics.codebase.actions.retry') }}
-        </button>
-      </div>
-
-      <div v-else-if="chartData" class="charts-grid">
+      <SectionStatus v-if="chartDataLoading || chartDataError" :loading="chartDataLoading" :error="chartDataError" :has-content="!!chartData" @retry="emit('load-chart-data')" />
+      <div v-if="chartData" class="charts-grid">
         <!-- Summary Stats -->
         <div v-if="chartData.summary" class="chart-summary">
           <div class="summary-stat">
@@ -194,7 +182,7 @@
       </div>
 
       <EmptyState
-        v-else
+        v-else-if="!chartDataLoading && !chartDataError"
         icon="chart-area"
         :message="$t('analytics.codebase.problems.noChartData')"
       >
@@ -256,6 +244,7 @@ interface AvailableCategory {
 const props = defineProps<{
   codebaseStats: Record<string, unknown> | null
   statsLoading?: boolean
+  statsError?: string
   chartData: ChartData | null
   chartDataLoading: boolean
   chartDataError: string

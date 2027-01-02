@@ -16,20 +16,10 @@
       @export="(fmt) => emit('export', fmt)"
     />
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" :spin="true" />
-      {{ $t('analytics.codebase.duplicates.scanningConfig') }}
-    </div>
-
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
 
     <div
-      v-else-if="analysis && analysis.duplicates_found > 0"
+      v-if="analysis && analysis.duplicates_found > 0"
     >
       <div class="summary-cards">
         <div class="summary-card warning">
@@ -81,7 +71,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="clone"
       :message="$t('analytics.codebase.duplicates.noConfigData')"
     />
@@ -91,6 +81,7 @@
 <script setup lang="ts">
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import Icon from '@/components/ui/Icon.vue'

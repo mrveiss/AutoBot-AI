@@ -207,7 +207,14 @@ export function useCodeIntelAnalysis(
     fetched: codeIntelFindingsFetched,
     take: scores.takeFileFindings,
     fail: scores.recordFileScanFailure,
+    isFailed: scores.isFindingsRunFailed,
   })
+
+  /** Repeats what failed: the run over the source, or the scan of one file (#24631). */
+  const retryCodeIntelligence = () =>
+    scores.securityFindingsError.value || scores.performanceFindingsError.value || scores.redisOptimizationsError.value
+      ? runCodeIntelligenceAnalysis()
+      : fileScan.retryFileScan()
 
   // #5365: Previously these three refs were declared as empty
   // `ref<Type[]>([])` and never written — declared + returned + unwritten.
@@ -307,6 +314,8 @@ export function useCodeIntelAnalysis(
     runCodeIntelligenceAnalysis,
     // File scan (from useFileScan)
     ...fileScan,
+    retryCodeIntelligence,
+    codeIntelFileScopes: scores.findingsFileScopes,
     // Cache (facade-owned)
     clearingCache,
     clearCache,

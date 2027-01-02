@@ -14,7 +14,7 @@
             @export="(fmt) => emit('export', 'system-overview', fmt)"
           />
         </template>
-        <SectionStatus v-if="(loading?.overview && !systemOverview) || errors?.overview" :loading="loading?.overview && !systemOverview" :error="errors?.overview" @retry="emit('load-system-overview')" />
+        <SectionStatus v-if="(loading?.overview && !systemOverview) || errors?.overview" :loading="loading?.overview && !systemOverview" :error="errors?.overview" :has-content="!!systemOverview" @retry="emit('load-system-overview')" />
         <div v-if="systemOverview" class="metrics-grid">
           <div class="metric-item">
             <div class="metric-label">{{ $t('analytics.codebase.overview.apiRequestsTotal') }}</div>
@@ -60,7 +60,7 @@
             @export="(fmt) => emit('export', 'communication-patterns', fmt)"
           />
         </template>
-        <SectionStatus v-if="(loading?.communication && !communicationPatterns) || errors?.communication" :loading="loading?.communication && !communicationPatterns" :error="errors?.communication" @retry="emit('load-communication-patterns')" />
+        <SectionStatus v-if="(loading?.communication && !communicationPatterns) || errors?.communication" :loading="loading?.communication && !communicationPatterns" :error="errors?.communication" :has-content="!!communicationPatterns" @retry="emit('load-communication-patterns')" />
         <div v-if="communicationPatterns" class="communication-metrics">
           <div class="pattern-item">
             <div class="pattern-label">{{ $t('analytics.codebase.overview.apiRequestsTotal') }}</div>
@@ -98,7 +98,7 @@
             @export="(fmt) => emit('export', 'code-quality', fmt)"
           />
         </template>
-        <SectionStatus v-if="(loading?.quality && !codeQuality) || errors?.quality" :loading="loading?.quality && !codeQuality" :error="errors?.quality" @retry="emit('load-code-quality')" />
+        <SectionStatus v-if="(loading?.quality && !codeQuality) || errors?.quality" :loading="loading?.quality && !codeQuality" :error="errors?.quality" :has-content="!!codeQuality" @retry="emit('load-code-quality')" />
         <div v-if="codeQuality" class="quality-metrics">
           <div class="quality-score" :class="getQualityClass(codeQuality.overall_score)">
             <div class="score-value">{{ codeQuality.overall_score ?? $t('analytics.codebase.quality.notAvailable') }}</div>
@@ -138,7 +138,7 @@
             @export="(fmt) => emit('export', 'performance-metrics', fmt)"
           />
         </template>
-        <SectionStatus v-if="(loading?.performance && !performanceMetrics) || errors?.performance" :loading="loading?.performance && !performanceMetrics" :error="errors?.performance" @retry="emit('load-performance-metrics')" />
+        <SectionStatus v-if="(loading?.performance && !performanceMetrics) || errors?.performance" :loading="loading?.performance && !performanceMetrics" :error="errors?.performance" :has-content="!!performanceMetrics" @retry="emit('load-performance-metrics')" />
         <div v-if="performanceMetrics" class="performance-metrics-content">
           <div class="performance-gauge" :class="getEfficiencyClass(performanceMetrics.efficiency_score)">
             <div class="gauge-value"><template v-if="performanceMetrics.efficiency_score !== undefined">{{ performanceMetrics.efficiency_score }}%</template><template v-else>{{ $t('analytics.codebase.quality.notAvailable') }}</template></div>
@@ -170,7 +170,6 @@
 
 <script setup lang="ts">
 import { BaseCard } from '@autobot/ui'
-import Icon from '@/components/ui/Icon.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'

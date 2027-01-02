@@ -1363,7 +1363,6 @@
         "newScan": "New scan",
         "nothingToExport": "Nothing to export yet.",
         "stillLoading": "Wait until loading has finished.",
-        "notStored": "Nothing is stored for this section. Run Analyze instead.",
         "needsSourcePath": "Select a code source with a checkout path first.",
         "findings": "findings",
         "impactNotRun": "Enter a node id to see what calls it."
@@ -1557,6 +1556,7 @@
         "noCodeSmells": "No code smells detected.",
         "title": "Code Intelligence Analysis",
         "scanFileTitle": "Scan a specific file",
+        "fileScope": "{list}: findings of one file, {file}",
         "scanFile": "Scan File",
         "runAnalysisTitle": "Run full code intelligence analysis",
         "analyze": "Analyze",
@@ -1919,6 +1919,7 @@
         "historyLimited": "Only the newest {count} stored analyses are listed.",
         "snippetsLeftOut": "Code snippets are left out of this file.",
         "runFailed": "The last run of this list failed.",
+        "scannedFile": "Scanned file",
         "earlierRows": "The rows below are from the earlier run of {time}.",
         "notIncluded": "Not in this file"
       },

@@ -9,8 +9,8 @@
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
     />
-    <SectionStatus v-if="loading || error" :loading="loading" :error="error" @retry="emit('refresh')" />
-    <div v-else-if="problems && problems.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!problems?.length" @retry="emit('refresh')" />
+    <div v-if="problems && problems.length > 0" class="section-content">
       <!-- Severity Summary Cards -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -83,7 +83,7 @@
       </div>
     </div>
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="check-circle"
       :message="$t('analytics.problems.emptyMessage')"
     />

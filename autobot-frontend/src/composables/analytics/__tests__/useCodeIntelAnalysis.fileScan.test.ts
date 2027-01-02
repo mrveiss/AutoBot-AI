@@ -85,4 +85,23 @@ describe('handleFileScan (#24631)', () => {
     expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.fileScanNoKinds', 'warning')
     expect(scanCalls()).toEqual([])
   })
+
+  it('names the file its findings are of, in the page state and in the export', async () => {
+    answer(1)
+    const { analysis } = setup()
+    await analysis.handleFileScan('a.py', { security: true, performance: false, redis: false })
+    expect(analysis.codeIntelFileScopes.value).toEqual({ security: 'a.py' })
+    expect(analysis.intelligenceScoresExport.value?.findings[0]).toMatchObject({ list: 'security', file: 'a.py' })
+  })
+
+  it('retries the scan that failed, on the same file, and drops the failure once it succeeds', async () => {
+    answer(1, 'performance')
+    const { analysis } = setup()
+    await analysis.handleFileScan('a.py', all)
+    answer(1)
+    fetchWithAuth.mockClear()
+    await analysis.retryCodeIntelligence()
+    expect(scanCalls()).toEqual(['http://backend/api/code-intelligence/performance/scan-file'])
+    expect(analysis.fileScanError.value).toBe('')
+  })
 })

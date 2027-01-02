@@ -29,19 +29,9 @@
       </template>
     </AnalyticsSectionHeader>
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" class="animate-spin" />
-      {{ $t('analytics.codebase.crossLanguage.analyzing') }}
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
 
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
-
-    <div v-else-if="analysis">
+    <div v-if="analysis">
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">
@@ -277,7 +267,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="language"
       :message="$t('analytics.codebase.crossLanguage.noData')"
     />
@@ -290,6 +280,7 @@ import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import SectionButton from '@/components/analytics/SectionButton.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { createDateFormatter } from '@/utils/formatHelpers'

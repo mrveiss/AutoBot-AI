@@ -48,20 +48,10 @@
       </span>
     </div>
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" :spin="true" />
-      {{ $t(useAiFiltering ? 'analytics.codebase.environment.scanningWithAi' : 'analytics.codebase.environment.scanning') }}
-    </div>
-
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
 
     <div
-      v-else-if="analysis && analysis.total_hardcoded_values > 0"
+      v-if="analysis && analysis.total_hardcoded_values > 0"
     >
       <div class="summary-cards">
         <div class="summary-card total">
@@ -161,7 +151,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="leaf"
       :message="$t('analytics.codebase.environment.noData')"
     />
@@ -175,6 +165,7 @@ import TruncationNotice from '../TruncationNotice.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 // #5311: canonical HardcodedValue from analyticsTypes — was inline-duplicated here.
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
 import type { AiFilteringModelState } from '@/composables/analytics/codeIntelTypes'

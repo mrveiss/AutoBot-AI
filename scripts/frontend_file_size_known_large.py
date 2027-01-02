@@ -38,9 +38,9 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/analytics/PrecommitHookDashboard.vue": 1089,
     "autobot-frontend/src/components/analytics/SourceManager.vue": 830,
     "autobot-frontend/src/components/analytics/TechnicalDebtDashboard.vue": 1704,
-    "autobot-frontend/src/components/analytics/panels/CodebaseBugPredictionPanel.vue": 727,
-    "autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue": 890,
-    "autobot-frontend/src/components/analytics/panels/CodebaseOwnershipPanel.vue": 978,
+    "autobot-frontend/src/components/analytics/panels/CodebaseBugPredictionPanel.vue": 723,
+    "autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue": 889,
+    "autobot-frontend/src/components/analytics/panels/CodebaseOwnershipPanel.vue": 969,
     "autobot-frontend/src/components/audit/AuditLogTable.vue": 720,  # #14780: 758 -> 741; #20176: 725
     "autobot-frontend/src/components/browser/BrowserSessionManager.vue": 640,  # #18849: 654 -> 653
     "autobot-frontend/src/components/charts/BaseChart.vue": 602,

@@ -191,13 +191,25 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   }
 
   // #24631: one scanned file's findings take the place of that list's rows.
-  const takeFileFindings = (list: FindingsList, rows: unknown[], raw: { timestamp?: string; total_findings?: number }) => {
+  const takeFileFindings = (list: FindingsList, rows: unknown[], raw: { timestamp?: string; total_findings?: number }, file: string) => {
     const lists = { security: securityFindingsEndpoint, performance: performanceFindingsEndpoint, redis: redisOptimizationsEndpoint }
     const target = lists[list] as unknown as { data: Ref<unknown>; reset: () => void }
     target.reset()
     target.data.value = rows
     recordRun(list, raw, raw.total_findings, 1)
+    findingsRuns.value = { ...findingsRuns.value, [list]: { ...findingsRuns.value[list], file } }
   }
+
+  const isFindingsRunFailed = (list: FindingsList) => !!findingsRuns.value[list]?.failed
+  /** The lists that hold one file's findings, and that file. */
+  const findingsFileScopes = computed(() => {
+    const scopes: Partial<Record<FindingsList, string>> = {}
+    for (const list of ['security', 'performance', 'redis'] as const) {
+      const file = findingsRuns.value[list]?.file
+      if (file) scopes[list] = file
+    }
+    return scopes
+  })
 
   const securityFindingsEndpoint = useFetchEndpoint<
     Schemas['SecurityAnalyzeResultResponse'],
@@ -374,6 +386,8 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     redisOptimizationsError: redisOptimizationsEndpoint.error,
     takeFileFindings,
     recordFileScanFailure: recordFailure,
+    isFindingsRunFailed,
+    findingsFileScopes,
     showSecurityDetails,
     performanceFindings: performanceFindingsEndpoint.data,
     loadingPerformanceFindings: performanceFindingsEndpoint.loading,
