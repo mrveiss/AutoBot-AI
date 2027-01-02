@@ -42,6 +42,23 @@ _CASES = {
         "await request('/api/a', {\n  method: 'post',\n})\n",
         [(1, "POST", "/api/a")],
     ),
+    "the-last-method-counts": (
+        "await fetch('/api/a', { method: 'GET', method: 'DELETE' })\n"
+        "await fetch('/api/b', { ...init, method: 'PUT' })\n",
+        [(1, "DELETE", "/api/a"), (2, "PUT", "/api/b")],
+    ),
+    "a-quoted-method-key": (
+        "await fetch('/api/a', { 'method': 'POST' })\nawait fetch('/api/b', { \"method\": \"PUT\" })\n",
+        [(1, "POST", "/api/a"), (2, "PUT", "/api/b")],
+    ),
+    "method-as-a-value-is-no-key": (
+        "await fetch('/api/a', { mode: x ? 'method' : 'POST', body: req.method })\n",
+        [(1, "GET", "/api/a")],
+    ),
+    "two-calls-on-one-line": (
+        "get('/api/a'); post('/api/a')\n",
+        [(1, "GET", "/api/a"), (1, "POST", "/api/a")],
+    ),
     "wrapped-path": (
         "return apiClient.get<T>(\n  withSourceId('/api/a'),\n)\n",
         [(1, "GET", "/api/a")],
@@ -54,6 +71,10 @@ _CASES = {
     "options-in-a-variable": ("await fetch('/api/a', init)\n", [(1, "UNKNOWN", "/api/a")]),
     "method-in-a-variable": ("await fetch('/api/a', {\n  method,\n})\n", [(1, "UNKNOWN", "/api/a")]),
     "options-spread": ("await fetch('/api/a', { ...init })\n", [(1, "UNKNOWN", "/api/a")]),
+    "options-spread-after-the-method": (
+        "await fetch('/api/a', { method: 'GET', ...init })\n",
+        [(1, "UNKNOWN", "/api/a")],
+    ),
     "method-of-a-later-statement": (
         "const A = '/api/a'\nawait send(other, {\n  method: 'DELETE',\n})\n",
         [(1, "UNKNOWN", "/api/a")],

@@ -51,7 +51,6 @@ _OPTION_TOKEN_RE = re.compile(
 _OBJECT_START_RE = re.compile(r"\s*\{")
 _CALL_END_RE = re.compile(r"\s*\)")
 _METHOD_VALUE_RE = re.compile(r"""\s*:\s*['"`]([A-Za-z]+)['"`]\s*(?:as\s+const\s*)?(?=[,}])""")
-_METHOD_KEY_RE = re.compile(r"\s*[:,}]")
 
 
 def _past_type_arguments(content: str, start: int) -> int:
@@ -69,12 +68,23 @@ def _past_type_arguments(content: str, start: int) -> int:
     return start
 
 
+def _is_method_key(window: str, token: re.Match) -> bool:
+    """Whether *token* is the key ``method`` of an object, quoted or not."""
+    if token.lastgroup != "method" and token.group() not in ("'method'", '"method"'):
+        return False
+    return window[: token.start()].rstrip().endswith(("{", ","))
+
+
 def _object_method(window: str, start: int, default: str | None) -> str | None:
-    """The verb the options object at *start* names; *default* when it names none."""
+    """The verb the options object at *start* ends up with; *default* when it names none.
+
+    The last ``method`` counts, as in the language. A spread can hold one, so the
+    verb is unknown after it until a later key names it.
+    """
     opening = _OBJECT_START_RE.match(window, start)
     if opening is None:
         return default if _CALL_END_RE.match(window, start) else None
-    depth, spread = 1, False
+    depth, verb = 1, default
     for token in _OPTION_TOKEN_RE.finditer(window, opening.end()):
         kind = token.lastgroup
         if kind == "open":
@@ -82,16 +92,13 @@ def _object_method(window: str, start: int, default: str | None) -> str | None:
         elif kind == "close":
             depth -= 1
             if depth == 0:
-                return None if spread else default
+                return verb
         elif depth == 1 and kind == "spread":
-            spread = True
-        elif depth == 1 and kind == "method":
+            verb = None
+        elif depth == 1 and _is_method_key(window, token):
             value = _METHOD_VALUE_RE.match(window, token.end())
-            if value:
-                verb = value.group(1).upper()
-                return verb if verb in _VERBS else None
-            if _METHOD_KEY_RE.match(window, token.end()):
-                return None
+            named = value.group(1).upper() if value else None
+            verb = named if named in _VERBS else None
     return None
 
 
@@ -201,7 +208,8 @@ def parse_frontend_calls(content: str, file_path: str) -> List[FrontendAPICallIt
         path = literal.group(1)
         method, start = _verb_before(source, literal)
         line = source.line_of(start)
-        if (path, line) in seen:
+        # Two calls on one line are two calls; a path without a verb is the one already listed.
+        if method is None and (path, line) in seen:
             continue
         seen.add((path, line))
         # An unread call counts as dynamic when anything on its line is built at run time.
