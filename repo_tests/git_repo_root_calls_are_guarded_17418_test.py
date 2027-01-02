@@ -99,12 +99,13 @@ def _files_calling_git_repo_root(root: str | pathlib.Path | None = None) -> tupl
 
 
 #: The floor exists so "no unguarded call sites" cannot be satisfied by reading
-#: no files. Measured at 8 when this landed; the population is call sites, not
-#: findings, which is the distinction a findings-floor cannot make.
+#: no files. Set to the measured population: 10 tracked scripts, with or without a
+#: suffix, call the helper (#16214). The population is call sites, not findings,
+#: which is the distinction a findings-floor cannot make.
 CALL_SITE_FILES = declare(
     "git-repo-root-call-site-files",
     discover=_files_calling_git_repo_root,
-    floor=5,
+    floor=10,
     growth=10,
     what="shell files calling `git_repo_root` (#17418)",
 )
