@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -12,7 +14,9 @@ import fakeredis.aioredis
 import pytest
 from fastapi import HTTPException
 
+from api import source_scope
 from api.source_scope import cached_task_result
+from autobot_shared.eventually import eventually
 from tasks.analytics_tasks import _kept
 from testkit.redis_standin import hand_out
 from utils import celery_task_status
@@ -187,3 +191,93 @@ def test_every_section_has_a_writer():
     written = _sections_written(Path(__file__).resolve().parents[1])
 
     assert {section.name for section in AnalysisSection} - written == set()
+
+
+SECRET = "v" + "7q" * 4
+
+
+async def _kept_text(payload: dict) -> str:
+    await store.remember_result(SECTION, "src-a", payload)
+    return json.dumps((await store.last_analysis_result(SECTION, "src-a")).result)
+
+
+async def test_a_recommendation_for_a_credential_variable_loses_its_default(redis):
+    rec = {"env_var_name": "AUTOBOT_DB_PASS", "default_value": SECRET}
+
+    assert SECRET not in await _kept_text({"recommendations": [rec]})
+
+
+async def test_an_unnamed_value_masked_in_its_own_quote_is_masked_everywhere(redis):
+    line = f'SECRET_KEY = "{SECRET}"'
+    finding = {"variable_name": None, "value": SECRET, "context": line, "current_usage": line}
+    rec = {"env_var_name": "AUTOBOT_CONFIG_STRING", "default_value": SECRET}
+
+    assert SECRET not in await _kept_text({"hardcoded_values": [finding], "recommendations": [rec]})
+
+
+@pytest.mark.parametrize("name", ["SECRET_KEY", "PWD", "DB_PASS"])
+async def test_quoted_code_loses_the_literal_of_a_credential_name(redis, name):
+    assert SECRET not in await _kept_text({"findings": [{"current_code": f'{name} = "{SECRET}"'}]})
+
+
+async def test_config_duplicates_lose_a_credential_value_in_list_and_report(redis):
+    report = f"Report\n\nValue: '{SECRET}' (2 duplicates)\n     - a.py:1 (dataclass db_pass)"
+    answer = {"duplicates": [{"value": SECRET, "locations": [{"file": "a.py", "line": 1}]}], "report": report}
+    entry = {"value": SECRET, "sources": [{"context": "dataclass secret_key"}]}
+
+    assert SECRET not in await _kept_text(answer)
+    assert SECRET not in await _kept_text({"duplicates": [entry]})
+
+
+@pytest.mark.parametrize("name", ["CACHE_KEY_PREFIX", "AUTHOR", "KEYBOARD_LAYOUT"])
+async def test_a_name_that_only_resembles_a_credential_keeps_its_value(redis, name):
+    report = f"Report\n\nValue: '{SECRET}' (2 duplicates)\n     - a.py:1 (dataclass {name.lower()})"
+    payload = {
+        "recommendations": [{"env_var_name": name, "default_value": SECRET}],
+        "findings": [{"current_code": f'{name} = "{SECRET}"'}],
+        "report": report,
+    }
+
+    assert (await _kept_text(payload)).count(SECRET) == 3
+
+
+async def test_a_store_that_hangs_is_given_up(redis, monkeypatch):
+    async def hang(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(redis, "set", hang)
+    monkeypatch.setattr(store, "LAST_RESULT_WRITE_TIMEOUT_SECONDS", 0.05)
+
+    await asyncio.wait_for(store.remember_result(SECTION, "src-a", {"n": 1}), timeout=5)
+
+
+async def test_cancelling_the_caller_still_cancels_a_hanging_write(redis, monkeypatch):
+    started = []
+
+    async def hang(*_args, **_kwargs):
+        started.append(True)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(redis, "set", hang)
+    task = asyncio.create_task(store.remember_result(SECTION, "src-a", {"n": 1}))
+    await eventually(lambda: started, watch=task)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize(
+    "registry,kept",
+    [
+        ({"return_value": None}, False),
+        ({"return_value": object()}, True),
+        ({"side_effect": ConnectionError("down")}, True),
+    ],
+)
+async def test_a_removed_source_gets_nothing_and_an_unread_registry_writes(redis, monkeypatch, registry, kept):
+    monkeypatch.setattr(source_scope, "_source_readers", lambda: (AsyncMock(**registry), AsyncMock()))
+
+    await store.remember_result(SECTION, "src-a", {"n": 1})
+
+    assert (await store.last_analysis_result(SECTION, "src-a") is not None) is kept

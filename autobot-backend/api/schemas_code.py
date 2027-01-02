@@ -1736,9 +1736,9 @@ class CachedSecurityScoreResponse(BaseModel):
     owasp_breakdown: Dict[str, Any] | None = None
     message: str | None = None
     latest_run: str | None = None  # #20491: "running" | "failed" beside an earlier result
+    stale: bool | None = None  # the source was synced after this result
 
 
-# ---------------------------------------------------------------------------
 # code_intelligence.py route response schemas (GH #6509 Batch A)
 
 

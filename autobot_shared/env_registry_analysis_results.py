@@ -32,3 +32,14 @@ register_env_var(
         description="An analysis result above this size (as JSON) is not kept; the reader is told (#20491).",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LAST_ANALYSIS_RESULT_WRITE_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        component="analytics",
+        range=(0.1, 60.0),
+        description="Longest one write of a kept analysis result may take before it is given up (#20491).",
+    )
+)

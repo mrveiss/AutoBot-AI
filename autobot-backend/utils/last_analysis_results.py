@@ -8,31 +8,35 @@ One compressed Redis entry for each source and :class:`AnalysisSection`. A finis
 it and renews its retention; a run that fails or does not finish writes nothing. A result above
 ``LAST_RESULT_MAX_BYTES`` is replaced by a marker, so a reader learns that the latest finished
 run was too large to keep. Writing never fails the analysis; reading tells "none" from
-"could not read". The kept copy quotes the scanned source with its credentials masked.
+"could not read". The kept copy quotes the scanned source with its credentials masked. A source that
+no longer exists gets nothing, and a write that takes too long is given up.
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import os
+import re
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from api.source_scope import source_scoped_prefix
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.secret_redaction import (
     REDACTED_PLACEHOLDER,
     MatchPolicy,
-    is_credential_field,
+    is_credential_entry,
     redact_content,
+    redact_source_literals,
     redact_text,
 )
+from autobot_shared.source_id import source_scoped_prefix
 from autobot_shared.ssot_constants import TTL_1_HOUR, TTL_90_DAYS, TTL_365_DAYS
 
 logger = get_logger(__name__)
@@ -45,7 +49,10 @@ LAST_RESULT_TTL_SECONDS = env_int_clamped(
 LAST_RESULT_MAX_BYTES = env_int_clamped(
     "AUTOBOT_LAST_ANALYSIS_RESULT_MAX_BYTES", 32 * 1024 * 1024, 1024, 256 * 1024 * 1024
 )
-
+#: The longest one write (the existence check, the connection, the store) may take.
+LAST_RESULT_WRITE_TIMEOUT_SECONDS = env_float_clamped(
+    "AUTOBOT_LAST_ANALYSIS_RESULT_WRITE_TIMEOUT_SECONDS", 5.0, 0.1, 60.0, positive_finite=True
+)
 
 #: Fields of a result that quote the scanned source. Credentials in them are masked in the kept copy.
 _SOURCE_TEXT_FIELDS = frozenset(
@@ -112,24 +119,101 @@ async def _redis() -> Any:
     return redis
 
 
-def _masked(value: Any, field: str = "") -> Any:
-    """A copy of *value* without the credentials that its quotes of the source hold."""
-    if isinstance(value, dict):
-        copy = {key: _masked(item, key) for key, item in value.items()}
-        name = value.get("variable_name")
-        if isinstance(name, str) and is_credential_field(name, MatchPolicy.BROAD):
-            copy.update({key: REDACTED_PLACEHOLDER for key in ("value", "context", "current_usage") if copy.get(key)})
+#: The two lines of the config-duplicates report that give a value and the field that holds it.
+_REPORT_BLOCK = "\nValue: "
+_REPORT_FIELD_RE = re.compile(r"\(dataclass (\w+)\)")
+
+
+def _names_a_secret(name: Any, value: Any, policy: MatchPolicy = MatchPolicy.SOURCE_LITERAL) -> bool:
+    return isinstance(name, str) and is_credential_entry(name, value, policy)
+
+
+def _contexts(entry: dict) -> list[str]:
+    """The quoted contexts of every place a config-duplicate entry lists."""
+    places = [place for key in ("sources", "duplicates", "locations") for place in _as_list(entry.get(key))]
+    return [str(place.get("context", "")) for place in places if isinstance(place, dict)]
+
+
+def _as_list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _entry_is_secret(entry: dict, copy: dict) -> bool:
+    """Whether the value of one finding is a credential: by its name, or because its own quote masked it."""
+    value = entry.get("value", entry.get("default_value"))
+    if _names_a_secret(entry.get("variable_name"), value, MatchPolicy.BROAD):
+        return True
+    if _names_a_secret(entry.get("env_var_name"), value):
+        return True
+    fields = [context.removeprefix("dataclass ") for context in _contexts(entry) if context.startswith("dataclass ")]
+    if any(_names_a_secret(field, value) for field in fields):
+        return True
+    if not isinstance(value, str) or not value:
+        return False
+    quotes = ("context", "current_usage")
+    return any(str(entry.get(key, "")).count(value) > str(copy.get(key, "")).count(value) for key in quotes)
+
+
+def _masked_entry(entry: dict, hidden: set[str]) -> dict:
+    copy = {key: _masked(item, hidden, key) for key, item in entry.items()}
+    if not _entry_is_secret(entry, copy):
         return copy
+    hidden.update(item for key in ("value", "default_value") if isinstance(item := entry.get(key), str) and item)
+    secret = [key for key in ("value", "default_value") if copy.get(key)]
+    if entry.get("variable_name"):
+        secret += [key for key in ("context", "current_usage") if copy.get(key)]
+    return {**copy, **dict.fromkeys(secret, REDACTED_PLACEHOLDER)}
+
+
+def _masked_report(report: str, hidden: set[str]) -> str:
+    """The config-duplicates report without the values held by a field with a credential name."""
+    blocks = report.split(_REPORT_BLOCK)
+    for index in range(1, len(blocks)):
+        if not any(_names_a_secret(name, "set") for name in _REPORT_FIELD_RE.findall(blocks[index])):
+            continue
+        head, newline, rest = blocks[index].partition("\n")
+        literal, _, count = head.rpartition(" (")
+        if literal[:1] in ("'", '"'):
+            hidden.add(ast.literal_eval(literal))
+        blocks[index] = f"'{REDACTED_PLACEHOLDER}' ({count}{newline}{rest}"
+    return _REPORT_BLOCK.join(blocks)
+
+
+def _masked(value: Any, hidden: set[str], field: str = "") -> Any:
+    """A copy of *value* without the credentials that its quotes of the source hold.
+
+    *hidden* collects the values found to be credentials, for :func:`_hide`.
+    """
+    if isinstance(value, dict):
+        return _masked_entry(value, hidden)
     if isinstance(value, (list, tuple)):
-        return [_masked(item, field) for item in value]
+        return [_masked(item, hidden, field) for item in value]
     if isinstance(value, str) and field in _SOURCE_TEXT_FIELDS:
-        return redact_content(redact_text(value))
+        text = _masked_report(value, hidden) if field == "report" else value
+        return redact_content(redact_text(redact_source_literals(text)))
     return value
+
+
+def _hide(value: Any, hidden: set[str], field: str = "") -> Any:
+    """Mask a credential wherever else the result gives it as a value, as a recommendation's default does."""
+    if isinstance(value, dict):
+        return {key: _hide(item, hidden, key) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_hide(item, hidden, field) for item in value]
+    if field in ("value", "default_value") and isinstance(value, str) and value in hidden:
+        return REDACTED_PLACEHOLDER
+    return value
+
+
+def _kept_copy(payload: dict) -> dict:
+    hidden: set[str] = set()
+    copy = _masked(payload, hidden)
+    return _hide(copy, hidden)
 
 
 def _encode(payload: dict, completed_at: str, commit: str | None) -> tuple[bytes, int]:
     """The stored bytes and the size of the JSON they came from; an oversized result becomes a marker."""
-    envelope = {"completed_at": completed_at, "commit": commit, "result": _masked(payload)}
+    envelope = {"completed_at": completed_at, "commit": commit, "result": _kept_copy(payload)}
     raw = json.dumps(envelope).encode("utf-8")
     size = len(raw)
     if size > LAST_RESULT_MAX_BYTES:
@@ -140,6 +224,15 @@ def _encode(payload: dict, completed_at: str, commit: str | None) -> tuple[bytes
 def _decode(raw: bytes) -> StoredResult:
     envelope = json.loads(zlib.decompress(raw).decode("utf-8"))
     return StoredResult(envelope["completed_at"], envelope["commit"], envelope["result"])
+
+
+async def _write(section: AnalysisSection, source_id: str, blob: bytes) -> None:
+    from api.source_scope import source_is_gone  # lazy: the registry is reached through the layer above
+
+    if await source_is_gone(source_id):
+        logger.info("Source %s no longer exists: its %s result is not kept", source_id, section.value)
+        return
+    await (await _redis()).set(_key(source_id, section), blob, ex=LAST_RESULT_TTL_SECONDS)
 
 
 async def remember_result(
@@ -158,14 +251,14 @@ async def remember_result(
         blob, size = await asyncio.to_thread(_encode, payload, finished, commit)
         if size > LAST_RESULT_MAX_BYTES:
             logger.warning("The %s result of source %s is too large to keep (%d bytes)", section.value, source_id, size)
-        await (await _redis()).set(_key(source_id, section), blob, ex=LAST_RESULT_TTL_SECONDS)
+        await asyncio.wait_for(_write(section, source_id, blob), timeout=LAST_RESULT_WRITE_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.warning("Could not keep the %s result of source %s: %s", section.value, source_id, type(exc).__name__)
 
 
-def names_whole_root(path: str, root: str) -> bool:
+async def names_whole_root(path: str, root: str) -> bool:
     """Whether a requested scan *path* is the source's whole *root*, not a part of it."""
-    return os.path.realpath(path) == os.path.realpath(root)
+    return await asyncio.to_thread(os.path.realpath, path) == await asyncio.to_thread(os.path.realpath, root)
 
 
 async def remember_unfiltered(section: AnalysisSection, source_id: str, payload: dict, *filters: Any) -> None:

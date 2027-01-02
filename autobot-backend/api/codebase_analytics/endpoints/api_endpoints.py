@@ -70,11 +70,18 @@ def _full_analysis_body(source_id: str, analysis: APIEndpointAnalysis) -> dict:
     return {"status": "success", "source_id": source_id, "analysis": analysis.model_dump(mode="json")}
 
 
-async def _keep_analysis(source_id: str, analysis: APIEndpointAnalysis) -> None:
-    await remember_result(AnalysisSection.API_ENDPOINTS, source_id, _full_analysis_body(source_id, analysis))
+async def _keep_analysis(source_id: str, analysis: APIEndpointAnalysis) -> dict:
+    """Keep *analysis* as the source's last result; the body that was kept."""
+    body = _full_analysis_body(source_id, analysis)
+    await remember_result(AnalysisSection.API_ENDPOINTS, source_id, body)
+    return body
 
 
 async def _get_or_run_analysis(source_id: str) -> APIEndpointAnalysis:
+    return (await _analysis_and_body(source_id))[0]
+
+
+async def _analysis_and_body(source_id: str) -> tuple[APIEndpointAnalysis, dict | None]:
     """Return cached analysis for a source, or run it scoped to that source.
 
     Issue #12330: Both the cache lookup and a cache-miss analysis are scoped to
@@ -86,7 +93,7 @@ async def _get_or_run_analysis(source_id: str) -> APIEndpointAnalysis:
     async with _analysis_cache_lock:
         cached = _analysis_cache.get(key)
     if cached is not None:
-        return cached
+        return cached, None
 
     cancel_token = new_cancel_token()
     checker = _get_checker(root, cancel_token=cancel_token)
@@ -101,8 +108,7 @@ async def _get_or_run_analysis(source_id: str) -> APIEndpointAnalysis:
 
     async with _analysis_cache_lock:
         _analysis_cache[key] = analysis
-    await _keep_analysis(source_id, analysis)
-    return analysis
+    return analysis, await _keep_analysis(source_id, analysis)
 
 
 @router.get("/api-endpoints")
@@ -237,9 +243,9 @@ async def get_endpoint_analysis_full(
     Use /endpoint-coverage for a summary only.
     Issue #12330: Scoped and cached per source.
     """
-    analysis = await _get_or_run_analysis(source_id)
+    analysis, body = await _analysis_and_body(source_id)
 
-    return JSONResponse(_full_analysis_body(source_id, analysis))
+    return JSONResponse(body or _full_analysis_body(source_id, analysis))
 
 
 @router.get("/orphaned-endpoints")

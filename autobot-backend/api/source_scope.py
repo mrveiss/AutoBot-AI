@@ -35,7 +35,12 @@ from fastapi import HTTPException, Query
 from pydantic import Field
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.source_id import SOURCE_ID_PATTERN, require_source_id
+from autobot_shared.source_id import (  # noqa: F401  (the prefix builders are re-exported)
+    SOURCE_ID_PATTERN,
+    require_source_id,
+    scoped_prefix,
+    source_scoped_prefix,
+)
 from autobot_shared.time_utils import parse_utc_iso
 
 if TYPE_CHECKING:
@@ -73,23 +78,6 @@ SourceIdBody = Annotated[str, Field(pattern=SOURCE_ID_PATTERN, description="Requ
 CROSS_SOURCE_OPENAPI = {"x-source-scope": "cross-source"}
 
 
-def scoped_prefix(prefix: str, scope: "str | None", scope_name: str = "source_id") -> str:
-    """A task-result prefix for ONE value of whatever dimension scopes it (#17758).
-
-    Most callers scope by ``source_id``; ``code_intelligence``'s security score
-    scopes by the required ``path`` it analyses. The dimension differs, the
-    defect does not: one key per prefix means any ``*/cached`` endpoint serves
-    whichever request ran last, whatever distinguishes those requests.
-
-    Raising on a falsy scope is the point -- it makes the global key
-    unconstructible, so the ``f"...{x}:" if x else PREFIX`` shape cannot come
-    back through a new call site.
-    """
-    if not scope:
-        raise ValueError(f"a task-result prefix requires a {scope_name} (#17758); refusing to build a global key")
-    return f"{prefix}{scope_name}:{scope}:"
-
-
 _ANALYSIS_SCOPE = re.compile(r"^root-[0-9a-f]{16}$")
 
 
@@ -103,26 +91,21 @@ def is_analysis_scope(source_id: str) -> bool:
     return bool(_ANALYSIS_SCOPE.fullmatch(source_id))
 
 
-def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:
-    """The task-result prefix for ONE code source (#17758).
+def _source_readers():
+    """The registry's two reads, imported where used: the registry belongs to the analytics module (#22290)."""
+    from api.codebase_analytics.source_storage import get_source, get_source_or_none_if_unreadable
 
-    ``{prefix}latest_task_id`` is a single key. Every ``*/cached`` endpoint
-    reading it on a fixed prefix therefore serves whichever source scanned last,
-    which is the cross-project leak #17758 reports -- and the matching
-    ``*/analyze`` starter wrote it there, so scoping one side without the other
-    just makes a scoped reader miss an unscoped writer.
+    return get_source, get_source_or_none_if_unreadable
 
-    Both sides call this, so they cannot diverge. It **raises** on a falsy
-    ``source_id`` rather than returning the unscoped prefix: the
-    ``f"...{source_id}:" if source_id else PREFIX`` shape that appears elsewhere
-    in this repo is the same leak with a narrower trigger, reappearing whenever
-    the parameter is omitted.
-    """
-    # #17758: through `require_source_id`, so the SHAPE is checked and not only
-    # the emptiness. `scoped_prefix` cannot apply this charset itself -- a `path`
-    # dimension legitimately contains `/` and `:` -- so the source-specific
-    # wrapper is where the source-specific rule belongs.
-    return scoped_prefix(prefix, require_source_id(source_id, "task-result prefix"), "source_id")
+
+async def source_is_gone(source_id: str) -> bool:
+    """True only when the registry answers that it holds no such source; an unreadable registry is not "gone"."""
+    try:
+        get_source, _ = _source_readers()
+        return await get_source(source_id) is None
+    except Exception as exc:
+        logger.warning("source %s: existence check skipped (%s)", source_id, type(exc).__name__)
+        return False
 
 
 async def predates_last_sync(source_id: str, completed_at: "str | None") -> bool:
@@ -146,8 +129,7 @@ async def predates_last_sync(source_id: str, completed_at: "str | None") -> bool
     if not completed_at:
         return False
     try:
-        from api.codebase_analytics.source_storage import get_source_or_none_if_unreadable
-
+        _, get_source_or_none_if_unreadable = _source_readers()
         source = await get_source_or_none_if_unreadable(source_id)
         if source is None or not source.last_synced:
             return False

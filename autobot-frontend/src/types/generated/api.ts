@@ -43603,6 +43603,8 @@ export interface components {
             message?: string | null;
             /** Latest Run */
             latest_run?: string | null;
+            /** Stale */
+            stale?: boolean | null;
         } & {
             [key: string]: unknown;
         };

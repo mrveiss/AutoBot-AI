@@ -443,6 +443,8 @@ def run_security_analysis(self, path: str, source_id: str | None = None) -> dict
         await asyncio.to_thread(analyzer.analyze_directory)
         _progress(self, "Calculating security score", 80.0, started)
         summary = analyzer.get_summary()
+        if summary["files_analyzed"] == 0:  # "examined nothing" is not a score (#17982)
+            return {"status": "error", "message": "no source files found under the scan root; nothing scanned"}
         score = summary["security_score"]
         return {
             "status": "success",

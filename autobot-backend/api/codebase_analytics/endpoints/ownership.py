@@ -381,7 +381,7 @@ async def get_ownership_analysis(
 
         result = _build_ownership_result(analysis, path)
         await _cache_ownership_result(result, source_id=source_id)
-        if days == 90 and patterns == "**/*.py,**/*.ts,**/*.vue" and names_whole_root(path, scan_root):
+        if days == 90 and patterns == "**/*.py,**/*.ts,**/*.vue" and await names_whole_root(path, scan_root):
             await remember_result(AnalysisSection.OWNERSHIP, source_id, {**result, "source_id": source_id})
 
         logger.info(

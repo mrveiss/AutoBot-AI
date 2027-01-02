@@ -404,7 +404,7 @@ async def get_environment_analysis(
         return error_response
 
     pattern_list = [p.strip() for p in patterns.split(",")]
-    keep = not use_llm_filter and patterns == "**/*.py" and names_whole_root(path, scan_root)
+    keep = not use_llm_filter and patterns == "**/*.py" and await names_whole_root(path, scan_root)
 
     try:
         analyzer = await asyncio.to_thread(_get_environment_analyzer)
