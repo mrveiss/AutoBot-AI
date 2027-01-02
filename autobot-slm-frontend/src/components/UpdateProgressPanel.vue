@@ -19,7 +19,7 @@
 // #20254: what a running update is doing, from its own log, across the SLM's restart. It follows the
 // run, not the page's job: a reload after the restart, or "Update This Server", has no job to tie to.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, ownValue } from '@autobot/ui'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import slmApiClient from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
@@ -45,7 +45,7 @@ const runContinues = computed(() => {
   const state = progress.value?.state
   return state !== 'exited_without_recap' && state !== 'finished'
 })
-const stateMessage = computed(() => (progress.value ? STATE_MESSAGES[progress.value.state] : undefined))
+const stateMessage = computed(() => ownValue(STATE_MESSAGES, progress.value?.state, undefined))
 
 // Each start takes a new generation; a request or timer from an older one does nothing when it returns.
 let generation = 0

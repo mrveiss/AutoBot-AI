@@ -36,6 +36,7 @@ case the audit was missing.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
@@ -43,8 +44,10 @@ from typing import Dict, Iterable, List, Tuple
 __all__ = [
     "INCLUDE_ROUTER_NAME_RE",
     "apirouter_prefix",
+    "declared_router_prefixes",
     "include_router_prefixes",
     "module_included_router_files",
+    "own_router_prefix",
     "imported_module_file",
     "RELATIVE_ROUTER_IMPORT_RE",
     "ROUTER_CONFIG_ENTRY_RE",
@@ -242,6 +245,63 @@ def file_router_prefix(source: str) -> str:
     """
     prefix = apirouter_prefix(source)
     return prefix.rstrip("/") if prefix is not None else ""
+
+
+def _prefix_kwarg(call: ast.Call) -> str:
+    """The literal ``prefix=`` of *call*, or ``""``."""
+    value = next((keyword.value for keyword in call.keywords if keyword.arg == "prefix"), None)
+    return value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else ""
+
+
+def _routers_and_includes(tree: ast.AST) -> tuple[Dict[str, str], Dict[str, list[Tuple[str, str]]]]:
+    """``{router: own prefix}`` and ``{child: [(parent, include prefix)]}`` for the routers *tree* declares."""
+    own: Dict[str, str] = {}
+    calls: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "include_router":
+            calls.append(node)
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
+            continue
+        if getattr(node.value.func, "id", getattr(node.value.func, "attr", None)) != "APIRouter":
+            continue
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, ast.Name):
+                own[target.id] = _prefix_kwarg(node.value).rstrip("/")
+    includes: Dict[str, list[Tuple[str, str]]] = {}
+    for call in calls:
+        targets = call.args[:1] or [keyword.value for keyword in call.keywords if keyword.arg == "router"]
+        parent = getattr(getattr(call.func, "value", None), "id", None)
+        child = getattr(targets[0], "id", None) if targets else None
+        if parent in own and child in own:
+            includes.setdefault(child, []).append((parent, _prefix_kwarg(call)))
+    return own, includes
+
+
+def declared_router_prefixes(tree: ast.AST) -> Dict[str, List[str]]:
+    """``{name: every prefix}`` for each ``name = APIRouter(...)`` in *tree*.
+
+    One file can declare several routers (#12745), and include one in another:
+    the child is then served under the parent's prefix, the include's prefix and
+    its own. A router included twice has both prefixes.
+    """
+    own, includes = _routers_and_includes(tree)
+
+    def served(name: str, seen: frozenset[str]) -> List[str]:
+        parents = [(parent, prefix) for parent, prefix in includes.get(name, []) if parent not in seen | {name}]
+        if not parents:
+            return [own[name]]
+        found = [up + prefix + own[name] for parent, prefix in parents for up in served(parent, seen | {name})]
+        return list(dict.fromkeys(found))
+
+    return {name: served(name, frozenset()) for name in own}
+
+
+def own_router_prefix(source: str, router: str) -> str:
+    """The first prefix *router* is served under in *source*; the file's first one when it does not parse."""
+    try:
+        return declared_router_prefixes(ast.parse(source)).get(router, [""])[0]
+    except SyntaxError:
+        return file_router_prefix(source)
 
 
 def registry_entries(registry_dir: Path) -> list[Tuple[str, str]]:

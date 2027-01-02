@@ -144,6 +144,11 @@ describe('a 413 refusal keeps its stable reason (#20217)', () => {
     expect(await refuse(413, JSON.stringify({ detail }))).toMatchObject({ code: 'file_too_large', status: 413 })
   })
 
+  it('treats a code named like an object member as unknown (#24005)', async () => {
+    const body = JSON.stringify({ detail: { code: 'constructor' } })
+    expect(await refuse(413, body)).toMatchObject({ code: 'http', status: 413 })
+  })
+
   it('stays a plain http error for an unknown code, a non-413, a string detail or an unreadable body', async () => {
     const unknown = JSON.stringify({ detail: { code: 'something_else' } })
     const quotaOn401 = JSON.stringify({ detail: { code: 'conversation_file_quota_exceeded' } })

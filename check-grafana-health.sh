@@ -6,8 +6,8 @@
 #
 # Examples:
 #   ./check-grafana-health.sh                    # Local (127.0.0.1:3000)
-#   ./check-grafana-health.sh 172.16.168.28      # External VM
-#   ./check-grafana-health.sh 172.16.168.28 3000 # External with port
+#   ./check-grafana-health.sh <grafana-host>      # External VM
+#   ./check-grafana-health.sh <grafana-host> 3000 # External with port
 
 GRAFANA_HOST="${1:-127.0.0.1}"
 GRAFANA_PORT="${2:-3000}"
