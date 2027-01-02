@@ -2569,5 +2569,12 @@
     "requester": {
       "named": "{id} (מציג את עצמו כ: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "תוקף הבקשה פג או שכבר התקבלה לגביה החלטה. הרשימה עודכנה.",
+      "decisionRefused": "אין לך הרשאה להחליט לגבי בקשה זו.",
+      "decisionFailed": "לא ניתן היה לרשום את ההחלטה."
+    }
   }
 }

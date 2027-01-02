@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from api import ai_stack_integration
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.api_routing.router_routes import effective_routes
 from dependencies import provide_knowledge_base
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from testkit.read_path_fakes_16665 import PRIVATE_A, RESEARCH, SHARED, FakeKB, QuarantineGatedKB, all_facts
@@ -83,7 +84,8 @@ async def test_a_research_quarantined_fact_is_never_returned(user):
 def test_the_route_is_admin_gated():
     """The suite stubs ``auth_middleware`` (the same walk as knowledge_crud_admin_gate_16665_test.py), so a 403
     cannot be provoked over HTTP; the claim is that the route's resolved dependency tree reaches the gate."""
-    route = next(r for r in ai_stack_integration.router.routes if getattr(r, "path", "") == "/knowledge/search")
+    mounted = effective_routes(ai_stack_integration.router)
+    route = next(m.route for m in mounted if m.path == "/knowledge/search")
 
     assert check_admin_permission in [dep.call for dep in route.dependant.dependencies]
 

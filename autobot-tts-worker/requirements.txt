@@ -26,4 +26,6 @@ scipy
 # #23316: optional AI watermark on synthesized speech (TTS_WATERMARK). MIT code and weights; its own
 # dependencies (numpy, omegaconf, torch>=1.13, einops) resolve under the constraints above. Weights are
 # pinned in autobot_shared/pinned_model_registry.py.
-audioseal>=0.2.1
+# One exact version: tts-watermark.py loads the weights from a local file and depends on how the loader treats one,
+# which its API does not document. roles/tts-worker reads the pin from this line.
+audioseal==0.2.2

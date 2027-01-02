@@ -475,12 +475,6 @@ FEATURE_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["knowledge-test"],
         "knowledge_eval",
     ),
-    (
-        "api.knowledge_maintenance",
-        "/knowledge-maintenance",
-        ["knowledge-maintenance"],
-        "knowledge_maintenance",
-    ),
     # Issue #1279: Fact-to-fact graph relations + hybrid search
     (
         "api.knowledge_relations",
@@ -602,12 +596,9 @@ FEATURE_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         "bi_reports",
     ),
     # Issue #2597: AutoResearch experiment runner (Milestone 1 of #1440)
-    (
-        "services.autoresearch.routes",
-        "/autoresearch",
-        ["autoresearch"],
-        "autoresearch",
-    ),
+    ("services.autoresearch.routes", "/autoresearch", ["autoresearch"], "autoresearch"),
+    # #13421: the experiment approval addresses need the api layer, which a service may not import (#22290)
+    ("api.autoresearch_approvals", "/autoresearch", ["autoresearch"], "autoresearch_approvals"),
     # Issue #12622: Research agent P0 — findings -> KB facts + grounded /research synthesis
     (
         "services.research.routes",

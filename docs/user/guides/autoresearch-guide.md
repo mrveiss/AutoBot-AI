@@ -42,7 +42,8 @@ Workflow History view but cannot create or manage experiments.
 
 | Resource | Purpose |
 |----------|---------|
-| Redis (main database) | Experiment state, approval queues, human review queues, optimizer sessions |
+| Redis (main database) | Experiment state, human review queues, optimizer sessions |
+| PostgreSQL (`approvals` table) | Approval requests and their decisions |
 | ChromaDB | Per-experiment vector index and distilled insights collection |
 | LLM service | Hypothesis generation, LLM-judge scoring, prompt mutation |
 | ExperimentRunner | Executes benchmark tasks for each experiment |
@@ -197,8 +198,8 @@ The full lifecycle for a single experiment:
    hyperparams. Progress is logged; state transitions to `running`.
 4. **Completed** — The runner finishes and records the raw val_bpb result.
 5. **Evaluation** — The result is compared against the stored baseline.
-   - If improvement exceeds the significance threshold and approval is required,
-     state becomes `completed` and an approval request is created.
+   - In the research loop, if the improvement needs approval, the state stays
+     `completed`, an approval request is created and the baseline does not move.
    - If improvement is below threshold or approval is not required, state
      transitions immediately to `kept` or `discarded`.
 6. **Indexed** — The completed experiment is indexed in ChromaDB for future
@@ -256,7 +257,7 @@ Experiments that do not exceed this threshold are automatically discarded.
 | `running` | Actively executing |
 | `completed` | Finished, awaiting approval decision |
 | `kept` | Accepted as an improvement |
-| `discarded` | Rejected — did not meet the improvement threshold |
+| `discarded` | Rejected: below the improvement threshold, or not approved |
 | `failed` | Errored or cancelled before completion |
 
 ### 6.4 Filtering Experiments
@@ -282,11 +283,17 @@ The idea is to give a human a final check before treating the change as
 canonical.
 
 When an approval is required:
-- The experiment state is set to `completed` and held there.
-- A record is written to Redis under `autoresearch:approval:pending:{session}:{experiment}`.
+- The experiment stays `completed` and the baseline stays as it is while the request is open.
+- Only an approval makes the experiment `kept` and its val_bpb the baseline (unless a better baseline was set
+  in the meantime). A rejection, an expired wait, a cancelled run or a request that cannot be written makes it
+  `discarded`. A process that is killed during the wait leaves it `completed`, with the baseline unchanged.
+- A pending request with source `autoresearch` and risk tier `medium` is written to the `approvals` table.
+  If it cannot be written, the experiment is not approved.
 - A notification is dispatched via the notification service (Slack, email, or
   webhook depending on your configuration).
-- The pending approval counter on the dashboard increments.
+- The request appears in the Approvals inbox and on the Experiment Dashboard, for administrators only.
+- The run waits `AUTOBOT_AUTORESEARCH_APPROVAL_WAIT_SECONDS` (default 60). The request expires with the wait,
+  the run goes on without a yes, and a later decision is refused.
 
 ### 7.2 Reviewing Pending Approvals
 
@@ -297,7 +304,8 @@ GET /autoresearch/approvals/pending
 ```
 
 Each entry includes the experiment ID, session ID, the measured improvement, and
-the hyperparams that produced it.
+the hypothesis that produced it. `GET /approval-gates/pending?source=autoresearch`
+returns the same requests as approval records.
 
 ### 7.3 Approving or Rejecting
 
@@ -308,16 +316,13 @@ Content-Type: application/json
 { "decision": "approved" }
 ```
 
-Valid values for `decision`: `approved` or `rejected`.
-
-- **Approved**: The experiment is marked `kept` and its results are treated as
-  the new baseline candidate for future experiments.
-- **Rejected**: The experiment is marked `discarded` and the improvement is not
-  adopted.
+Valid values for `decision`: `approved` or `rejected`. The decision, and who
+took it, are recorded on the request. Deciding follows the approval record's
+rules, here as in the Approvals inbox.
 
 In the dashboard, pending approvals appear as ApprovalCards inline in the
-Experiment Timeline. Each card shows the before/after val_bpb, the hyperparams
-diff, and approve/reject buttons.
+Experiment Timeline. Each card shows the risk tier, the before/after val_bpb, the
+improvement, and approve/reject buttons.
 
 ### 7.4 What "Significant Improvement" Means
 

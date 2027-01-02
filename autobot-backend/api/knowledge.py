@@ -2531,35 +2531,14 @@ async def set_org_model_config(
 # ===== MAINTENANCE ENDPOINTS =====
 # NOTE: Maintenance and bulk operation endpoints moved to knowledge_maintenance.py (Issue #185)
 # Includes: deduplication, bulk operations, orphaned facts, export/import, cleanup, host scanning
+# The registry alone mounts it, at /knowledge-maintenance (#24397): a second include here served each route twice.
 
-from api.knowledge_maintenance import router as maintenance_router
-
-router.include_router(maintenance_router)
 router.include_router(upload_limit_router)
 router.include_router(chunked_upload_router)
 
 # ===== CONSOLIDATED KNOWLEDGE ROUTERS (Issue #708) =====
-# These routers were previously registered separately in feature_routers.py
-# Now consolidated under the main knowledge router for cleaner organization
-
-# AI Stack RAG Integration - Multi-source search, knowledge extraction, document analysis
-# Provides: /search, /search/rag, /extract, /analyze/documents, /query/reformulate,
-#           /system/insights, /stats, /health/status
-try:
-    from api.knowledge_ai_stack import router as ai_stack_router
-
-    router.include_router(ai_stack_router, prefix="/ai-stack", tags=["knowledge-enhanced", "ai-stack"])
-except ImportError as e:
-    logging.warning("AI Stack knowledge router not available: %s", e)
-
-# Debug/Testing Endpoints - Fresh stats, Redis debug, index rebuild
-# Provides: /fresh_stats, /debug_redis, /rebuild_index
-try:
-    from api.knowledge_debug import router as debug_router
-
-    router.include_router(debug_router, prefix="/debug", tags=["knowledge-debug"])
-except ImportError as e:
-    logging.warning("Knowledge debug router not available: %s", e)
+# The AI Stack RAG routes (knowledge_ai_stack.py) and the debug routes (knowledge_debug.py) are mounted by the
+# registry alone, directly under /knowledge_base (#24397), not included here.
 
 # Multi-Source Search - Combined search across all knowledge sources
 # Provides: /multi-source/search, /multi-source/stats, /multi-source/context, /multi-source/documentation/*,

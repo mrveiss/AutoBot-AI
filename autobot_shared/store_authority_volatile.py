@@ -32,6 +32,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Deliberate exception. The challenge is single-use and TTL'd; the credential it "
         "issues is device_credentials, which is durable in Postgres.",
     ),
+    "mcp_client_tokens": Concept(
+        name="mcp_client_tokens",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_client_tokens.py",),
+        rebuilt_by="Nothing rebuilds them: only a digest of the secret is stored. An administrator mints a new token.",
+        note="Deliberate exception (#22818). Each record holds the digest, scopes, label and minter of a token that an "
+        "MCP client presents on every call. Losing them refuses every client until it gets a new token.",
+    ),
     "vnc_desktop_pin": Concept(
         name="vnc_desktop_pin",
         system_of_record=Store.REDIS,

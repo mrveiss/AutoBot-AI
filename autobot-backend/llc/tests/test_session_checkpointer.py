@@ -7,10 +7,12 @@
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from llc.scheduler.run_workspace import RUN_ENDED_RELEASE_REASON
 from llc.scheduler.session_checkpointer import SessionCheckpointer, recover_incomplete_runs
 
 
@@ -122,14 +124,14 @@ async def test_recover_incomplete_runs_marks_interrupted_releases_checkouts_requ
     assert run.agent_id in zadd_args[1]
 
 
-async def _recover_with(runs: list, items: list) -> tuple:
+async def _recover_with(runs: list, items: list, leases: list | tuple = ()) -> tuple:
     """Run startup recovery over *runs*/*items* ; return the Redis re-queue mock."""
     import fakeredis
 
     from llc.tests._run_checkout_world import RoutedSession
 
     factory = MagicMock()
-    factory.return_value.__aenter__ = AsyncMock(return_value=RoutedSession(runs, items))
+    factory.return_value.__aenter__ = AsyncMock(return_value=RoutedSession(runs, items, leases))
     factory.return_value.__aexit__ = AsyncMock(return_value=False)
     queue = AsyncMock()
     with (
@@ -162,6 +164,19 @@ async def test_a_full_restart_recovers_every_running_run_young_or_old() -> None:
         assert item.checkout_run_id is None and item.status == "ready"
     requeued = {agent for call in queue.zadd.call_args_list for agent in call.args[1]}
     assert requeued == {young.agent_id, "agent-old"}
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_run_hands_back_its_workspace() -> None:
+    """No sweep looks at an interrupted run, and its agent's next run needs the workspace."""
+    run = _make_run()
+    held, others = (SimpleNamespace(heartbeat_run_id=i, released_at=None) for i in (run.id, uuid.uuid4()))
+
+    await _recover_with([run], [], [held, others])
+
+    assert held.released_at is not None
+    assert held.release_reason == RUN_ENDED_RELEASE_REASON.format(status="interrupted")
+    assert others.released_at is None
 
 
 @pytest.mark.asyncio

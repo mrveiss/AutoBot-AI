@@ -29,6 +29,7 @@
   vars:
     caller_role: "NPU Worker"
     dir_name: "{{ _legacy_dir }}"
+  when: npu_retire_legacy_dirs | default(true) | bool
 
 - name: "NPU Worker | Clean: wrong-node dirs (gated on role-active facts)"
   ansible.builtin.include_tasks: ../../_shared/tasks/clean_wrong_node_dir.yml

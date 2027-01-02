@@ -24,6 +24,7 @@ from api.heartbeat_controls import (
     halt_changes,
     reinstate_pause_changes,
     resume_changes,
+    start_if_active,
 )
 from api.heartbeat_responses import (
     _run_to_response,
@@ -54,7 +55,6 @@ from api.schemas_system import (
 )
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
-from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -68,10 +68,10 @@ from models.heartbeat import (
     AgentWakeupRequest,
     HeartbeatRun,
     HeartbeatStatus,
-    WakeupTrigger,
     automatic_pause_id,
     holds_automatic_pause,
     new_control_id,
+    status_before_stop,
 )
 from services.audit.taxonomy import AuditAction
 from services.heartbeat_scheduler import HeartbeatScheduler, _find_state, _get_or_create_state
@@ -259,7 +259,10 @@ async def request_wakeup(
     scheduler: HeartbeatScheduler = Depends(_get_scheduler),
     _scope: AgentScope = Depends(manage_scope),
 ) -> Dict[str, str]:
-    """Queue an event-driven wakeup request for an agent (#1407)."""
+    """Queue an event-driven wakeup request for an agent; 409 with the reason when it would never be run
+    (#1407, #24484)."""
+    if (refusal := await scheduler.wakeup_refusal(agent_id)) is not None:
+        raise HTTPException(status_code=409, detail=refusal)
     req_id = await scheduler.wakeup(
         agent_id=agent_id,
         context=body.context,
@@ -300,13 +303,10 @@ async def trigger_manual(
     scheduler: HeartbeatScheduler = Depends(_get_scheduler),
     _scope: AgentScope = Depends(manage_scope),
 ) -> Dict[str, str]:
-    """Immediately queue a manual heartbeat run for an agent; refused with 409 unless it is ACTIVE (#1407, #21992)."""
-    if await scheduler._should_skip_heartbeat(agent_id):
-        raise HTTPException(status_code=409, detail="Agent is not active, so it cannot be run now")
-    fire_and_forget(
-        scheduler._run_once(agent_id, WakeupTrigger.MANUAL),
-        name=f"hb-manual-{agent_id}",
-    )
+    """Immediately queue a manual heartbeat run for an agent; 409 with the reason when it may not run
+    (#1407, #21992, #24484)."""
+    if (refusal := await scheduler.trigger_now(agent_id)) is not None:
+        raise HTTPException(status_code=409, detail=refusal)
     return {"agent_id": agent_id, "status": "triggered"}
 
 
@@ -354,7 +354,9 @@ async def pause_agent(
     # The verified caller is the only actor; body.paused_by is never trusted (#21136).
     actor = _actor_id(_user)
     kept = holds_automatic_pause(state)
-    changes = reinstate_pause_changes(state) if kept else halt_changes(HeartbeatStatus.PAUSED, actor, body.reason)
+    changes = (
+        reinstate_pause_changes(state) if kept else halt_changes(state, HeartbeatStatus.PAUSED, actor, body.reason)
+    )
     control = Control(AuditAction.AGENT_PAUSE, agent_id, actor, changes, body.reason)
     await apply_control(session, state, control, lambda: scheduler.disable_agent(agent_id))
     logger.info("Agent %s paused by %s: %s", agent_id, actor, body.reason)
@@ -385,7 +387,8 @@ async def resume_agent(
 ) -> HeartbeatConfigResponse:
     """Resume a paused agent's heartbeat (GH#6476, GH#8734).
 
-    Transitions PAUSED → ACTIVE.  An automatic pause (one no person made, such as
+    Transitions PAUSED → ACTIVE, or → DISABLED when the heartbeat was off before
+    the pause (#24484).  An automatic pause (one no person made, such as
     a budget's) asks for approval before it ends: admins resume immediately;
     non-admins receive HTTP 202 with the approval_id of a request in the approval
     queue, and the agent resumes when an admin approves it (GH#8734).
@@ -428,7 +431,7 @@ async def terminate_agent(
     if state.status == HeartbeatStatus.TERMINATED.value:
         return await _state_response(session, state, scope)
     actor = _actor_id(_user)
-    changes = halt_changes(HeartbeatStatus.TERMINATED, actor, body.reason)
+    changes = halt_changes(state, HeartbeatStatus.TERMINATED, actor, body.reason)
     control = Control(AuditAction.AGENT_TERMINATE, agent_id, actor, changes, body.reason)
     await apply_control(session, state, control, lambda: scheduler.disable_agent(agent_id))
     logger.info("Agent %s terminated: %s", agent_id, body.reason)
@@ -463,6 +466,7 @@ async def set_agent_error(
     if state.status != HeartbeatStatus.PAUSED.value:
         state.paused_reason = state.paused_at = state.paused_by = None
         state.control_id = new_control_id()
+    state.pre_pause_status = status_before_stop(state)
     state.status = HeartbeatStatus.ERROR.value
     state.error_detail = body.error_detail
     state.error_at = now_utc()
@@ -490,7 +494,8 @@ async def recover_agent(
 ) -> HeartbeatConfigResponse:
     """Recover an agent from ERROR status back to ACTIVE (MVA-1411).
 
-    Clears error metadata and re-enables the heartbeat loop.  Only valid for
+    Clears error metadata and re-enables the heartbeat loop; an agent whose
+    heartbeat was off before goes back to DISABLED (#24484).  Only valid for
     ERROR-state agents; raises 409 for any other status.  An agent in error under
     an automatic pause goes back to PAUSED for a non-admin: that pause asks for
     approval before it ends, through POST /{agent_id}/resume (#8734).
@@ -501,15 +506,14 @@ async def recover_agent(
     still_paused = _must_ask_before_resume(state, _user)
     ended = None if still_paused else automatic_pause_id(state)
     ended_by = _actor_id(_user) if ended else ""  # before the change: a caller without an id changes nothing
-    for column, value in (reinstate_pause_changes(state) if still_paused else resume_changes()).items():
+    for column, value in (reinstate_pause_changes(state) if still_paused else resume_changes(state)).items():
         setattr(state, column, value)
     state.error_detail = None
     state.error_at = None
     state.error_code = None
     await session.commit()
     await session.refresh(state)
-    if not still_paused:
-        await scheduler.enable_agent(agent_id, state.heartbeat_interval_seconds)
+    await start_if_active(scheduler, state)
     logger.info("Agent %s recovered from error state to %s", agent_id, state.status)
     response = await _state_response(session, state, scope)
     await withdraw_resume_request(session, agent_id, ended, ended_by)
