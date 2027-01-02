@@ -7,8 +7,9 @@
 
 import hashlib
 import re
+from contextlib import aclosing
 from dataclasses import dataclass
-from typing import AsyncIterator, Callable
+from typing import AsyncGenerator, AsyncIterator, Callable
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
@@ -108,11 +109,14 @@ _MERGE_NOTE = (
 )
 
 
-async def whole_answer(stream: Callable[..., AsyncIterator[str]], messages: list[dict], **kwargs) -> AsyncIterator[str]:
+async def whole_answer(
+    stream: Callable[..., AsyncGenerator[str, None]], messages: list[dict], **kwargs
+) -> AsyncIterator[str]:
     """``stream``'s chunks; an answer our size limit cut raises after them, as any broken answer does (#24603)."""
     sink: dict = {}
-    async for chunk in stream(messages, usage_sink=sink, **kwargs):
-        yield chunk
+    async with aclosing(stream(messages, usage_sink=sink, **kwargs)) as chunks:
+        async for chunk in chunks:
+            yield chunk
     if sink.get("done_reason") == INCOMPLETE_FINISH_REASON:
         raise RuntimeError(f"{PARTIAL_ANSWER_ERROR}: {LIMIT_REACHED}")
 
