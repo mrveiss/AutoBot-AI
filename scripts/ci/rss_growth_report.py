@@ -22,18 +22,28 @@ from pathlib import Path
 TOP_DEFAULT = 20
 
 
-def load(directory: Path) -> list[dict]:
-    """Every record of every worker file; none found or an unreadable file raises, never reads as an empty set."""
+def load(directory: Path, skipped: list[str] | None = None) -> list[dict]:
+    """Every record of every worker file; none found or an unreadable file raises, never reads as an empty set.
+
+    A line that does not parse (a write that was cut off) is left out and added to ``skipped``.
+    """
     files = sorted(directory.rglob("rss-*.jsonl"))  # one folder per pytest session (backend, slm)
     if not files:
         raise FileNotFoundError(f"no rss-*.jsonl under {directory}: the plugin recorded nothing")
     rows: list[dict] = []
     for path in files:
-        rows.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line)
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                if skipped is not None:
+                    skipped.append(line)
     return rows
 
 
-def render(rows: list[dict], top: int, label: str) -> str:
+def render(rows: list[dict], top: int, label: str, skipped: int = 0) -> str:
     measured = [r for r in rows if r["delta_kb"] is not None]
     unmeasured = len(rows) - len(measured)
     ranked = sorted(measured, key=lambda r: r["delta_kb"], reverse=True)[:top]
@@ -43,6 +53,7 @@ def render(rows: list[dict], top: int, label: str) -> str:
         "",
         f"{len(measured)} module records measured, {unmeasured} with an unreadable meter; "
         f"highest worker peak {max(peaks) // 1024 if peaks else 'unknown'} MiB.",
+        *([f"{skipped} lines did not parse and were skipped."] if skipped else []),
         "",
         "| # | module | worker | growth MiB | end MiB | tests |",
         "|---|---|---|---|---|---|",
@@ -59,8 +70,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=int, default=TOP_DEFAULT)
     parser.add_argument("--label", default="this shard")
     args = parser.parse_args(argv)
+    skipped: list[str] = []
     try:
-        rows = load(args.directory)
+        rows = load(args.directory, skipped)
     except FileNotFoundError as exc:
         # A scoped stack shard may run no test, and a measurement never decides the shard's verdict: say so, loudly.
         sys.stdout.write(f"No worker memory growth records for {args.label}: {exc}\n")
@@ -69,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"::error title=rss growth report::{exc}\n")
         return 1
-    sys.stdout.write(render(rows, args.top, args.label))
+    sys.stdout.write(render(rows, args.top, args.label, len(skipped)))
     return 0
 
 

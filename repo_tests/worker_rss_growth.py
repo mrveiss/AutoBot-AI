@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -78,6 +79,7 @@ class GrowthTracker:
         self.directory = directory
         self.records: list[ModuleGrowth] = []
         self._open: Optional[ModuleGrowth] = None
+        self._write_failed = False
 
     def _reading(self) -> tuple[Optional[int], Optional[int]]:
         got = self.meter()
@@ -103,9 +105,14 @@ class GrowthTracker:
         self._open = None
 
     def _append(self, record: ModuleGrowth) -> None:
-        self.directory.mkdir(parents=True, exist_ok=True)
-        with open(self.directory / f"rss-{self.worker}.jsonl", "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({**asdict(record), "delta_kb": record.delta_kb}) + "\n")
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with open(self.directory / f"rss-{self.worker}.jsonl", "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({**asdict(record), "delta_kb": record.delta_kb}) + "\n")
+        except OSError as exc:  # the measurement is advisory: a full disk must not fail the shard
+            if not self._write_failed:
+                self._write_failed = True
+                warnings.warn(f"worker memory growth is not being recorded: {exc}", RuntimeWarning, stacklevel=2)
 
 
 _tracker: Optional[GrowthTracker] = None

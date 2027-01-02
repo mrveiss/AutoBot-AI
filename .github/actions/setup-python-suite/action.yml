@@ -447,7 +447,8 @@ runs:
           done
         }
         apt_no_source_lists_universe() {
-          ! grep -Eqs '(^|[[:space:]])universe([[:space:]]|$)' /etc/apt/sources.list /etc/apt/sources.list.d/*
+          # Only active text counts: a `#` before the word comments it out (one-line and deb822 forms).
+          ! grep -Eqs '^[^#]*[[:space:]]universe([[:space:]]|$)' /etc/apt/sources.list /etc/apt/sources.list.d/*
         }
         if [ "$test_pkgs" = true ] && ! apt_has_candidate ffmpeg tesseract-ocr; then
           echo "::warning title=apt has no candidate for ffmpeg or tesseract-ocr::the index after apt-get update does not carry them (#23030)" >&2

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -99,6 +100,30 @@ def test_an_empty_directory_is_named_as_unrecorded_never_as_an_empty_ranking(tmp
     assert report.main([str(tmp_path)]) == 0
     out = capsys.readouterr()
     assert "No worker memory growth records" in out.out and "::warning title=rss growth report::" in out.err
+
+
+def test_an_unwritable_folder_warns_once_and_the_run_goes_on(tmp_path: Path) -> None:
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("", encoding="utf-8")
+    tracker = _tracker((0, 0), (100, 100), (100, 100), (200, 200), directory=blocker)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        tracker.test_started("a_test.py::t")
+        tracker.test_started("b_test.py::t")
+        tracker.finish()
+    assert [str(w.message).startswith("worker memory growth is not being recorded") for w in caught] == [True]
+    assert [r.module for r in tracker.records] == ["a_test.py", "b_test.py"]
+
+
+def test_a_cut_off_line_is_skipped_and_counted_in_the_report(tmp_path: Path, capsys) -> None:
+    tracker = _tracker((0, 0), (9000, 9500), directory=tmp_path)
+    tracker.test_started("a_test.py::t")
+    tracker.finish()
+    with open(tmp_path / "rss-gw0.jsonl", "a", encoding="utf-8") as handle:
+        handle.write('{"module": "cut_of')
+    assert report.main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "| 1 | a_test.py |" in out and "1 lines did not parse and were skipped." in out
 
 
 def test_every_python_suite_shard_loads_the_plugin_and_publishes_the_report() -> None:
