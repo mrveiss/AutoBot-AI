@@ -6,12 +6,15 @@
 Live Event Manager - Scoped Real-Time Events (#1408)
 
 In-memory channel router for WebSocket-based entity-scoped event streaming.
-Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:{id}, knowledge:changes, global
+Subscribers are this process's own; events reach the other processes' subscribers through
+``events/live_relay.py`` (#24508).
+Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:{id}, mcp:resource:{hash},
+knowledge:changes, global
 """
 
 import asyncio
 from functools import partial
-from typing import Dict, Set
+from typing import Awaitable, Callable, Dict, Set
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketState
@@ -27,6 +30,8 @@ from autobot_shared.monitoring.metrics.websocket import (
 from autobot_shared.singleton_factory import lazy_singleton
 from events.channel_stream import get_channel_event_stream
 from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
+from events.live_relay import LiveEventRelay
+from events.resume_gate import ResumeGate
 
 #: Event types a `global` subscriber receives even when they are published on a
 #: scoped channel (#17363).
@@ -79,6 +84,8 @@ _VALID_PREFIXES = {
     "canvas",
     # #23560: knowledge-change events, filtered per subscriber (`_cut_for_reader`).
     "knowledge",
+    # #24551: ``mcp:resource:{hash}``, a followed MCP resource (services/mcp_resource_channels.py).
+    "mcp",
 }
 
 
@@ -114,6 +121,11 @@ class LiveEventManager:
         self._senders: Dict[int, ClientSender] = {}
         self._dropping: Set[int] = set()  # clients with a drop in flight: ws.close() runs once (#23255)
         self._lock = asyncio.Lock()
+        self._resume = ResumeGate()
+        self._closers: Dict[str, Callable[[], Awaitable[None]]] = {}  # run by shutdown
+        #: Listens only after ``relay.start()``, which the application's lifespan calls (#24508).
+        self.relay = LiveEventRelay(self._deliver_relayed, self._announce_gap)
+        self.relay.mirrored = MIRRORED_TO_GLOBAL_SUBSCRIBERS
 
     def _ws_key(self, ws: WebSocket) -> int:
         return id(ws)
@@ -135,8 +147,13 @@ class LiveEventManager:
             if key not in self._client_channels:
                 self._client_channels[key] = set()
             self._client_channels[key].add(channel)
+            self._resume.forget_seen(key, channel)  # a resume sets it anew when it releases (#24508)
         logger.debug("Client subscribed to channel: %s", channel)
         return True
+
+    def followed_channels(self, prefix: str) -> list[str]:
+        """The channels starting with *prefix* that a client of this process follows."""
+        return [name for name in self._subscriptions if name.startswith(prefix)]
 
     async def unsubscribe(self, ws: WebSocket, channel: str) -> None:
         """Remove a WebSocket from a channel."""
@@ -148,6 +165,7 @@ class LiveEventManager:
             key = self._ws_key(ws)
             if key in self._client_channels:
                 self._client_channels[key].discard(channel)
+            self._resume.forget(key, channel)
         logger.debug("Client unsubscribed from channel: %s", channel)
 
     def _ensure_sender(self, ws: WebSocket) -> None:
@@ -172,6 +190,7 @@ class LiveEventManager:
             key = self._ws_key(ws)
             channels = self._client_channels.pop(key, set())
             sender = self._senders.pop(key, None)
+            self._resume.forget(key)
             for channel in channels:
                 if channel in self._subscriptions:
                     self._subscriptions[channel].discard(ws)
@@ -203,6 +222,10 @@ class LiveEventManager:
         """Wait until every client's queued messages have been handed to its socket (bounded per client)."""
         await asyncio.gather(*(sender.drain() for sender in list(self._senders.values())))
 
+    def at_shutdown(self, name: str, close: Callable[[], Awaitable[None]]) -> None:
+        """Have :meth:`shutdown` end work that publishes here, before delivery stops."""
+        self._closers[name] = close
+
     async def shutdown(self) -> None:
         """Deliver what is queued, then stop every writer task (app shutdown).
 
@@ -210,6 +233,12 @@ class LiveEventManager:
         are drained first, each client bounded by the send timeout. What a stalled client had not
         received by then is lost with its connection.
         """
+        for name, close in list(self._closers.items()):
+            try:
+                await close()
+            except Exception as exc:
+                logger.warning("Shutting down %s failed: %s", name, type(exc).__name__)
+        await self.relay.stop()
         await self.drain()
         async with self._lock:
             senders = list(self._senders.values())
@@ -240,7 +269,40 @@ class LiveEventManager:
             recipients.update(self._subscriptions.get("global", set()))
         return recipients
 
-    async def _send_to_clients(self, clients: Set[WebSocket], message: dict) -> tuple:
+    def hold(self, ws: WebSocket, channel: str) -> None:
+        """Hold back *channel*'s live events for *ws* while its replay is sent; end with :meth:`release`."""
+        self._resume.hold(self._ws_key(ws), channel)
+
+    def release(self, ws: WebSocket, channel: str, floor: int, replayed: list) -> None:
+        """Queue what was held back and the replay did not carry."""
+        key = self._ws_key(ws)
+        held = self._resume.release(key, channel, floor, replayed)
+        sender = self._senders.get(key)
+        for message in held if sender is not None else []:
+            if not sender.enqueue(message):
+                fire_and_forget(self._drop_client(ws), name="live-event-drop-client")
+                return
+
+    async def _deliver_relayed(self, message: dict) -> None:
+        """Queue an event the relay received for this process's subscribers of its channel."""
+        channel = message.get("channel", "")
+        if not _is_valid_channel(channel):
+            return
+        async with self._lock:
+            recipients = self._recipients_for(channel, message.get("event_type", ""))
+        _sent, disconnected = await self._send_to_clients(recipients, message, numbered=True)
+        for ws in disconnected:  # not awaited: closing one client must not hold up the listener
+            fire_and_forget(self.remove_client(ws), name="live-event-remove-client")
+
+    async def _announce_gap(self, channel: str | None = None) -> None:
+        """Tell the subscribers of *channel*, or of every channel, that events may be missing from it."""
+        async with self._lock:
+            subscribed = [(name, set(ws)) for name, ws in self._subscriptions.items() if channel in (None, name)]
+        self._resume.forget_seen(channel=channel)  # the sequence may have started again
+        for name, clients in subscribed:
+            await self._send_to_clients(clients, {"type": "resync", "channel": name, "reason": "relay_interrupted"})
+
+    async def _send_to_clients(self, clients: Set[WebSocket], message: dict, numbered: bool = False) -> tuple:
         """Queue the message per client without awaiting any network send (#23255).
 
         Returns ``(queued_count, not-connected clients to remove)``. A client whose
@@ -256,6 +318,8 @@ class LiveEventManager:
             if ws.client_state != WebSocketState.CONNECTED:
                 record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_NOT_CONNECTED)
                 disconnected.append(ws)
+            elif not self._resume.admit(self._ws_key(ws), message, numbered):
+                continue
             elif sender.enqueue(message):
                 sent += 1
             else:
@@ -263,17 +327,17 @@ class LiveEventManager:
         return sent, disconnected
 
     async def publish(self, channel: str, event_type: str, payload: dict, *, durable: bool = False) -> int:
-        """Publish to the channel's subscribers, and to `global` only where allowed.
+        """Publish to the channel's subscribers in every process, and to `global` only where allowed.
 
-        #14817: the sequence number comes from :class:`ChannelEventStream`
-        (Redis ``INCR``), so it is monotonic across restarts and shared between
-        workers.  It previously came from a process-local dict, which reset on
-        restart and diverged across processes — an id a client trusts but which
-        silently restarts is worse than no id at all.
+        #14817: the sequence number comes from Redis ``INCR``, so it is monotonic across restarts and
+        shared between workers. It previously came from a process-local dict, which reset on restart
+        and diverged across processes — an id a client trusts but which silently restarts is worse
+        than no id at all.
 
-        Delivery is asynchronous: each client has its own bounded queue and writer, so the returned
-        count is the number of clients the message was QUEUED for, not the number that received it. A
-        client whose queue overflows or whose send times out is dropped and closed.
+        Delivery is asynchronous: each client has its own bounded queue and writer. The returned count
+        is of this process's clients the message was queued for, or, when the relay's listener delivers
+        it (#24508), will be queued for. A client whose queue overflows or whose send times out is
+        dropped and closed.
 
         ``durable`` additionally records the event in the channel's replay
         window so a reconnecting client can ask for what it missed (#14818).
@@ -281,13 +345,22 @@ class LiveEventManager:
         if not _is_valid_channel(channel):
             logger.warning("Publish to invalid channel ignored: %s", channel)
             return 0
-        message = await self._build_message(channel, event_type, payload, durable)
+        draft = {"type": "live_event", "channel": channel, "event_type": event_type, "payload": payload}
+        relayed = await self.relay.publish_event(channel, draft, durable)
+        if relayed is None:  # Redis wrote nothing: this process's clients only, as without a relay
+            message, direct = await self._build_message(channel, event_type, payload, durable), True
+        else:
+            message, direct = relayed
+        if message is None:
+            return 0  # no answer from Redis, and the listener has already delivered it here
         async with self._lock:
             recipients_copy = self._recipients_for(channel, event_type)
-        sent, disconnected = await self._send_to_clients(recipients_copy, message)
+        if not direct:
+            return len(recipients_copy)  # the listener delivers it, in number order with the others'
+        sent, disconnected = await self._send_to_clients(recipients_copy, message, numbered=relayed is not None)
         for ws in disconnected:
             await self.remove_client(ws)
-        logger.debug("Published %s -> %s (event_id=%d, sent=%d)", event_type, channel, message["event_id"], sent)
+        logger.debug("Published %s -> %s (event_id=%s, sent=%d)", event_type, channel, message.get("event_id"), sent)
         return sent
 
 

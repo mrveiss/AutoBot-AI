@@ -58,6 +58,67 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_LIVE_RELAY_RETRY_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Seconds the backend waits before it tries to listen again for the live events of its "
+            "other processes, after it lost Redis (#24508)."
+        ),
+        component="events",
+        range=(0.1, 300.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LIVE_RELAY_RETRY_MAX_SECONDS",
+        type=float,
+        default=60.0,
+        description=(
+            "Longest wait between the live-event listener's attempts to reach Redis again; the wait "
+            "doubles up to it (#24508)."
+        ),
+        component="events",
+        range=(0.1, 300.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LIVE_RELAY_PING_SECONDS",
+        type=float,
+        default=3.0,
+        description=("How often the live-event listener pings its Redis subscription (#24508)."),
+        component="events",
+        range=(0.1, 300.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LIVE_RELAY_PING_WAIT_SECONDS",
+        type=float,
+        default=5.0,
+        description=("Seconds the answer to that ping may take before the subscription counts as lost (#24508)."),
+        component="events",
+        range=(0.1, 300.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MCP_SUBSCRIPTIONS_PER_CALLER",
+        type=int,
+        default=64,
+        description=("MCP resource subscriptions one caller may hold; the oldest ends when one more is made (#24551)."),
+        component="events",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_WS_CLIENT_QUEUE_MAX",
         type=int,
         default=256,
@@ -247,5 +308,31 @@ register_env_var(
         ),
         component="events",
         range=(1, 100000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TURN_WRITE_WAIT_SECONDS",
+        type=float,
+        default=90.0,
+        description=(
+            "How long a cancelled chat turn waits for a write that has begun (chat_workflow/turn_marks.py, "
+            "#16805). Past it the write goes on by itself and the chat stays closed to new turns until it ends."
+        ),
+        component="events",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TURN_SLOT_WAIT_SECONDS",
+        type=float,
+        default=100.0,
+        description=(
+            "How long a new chat turn waits for an earlier one that may still be writing before it is refused "
+            "(chat_workflow/thread_slot.py, #16805)."
+        ),
+        component="events",
     )
 )

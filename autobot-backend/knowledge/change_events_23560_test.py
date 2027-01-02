@@ -88,6 +88,7 @@ async def sockets(monkeypatch):
     """Alice, Bob and an administrator, subscribed through the real manager."""
     monkeypatch.setattr(lem, "get_channel_event_stream", lambda: _Stream())
     manager = lem.LiveEventManager()
+    manager.relay.redis = AsyncMock(return_value=None)  # this process only
     monkeypatch.setattr("events.bus.get_live_event_manager", lambda: manager)
     people = {name: _Socket(user) for name, user in (("alice", _ALICE), ("bob", _BOB), ("admin", _ADMIN))}
     for socket in people.values():

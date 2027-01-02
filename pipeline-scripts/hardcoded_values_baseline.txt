@@ -306,7 +306,7 @@
 1|other|autobot-backend/llm_shared/provider_auth.py|https://login.microsoftonline.com/
 1|other|autobot-backend/llm_shared/providers/anthropic.py|"user"
 2|other|autobot-backend/llm_shared/providers/bedrock.py|"assistant"
-4|other|autobot-backend/llm_shared/providers/bedrock.py|"system"
+3|other|autobot-backend/llm_shared/providers/bedrock.py|"system"
 5|other|autobot-backend/llm_shared/providers/bedrock.py|"user"
 1|other|autobot-backend/llm_shared/providers/huggingface.py|https://api-inference.huggingface.co
 2|other|autobot-backend/llm_shared/providers/mistral.py|https://api.mistral.ai/v1
@@ -333,9 +333,6 @@
 1|other|autobot-backend/models/document_version.py|10
 1|other|autobot-backend/models/task_context.py|"hybrid"
 3|other|autobot-backend/models/task_context.py|10
-2|other|autobot-backend/modern_ai_integration.py|"system"
-4|other|autobot-backend/modern_ai_integration.py|"user"
-1|other|autobot-backend/modern_ai_integration.py|https://generativelanguage.googleapis.com/v1beta/models
 3|other|autobot-backend/npu_semantic_search.py|10
 1|other|autobot-backend/operator_dashboard/gmail_service.py|https://www.googleapis.com/auth/gmail.readonly
 1|other|autobot-backend/operator_dashboard/gmail_service.py|https://www.googleapis.com/auth/gmail.send
@@ -371,7 +368,6 @@
 1|other|autobot-backend/services/approval_gate_service.py|50
 2|other|autobot-backend/services/audit/audit.py|100
 1|other|autobot-backend/services/audit_logger.py|100
-1|other|autobot-backend/services/autoresearch/auto_research_agent.py|60
 1|other|autobot-backend/services/autoresearch/auto_research_agent.py|https://export.arxiv.org/api/query
 1|other|autobot-backend/services/autoresearch/knowledge_synthesizer.py|"system"
 1|other|autobot-backend/services/autoresearch/knowledge_synthesizer.py|"user"
@@ -870,17 +866,14 @@
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|'/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|120
-1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|Group=autobot
-7|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|User=autobot
+5|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|User=autobot
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|https://download.redisinsight.redis.com/latest/RedisInsight-v2-linux-x64-latest.deb
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|https://ollama.com/install.sh
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|https://packages.redis.io/deb
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|https://packages.redis.io/gpg
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|https://repositories.intel.com/graphics/intel-graphics.key
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|https://repositories.intel.com/graphics/ubuntu
-2|ssot|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|:11434
-1|ssot|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|:8080
-1|ssot|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|:8081
+1|ssot|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|:11434
 1|other|autobot-slm-backend/ansible/playbooks/deploy-nginx-proxy.yml|30
 1|other|autobot-slm-backend/ansible/playbooks/deploy-nginx-proxy.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/deploy-time-sync.yml|"/tmp/autobot-time-sync-deployment-{{ ansible_facts[

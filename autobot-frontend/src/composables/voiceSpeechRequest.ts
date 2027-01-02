@@ -15,6 +15,8 @@ import {
   signInNow,
   type Sentence,
 } from '@/composables/voiceSocketSentences'
+import { textRefused } from '@/composables/voiceTextLimit'
+import { requestSent } from '@/composables/voiceTiming'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('voiceSpeechRequest')
@@ -73,6 +75,7 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal, pos
   if (speechRefused()) return false // said already
   const { voiceId } = sentence
   const refused = speechRefusal()
+  requestSent()
   const response = await post(_speechForm(sentence), signal).catch((error: unknown) => {
     if (!signal.aborted) notifySpeechUnavailable() // #24149: the backend cannot be reached
     throw error
@@ -93,6 +96,7 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal, pos
   // 503: unreachable (#24149). 404: no voices (#9999), unless it names one (#19866) or cannot be read.
   const missing = response.status === 404 ? await response.text().catch(() => null) : null
   if (response.status === 503) notifySpeechUnavailable()
+  else if (response.status === 413) textRefused() // #24405
   else if (missing !== null && !missing.includes('voice.not_found')) notifyNoVoices()
   else return true // failed, and nothing was said
   return false

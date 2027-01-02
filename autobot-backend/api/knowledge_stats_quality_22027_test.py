@@ -26,6 +26,7 @@ async def _stats(role: str, kb: object = "kb"):
         patch.object(mod, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
         patch.object(mod, "fetch_kb_core_stats", AsyncMock(return_value={"status": "online", "total_facts": 12})),
         patch.object(mod, "quality_figures", AsyncMock(return_value=dict(_FIGURES))),
+        patch.object(mod, "doc_index_run_status", AsyncMock(return_value=None)),
     ):
         return await mod.get_knowledge_stats(current_user={"role": role}, req=SimpleNamespace(app=None))
 

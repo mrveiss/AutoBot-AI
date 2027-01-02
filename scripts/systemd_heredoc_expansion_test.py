@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from tools.lint._scan_helpers import tracked_shell_scripts
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: Below this the enumeration collapsed rather than the tree being clean. Bound
@@ -72,37 +74,10 @@ _SYSTEMD_RUNTIME_VARS: frozenset = frozenset()
 def _shell_scripts() -> list[Path]:
     """Tracked shell scripts, from ``git`` rather than from a filesystem walk (#15955).
 
-    This used ``_REPO_ROOT.rglob("*.sh")`` with a hand-maintained skip list of
-    ``("venv/", "node_modules/", ".git/", ".worktrees/")``. That list is missing
-    ``.claude/worktrees/``, where this repository also keeps checkouts — so on a
-    developer machine the sweep reached **431 files, 215 of them belonging to
-    another checkout at a revision nobody chose**. CI was never affected: it
-    checks out clean, so the walk and the index agreed there.
-
-    A guard that answers differently on different machines is the one thing a
-    reach floor cannot tolerate, and it is invisible in CI.
-
-    ``git ls-files`` fixes it by never entering either directory, so the skip
-    list is deleted rather than extended. Nine other guards in this repository
-    hand-maintain the same four-entry list; this one and
-    ``slm_frontend_publish_contract_test.py`` are the two where it was not fully
-    copied, which is the argument against keeping such a list at all.
+    A walk also reads the other checkouts kept under this repository, so it
+    answers differently on different machines and a reach floor cannot hold.
     """
-    import subprocess  # noqa: PLC0415  # local: keeps the module import side-effect free
-
-    from autobot_shared.paths import scrubbed_git_env
-
-    completed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", "-z", "--", "*.sh"],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        # An inherited GIT_DIR outranks `cwd=` and would enumerate another
-        # checkout's index while _REPO_ROOT names this one (#14896).
-        env=scrubbed_git_env(),
-    )
-    return sorted(_REPO_ROOT / name for name in completed.stdout.split("\0") if name)
+    return sorted(_REPO_ROOT / rel for rel in tracked_shell_scripts(_REPO_ROOT))
 
 
 def test_the_sweep_reached_the_shell_scripts() -> None:

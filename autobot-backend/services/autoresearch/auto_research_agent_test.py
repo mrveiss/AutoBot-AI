@@ -274,7 +274,7 @@ class TestImprovementMetrics:
 
 
 class TestApprovalGate:
-    """ApprovalGate correctly decides when approval is needed and persists state."""
+    """ApprovalGate decides when approval is needed; its rows are covered by ``approval_gate_test.py``."""
 
     def _gate(self) -> ApprovalGate:
         return ApprovalGate(config=AutoResearchConfig())
@@ -296,63 +296,6 @@ class TestApprovalGate:
     def test_none_improvement_returns_false(self) -> None:
         gate = self._gate()
         assert gate.check_approval_needed(None, threshold=5.0) is False
-
-    # -- request_approval / get_approval_status --
-
-    @pytest.mark.asyncio
-    async def test_request_approval_stores_pending_status(self) -> None:
-        gate = self._gate()
-        redis_mock = AsyncMock()
-        gate._redis = redis_mock
-
-        status_key = await gate.request_approval(
-            session_id="sess-1",
-            experiment_id="exp-1",
-            details={"topic": "attention"},
-        )
-
-        assert "exp-1" in status_key
-        # Verify set was called with 'pending'
-        calls = [str(c) for c in redis_mock.set.call_args_list]
-        assert any("pending" in c for c in calls)
-
-    @pytest.mark.asyncio
-    async def test_get_approval_status_decodes_bytes(self) -> None:
-        gate = self._gate()
-        redis_mock = AsyncMock()
-        redis_mock.get = AsyncMock(return_value=b"approved")
-        gate._redis = redis_mock
-
-        status = await gate.get_approval_status("sess-1", "exp-1")
-        assert status == "approved"
-
-    @pytest.mark.asyncio
-    async def test_get_approval_status_unknown_on_missing_key(self) -> None:
-        gate = self._gate()
-        redis_mock = AsyncMock()
-        redis_mock.get = AsyncMock(return_value=None)
-        gate._redis = redis_mock
-
-        status = await gate.get_approval_status("sess-1", "exp-999")
-        assert status == "unknown"
-
-    # -- wait_for_approval --
-
-    @pytest.mark.asyncio
-    async def test_wait_for_approval_returns_immediately_on_approved(self) -> None:
-        gate = self._gate()
-        gate.get_approval_status = AsyncMock(return_value="approved")
-
-        result = await gate.wait_for_approval(session_id="s", experiment_id="e", poll_interval=0.01, timeout=5.0)
-        assert result == "approved"
-
-    @pytest.mark.asyncio
-    async def test_wait_for_approval_times_out(self) -> None:
-        gate = self._gate()
-        gate.get_approval_status = AsyncMock(return_value="pending")
-
-        result = await gate.wait_for_approval(session_id="s", experiment_id="e", poll_interval=0.01, timeout=0.05)
-        assert result == "timeout"
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +370,7 @@ class TestAutoResearchAgentLoop:
     @pytest.mark.asyncio
     async def test_loop_runs_max_iterations(self) -> None:
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(runner_mock=runner)
 
         session = await agent.run_experiment_loop(topic="attention mechanisms", max_iterations=2)
@@ -438,7 +381,7 @@ class TestAutoResearchAgentLoop:
     @pytest.mark.asyncio
     async def test_loop_returns_experiment_session(self) -> None:
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(runner_mock=runner)
 
         session = await agent.run_experiment_loop(topic="dropout", max_iterations=1)
@@ -454,7 +397,7 @@ class TestAutoResearchAgentLoop:
         runner = AsyncMock()
         # All experiments fail to improve (high val_bpb = worse)
         runner.run_experiment = AsyncMock(
-            side_effect=lambda e: _make_experiment(state=ExperimentState.DISCARDED, val_bpb=6.0, baseline=5.0)
+            side_effect=lambda e, **_: _make_experiment(state=ExperimentState.DISCARDED, val_bpb=6.0, baseline=5.0)
         )
         agent = _make_agent(runner_mock=runner)
 
@@ -472,7 +415,7 @@ class TestAutoResearchAgentLoop:
     async def test_cancellation_stops_loop_cleanly(self) -> None:
         """Calling cancel() before the loop starts marks the session CANCELLED."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(runner_mock=runner)
 
         # Set cancel before run_experiment_loop is called
@@ -492,7 +435,7 @@ class TestAutoResearchAgentLoop:
 
         approval_gate = MagicMock(spec=ApprovalGate)
         approval_gate.check_approval_needed = MagicMock(return_value=True)
-        approval_gate.request_approval = AsyncMock(return_value="autoresearch:approval:status:s:e")
+        approval_gate.request_approval = AsyncMock()
         approval_gate.wait_for_approval = AsyncMock(return_value="approved")
 
         import httpx
@@ -520,6 +463,7 @@ class TestAutoResearchAgentLoop:
         )
 
         approval_gate.request_approval.assert_called_once()
+        approval_gate.wait_for_approval.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_approval_gate_not_invoked_below_threshold(self) -> None:
@@ -563,7 +507,7 @@ class TestAutoResearchAgentLoop:
     async def test_session_persisted_to_redis(self) -> None:
         """_save_session is called at least once with a valid session payload."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(runner_mock=runner)
 
         redis_mock = agent._redis
@@ -726,7 +670,7 @@ class TestAutoResearchAgentCheckpoints:
     async def test_checkpoints_disabled_skips_gate(self) -> None:
         """When checkpoints_enabled=False the gate is never called."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(
             runner_mock=runner,
             checkpoints_enabled=False,
@@ -739,7 +683,7 @@ class TestAutoResearchAgentCheckpoints:
     async def test_checkpoint_approve_continues_normally(self) -> None:
         """Approval at all checkpoints lets the loop complete normally."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(
             runner_mock=runner,
             checkpoints_enabled=True,
@@ -754,7 +698,7 @@ class TestAutoResearchAgentCheckpoints:
     async def test_checkpoint_cancel_stops_session(self) -> None:
         """Cancel at the first checkpoint marks session CANCELLED."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(
             runner_mock=runner,
             checkpoints_enabled=True,
@@ -769,7 +713,7 @@ class TestAutoResearchAgentCheckpoints:
     async def test_checkpoint_redirect_query_plan_changes_query(self) -> None:
         """Redirect at QUERY_PLAN checkpoint applies redirect text as new query."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         # Only the first call (QUERY_PLAN) redirects; subsequent calls approve
         gate = _make_checkpoint_gate(CheckpointDecision.APPROVED)
         gate.wait_for_decision = AsyncMock(
@@ -812,7 +756,7 @@ class TestAutoResearchAgentCheckpoints:
     async def test_checkpoint_timeout_auto_proceeds(self) -> None:
         """Timeout at a checkpoint auto-proceeds (treated as approved)."""
         runner = AsyncMock()
-        runner.run_experiment = AsyncMock(side_effect=lambda e: _make_experiment())
+        runner.run_experiment = AsyncMock(side_effect=lambda e, **_: _make_experiment())
         agent = _make_agent(
             runner_mock=runner,
             checkpoints_enabled=True,

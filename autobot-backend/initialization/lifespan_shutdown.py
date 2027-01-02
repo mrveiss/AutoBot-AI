@@ -148,10 +148,14 @@ async def stop_connector_and_skill_schedulers(app: FastAPI, report: "_ShutdownRe
 
 
 async def drain_source_delete_cleanups(report: "_ShutdownReport") -> None:
-    """Let deleted code sources' cleanups finish while their stores are still up (#23514)."""
-    from api.codebase_analytics.source_service import drain_source_cleanups
+    """Codebase Analytics stops its scan and lets deleted sources' cleanups finish, stores still up (#14102, #23514)."""
 
-    await report.run("Source delete cleanup drain", drain_source_cleanups())
+    async def _stop() -> None:
+        from api.codebase_analytics.background_work import stop_background_work  # a failed import lands in the report
+
+        await stop_background_work()
+
+    await report.run("Codebase analytics background work stop", _stop())
 
 
 async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> None:
@@ -170,7 +174,11 @@ async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> 
 
 
 async def stop_documentation_watchers(report: "_ShutdownReport") -> None:
-    """Stop the documentation watcher and the KB folder watcher."""
+    """Stop the startup documentation index run, the documentation watcher and the KB folder watcher."""
+    from services.knowledge.doc_index_lease import stop_index_run
+
+    await report.run("Documentation index run shutdown", stop_index_run())
+
     # Issue #165: Stop documentation watcher
     try:
         from services.documentation_watcher import stop_documentation_watcher
@@ -231,8 +239,7 @@ async def stop_event_client_senders(report: "_ShutdownReport") -> None:
         try:
             await stop_change_events()  # noted knowledge changes are published while the writers still run
         finally:
-            # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
-            await get_live_event_manager().shutdown()
+            await get_live_event_manager().shutdown()  # drains the queues, bounded by the send timeout
         logger.info("✅ Event client senders stopped")
     except Exception as sender_error:
         report.failed("Event client sender shutdown", sender_error)
@@ -241,11 +248,10 @@ async def stop_event_client_senders(report: "_ShutdownReport") -> None:
 async def drain_llc_monitors_and_mesh_scheduler(app: FastAPI, report: "_ShutdownReport") -> None:
     """Drain the LLC liveness, budget and checkpointer loops; stop MeshBrainScheduler."""
     # GH#9028: Stop LLC liveness monitor
-    # #13085: aclose() — stop() only *requests* cancellation and returns, so
-    # the poll task could still be mid-tick (holding an AsyncSession) when
-    # close_database() disposes the engine further down, and its interval
-    # wait was left for whoever tore the event loop down. aclose() drains it
-    # here, where shutdown can observe it.
+    # #13085: aclose() — stop() only *requests* cancellation and returns, so the poll task could still
+    # be mid-tick (holding an AsyncSession) when close_database() disposes the engine further down, and its
+    # interval wait was left for whoever tore the event loop down. aclose() drains it here, where
+    # shutdown can observe it.
     #
     # #13203: each drain is guarded individually, for the same reason the
     # MeshBrainScheduler stop below is — see the comment there. stop() was
@@ -418,6 +424,9 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     await report.run("Code-graph backfill stop", backfill)
     # #23426: the startup IVFPQ build runs on its own task too.
     await report.run("IVFPQ build task cancel", _cancelled(lambda: [getattr(app.state, "ivfpq_build_task", None)]))
+    # #13421: the copy of older skill approvals reads the skills store, which is disposed after this step.
+    skill_copy = _cancelled(lambda: [getattr(app.state, "skill_approval_copy_task", None)])
+    await report.run("Skill approval copy task cancel", skill_copy)
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)
@@ -471,9 +480,8 @@ async def dispose_skills_engine(report: "_ShutdownReport") -> None:
 
 
 async def stop_log_forwarder(report: "_ShutdownReport") -> None:
-    """Stop the log forwarder threads, if one was created."""
-    # Issue #11638: Stop log forwarder threads if one was created
-    # (off-loop: LogForwarder.stop() drains its queue synchronously)
+    """Stop log forwarding, if a forwarder was created."""
+    # Issue #11638: stop sends what is queued, within the send timeout
     try:
         from api.log_forwarding import stop_forwarder_if_running
 

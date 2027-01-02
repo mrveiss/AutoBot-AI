@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 REPO_ROOT = repo_root()
 _TREES = ("autobot_shared", "autobot-backend", "autobot-slm-backend")
@@ -24,7 +25,7 @@ def _sources(root: Path) -> list[Path]:
     return [
         path
         for tree in _TREES
-        for path in (root / tree).rglob("*.py")
+        for path in tracked_paths_under(root / tree, "*.py")
         if not _TEST.search(path.name) and "node_modules" not in path.parts
     ]
 

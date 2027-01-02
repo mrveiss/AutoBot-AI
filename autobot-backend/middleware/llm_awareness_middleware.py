@@ -16,6 +16,7 @@ from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from autobot_shared.logging_manager import get_logger
+from chat_command_gate import is_chat_command
 from constants.ttl_constants import TTL_5_MINUTES
 from llm_self_awareness import get_llm_self_awareness
 
@@ -112,7 +113,8 @@ class LLMAwarenessMiddleware(BaseHTTPMiddleware):
                 return
 
             field = _find_message_field(request_data)
-            if not field:
+            # a command is read from the start of the message, so nothing may be put in front of it (#24470)
+            if not field or is_chat_command(request_data[field]):
                 return
 
             modified_body = await self._inject_awareness_into_field(request_data, field)

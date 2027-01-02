@@ -446,6 +446,8 @@ import { useWebSocket } from '@/composables/useWebSocket';
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl';
 import { useCodeQualityData } from '@/composables/analytics/useCodeQualityData';
 import type { QualityDrillDown } from '@/composables/analytics/useCodeQualityData';
+import { readHealthScore, readLiveMetric } from '@/composables/analytics/qualityReaders';
+import type { QualityHealthScore, QualityMetric } from '@/composables/analytics/qualityReaders';
 import { useUnwiredTrackers } from '@/composables/analytics/useUnwiredTrackers';
 import UnwiredTrackerTile from '@/components/analytics/UnwiredTrackerTile.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -503,24 +505,6 @@ const chartColors = reactive({
 });
 
 // Types
-interface HealthScore {
-  overall: number;
-  grade: string;
-  trend: number;
-  breakdown: Record<string, number>;
-  components: Record<string, number>;
-  recommendations: string[];
-}
-
-interface Metric {
-  name: string;
-  category: string;
-  value: number;
-  grade: string;
-  trend: number;
-  weight: number;
-}
-
 interface Pattern {
   type: string;
   display_name: string;
@@ -562,18 +546,11 @@ const selectedPeriod = ref('30d');
 const drillDownCategory = ref<string | null>(null);
 const hoveredTrendPoint = ref<TrendPoint | null>(null);
 
-const healthScore = ref<HealthScore>({
-  overall: 0,
-  grade: 'C',
-  trend: 0,
-  breakdown: {},
-  components: {},
-  recommendations: [],
-});
+const healthScore = ref<QualityHealthScore>(readHealthScore({}));
 const RECOMMENDATIONS_PAGE = 3;
 const { visible, shown, showMore } = useShowMore(RECOMMENDATIONS_PAGE, () => healthScore.value.recommendations);
 
-const metrics = ref<Metric[]>([]);
+const metrics = ref<QualityMetric[]>([]);
 const patterns = ref<Pattern[]>([]);
 const complexity = ref<Complexity>({
   averages: { cyclomatic: 0, cognitive: 0 },
@@ -852,14 +829,15 @@ function handleWebSocketMessage(message: QualityWsMessage): void {
     case 'snapshot':
       // Update all data from snapshot
       if (message.data.health_score) {
-        healthScore.value = message.data.health_score as HealthScore;
+        // The live score is the short form: overall, grade and breakdown. The rest stays as it was read.
+        healthScore.value = readHealthScore(message.data.health_score as Record<string, unknown>, healthScore.value);
       }
       break;
     case 'metric_update':
       // Update specific metric
       const metricIndex = metrics.value.findIndex(m => m.category === message.data.category);
       if (metricIndex >= 0) {
-        metrics.value[metricIndex] = { ...metrics.value[metricIndex], ...message.data } as Metric;
+        metrics.value[metricIndex] = readLiveMetric(message.data, metrics.value[metricIndex]);
       }
       break;
     case 'pattern_update':

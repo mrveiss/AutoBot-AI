@@ -31,6 +31,7 @@ from redis.exceptions import WatchError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import now_utc
@@ -232,7 +233,7 @@ class SharedRuntimeBag(Generic[T]):
         pubsub = redis.pubsub()
         await pubsub.subscribe(channel)
         try:
-            async for message in pubsub.listen():
+            async for message in subscription_messages(pubsub):
                 if message["type"] != "message":
                     continue
                 try:

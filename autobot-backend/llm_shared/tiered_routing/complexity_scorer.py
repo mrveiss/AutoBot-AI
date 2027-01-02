@@ -15,6 +15,7 @@ import re
 from typing import Callable, Dict, List, Optional, Set
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_text, image_tokens
 from autobot_shared.text_tokens import word_tokens
 
 from .tier_config import ComplexityResult, TierConfig
@@ -236,12 +237,11 @@ class TaskComplexityScorer:
         """Estimate the total input token count across all messages.
 
         Uses self._tokenizer if provided; falls back to char/4 estimate.
-        Counts content from every role (system, user, assistant).
+        Counts content from every role (system, user, assistant); an image counts as its fixed estimate.
         """
-        all_content = " ".join(msg.get("content", "") for msg in messages if msg.get("content"))
-        if self._tokenizer is not None:
-            return self._tokenizer(all_content)
-        return len(all_content) // 4
+        all_content = " ".join(filter(None, (content_text(msg.get("content")) for msg in messages)))
+        text_tokens = self._tokenizer(all_content) if self._tokenizer is not None else len(all_content) // 4
+        return text_tokens + image_tokens(messages)
 
     def score(self, messages: List[Dict], expected_output_tokens: Optional[int] = None) -> ComplexityResult:
         """
@@ -295,8 +295,8 @@ class TaskComplexityScorer:
 
     def _extract_user_content(self, messages: List[Dict]) -> str:
         """Extract and combine user message content."""
-        user_messages = [msg.get("content", "") for msg in messages if msg.get("role") == "user" and msg.get("content")]
-        return " ".join(user_messages)
+        user_messages = (content_text(msg.get("content")) for msg in messages if msg.get("role") == "user")
+        return " ".join(filter(None, user_messages))
 
     def _score_length(self, content: str) -> float:
         """Score based on message length in tokens (0-3).

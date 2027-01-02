@@ -20,6 +20,7 @@ import type { SLMNode, NPUNodeStatus, NPUWorkerMetrics, NPUWorkerConfig } from '
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
 import { useFigureText } from '@/composables/useFigureText'
+import NPUNoTasksBadge from './NPUNoTasksBadge.vue'
 import NPUUsageBar from './NPUUsageBar.vue'
 
 const props = defineProps<{
@@ -237,6 +238,7 @@ watch(
               <span v-else-if="npuStatus?.detectionStatus === 'pending'" class="text-autobot-pill-warn-fg">{{ $t('fleet.nPUDetailsPanel.pending') }}</span>
               <span v-else-if="npuStatus?.detectionStatus === 'failed'" class="text-autobot-error">{{ $t('fleet.nPUDetailsPanel.failed') }}</span>
               <span v-else class="text-autobot-text-secondary">{{ $t('fleet.nPUDetailsPanel.unknown') }}</span>
+              <NPUNoTasksBadge class="ml-2" :npu-status="npuStatus" />
             </dd>
           </div>
         </dl>

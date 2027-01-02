@@ -56,12 +56,18 @@ source "$SCRIPT_DIR/lib/_common.sh" || {
     echo "warn-untracked: cannot load lib/_common.sh — untracked-file check SKIPPED (not clean)" >&2
     exit 0
 }
+# shellcheck source=../../../../scripts/lib/git-root.sh
+source "$SCRIPT_DIR/../../../../scripts/lib/git-root.sh" || {
+    # lib-source-contract: non-blocking
+    echo "warn-untracked: cannot load scripts/lib/git-root.sh — untracked-file check SKIPPED (not clean)" >&2
+    exit 0
+}
 
 SOURCE_PATTERN='\.py$|\.ts$|\.vue$|\.js$'
 
 main() {
     # Find untracked, non-gitignored source files
-    untracked=$(git ls-files --others --exclude-standard 2>/dev/null \
+    untracked=$(git_tracked_files . --others --exclude-standard 2>/dev/null \
         | grep -E "$SOURCE_PATTERN" || true)
 
     if [[ -z "$untracked" ]]; then

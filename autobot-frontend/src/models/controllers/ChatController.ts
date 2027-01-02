@@ -11,6 +11,7 @@ import type { ChatMessage } from '@/types/api'
 import { requestQueue } from '@/composables/useRequestQueue'
 import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showStreamNotice } from '@/utils/attachmentNotice'
+import { errorBubbleId } from './errorBubble'
 import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { clearForReload, importLoadedSessions } from './loadedSessions'
@@ -19,10 +20,12 @@ import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { confirmDeletionPersisted } from './deletionCheck'
 import { StreamThrottle } from './streamThrottle'
+import { turnSent } from '@/composables/voiceTiming'
 import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
 import { readSseLines } from '@/utils/sseReader'
 import { chatFilesKept } from '@/utils/chatFilesKept'
+import { shownText, takeKeptText } from '@/utils/chatCommand'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
@@ -65,6 +68,7 @@ interface StreamState {
   reportedError: boolean
   sessionId?: string
   frames: DeltaAssembler // #23258: rebuilds each reply from its delta / final / cumulative frames
+  userMessageId?: string // #24482: the message this stream answers
 }
 
 export class ChatController {
@@ -112,10 +116,8 @@ export class ChatController {
     let originSessionId: string | undefined // #21357: the chat this send started in
     let registered = false
     try {
-      // #6693: don't toggle the global appStore.isLoading flag here. App.vue
-      // wraps the entire <router-view> in a UnifiedLoadingView bound to it,
-      // so flipping it on a per-message send blanks the chat history for the
-      // duration of the request. chatStore.setTyping is the per-message UX.
+      // #6693: don't toggle the global appStore.isLoading flag here: App.vue's UnifiedLoadingView around
+      // <router-view> would blank the chat history during the request. chatStore.setTyping is the UX.
       this.chatStore.setTyping(true)
 
       // #11690: merge any active request-context (e.g. { company_id } for the
@@ -133,16 +135,16 @@ export class ChatController {
         throw new Error(validation.error)
       }
 
-      // #6746: ensure session exists BEFORE addMessage. addMessage no longer
-      // creates a session as a side effect (that was a major churn source —
-      // see #6745). Order: session-first, then attach message.
+      // #6746: the session exists BEFORE addMessage, which no longer creates one as a
+      // side effect (a major churn source, #6745).
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
       originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
+      turnSent() // #21365: one timing record per turn
       if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
-        content,
+        content: shownText(content), // #24482: a /secrets value is never kept as typed
         sender: 'user',
         status: 'sending'
       }, originSessionId)
@@ -168,15 +170,13 @@ export class ChatController {
             dedupeKey: `chat-send-${chatId}-${attempt}`,
           })
 
-          // Update user message status to sent
           this.chatStore.updateMessage(userMessageId, { status: 'sent' }, originSessionId)
 
-          // Invalidate chat list cache since we added a new message
-          apiClient.invalidateCache()
+          apiClient.invalidateCache() // the chat list has a new message
 
           // Handle response based on type
           if (response.type === 'streaming') {
-            await this.handleStreamingResponse(response.response!, originSessionId, true)
+            await this.handleStreamingResponse(response.response!, originSessionId, true, userMessageId)
           } else {
             this.handleJsonResponse(response.data, originSessionId)
           }
@@ -339,16 +339,16 @@ export class ChatController {
   async handleStreamingResponse(
     response: Response,
     sessionId: string | undefined = this.chatStore.currentSessionId ?? undefined, // #21357: bound once, at start
-    registered = false // the caller already counts this stream (sendMessage registers before the POST)
+    registered = false, // the caller already counts this stream (sendMessage registers before the POST)
+    userMessageId?: string
   ): Promise<boolean> {
-    const streamState: StreamState = { reportedError: false, sessionId, frames: new DeltaAssembler() } // per stream: overlapping streams must not share it
+    const streamState: StreamState = { reportedError: false, sessionId, userMessageId, frames: new DeltaAssembler() } // per stream: overlapping streams must not share it
     const reader = response.body?.getReader()
     if (!reader) {
       throw new Error('No response stream available')
     }
 
-    // Issue #680: Agent Zero Pattern - Track messages by stable backend ID
-    // Backend sends cumulative content with stable message_id - we just replace
+    // #680: the backend sends cumulative content under a stable message_id, which is simply replaced
     const messageIdMap = new Map<string, string>() // backend_id -> frontend_id
     let fallbackMessageId: string | null = null // For messages without backend ID
 
@@ -409,6 +409,7 @@ export class ChatController {
         return fallbackMessageId
       }
       if (showStreamNotice(data.type, data.metadata)) return fallbackMessageId // #20195, #17820: a toast, no bubble
+      if (data.metadata?.user_message_text) takeKeptText(this.chatStore, data.metadata.user_message_text, sid, streamState.userMessageId)
       if (data.type === 'segment_complete') {
         logger.debug(`Segment complete: ${data.metadata?.completed_type}`)
         const backendId = data.metadata?.message_id
@@ -421,16 +422,14 @@ export class ChatController {
       if (data.type === 'error') {
         logger.error('Stream error:', data.content)
         streamState.reportedError = true
-        const errorMsgId = fallbackMessageId || this.chatStore.addMessage({
-          content: '',
-          sender: 'assistant'
-        }, sid)
+        this._throttle.flush() // the bubble's text must be in the store before it is judged empty
+        const errorMsgId = errorBubbleId(this.chatStore, fallbackMessageId, sid)
         if (!errorMsgId) return fallbackMessageId
         this.chatStore.updateMessage(errorMsgId, {
           content: streamErrorText(data),
           status: 'error'
         }, sid)
-        return fallbackMessageId
+        return errorMsgId
       }
 
       if (!data.content && data.type !== 'command_approval_request') {

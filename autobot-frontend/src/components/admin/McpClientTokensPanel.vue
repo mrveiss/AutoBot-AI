@@ -27,6 +27,7 @@
       <template #cell-label="{ row }">
         {{ row.label || t(`${NS}.noLabel`) }}
         <span class="block text-xs text-autobot-text-tertiary font-mono">{{ row.token_id }}</span>
+        <BaseBadge v-if="row.mint_again" size="sm" variant="warning" data-testid="mcp-token-mint-again">{{ t(`${NS}.mintAgain`) }}</BaseBadge>
       </template>
       <template #cell-scopes="{ row }">
         <span class="flex flex-wrap gap-1">

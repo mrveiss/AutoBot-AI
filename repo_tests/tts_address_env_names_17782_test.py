@@ -42,6 +42,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -120,7 +121,7 @@ _ALLOWED = {
 def _scanned_files(root: Path) -> list[Path]:
     """Every file this guard reads. The population, so the reach is checkable."""
     files: list[Path] = []
-    for path in root.rglob("*"):
+    for path in tracked_paths_under(root):
         if not path.is_file() or not _is_scannable(path.name):
             continue
         rel = path.relative_to(root).as_posix()
@@ -138,17 +139,15 @@ def _scanned_files(root: Path) -> list[Path]:
 def _scannable_tracked_count(root: Path) -> int:
     """How many TRACKED files could carry an env-var reference -- the denominator (#17914).
 
-    Independent of the sweep in the way that matters: the sweep walks the FILESYSTEM with
-    `rglob`, this reads git's index through the canonical helper. A broken `rglob` filter does
-    not move this number, which is the whole property a relative floor needs -- and the one the
-    first design of #17142 did not have, where `examined()` was compared against `population()`
-    and those are the same call.
+    Independent of the sweep in the way that matters: it applies the predicate to the whole
+    tracked listing itself, so a broken filter or skip in the sweep does not move this number,
+    which is the whole property a relative floor needs -- and the one the first design of #17142
+    did not have, where `examined()` was compared against `population()` and those are the same call.
 
     The same predicate on both sides, deliberately: `_is_scannable` is what makes this the
     guard's own population class rather than the tracked tree. A fraction of the TREE would
     rise at the tree's rate while the counted subset grew at its own, which is the mistake
-    #17142's first version made in the opposite direction. The sweep legitimately exceeds this
-    by the untracked scannable files it finds; the fraction leaves room for that.
+    #17142's first version made in the opposite direction.
     """
     try:
         listed = tracked_paths(root)
@@ -180,10 +179,9 @@ def _scannable_tracked_count(root: Path) -> int:
 #: It also has no `completed()` call, so one fraction does not have to serve two bounds -- the
 #: blocker that keeps `audio-extension-allowlist` and `enum-hand-copy-census` absolute.
 #:
-#: 0.99 rather than 1.0: the sweep walks the filesystem and the reference reads git's index, so
-#: they differ by untracked scannable files in one direction and by index-only paths in the
-#: other. `relative_reach_floor_17142_test` asserts this fraction is TIGHTER than the 10000 it
-#: replaced, rather than leaving that claim in this comment.
+#: 0.99 rather than 1.0: the sweep leaves this file out and the reference counts it, so they differ
+#: by a file or so. `relative_reach_floor_17142_test` asserts this fraction is TIGHTER than the 10000
+#: it replaced, rather than leaving that claim in this comment.
 REACH = declare(
     "tts-address-env-name-sweep",
     discover=_scanned_files,

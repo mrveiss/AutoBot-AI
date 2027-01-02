@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // ActivityFeedView.vue live updates (#11371): rows published on company:{id} are prepended without a
-// poll, applied filters and duplicates are respected, and polling runs only while the socket is down.
+// poll, applied filters and duplicates are respected, a resync reads the rows again, and polling runs
+// only while the socket is down.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -14,15 +15,17 @@ type Listener = (event: { event_type: string; payload: Record<string, unknown> }
 interface Live {
   isConnected: Ref<boolean> | null
   listeners: Map<string, Listener>
+  resyncs: Map<string, () => void>
 }
-const live = vi.hoisted((): Live => ({ isConnected: null, listeners: new Map() }))
+const live = vi.hoisted((): Live => ({ isConnected: null, listeners: new Map(), resyncs: new Map() }))
 const llcGet = vi.hoisted(() => vi.fn())
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get: llcGet }) }))
-vi.mock('@/composables/useLiveEvents', () => ({
-  useLiveEvents: () => ({
+vi.mock('@/composables/useEventBus', () => ({
+  useEventBus: () => ({
     isConnected: live.isConnected,
-    subscribe: (channel: string, callback: Listener) => {
+    subscribe: (channel: string, callback: Listener, onResync: () => void) => {
       live.listeners.set(channel, callback)
+      live.resyncs.set(channel, onResync)
     },
   }),
 }))
@@ -55,6 +58,7 @@ describe('ActivityFeedView live updates', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     live.isConnected = ref(true)
     live.listeners.clear()
+    live.resyncs.clear()
     llcGet.mockImplementation(() =>
       Promise.resolve({ items: [row('1', 'first')], total: 1, page: 1, page_size: 50, has_next: false }),
     )
@@ -80,6 +84,15 @@ describe('ActivityFeedView live updates', () => {
     publish(row('2', 'second'))
     await flushPromises()
     expect(actions(w)).toEqual(['first'])
+    w.unmount()
+  })
+
+  it('reads the rows again on a resync, once more when it comes during a read (#24556)', async () => {
+    const w = await mountView()
+    live.resyncs.get('company:c1')?.()
+    live.resyncs.get('company:c1')?.()
+    await flushPromises()
+    expect(llcGet).toHaveBeenCalledTimes(3)
     w.unmount()
   })
 

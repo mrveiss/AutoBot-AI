@@ -233,17 +233,24 @@ async def test_a_message_already_shown_this_turn_blocks_failover():
 
 
 @pytest.mark.asyncio
-async def test_a_failure_after_text_was_streamed_is_surfaced_not_replayed():
+async def test_a_failure_after_text_was_streamed_keeps_the_text_marked_and_is_not_replayed():
     body = FakeStreamBody([ollama_chunk("partial ")], then_raise=aiohttp.ClientPayloadError("cut off"))
     http, registry = FakeHttpClient(FakeReply(200, body)), _registry()
-    got = []
-    with _world(registry), pytest.raises(aiohttp.ClientPayloadError):
-        manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
-        manager.get_or_create_session = AsyncMock(return_value=SimpleNamespace(metadata={}))
-        async for item in manager._collect_llm_iteration_response(http, "hello", 1, _ctx()):
-            got.append(item)
-    assert any(isinstance(i, WorkflowMessage) and "partial" in i.content for i in got)  # the text was shown
+    with _world(registry):
+        got = await _run(http, _ctx())
+    shown = [i for i in got if isinstance(i, WorkflowMessage) and "partial" in i.content]
+    assert shown and shown[-1].metadata["finish_reason"] == "incomplete"  # #24603: kept, and marked
+    assert got[-1][0] == "partial "
     assert registry.asked == []  # and no second answer was fetched on top of it
+
+
+@pytest.mark.asyncio
+async def test_a_connection_that_drops_before_any_text_is_answered_by_the_backup():
+    body = FakeStreamBody([], then_raise=aiohttp.ClientPayloadError("cut off"))
+    registry = _registry()
+    with _world(registry):
+        got = await _run(FakeHttpClient(FakeReply(200, body)), _ctx())
+    assert got[-1] == ("backup answer", []) and registry.asked == ["backup-model"]
 
 
 @pytest.mark.asyncio
@@ -368,7 +375,8 @@ async def test_a_turn_carrying_a_screenshot_surfaces_because_a_screenshot_means_
     assert _extract_latest_tool_screenshot([]) is None  # no tool, no image: it cannot exist on a fresh turn
 
     http, registry = FakeHttpClient(FakeReply(503)), _registry()
-    with _world(registry):
+    allowed = patch("chat_workflow.manager.screenshot_for_model", new=AsyncMock(return_value=("AAAA", [])))
+    with _world(registry), allowed:  # the image rule has its own tests; here the screenshot may go
         items = await _run(http, _ctx(execution_history=history))
     assert _texts(items) == ["LLM service error: 503"]
     assert registry.asked == []

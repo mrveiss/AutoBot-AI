@@ -24,6 +24,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from knowledge.schemas.quality import KnowledgeQualityFigures
 
 
+class DocIndexRunStatus(BaseModel):
+    """The documentation index run of this backend start (services/knowledge/doc_index_lease.py)."""
+
+    attempts: int = Field(..., description="Attempts started so far")
+    running: bool = Field(..., description="A worker is indexing now")
+    complete: bool = Field(..., description="The run finished; false while it runs and after it ended early")
+    ended_at: str | None = Field(None, description="When the last attempt ended, finished or not")
+    another_attempt_follows: bool = Field(..., description="The run ended early and will be tried again")
+
+
 class KnowledgeStatsResponse(KnowledgeQualityFigures):
     """Shape of ``GET /api/knowledge_base/stats``.
 
@@ -49,6 +59,7 @@ class KnowledgeStatsResponse(KnowledgeQualityFigures):
     initialized: bool | None = None
     rag_available: bool = False
     vectorization_stats: Dict[str, Any] | None = None
+    doc_index_run: DocIndexRunStatus | None = None
 
 
 class TestCategoriesResponse(BaseModel):

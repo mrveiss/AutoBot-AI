@@ -196,10 +196,10 @@ REACH_ROOTS = {
     "repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py": ("autobot-frontend/src",),
     "repo_tests/provenance_accessor_17527_test.py": ("autobot-backend",),
     "repo_tests/provider_tool_schema_single_source_16815_test.py": (
-        "autobot-backend/api/llm.py",
-        "autobot-backend/chat_workflow/manager.py",
-        "autobot-backend/llm_shared",
-        "autobot-backend/modern_ai_integration.py",
+        "autobot-backend",
+        "autobot_shared",
+        "libs",
+        "plugins",
     ),
     "repo_tests/redaction_placeholder_one_home_19337_test.py": (
         "autobot-backend",
@@ -333,6 +333,11 @@ REACH_ROOTS = {
         "tools",
         "verify_causal_extractor.py",
     ),
+    "repo_tests/service_start_targets_exist_24343_test.py": (
+        "autobot-infrastructure",
+        "autobot-slm-backend/ansible",
+        "scripts",
+    ),
     "repo_tests/service_version_literals_test.py": (
         "autobot-backend/a2a/",
         "autobot-backend/api/",
@@ -419,8 +424,4 @@ REACH_ROOTS = {
         "autobot-slm-backend/ansible",
         "install.sh",
     ),
-    "repo_tests/windows_install_constraints_resolve_19681_test.py": (
-        "autobot-npu-worker/resources/windows-npu-worker",
-    ),
-    "repo_tests/workflow_names_say_company_os_19546_test.py": (".github/workflows",),
 }

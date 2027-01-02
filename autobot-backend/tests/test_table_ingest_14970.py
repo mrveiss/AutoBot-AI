@@ -266,17 +266,17 @@ def _docx_with_only_a_table(cell: str) -> bytes:
 
 
 def test_the_upload_takes_a_docx_that_is_only_a_table():
-    from api.knowledge import _extract_file_content, _has_usable_content
+    from knowledge.upload_content import extract_file_content, has_usable_content
 
-    content, extracted = _extract_file_content("prices.docx", _docx_with_only_a_table("Solo cell"))
+    content, extracted = extract_file_content("prices.docx", _docx_with_only_a_table("Solo cell"))
     assert content == f"{TABLE_SECTION_MARKER}\nSolo cell"
-    assert _has_usable_content(content, extracted)
+    assert has_usable_content(content, extracted)
 
 
 def test_the_upload_still_refuses_a_docx_whose_table_is_blank():
-    from api.knowledge import _extract_file_content, _has_usable_content
+    from knowledge.upload_content import extract_file_content, has_usable_content
 
-    assert not _has_usable_content(*_extract_file_content("blank.docx", _docx_with_only_a_table(" ")))
+    assert not has_usable_content(*extract_file_content("blank.docx", _docx_with_only_a_table(" ")))
 
 
 @pytest.mark.parametrize(
@@ -291,33 +291,33 @@ def test_the_upload_still_refuses_a_docx_whose_table_is_blank():
 )
 def test_a_stamped_scan_needs_tables_with_data_to_be_accepted(table, on_pages, usable):
     """The stamps make the text non-empty, so the text alone cannot refuse the scan (#13884)."""
-    from api.knowledge import _has_usable_content
+    from knowledge.upload_content import has_usable_content
 
     pages = tuple(PageText(number, f"ABC-{number}") for number in (1, 2, 3))
     scan = ExtractedDocument(
         format="pdf", text="", pages=pages, page_count=3, tables=(table,) * len(on_pages), table_pages=on_pages
     )
     content, _spans = render_plain(with_tables_on_pages(scan).pages)
-    assert content.strip() and _has_usable_content(content, scan) is usable
+    assert content.strip() and has_usable_content(content, scan) is usable
 
 
 def test_the_upload_judges_a_pdf_by_its_own_text(monkeypatch):
     """Table text added to a page would count twice, and its heading too, and lift a scan over the limit."""
-    import api.knowledge as uploads
+    import knowledge.upload_content as uploads
 
     scan = _paged((1, [["ab"]]))
     monkeypatch.setattr(uploads, "_extract_pdf_document", lambda *_args: scan)
     monkeypatch.setattr(uploads, "verified_upload_extension", lambda *_args: ".pdf")
-    content, extracted = uploads._extract_file_content("scan.pdf", b"")
+    content, extracted = uploads.extract_file_content("scan.pdf", b"")
     assert extracted == scan and TABLE_SECTION_MARKER in content
 
 
 def test_the_upload_stores_a_pdf_table_with_its_page():
-    from api.knowledge import _extract_file_content, _has_usable_content
+    from knowledge.upload_content import extract_file_content, has_usable_content
     from knowledge.upload_pages import clean_upload_text
 
-    content, extracted = _extract_file_content("report.pdf", _pdf_bytes_with_table())
-    assert _has_usable_content(content, extracted)
+    content, extracted = extract_file_content("report.pdf", _pdf_bytes_with_table())
+    assert has_usable_content(content, extracted)
     stored, metadata = clean_upload_text(content, extracted, lambda text: text)
     (span,) = metadata["page_spans"]
     assert span["page"] == 1 and "Widget | 5" in stored[span["start"] : span["end"]]

@@ -59,6 +59,7 @@ from pathlib import Path
 import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 _REPO_ROOT = repo_root()
 _ANSIBLE_ROOT = _REPO_ROOT / "autobot-slm-backend" / "ansible"
@@ -441,7 +442,7 @@ def _all_ansible_yml_files(repo_root: Path) -> list[Path]:
     narrower argument would find nothing there and its floor could never
     pass the empty-tree mutation (#15928).
     """
-    return sorted((repo_root / "autobot-slm-backend" / "ansible").rglob("*.yml"))
+    return tracked_paths_under(repo_root / "autobot-slm-backend" / "ansible", "*.yml")
 
 
 #: MEASURED 2026-09-19 against this tree: 336 *.yml files anywhere under the
