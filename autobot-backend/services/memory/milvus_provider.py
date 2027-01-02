@@ -31,8 +31,7 @@ class MilvusMemoryProvider:
             self.client = await asyncio.wait_for(asyncio.to_thread(self._connect), timeout=config.timeout.http)
             logger.info("Milvus memory provider initialized")
         except ImportError:
-            logger.error("pymilvus not installed. Install with: pip install pymilvus")
-            raise
+            raise  # said in _open
         except asyncio.TimeoutError:
             logger.error("Milvus memory provider setup gave no answer within %ss", config.timeout.http)
             raise
@@ -49,7 +48,11 @@ class MilvusMemoryProvider:
 
     def _open(self) -> Any:
         """The blocking setup. Each call carries its own time limit, so an abandoned thread ends too."""
-        from pymilvus import MilvusClient
+        try:
+            from pymilvus import MilvusClient
+        except ImportError:  # an optional package
+            logger.error("pymilvus not installed. Install with: pip install pymilvus")
+            raise
 
         limit = config.timeout.http
         client = MilvusClient(uri=f"http://{self.host}:{self.port}", db_name="autobot", timeout=limit)

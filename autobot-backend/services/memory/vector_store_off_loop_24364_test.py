@@ -60,6 +60,21 @@ async def test_the_milvus_setup_wait_is_bounded(monkeypatch):
         released.set()
 
 
+@pytest.mark.asyncio
+async def test_a_missing_milvus_client_library_is_said_once_and_raised(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pymilvus", None)  # its import raises ImportError
+    said = MagicMock()
+    monkeypatch.setattr(milvus_provider.logger, "error", said)
+    provider = milvus_provider.MilvusMemoryProvider()
+
+    with pytest.raises(ImportError):
+        await provider.initialize()
+
+    assert provider.client is None
+    (call,) = said.call_args_list
+    assert "pymilvus not installed" in call.args[0]
+
+
 def _noting(seen: list, value):
     """A synchronous store call that records whether it ran on another thread than the loop's."""
     loop_thread = threading.get_ident()

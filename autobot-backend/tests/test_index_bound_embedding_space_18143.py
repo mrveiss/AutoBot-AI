@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -91,6 +92,9 @@ def test_the_doc_searcher_takes_the_space_the_collection_records(active_changed)
     assert (space.model_name, space.dim) == ("mxbai-embed-large", 1024)
 
 
+_PROPOSAL = "services.knowledge.collection_space_proposal"
+
+
 def _unrecorded(stored_dim: int | None, probe_dim: int):
     """A searcher whose collection records no space, stores ``stored_dim``-d vectors, active model gives probe_dim."""
     import sys
@@ -99,6 +103,8 @@ def _unrecorded(stored_dim: int | None, probe_dim: int):
     searcher = _searcher({"hnsw:space": "cosine"})
     embs = None if stored_dim is None else [[0.0] * stored_dim]
     searcher._collection.peek.return_value = {"embeddings": embs}
+    # Imported before ``patch.dict``, which on leaving drops every module first imported under it from sys.modules.
+    importlib.import_module(_PROPOSAL)
     fake = types.ModuleType("llama_index.embeddings.ollama")
     fake.OllamaEmbedding = lambda **kw: MagicMock(get_text_embedding=lambda t: [0.0] * probe_dim)
     reset_log_once()
@@ -138,17 +144,15 @@ async def test_the_stamp_proposal_is_reused_when_one_is_pending_and_never_writes
 
 
 @pytest.fixture
-def proposed_on(monkeypatch) -> list:
+def proposed_on():
     """The loop each proposal ran on, with what it proposed."""
-    from services.knowledge import collection_space_proposal as csp
-
     ran: list = []
 
     async def _propose(*what):
         ran.append((asyncio.get_running_loop(), what))
 
-    monkeypatch.setattr(csp, "propose_stamp", _propose)
-    return ran
+    with patch(f"{_PROPOSAL}.propose_stamp", _propose):
+        yield ran
 
 
 async def test_a_proposal_raised_in_a_thread_runs_on_the_loop_that_serves_the_application(monkeypatch, proposed_on):
@@ -156,10 +160,11 @@ async def test_a_proposal_raised_in_a_thread_runs_on_the_loop_that_serves_the_ap
 
     serving = asyncio.get_running_loop()
     monkeypatch.setattr(async_compat, "_MAIN_LOOP", serving)
+    others = async_compat.pending_threadsafe_dispatches()
 
     await asyncio.to_thread(schedule_stamp_proposal, "autobot_docs", "m", 768)
     async with asyncio.timeout(5):
-        while not proposed_on or async_compat.pending_threadsafe_dispatches():
+        while not proposed_on or async_compat.pending_threadsafe_dispatches() - others:
             await asyncio.sleep(0)
 
     assert proposed_on == [(serving, ("autobot_docs", "m", 768))]
