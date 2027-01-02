@@ -22,6 +22,7 @@ from auth_middleware import check_admin_permission
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.tags import TagsMixin
+from knowledge.versioning import VersioningMixin
 from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
@@ -31,7 +32,7 @@ _BEHIND = "Saved; search has not been updated yet."
 _OWNER = {"user_id": "u1", "role": "user"}
 
 
-class _KB(TagsMixin, FactsMixin):
+class _KB(TagsMixin, VersioningMixin, FactsMixin):
     """The real writers and the real ``update_fact``; *saved* says whether the row takes the change."""
 
     def __init__(self, saved: bool = True) -> None:
