@@ -151,7 +151,7 @@ async def get_codebase_stats(source_id: SourceIdQuery):
 
 async def _stored_stats_body(source_id: str, active_task: dict | None):
     """The stored statistics of one source, marked ``indexing`` while *active_task* runs (#665)."""
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
 
     if not code_collection:
         if active_task:
@@ -341,7 +341,9 @@ async def get_hardcoded_values(
 
 def _parse_problem_metadata(metadata: dict) -> dict:
     """Parse problem from metadata. (Issue #315 - extracted)"""
+    column = {"column": metadata["column"]} if "column" in metadata else {}  # #21129
     return {
+        **column,
         "type": metadata.get("problem_type", ""),
         "severity": metadata.get("severity", ""),
         "file_path": metadata.get("file_path", ""),
@@ -535,7 +537,7 @@ async def get_codebase_problems(
     # Issue #2724 / #2760: resolve the source root here (async) so the sync fetch can validate paths.
     source_root = await resolve_scan_root(source_id)
 
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     storage_type = "chromadb"
 
     # Issue #1759: Problems are stored to ChromaDB only (not Redis). An unreadable
@@ -553,7 +555,8 @@ async def get_codebase_problems(
             source_root=source_root,
             file_category=file_category.value if file_category else None,
         )
-        all_problems = dedupe_same_location_problems(all_problems)  # #20493, route only
+        # #20493, route only. A filtered read keeps the type that was asked for (#21129).
+        all_problems = dedupe_same_location_problems(all_problems, canonical=not problem_type)
         state = await asyncio.to_thread(index_state, code_collection, source_id, bool(all_problems))
     except Exception as store_error:
         logger.error("problems: the code index store read failed: %s", store_error)

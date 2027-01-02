@@ -24,6 +24,7 @@ import base64
 import binascii
 import logging
 import os
+from dataclasses import dataclass
 
 from autobot_shared.error_boundaries.types import PassThroughError
 from autobot_shared.secrets_envelope import (
@@ -190,6 +191,43 @@ def decrypt_sso_config(config: dict, *, provider_id: str) -> dict:
         if value and isinstance(value, str):
             out[field] = open_tagged(value, context=_sso_context(provider_id, field))
     return out
+
+
+@dataclass(frozen=True)
+class SsoConfigReseal:
+    """One provider's config after a re-seal pass; ``resealed`` and ``failed`` hold field names, never values."""
+
+    config: dict
+    resealed: tuple[str, ...]
+    unchanged: int
+    failed: tuple[str, ...]
+
+
+def reseal_sso_config(config: dict, *, provider_id: str, previous_root_key: bytes) -> SsoConfigReseal:
+    """:func:`reseal_tagged` over every sensitive field of *config* (#20744).
+
+    A field that opens under neither key keeps its stored value and is named in ``failed``; the others still
+    re-seal. Plaintext, pre-#17981 and already current values are counted ``unchanged``.
+    """
+    out, resealed, unchanged, failed = dict(config), [], 0, []
+    for field in sorted(SSO_SENSITIVE_FIELDS):
+        value = out.get(field)
+        if not value:
+            continue
+        if not isinstance(value, str):
+            unchanged += 1
+            continue
+        try:
+            fresh = reseal_tagged(value, context=_sso_context(provider_id, field), previous_root_key=previous_root_key)
+        except FieldDecryptionError:
+            failed.append(field)
+            continue
+        if fresh is None:
+            unchanged += 1
+        else:
+            out[field] = fresh
+            resealed.append(field)
+    return SsoConfigReseal(out, tuple(resealed), unchanged, tuple(failed))
 
 
 def is_sso_config_encrypted(config: dict) -> bool:

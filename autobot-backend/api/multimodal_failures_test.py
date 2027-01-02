@@ -37,7 +37,7 @@ def client():
 def _failing_processor():
     processor = MagicMock()
     processor.process = AsyncMock(side_effect=RuntimeError(_LEAK))
-    processor._process_combined = AsyncMock(side_effect=RuntimeError(_LEAK))
+    processor.fuse_results.side_effect = RuntimeError(_LEAK)
     processor.get_stats.side_effect = RuntimeError(_LEAK)
     monitor = processor.performance_monitor
     monitor.monitor_processing_performance = AsyncMock(side_effect=RuntimeError(_LEAK))

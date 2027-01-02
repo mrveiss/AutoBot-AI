@@ -38,6 +38,7 @@ Config keys (inside ``config.config``)
 import asyncio
 import hashlib
 import json
+import os
 import sys
 import tempfile
 from datetime import datetime
@@ -164,8 +165,6 @@ class ExternalConnectorAdapter(AbstractConnector):
             return False
         finally:
             if config_path:
-                import os
-
                 try:
                     os.unlink(config_path)
                 except OSError:
@@ -210,8 +209,6 @@ class ExternalConnectorAdapter(AbstractConnector):
             return []
         finally:
             if config_path:
-                import os
-
                 try:
                     os.unlink(config_path)
                 except OSError:
@@ -278,57 +275,9 @@ class ExternalConnectorAdapter(AbstractConnector):
             status="failed",
         )
 
-        config_path = None
-        catalog_path = None
-        state_path = None
-
+        written: List[str] = []
         try:
-            # Write source_config to temp file
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(self._source_config, f)
-                config_path = f.name
-
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(self._catalog(incremental), f)
-                catalog_path = f.name
-
-            # Build command
-            cmd = [
-                sys.executable,
-                self._entrypoint,
-                "read",
-                "--config",
-                config_path,
-                "--catalog",
-                catalog_path,
-            ]
-
-            # Load and pass state for incremental sync
-            if incremental:
-                state = await self._load_state()
-                if state:
-                    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                        json.dump(state, f)
-                        state_path = f.name
-                    cmd.extend(["--state", state_path])
-
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-
-            # Stream stdout line by line
-            assert proc.stdout is not None
-            assert proc.stderr is not None
-
-            stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr))
-
-            await self._read_messages(proc.stdout, result)
-
-            await proc.wait()
-            await stderr_task
-
+            await self._run_read_command(await self._read_command(incremental, written), result)
             result.status = "success" if not result.errors else "partial"
 
         except Exception as exc:
@@ -337,16 +286,47 @@ class ExternalConnectorAdapter(AbstractConnector):
             result.status = "failed"
         finally:
             result.completed_at = now_utc()
-            import os
-
-            for path in (config_path, catalog_path, state_path):
-                if path:
-                    try:
-                        os.unlink(path)
-                    except OSError:
-                        pass
+            for path in written:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
         return result
+
+    async def _read_command(self, incremental: bool, written: List[str]) -> List[str]:
+        """The read command with its files; each is named in *written* at once, so that the caller removes it."""
+
+        def _write(payload: Any) -> str:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
+                json.dump(payload, f)
+            written.append(f.name)
+            return f.name
+
+        cmd = [sys.executable, self._entrypoint, "read", "--config", _write(self._source_config)]
+        cmd.extend(["--catalog", _write(self._catalog(incremental))])
+        if incremental:
+            state = await self._load_state()
+            if state:
+                cmd.extend(["--state", _write(state)])
+        return cmd
+
+    async def _run_read_command(self, cmd: List[str], result: SyncResult) -> None:
+        """Run the connector process to its end and take in every message it writes."""
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        assert proc.stdout is not None
+        assert proc.stderr is not None
+
+        stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr))
+        await self._read_messages(proc.stdout, result)
+        exit_code = await proc.wait()
+        await stderr_task
+        if exit_code:  # it stopped before the end of its stream (#24245)
+            result.errors.append("the connector process ended with exit code %s" % exit_code)
 
     # ------------------------------------------------------------------
     # Message handlers

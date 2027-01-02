@@ -507,7 +507,10 @@ class TTSClient:
             return await resp.read()
 
     async def list_voices(self) -> list[dict]:
-        """List available voice profiles from TTS worker."""
+        """The worker's voice profiles; raises ``TTSWorkerUnavailable`` when they cannot be read (#24149).
+
+        An empty list says that no voices are installed, so a worker that cannot be asked must not answer one.
+        """
         timeout = aiohttp.ClientTimeout(total=HEALTH_TIMEOUT)
         try:
             client = get_http_client()
@@ -515,10 +518,15 @@ class TTSClient:
                 "GET", f"{self.base_url}/voices", timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
             ) as resp:
                 if resp.status == 200:
-                    return await resp.json()
+                    voices = await resp.json()
+                    if isinstance(voices, list) and all(isinstance(voice, dict) for voice in voices):
+                        return voices
+                    raise ValueError("the answer is not a voice list")
+                status = resp.status
         except Exception as e:
-            logger.warning("Failed to list voices: %s", e)
-        return []
+            logger.warning("Failed to list voices: %s", type(e).__name__)
+            raise TTSWorkerUnavailable("The voice list could not be read") from e
+        raise TTSWorkerUnavailable(f"Voice list error {status}")
 
     async def create_voice(
         self, name: str, audio_bytes: bytes, filename: str = "ref.wav", consent: dict | None = None
