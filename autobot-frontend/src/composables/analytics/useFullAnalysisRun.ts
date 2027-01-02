@@ -24,6 +24,22 @@ interface FullAnalysisDeps {
   t: (key: string, params?: Record<string, unknown>) => string
 }
 
+/** What the page says when the pattern panel finishes or fails. */
+function patternPanelEvents({ notify, t }: Pick<FullAnalysisDeps, 'notify' | 't'>) {
+  const onPatternAnalysisComplete = (report: PatternAnalysisReport): void => {
+    logger.info('Pattern analysis complete:', report?.analysis_summary)
+    const count = report?.analysis_summary?.total_patterns_found || 0
+    notify(t('analytics.codebase.notify.patternAnalysisComplete', { count }), 'success')
+  }
+
+  const onPatternAnalysisError = (message: string): void => {
+    logger.error('Pattern analysis error:', message)
+    notify(t('analytics.codebase.notify.patternAnalysisError', { error: message }), 'error')
+  }
+
+  return { onPatternAnalysisComplete, onPatternAnalysisError }
+}
+
 /**
  * The page's "run full analysis" and the events of its pattern analysis panel (Issue #208).
  *
@@ -59,16 +75,5 @@ export function useFullAnalysisRun(deps: FullAnalysisDeps) {
     }
   }
 
-  const onPatternAnalysisComplete = (report: PatternAnalysisReport): void => {
-    logger.info('Pattern analysis complete:', report?.analysis_summary)
-    const count = report?.analysis_summary?.total_patterns_found || 0
-    deps.notify(t('analytics.codebase.notify.patternAnalysisComplete', { count }), 'success')
-  }
-
-  const onPatternAnalysisError = (message: string): void => {
-    logger.error('Pattern analysis error:', message)
-    deps.notify(t('analytics.codebase.notify.patternAnalysisError', { error: message }), 'error')
-  }
-
-  return { patternAnalysisRef, runFullAnalysis, onPatternAnalysisComplete, onPatternAnalysisError }
+  return { patternAnalysisRef, runFullAnalysis, ...patternPanelEvents(deps) }
 }
