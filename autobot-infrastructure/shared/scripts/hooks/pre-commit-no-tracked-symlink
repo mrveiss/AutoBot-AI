@@ -72,11 +72,16 @@ source "$SCRIPT_DIR/lib/_common.sh" || {
     exit 1
 }
 
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
-if [ -z "$REPO_ROOT" ]; then
+# shellcheck source=../../../../scripts/lib/git-root.sh
+source "$SCRIPT_DIR/../../../../scripts/lib/git-root.sh" || {
+    echo "FATAL: cannot load scripts/lib/git-root.sh — refusing to report clean" >&2
+    exit 1
+}
+
+REPO_ROOT="$(git_repo_root)" || {
     echo "FATAL: not inside a git working tree — cannot resolve symlink targets." >&2
     exit 1
-fi
+}
 
 VIOLATIONS_INSIDE=0
 VIOLATIONS_OUTSIDE=0

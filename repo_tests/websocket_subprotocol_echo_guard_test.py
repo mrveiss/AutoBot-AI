@@ -42,6 +42,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -108,7 +109,7 @@ def _authenticating_modules(root: Path) -> list[Path]:
         backend_dir = root / backend_name
         if not backend_dir.is_dir():
             continue
-        for path in sorted(backend_dir.rglob("*.py")):
+        for path in tracked_paths_under(backend_dir, "*.py"):
             if path.name.endswith("_test.py") or path.name.startswith("test_"):
                 continue
             try:

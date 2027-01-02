@@ -32,7 +32,7 @@ _SENDS = {
     "groq": True,
     "huggingface": True,
     "mistral": True,
-    "nous_portal": True,
+    "nous": True,
     "ollama": True,
     "openai": True,
     "openrouter": True,

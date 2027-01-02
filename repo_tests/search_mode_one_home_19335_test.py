@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from autobot_shared.ssot_constants import CategoryDefaults
 from tools.lint import _parse_cache as parse_cache
@@ -44,7 +45,7 @@ def _modules(root: Path) -> list[Path]:
     base = root / _ROOT
     if not base.is_dir():
         return []
-    return [p for p in sorted(base.rglob("*.py")) if not _TEST.search(p.relative_to(root).as_posix())]
+    return [p for p in tracked_paths_under(base, "*.py") if not _TEST.search(p.relative_to(root).as_posix())]
 
 
 #: 2,695 non-test backend modules measured at #19335; repinned by scripts/repin_reach_floors.py.

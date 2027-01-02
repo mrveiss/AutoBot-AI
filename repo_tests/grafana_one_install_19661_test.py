@@ -24,6 +24,8 @@ from repo_tests._ansible_tasks import (
 )
 from repo_tests._paths import repo_root
 
+from autobot_shared.isolated_git import git, make_repo
+
 _ROOT = repo_root()
 _ANSIBLE = _ROOT / "autobot-slm-backend/ansible"
 _HOME = "autobot-slm-backend/ansible/roles/monitoring/tasks/grafana_install.yml"
@@ -152,6 +154,9 @@ def test_the_database_copy_follows_the_configured_data_dir() -> None:
 
 
 def test_yaml_discovery_reads_both_suffixes_and_nothing_else(tmp_path) -> None:
+    make_repo(tmp_path)
     for name in ("a.yml", "b.yaml", "c.j2", "d.yml.bak"):
         (tmp_path / name).write_text("[]\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    (tmp_path / "untracked.yml").write_text("[]\n", encoding="utf-8")
     assert [p.name for p in ansible_yaml_files(tmp_path)] == ["a.yml", "b.yaml"]

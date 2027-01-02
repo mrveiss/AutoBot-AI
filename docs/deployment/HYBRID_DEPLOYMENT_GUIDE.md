@@ -265,7 +265,7 @@ docker stats
 
 | Task Type | NPU Worker | WSL2 GPU | Improvement |
 |-----------|------------|----------|-------------|
-| Chat (1B) | 0.5-1.5s | 2-4s | 2-3x faster |
+| Chat (1B) | N/A | 2-4s | The worker runs no chat model |
 | Embeddings | 10-50ms | 100-200ms | 3-5x faster |
 | RAG (3B) | N/A | 3-8s | GPU optimal |
 | Research | N/A | 5-15s | Playwright isolated |

@@ -41,6 +41,7 @@ from typing import Any, AsyncIterator, Coroutine, Dict, List
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import image_tokens
 from autobot_shared.token_count import estimate_fast
 from llm_shared.models import LLMRequest, LLMResponse
 from services.chat_budget_gate import attributed_user, record_tenant_spend
@@ -247,7 +248,8 @@ def _streamed_tokens(request: LLMRequest, chunks: List[str]) -> tuple[int, int, 
     reported = token_counts(request.usage_sink) if request.usage_sink else None
     if reported is not None:
         return (*reported, MEASURED_TOKENS)
-    return estimate_fast(_prompt_text(request)), estimate_fast("".join(chunks)), ESTIMATED_TOKENS
+    prompt_tokens = estimate_fast(_prompt_text(request)) + image_tokens(request.messages)
+    return prompt_tokens, estimate_fast("".join(chunks)), ESTIMATED_TOKENS
 
 
 def _streamed_usage(provider: Any, request: LLMRequest, chunks: List[str]) -> Dict[str, Any]:

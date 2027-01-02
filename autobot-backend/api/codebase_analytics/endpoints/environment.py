@@ -24,7 +24,7 @@ from autobot_shared.status_enums import Severity
 from utils.last_analysis_results import AnalysisSection, names_whole_root, remember_result
 
 from ..analyzers import normalize_hardcode_record
-from .shared import resolve_scan_root
+from .shared import refused_scan_path_message, resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -70,10 +70,7 @@ def _validate_env_path_security(path: str, project_root: str) -> JSONResponse | 
         validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
-        # #13602: `path` is request-supplied and reaches a log store other
-        # systems read. Interpolating it raw lets its author write their own
-        # records (CRLF), drive a terminal (ANSI) or pad the line out.
-        logger.warning("Path traversal attempt blocked: %s", sanitize_log_value(path))
+        logger.warning("%s", sanitize_log_value(refused_scan_path_message(path, project_root)))
         return JSONResponse(
             {
                 "status": "error",
@@ -399,7 +396,7 @@ async def get_environment_analysis(
     if not path:
         path = scan_root
 
-    error_response = _validate_env_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_env_path_security, path, scan_root)
     if error_response:
         return error_response
 
@@ -461,7 +458,7 @@ async def get_env_recommendations(
     if not path:
         path = scan_root
 
-    error_response = _validate_env_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_env_path_security, path, scan_root)
     if error_response:
         return error_response
 

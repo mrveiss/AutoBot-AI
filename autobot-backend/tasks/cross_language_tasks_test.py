@@ -163,6 +163,18 @@ async def test_a_semantic_step_over_its_limit_keeps_the_other_findings(monkeypat
     assert analysis.incomplete == ["Semantic comparison did not finish in its time limit"]
 
 
+def test_the_semantic_step_gets_no_more_than_the_run_has_left(monkeypatch, tmp_path):
+    """A long scan leaves the step less than its own limit, and the other findings are kept (#22612)."""
+    real = _real_detector(monkeypatch)
+    detector = real(project_root=str(tmp_path), scan_limit_s=1000, semantic_limit_s=500)
+    assert detector._semantic_time_left() == 500, "no run is going"
+    monkeypatch.setitem(real._semantic_time_left.__globals__, "time", MagicMock(time=lambda: 10_000.0))
+
+    for scan_took, expected in [(100, 500), (700, 250), (990, 0)]:
+        detector._run_ends = 10_000.0 - scan_took + 1000
+        assert detector._semantic_time_left() == pytest.approx(expected)
+
+
 async def test_a_run_over_its_limit_is_cut_off(monkeypatch, tmp_path):
     real = _real_detector(monkeypatch)
     monkeypatch.setattr(real, "_find_dto_mismatches", _hang)

@@ -8,7 +8,8 @@ import { useI18n } from 'vue-i18n'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { BaseAlert, BaseButton } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useEventBus } from '@/composables/useEventBus'
+import { coalescedRead } from '@/utils/coalescedRead'
 import { useReloadNotice } from '@/composables/useApprovalVersions'
 import { createLogger } from '@/utils/debugUtils'
 import { useRouter } from 'vue-router'
@@ -44,7 +45,7 @@ type ApprovalRow = Versioned<components['schemas']['ApprovalResponse']>
 const logger = createLogger('CompanyDashboard')
 const api = useApiClient()
 const router = useRouter()
-const live = useLiveEvents()
+const live = useEventBus()
 const { t } = useI18n()
 const { showToast } = useNotificationBus()
 const { confirm } = useConfirmDialog()
@@ -89,6 +90,7 @@ async function fetchDashboardData() {
       api.get<RawRunRow[]>('/api/llc/heartbeat-runs?limit=20'),
       api.get<{ items: Array<Record<string, unknown>> }>(`/api/llc/companies/${cid}/activity?page_size=50`),
     ])
+    if (cid !== companyId.value) return // a former company's answer is dropped (#24556)
     // #20519: runs and budgets name their agent, not its slug, and same-named agents stay apart.
     const labels = agentLabelMap(agentsResp ?? [])
     data.value = {
@@ -198,10 +200,10 @@ onMounted(async () => {
   await resolveCompanyId().then((id) => { companyId.value = id })
   if (!companyId.value) return
   await fetchDashboardData()
-  // useLiveEvents auto-unsubscribes on unmount.
+  // useEventBus auto-unsubscribes on unmount.
   live.subscribe(`company:${companyId.value}`, (ev) => {
     if (ev.event_type === 'llc:activity_created') pushActivity(ev.payload)
-  })
+  }, coalescedRead(fetchDashboardData)) // resync: read again (#24556)
 })
 </script>
 

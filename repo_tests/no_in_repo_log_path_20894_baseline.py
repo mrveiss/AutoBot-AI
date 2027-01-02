@@ -17,7 +17,6 @@ BASELINE: dict[str, int] = {
     "autobot-infrastructure/shared/scripts/apply_memory_optimizations.py": 2,
     "autobot-infrastructure/shared/scripts/backup_manager.py": 1,
     "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py": 1,
-    "autobot-infrastructure/shared/scripts/logging/log_forwarder.py": 1,
     "autobot-infrastructure/shared/scripts/monitoring/monitoring_backends.py": 1,
     "autobot-infrastructure/shared/scripts/seq_log_forwarder.py": 1,
     "autobot-infrastructure/shared/scripts/trace_backend.py": 1,

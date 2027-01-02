@@ -67,8 +67,9 @@ from pathlib import Path
 #: Re-pinned once, by #20895, for a shrink-only edit: 19 entries over 6 paths absent from the tree were
 #: removed; the digest is the old one (reproduced first) recomputed over the remaining keys.
 #: Re-pinned again for the shared test results deleted by #22751: 1 entry removed, same method.
+#: Re-pinned for the test module removed by #18560: 1 entry removed, same method.
 FROZEN_LEGACY_KEYS_SHA256 = (
-    "da909cefda6aa51a81d20b1ca5ce8c7ad42cac68a36db7f82a07205e17eae717"  # pragma: allowlist secret
+    "1404441301a495ff79300becfaedf15097ede96a279ba54aa577235b2be28c4c"  # pragma: allowlist secret
 )
 
 

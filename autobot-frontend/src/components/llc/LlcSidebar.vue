@@ -21,15 +21,16 @@ import { companySwitchTarget } from '@/router/llcCompanySwitch'
 import { companyIdFromParams } from '@/router/llcGuards'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
 import { useApiClient } from '@/plugins/api'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useEventBus } from '@/composables/useEventBus'
 import { createLogger } from '@/utils/debugUtils'
+import { coalescedRead } from '@/utils/coalescedRead'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const companyStore = useLlcCompanyStore()
 const api = useApiClient()
-const live = useLiveEvents()
+const live = useEventBus()
 const logger = createLogger('LlcSidebar')
 
 const companyId = computed(() => companyIdFromParams(route.params) || companyStore.selectedCompanyId)
@@ -43,6 +44,7 @@ async function fetchPendingCount(): Promise<void> {
   try {
     // GET /api/llc/approvals returns the pending list for a company.
     const list = await api.get<unknown[]>(`/api/llc/approvals?company_id=${id}`)
+    if (id !== companyId.value) return // a former company's answer is dropped (#24556)
     pendingApprovals.value = Array.isArray(list) ? list.length : 0
   } catch (err) {
     logger.error('Failed to load pending approval count', err)
@@ -51,8 +53,9 @@ async function fetchPendingCount(): Promise<void> {
 
 // Track + rebind the live subscription across company switches: the sidebar
 // stays mounted (#10750 B3) and companyId is a computed, so re-subscribe on
-// change (immediate covers mount). useLiveEvents also auto-cleans on unmount.
+// change (immediate covers mount). useEventBus also auto-cleans on unmount.
 let unsubApprovals: (() => void) | null = null
+const rereadPendingCount = coalescedRead(fetchPendingCount)
 watch(
   companyId,
   (id) => {
@@ -61,7 +64,7 @@ watch(
     unsubApprovals = id
       ? live.subscribe(`company:${id}`, (ev) => {
           if (String(ev.event_type).includes('approval')) void fetchPendingCount()
-        })
+        }, rereadPendingCount) // resync: read again (#24556)
       : null
   },
   { immediate: true },

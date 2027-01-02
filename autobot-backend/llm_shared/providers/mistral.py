@@ -76,6 +76,8 @@ class MistralProvider(BaseProvider):
     """
 
     provider_name = ProviderType.MISTRAL.value
+    #: The image part of a request goes out as it is: this API takes the same format.
+    image_input = True
     #: #17305: the endpoint honours `response_format: {"type": "json_object"}`.
     #: Schema mode is not claimed here -- see `_build_params`.
     structured_output_mode = StructuredOutputMode.JSON_OBJECT

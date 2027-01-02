@@ -17,6 +17,8 @@ from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_ID_LENGTH, doc_chunk_id
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
+from services.knowledge.doc_index_batches import Piece, batches
+from services.knowledge.doc_index_lease import writing_under_lease
 from services.knowledge.sync_queue_in_work import raise_if_claim_lost, writing_under_claim
 
 logger = get_logger(__name__)
@@ -25,34 +27,29 @@ BASE_ID_LENGTH = DOC_ID_LENGTH
 chunk_base_id = doc_chunk_id  # the one definition lives in knowledge.chunk_identity (#18142)
 
 
-def _ids_for(collection: Any, rel_path: str, run_token: str | None = None) -> Set[str]:
-    """Ids of the file's rows; with *run_token*, only the rows that run wrote."""
+def existing_ids(collection: Any, rel_path: str) -> Set[str]:
+    """Ids currently stored for *rel_path* (read before the re-index starts)."""
     from utils.chromadb_client import get_all_paginated
 
     got = get_all_paginated(collection, where={"file_path": rel_path}, include=["metadatas"])
-    ids = got.get("ids") or []
-    metas = got.get("metadatas") or [{}] * len(ids)
-    return {i for i, m in zip(ids, metas) if run_token is None or (m or {}).get("index_run") == run_token}
-
-
-def existing_ids(collection: Any, rel_path: str) -> Set[str]:
-    """Ids currently stored for *rel_path* (read before the re-index starts)."""
-    return _ids_for(collection, rel_path)
+    return set(got.get("ids") or [])
 
 
 def _delete_rows(collection: Any, ids: List[str]) -> None:
     """In a thread, and some time after the last look at the claim: refused once another worker may have the file."""
-    with writing_under_claim():
+    with writing_under_claim(), writing_under_lease():
         collection.delete(ids=ids)
 
 
 async def drop_stale_chunks(
-    collection: Any, rel_path: str, old_ids: Set[str], run_token: str, failed_bases: Iterable[str]
+    collection: Any, rel_path: str, old_ids: Set[str], stored_ids: Set[str], failed_bases: Iterable[str]
 ) -> int:
-    """Delete old ids this run did not rewrite, sparing those of chunks whose embed failed."""
-    written = await asyncio.to_thread(_ids_for, collection, rel_path, run_token)
+    """Delete old ids this run did not store, sparing those of chunks of which nothing was stored.
+
+    What the run stored comes from its own store calls: a row may since carry another writer's mark.
+    """
     spared = set(failed_bases)
-    stale: List[str] = [i for i in old_ids - written if i[:BASE_ID_LENGTH] not in spared]
+    stale: List[str] = [i for i in old_ids - stored_ids if i[:BASE_ID_LENGTH] not in spared]
     if stale:
         await asyncio.to_thread(_delete_rows, collection, stale)
         logger.info("Dropped %d stale chunk(s) of %s", len(stale), rel_path)
@@ -110,21 +107,23 @@ async def drop_collection(client: Any, name: str) -> None:
 @invalidates_retrieval_caches("doc_indexed")
 async def reindex_file(
     collection: Any,
-    index_chunk: Callable[..., bool],
-    chunks: List[dict],
+    prepare: Callable[[str], List[Piece]],
+    store_batch: Callable[[List[Piece]], Set[str]],
     rel_path: str,
-    file_tags: List[str],
-    tier: int,
 ) -> int:
-    """Index every chunk of *rel_path*, then drop its stale rows; returns how many chunks were stored."""
+    """Store every piece of *rel_path* in batches, then drop its stale rows; returns how many were stored.
+
+    *prepare* gets the run's token and returns the pieces; *store_batch* blocks and returns the
+    row ids it stored, and raises when the model or the store refused one.
+    """
     old_ids = await asyncio.to_thread(existing_ids, collection, rel_path)
-    run_token, indexed, failed = uuid.uuid4().hex, 0, []
-    for i, chunk in enumerate(chunks):
+    run_token = uuid.uuid4().hex
+    pieces, stored = prepare(run_token), set()
+    for batch in batches(pieces):
         await raise_if_claim_lost()  # a queue worker that lost the document writes nothing more (#24247)
-        if await asyncio.to_thread(index_chunk, chunk, i, len(chunks), rel_path, file_tags, tier, run_token):
-            indexed += 1
-        else:
-            failed.append(chunk_base_id(rel_path, chunk["section"], i))
+        stored |= await asyncio.to_thread(store_batch, batch)
+    stored_bases = {row_id[:BASE_ID_LENGTH] for row_id in stored}
+    failed = [piece.base for piece in pieces if piece.base not in stored_bases]
     await raise_if_claim_lost()
-    await drop_stale_chunks(collection, rel_path, old_ids, run_token, failed)
-    return indexed
+    await drop_stale_chunks(collection, rel_path, old_ids, stored, failed)
+    return len(pieces) - len(failed)

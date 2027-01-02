@@ -676,10 +676,10 @@
     "reset": "Redefinir para os padrões",
     "appearanceDesc": "Personalize a aparência do seu espaço de trabalho",
     "voiceDesc": "Configurar perfis de voz e voz de conversão de texto em fala",
-    "languageDesc": "Escolha seu idioma preferido para a interface e as respostas de IA",
+    "languageDesc": "Escolha seu idioma preferido para a interface e as conversas por voz",
     "languageTitle": "Preferências de idioma",
     "languageSelect": "Idioma da interface",
-    "languageHint": "Selecione seu idioma preferido. A interface mudará imediatamente se houver traduções disponíveis. As respostas da IA ​​também usarão essa linguagem.",
+    "languageHint": "Selecione seu idioma preferido. A interface muda imediatamente e a escolha fica guardada na sua conta. Nas conversas por voz, exceto no modo em tempo real, pede-se ao assistente que responda neste idioma. O chat escrito segue o idioma definido na personalidade do assistente.",
     "languageChanged": "Idioma atualizado com sucesso",
     "languageChangeFailed": "Falha ao atualizar o idioma",
     "apiKeys": {
@@ -1104,6 +1104,7 @@
         "noData": "Não há dados de análise entre idiomas. Clique em Verificação completa para analisar.",
         "scanFailed": "A análise entre linguagens falhou.",
         "scanLost": "O estado da análise entre linguagens é desconhecido: não foi possível encontrá-lo nem lê-lo. Ela pode ainda estar em execução.",
+        "scanUnfinished": "A última análise entre linguagens não terminou. Foi interrompida ou perdida.",
         "incomplete": "A comparação semântica está incompleta: {reasons}",
         "sectionUnread": "Não foi possível ler «{section}»."
       },
@@ -1379,7 +1380,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Sem conteúdo disponível",
-      "readFailed": "Não foi possível carregar o conteúdo do recurso."
+      "readFailed": "Não foi possível carregar o conteúdo do recurso.",
+      "changed": "Este recurso pode ter sido alterado desde que o abriu.",
+      "reload": "Recarregar"
     },
     "title": "Base de conhecimento",
     "upload": {
@@ -1907,7 +1910,36 @@
       },
       "reasonUnknown": "motivo não informado"
     },
+    "projectionRepair": {
+      "title": "Reconstruir as entradas de factos",
+      "description": "Adiciona a partir da base de dados as entradas de pesquisa, listas e vetores em falta dos factos guardados e corrige os contadores. O texto e os metadados guardados não são alterados e nada é eliminado.",
+      "start": "Reconstruir",
+      "alreadyRunning": "Já está em curso uma reconstrução.",
+      "requestFailed": "Não foi possível executar a reconstrução.",
+      "restored": "Factos processados: {count}",
+      "failed": "Factos que não foi possível restaurar: {count}",
+      "counters": {
+        "consistent": "Os contadores já estavam certos.",
+        "corrected": "Os contadores foram corrigidos.",
+        "unchecked": "Não foi possível verificar os contadores."
+      },
+      "notRestored": "Não pode ser restaurado a partir da base de dados:",
+      "kinds": {
+        "category_membership": "A categoria em que um facto foi colocado",
+        "access_lists": "Listas do proprietário, partilhados, organização e grupos"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Histórico de sincronização",
+        "running": "Em execução",
+        "sources": "{done} / {total} fontes",
+        "failedSources": "Com falha: {count}",
+        "errorCount": "Erros: {count}",
+        "warningCount": "Avisos: {count}",
+        "errorsHeading": "Erros",
+        "warningsHeading": "Avisos"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Conectores de fontes",
       "addConnector": "Adicionar conector",
@@ -2313,6 +2345,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Navegar e pesquisar coleções de vetores"
+    },
+    "healthSummary": {
+      "qualityScore": "Pontuação de qualidade",
+      "warnings": "Avisos",
+      "unavailable": "Indisponível",
+      "notAssessed": "Não avaliado",
+      "warningsTip": "Fatos que precisam de atenção: não servidos, não vetorizados, desatualizados, sem a fonte ou duplicados. Cada um conta uma vez.",
+      "quarantinedTip": "Em quarentena, contados à parte: {count}."
+    },
+    "qualityScore": {
+      "title": "Pontuação de qualidade: {score}%",
+      "notAssessed": "Não avaliado"
     }
   },
   "workflow": {
@@ -5754,6 +5798,13 @@
     },
     "requester": {
       "named": "{id} (identifica-se como: {name})"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Este pedido expirou ou já foi decidido. A lista foi atualizada.",
+      "decisionRefused": "Não tem permissão para decidir este pedido.",
+      "decisionFailed": "Não foi possível registar a decisão."
     }
   }
 }

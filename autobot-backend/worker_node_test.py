@@ -10,15 +10,22 @@ all original functionality while reducing nesting depth.
 """
 
 import ast
+import asyncio
 import importlib
 import inspect
+import json
 import sys
 import textwrap
+import threading
 import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared import redis_subscription
+from autobot_shared.async_compat import pending_background_tasks
+from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueueSyncPubSub
 from llm_shared.models import LLMResponse
 from task_handlers import TaskExecutor
 from tests.helpers._llm_service_double import make_llm_service_double
@@ -403,7 +410,7 @@ if __name__ == "__main__":
 async def test_the_legacy_listener_does_not_claim_readiness():
     """Nothing publishes to the channel (#17290): the log must say so, not that the worker is listening."""
     pubsub = MagicMock()
-    pubsub.listen.return_value = iter(())
+    pubsub.subscribed = False
     log = MagicMock()
     with patch("worker_node.get_redis_client", return_value=None):
         worker = WorkerNode()
@@ -420,3 +427,74 @@ async def test_the_legacy_listener_does_not_claim_readiness():
     log.warning.assert_called_once()
     assert "nothing publishes to it" in log.warning.call_args.args[0]
     assert channel in log.warning.call_args.args
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_listener_waits_in_a_thread_and_takes_a_task(monkeypatch):
+    """The event loop goes on while the synchronous client waits; a published task still reaches the worker."""
+    monkeypatch.setattr(redis_subscription, "SUBSCRIPTION_WAIT_SECONDS", 0.05)
+    pubsub = QueueSyncPubSub()
+    with patch("worker_node.get_redis_client", return_value=None):
+        worker = WorkerNode()
+    worker.redis_client = MagicMock()
+    worker.redis_client.pubsub.return_value = pubsub
+    worker._process_and_respond = AsyncMock()
+
+    listening = asyncio.create_task(worker.listen_for_tasks())
+    try:
+        await eventually(lambda: pubsub.channels, watch=listening)
+        pubsub.put(json.dumps({"task_id": "t1"}))  # queued from the loop: it runs while the thread waits
+        await eventually(lambda: worker._process_and_respond.await_count == 1, watch=listening)
+    finally:
+        listening.cancel()
+        await asyncio.gather(listening, return_exceptions=True)
+
+    worker._process_and_respond.assert_awaited_once_with({"task_id": "t1"})
+    assert not pubsub.subscribed, "closed once its thread is done"
+
+
+class _SlowSubscribe(QueueSyncPubSub):
+    """Subscribes only when the test lets it, and notes the order of its steps."""
+
+    def __init__(self):
+        super().__init__()
+        self.may_go_on = threading.Event()
+        self.steps: list = []
+
+    def subscribe(self, *channels):
+        self.steps.append("subscribing")
+        self.may_go_on.wait(timeout=10)
+        super().subscribe(*channels)
+        self.steps.append("subscribed")
+
+    def close(self):
+        super().close()
+        self.steps.append("closed")
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_listener_closes_its_subscription_when_cancelled_twice():
+    """Cancelled while it subscribes, and again while it cleans up: closed all the same, after the thread's step."""
+    pubsub = _SlowSubscribe()
+    with patch("worker_node.get_redis_client", return_value=None):
+        worker = WorkerNode()
+    worker.redis_client = MagicMock()
+    worker.redis_client.pubsub.return_value = pubsub
+
+    def _is_closing():
+        return any(task.get_name() == "worker-legacy-listener-close" for task in pending_background_tasks())
+
+    listening = asyncio.create_task(worker.listen_for_tasks())
+    try:
+        await eventually(lambda: pubsub.steps, watch=listening)
+        listening.cancel()
+        await eventually(_is_closing)
+        listening.cancel()
+        await asyncio.gather(listening, return_exceptions=True)
+        assert listening.cancelled()
+        assert pubsub.steps == ["subscribing"], "not closed while the thread still subscribes"
+    finally:
+        pubsub.may_go_on.set()
+
+    await eventually(lambda: "closed" in pubsub.steps)
+    assert pubsub.steps == ["subscribing", "subscribed", "closed"]

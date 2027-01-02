@@ -197,6 +197,7 @@
       "saveAsDocument": "Save as document",
       "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
+      "incompleteAnswer": "This answer is incomplete: it stopped before the model finished.",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
         "tooltip": "This response used extended thinking mode to reason through the problem step-by-step"
@@ -1010,7 +1011,9 @@
       "truncated": "\"{filename}\" is long, so only the first {used} of {total} characters were used.",
       "truncated_legacy": "\"{filename}\" is long, so only the start of it was used.",
       "over_budget": "The attached files reached the size limit, so \"{filename}\" was not used.",
-      "over_window": "The conversation is too long for the model's window, so some earlier text may not reach it."
+      "over_window": "The conversation is too long for the model's window, so some earlier text may not reach it.",
+      "screenshot": "The screenshot was not sent to the model. A screenshot goes only to a model that reads images, on this installation or from the selected provider.",
+      "screenshot_unresolved": "The screenshot was not sent to the model, because the address of the model server could not be resolved. Check the address in the settings."
     },
     "header": {
       "voiceControls": "Voice controls",
@@ -1102,10 +1105,10 @@
     },
     "appearanceDesc": "Customize the look and feel of your workspace",
     "voiceDesc": "Configure text-to-speech voice and voice profiles",
-    "languageDesc": "Choose your preferred language for the interface and AI responses",
+    "languageDesc": "Choose your preferred language for the interface and voice conversations",
     "languageTitle": "Language Preferences",
     "languageSelect": "Interface Language",
-    "languageHint": "Select your preferred language. The interface will switch immediately if translations are available. AI responses will also use this language.",
+    "languageHint": "Select your preferred language. The interface switches immediately, and the choice is kept with your account. In voice conversations, except in realtime mode, the assistant is asked to answer in this language. Typed chat follows the language set in the assistant's personality.",
     "languageChanged": "Language updated successfully",
     "languageChangeFailed": "Failed to update language",
     "webResearch": {
@@ -1308,6 +1311,8 @@
     "speaking": "Speaking...",
     "speechUnavailable": "Speech is not available right now.",
     "voiceNotOffered": "That voice is not available to you, so the default voice is used.",
+    "textTooLong": "Part of the text is longer than the server speaks in one request, so it was not spoken.",
+    "replyShortened": "The reply is long, so only its beginning is spoken.",
     "speechNotPermitted": "Your account is not permitted to use speech.",
     "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
@@ -1346,6 +1351,12 @@
     "browserSpeech": {
       "label": "Use the browser's speech recognition",
       "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+    },
+    "tryOut": {
+      "label": "Text to try",
+      "button": "Try this voice",
+      "running": "Generating…",
+      "failed": "The voice could not be tried. Try again."
     },
     "consent": {
       "title": "Speaker consent",
@@ -3195,7 +3206,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No content available",
-      "readFailed": "The resource content could not be loaded."
+      "readFailed": "The resource content could not be loaded.",
+      "changed": "This resource may have changed since you opened it.",
+      "reload": "Reload"
     },
     "title": "Knowledge Base",
     "emptyState": {
@@ -3504,7 +3517,11 @@
       "noOrphansFound": "No orphaned documents found!",
       "initialStateMessage": "Click \"Scan for Issues\" to check for duplicate and orphaned documents in your knowledge base.",
       "confirmRemoveDuplicates": "Are you sure you want to remove {count} duplicate documents?\n\nThis will keep the oldest version of each document and remove newer copies.",
-      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist."
+      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist.",
+      "orphanScanStopped": "The orphan check stopped: the documentation folder cannot be read. Nothing was judged or removed.",
+      "setChanged": "The entries changed since the scan, so nothing was removed. Check the new list and confirm again.",
+      "notDeleted": "Entries that were not removed: {count}",
+      "incomplete": "Entries removed whose clean-up did not finish: {count}"
     },
     "changeFeed": {
       "title": "Document Changes",
@@ -3980,16 +3997,63 @@
       "retry": "Retry",
       "sourcesUnreadable": "Knowledge Graph Could Not Be Read",
       "sourcesUnreadableHint": "Nothing is shown because the stores below did not answer — not because the graph is empty.",
+      "selectEntity": "Select entity",
+      "noSelection": "None selected",
+      "moreExtracted": "Only the first {count} extracted entities are shown. More exist.",
+      "panel": {
+        "loadingRelations": "Loading relationships...",
+        "relationsUnreadable": "The relationships could not be read.",
+        "noRelations": "No relationships are stored for this entity.",
+        "summaries": "Summaries",
+        "loadingSummaries": "Loading summaries...",
+        "summariesUnreadable": "The summaries could not be read.",
+        "noSummaries": "No summaries are stored for the source of this entity.",
+        "noChildren": "No finer summaries are stored under this one.",
+        "back": "Back"
+      },
       "sourceHeld": "{source}: {held} entities",
       "sourceFailed": "{source}: could not be read — {reason}",
       "partialGraph": "This graph is incomplete: {sources} could not be read.",
       "source": {
         "unified": "Knowledge base graph",
-        "memory": "Memory entities"
+        "memory": "Memory entities",
+        "extracted": "Extracted entities"
       },
       "reasonUnknown": "reason not reported"
     },
+    "projectionRepair": {
+      "title": "Rebuild fact entries",
+      "description": "Adds the missing lookup entries, lists and vectors of stored facts from the database and corrects the counters. Stored text and metadata are not changed, and nothing is deleted.",
+      "confirmRestore": "Redis holds nothing of {count} stored facts. Entries removed earlier from only one store can be among them. Restore them?",
+      "leftOut": "Stored facts left out until you confirm them: {count}",
+      "start": "Rebuild",
+      "alreadyRunning": "A rebuild is already running.",
+      "requestFailed": "The rebuild could not be run.",
+      "restored": "Facts processed: {count}",
+      "failed": "Facts that could not be restored: {count}",
+      "counters": {
+        "consistent": "The counters were already right.",
+        "corrected": "The counters were corrected.",
+        "unchecked": "The counters could not be checked."
+      },
+      "vectorsNotChecked": "The vector count was not checked: the vector store could not be asked.",
+      "notRestored": "Cannot be restored from the database:",
+      "kinds": {
+        "category_membership": "Which category a fact was put in",
+        "access_lists": "Owner, shared, organization and group lists"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Sync History",
+        "running": "Running",
+        "sources": "{done} / {total} sources",
+        "failedSources": "{count} failed",
+        "errorCount": "Errors: {count}",
+        "warningCount": "Warnings: {count}",
+        "errorsHeading": "Errors",
+        "warningsHeading": "Warnings"
+      },
       "syncNotStarted": "The sync of {name} didn't start. It may already be syncing; try again when it finishes.",
       "syncUnavailable": "The sync of {name} didn't start: whether it is already syncing couldn't be checked. Try again shortly.",
       "title": "Source Connectors",
@@ -4677,7 +4741,8 @@
       "scanError": "Scan failed"
     },
     "qualityScore": {
-      "title": "Title"
+      "title": "Quality score: {score}%",
+      "notAssessed": "Not assessed"
     },
     "research": {
       "accept": "Accept",
@@ -5001,7 +5066,35 @@
     "chromaExplorer": {
       "documentCount": "{count} documents",
       "includeEmpty": "Include empty collections ({count})",
-      "subtitle": "Browse and search vector collections"
+      "subtitle": "Browse and search vector collections",
+      "map": {
+        "title": "Map of this collection",
+        "method": "How to draw the map",
+        "pca": "Overall shape",
+        "tsne": "Close groups",
+        "pcaHelp": "Overall shape (PCA) shows the biggest differences in the collection. It is fast, and gives the same picture every time.",
+        "tsneHelp": "Close groups (t-SNE) puts similar documents together. It is slower, and the space between two groups says little about how different they are.",
+        "show": "Draw the map",
+        "computing": "Calculating the map…",
+        "drawing": "Loading the chart…",
+        "drawFailed": "The chart could not be loaded. The list of documents still works.",
+        "retry": "Try again",
+        "failed": "The map could not be calculated.",
+        "emptyCollection": "This collection is empty, so there is nothing to draw.",
+        "tooFew": "A map needs at least {min} documents. You can see {count} here.",
+        "sample": "Showing {shown} of {total} documents (a map holds at most {cap}).",
+        "colourBy": "Colour the points by",
+        "noColour": "One colour",
+        "noValue": "No value",
+        "other": "Other values",
+        "documents": "Documents on the map",
+        "nearest": "Most similar to {id}",
+        "searching": "Looking for similar documents…",
+        "nearFailed": "Similar documents could not be loaded for this one.",
+        "noNeighbours": "No similar documents found.",
+        "distanceHelp": "The number is the distance: the smaller it is, the more alike the two documents are.",
+        "showSimilar": "Show similar documents"
+      }
     },
     "manSection": {
       "format": "{name}, section {section}: {sectionName}",
@@ -5029,7 +5122,13 @@
       "ragAvailable": "RAG Available",
       "ragUnavailable": "RAG Unavailable",
       "ragTipOn": "Retrieval-augmented generation is on: chat answers can cite this knowledge",
-      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
+      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet",
+      "qualityScore": "Quality Score",
+      "warnings": "Warnings",
+      "unavailable": "Unavailable",
+      "notAssessed": "Not assessed",
+      "warningsTip": "Facts that need attention: not served, not vectorized, out of date, source gone, or a duplicate. Each counts once.",
+      "quarantinedTip": "Quarantined, counted apart: {count}."
     },
     "searchPanel": {
       "alsoIn": "Also in: {titles}",
@@ -11227,6 +11326,7 @@
         "label": "Name",
         "labelHint": "Name the client that will use the token.",
         "noLabel": "No name",
+        "mintAgain": "Create this token again",
         "scopes": "Access",
         "createdAt": "Created",
         "lastUsed": "Last used",
@@ -11241,7 +11341,7 @@
           "kb": "Search and read the knowledge base",
           "memory": "Look up what AutoBot remembers and how it connects",
           "agents": "List the agents and read summaries of their work",
-          "code": "Read indexed code, only from public sources and sources without an owner"
+          "code": "Read indexed code that you may read, for as long as you are an administrator"
         },
         "noExpiry": "The token does not expire. It works until it is revoked.",
         "create": "Create token",
@@ -11291,6 +11391,10 @@
         "title": "Credential values in old rotated logs",
         "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
         "files": "In {count} rotated file(s)."
+      },
+      "mcpTokens": {
+        "title": "Older MCP client tokens",
+        "description": "Token secrets are stored as a digest. Approving stores the older tokens that way too. Every token keeps working. Secrets are never shown."
       },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",
@@ -12468,7 +12572,10 @@
     "errors": {
       "fetchExperiments": "Failed to fetch experiments",
       "fetchExperimentStats": "Failed to fetch experiment stats",
-      "fetchOptimizerStatus": "Failed to fetch optimizer status"
+      "fetchOptimizerStatus": "Failed to fetch optimizer status",
+      "decisionClosed": "This request expired or was already decided. The list has been updated.",
+      "decisionRefused": "You are not allowed to decide this request.",
+      "decisionFailed": "Could not record the decision."
     },
     "noHypothesis": "No hypothesis"
   }

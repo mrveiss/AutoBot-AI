@@ -17,6 +17,7 @@ from autobot_shared.scoping import Principal
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.platform_docs import PLATFORM_DOCS_GRANT
 from knowledge.search_filters import filter_for_principal, is_non_private
+from services.knowledge.doc_index_batches import pieces_for, store_batch
 
 from .test_doc_indexer import _make_service
 
@@ -33,7 +34,7 @@ CHUNK = {
 
 def _indexed_metadata() -> dict:
     svc = _make_service()
-    assert svc._index_chunk(CHUNK, 0, 1, "docs/test.md", [], 2) is True
+    assert store_batch(svc, "docs/test.md", pieces_for([CHUNK], "docs/test.md", [], 2, ""))
     return svc._collection.upsert.call_args.kwargs["metadatas"][0]
 
 

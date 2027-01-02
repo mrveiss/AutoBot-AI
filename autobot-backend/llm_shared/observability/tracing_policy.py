@@ -37,6 +37,7 @@ from autobot_shared.egress_allowlist import (
 )
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import messages_without_images
 from autobot_shared.url_safety import is_public_url
 from llm_shared.credential_redaction import redact_dict
 
@@ -123,8 +124,8 @@ def _outbound(value: Any) -> Any:
 
 
 def trace_messages(messages: Any) -> Any:
-    """Request messages as a tracing observer may send them."""
-    return _outbound(messages) if include_content() else CONTENT_OMITTED
+    """Request messages as a tracing observer may send them; an image is never part of a trace."""
+    return _outbound(messages_without_images(messages)) if include_content() else CONTENT_OMITTED
 
 
 def trace_text(text: Any) -> Any:

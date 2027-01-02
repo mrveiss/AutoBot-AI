@@ -22,7 +22,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from autobot_shared.token_count import estimate_nonzero
 from constants.threshold_constants import TimingConstants
 from knowledge.vector_membership import vectorized_ids
@@ -204,13 +204,9 @@ class BackgroundVectorizer:
     async def _mark_vectorization_complete(self, kb, fact_key: str) -> None:
         """Mark fact as vectorized (Issue #336 - extracted helper)."""
         try:
-            await kb.redis().hset(
-                fact_key,
-                mapping={
-                    "vectorization_status": "completed",
-                    "vectorized_at": datetime.now(tz=timezone.utc).isoformat(),
-                },
-            )
+            done_at = datetime.now(tz=timezone.utc).isoformat()
+            fields = ("vectorization_status", "completed", "vectorized_at", done_at)
+            await kb.redis().eval(HSET_IF_EXISTS_LUA, 1, fact_key, *fields)  # not on a fact deleted meanwhile
             # Drop it from the pending set — no longer needs reconciling (#11296).
             await kb.redis().srem(PENDING_SET_KEY, self._fact_id(fact_key))
         except Exception as e:

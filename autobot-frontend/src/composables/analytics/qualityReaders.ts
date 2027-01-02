@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 /**
- * What the code quality page takes out of an answer, for the loaded answer and the live connection alike (#24014).
+ * What the code quality page takes out of an answer, for the loaded answer and the live connection alike (#24631).
  * The live connection sends short forms: what one leaves out, or sends as null, stays as it is known.
  */
 

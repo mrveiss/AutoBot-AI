@@ -98,5 +98,5 @@ async def test_a_scan_that_runs_out_of_time_raises_and_keeps_no_partial_result(t
         project_root=str(_project(tmp_path)), use_llm=False, use_cache=False, scan_limit_s=0
     )
 
-    with pytest.raises(detector_module.ScanTimedOut, match="did not finish"):
+    with pytest.raises(detector_module.FileScanTimedOut, match="did not finish"):
         await detector.run_analysis()

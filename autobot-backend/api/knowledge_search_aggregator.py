@@ -828,7 +828,7 @@ async def get_multi_source_graph(req: Request, body: GraphRequest, current_user:
         if kb is not None:
             try:
                 scope = (kb, body.category_filter, body.max_facts, body.offset, user_id, user_org_id, user_group_ids)
-                page = await visible_facts_page(*scope, is_admin, cursor=body.cursor)
+                page = await visible_facts_page(*scope, is_admin, cursor=body.cursor, fact_ids=body.fact_ids)
             except Exception as e:
                 logger.warning("Failed to get facts: %s", e)
         facts = page.facts

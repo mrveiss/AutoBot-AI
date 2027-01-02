@@ -101,7 +101,7 @@ async def test_pdf_chunks_name_the_right_pages_even_when_redaction_changes_the_l
         p2,
         p3,
         patch.object(mod, "extract_within_deadline", extraction),
-        patch.object(mod, "_has_usable_content", return_value=True),
+        patch.object(mod, "has_usable_content", return_value=True),
     ):
         response = await mod.upload_file_to_knowledge(admin_check=True, req=req)
     _assert_chunked_under_one_document(kb, response.document_id)

@@ -13,6 +13,15 @@ from __future__ import annotations
 from autobot_shared.store_authority_types import Concept, Store
 
 VOLATILE_CONCEPTS: dict[str, Concept] = {
+    "fact_projection_repair_lease": Concept(
+        name="fact_projection_repair_lease",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/knowledge_projection_repair.py",),
+        rebuilt_by="It expires by itself; the next rebuild takes a new one.",
+        note="Only says that a rebuild of fact entries is running (key knowledge:projection-repair:lease). No user "
+        "data.",
+    ),
     "auth_sessions": Concept(
         name="auth_sessions",
         system_of_record=Store.REDIS,
@@ -32,6 +41,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Deliberate exception. The challenge is single-use and TTL'd; the credential it "
         "issues is device_credentials, which is durable in Postgres.",
     ),
+    "mcp_client_tokens": Concept(
+        name="mcp_client_tokens",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_client_tokens.py",),
+        rebuilt_by="Nothing rebuilds them: only a digest of the secret is stored. An administrator mints a new token.",
+        note="Deliberate exception (#22818). Each record holds the digest, scopes, label and minter of a token that an "
+        "MCP client presents on every call. Losing them refuses every client until it gets a new token.",
+    ),
     "vnc_desktop_pin": Concept(
         name="vnc_desktop_pin",
         system_of_record=Store.REDIS,
@@ -41,6 +59,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "(slm_vnc_registry._pick_desktop: hostname, then node id).",
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
+    ),
+    "doc_index_run_state": Concept(
+        name="doc_index_run_state",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/knowledge/doc_index_lease.py",),
+        rebuilt_by="The next backend start counts and records its own run; which documents are indexed is in "
+        "the indexer's hash cache, not here.",
+        note="Ephemeral by design (#24613): attempts and outcome of one start's documentation index run, with a "
+        "TTL. Losing it lets the run be tried again and shows no run state.",
     ),
     "llm_provider_switch": Concept(
         name="llm_provider_switch",
@@ -150,6 +178,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "Lifecycle state is not a cache: a lookup refuses a service the running shutdown has begun to close. "
         "Process-local because the instances are live objects of this process.",
     ),
+    "knowledge_change_notes": Concept(
+        name="knowledge_change_notes",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/knowledge/change_events.py",),
+        rebuilt_by="Nothing rebuilds it. A note not yet published is lost with the process; the facts and relations "
+        "themselves are stored before they are noted, and a view reads them again when it reconnects.",
+        note="Committed knowledge changes waiting for the next coalesced live event (#23560). "
+        "Process-local because the process that wrote the change publishes it.",
+    ),
     "shared_collection_reads": Concept(
         name="shared_collection_reads",
         system_of_record=Store.PROCESS,
@@ -169,6 +207,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "tracks; startup reconciliation then marks a pending backup that no job holds as failed.",
         note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
         "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
+    ),
+    "chat_running_turns": Concept(
+        name="chat_running_turns",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_registry.py",),
+        rebuilt_by="Nothing rebuilds it: a turn that runs when the process ends stops with it.",
+        note="The chat turns running in this process and what decides why one is cancelled (#17273, #16805). "
+        "They hold the turns' tasks, which are objects of this process; a second worker does not see them.",
     ),
     "pre_auth_lockout": Concept(
         name="pre_auth_lockout",
@@ -312,6 +359,65 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "after a restart the load report no longer names it and only the log line remains.",
         note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
         "reversals undo registrations held in this process only. Per worker.",
+    ),
+    "live_event_connections": Concept(
+        name="live_event_connections",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/live_event_manager.py",),
+        rebuilt_by="Clients subscribe again when they reconnect; each part of the application registers its shutdown "
+        "work again in the next process.",
+        note="Who is connected and subscribed in this process, their send queues, and the work to end at "
+        "shutdown (#24508). Sockets and callables live and die with the process. Per worker.",
+    ),
+    "live_event_relay_publish": Concept(
+        name="live_event_relay_publish",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/events/live_relay.py",),
+        rebuilt_by="Nothing to rebuild: a client that missed events is told to read its state again.",
+        note="What the relay's scripts write (#24508): the channel sequence autobot:events:seq:*, the replay "
+        "stream autobot:events:channel:*, its lost-write marker autobot:events:channel:*:broken-from and the "
+        "per-publish token autobot:events:channel:published:*. Prefixes are the defaults of "
+        "constants/event_stream_constants.py; every key has a lifetime.",
+    ),
+    "mcp_resource_followers": Concept(
+        name="mcp_resource_followers",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_resource_channels.py",),
+        rebuilt_by="A subscriber subscribes again; the file watch rule is registered again at start.",
+        note="autobot:mcp:resource:* holds who follows a resource and autobot:mcp:resource:watch:* which "
+        "process watches its file (#24551); both have a lifetime. The module also keeps the registered "
+        "file watch rule, a callable held per worker.",
+    ),
+    "mcp_resource_subscriptions": Concept(
+        name="mcp_resource_subscriptions",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_subscription_manager.py",),
+        rebuilt_by="Subscribers subscribe again; watchers and the set of recorded URIs fill again as they do.",
+        note="This process's subscriptions, file watchers and which URIs it has recorded for the others "
+        "(#24551). Per worker.",
+    ),
+    "workflow_run_owner": Concept(
+        name="workflow_run_owner",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/workflow_automation/owner_record.py",),
+        rebuilt_by="The process that holds the workflow writes the record again while it holds it.",
+        note="autobot:workflow:owner:* is the owner's principal id, with a lifetime, so that another process "
+        "can apply the rule of the workflow's channel (#24508). Without a record only administrators are "
+        "let in.",
+    ),
+    "chat_latest_message": Concept(
+        name="chat_latest_message",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_marks.py",),
+        rebuilt_by="The user's next message in the chat writes it again.",
+        note="Deliberate exception (#16805). Says which message of a user in a chat is the newest, so an "
+        "earlier one still waiting to start gives way. Kept ten minutes; the messages are in the chat history.",
     ),
     "transcriber_run_progress": Concept(
         name="transcriber_run_progress",

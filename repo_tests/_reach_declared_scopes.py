@@ -151,6 +151,7 @@ _HERE_DECLARED_SCOPES = {
     "route-dict-without-response-model-17775": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "chat-single-delete-implementation": ("autobot-backend/api",),
     "ai-line-single-policy": ("autobot-backend", "autobot_shared"),
+    "approval-waiting-rooms": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "approval-rows-append-only-17043": ("autobot-backend", "autobot_shared"),
     "hand-rolled-git": (
         ".claude/",
@@ -266,6 +267,7 @@ _HERE_DECLARED_SCOPES = {
     "ansible-status-queries-check-mode-sweep": ("autobot-slm-backend/ansible",),
     "ansible-include-passes-its-tags-20782": ("autobot-slm-backend/ansible",),
     "ansible-collections-file-lists-used-24034": ("autobot-slm-backend/ansible",),
+    "service-start-targets-24343": ("autobot-infrastructure", "autobot-slm-backend/ansible", "scripts"),
     "defined-twice-18094-scan": (
         "autobot-backend",
         "autobot-slm-backend",
@@ -380,12 +382,7 @@ _HERE_DECLARED_SCOPES = {
     "backoff-formula-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "doubled-api-prefix-scan": ("autobot-backend/api", "autobot-slm-backend/api"),
     "script-module-name-scan": ("autobot-infrastructure/shared/scripts",),
-    "provider-tool-schema-scan": (
-        "autobot-backend/llm_shared",
-        "autobot-backend/api/llm.py",
-        "autobot-backend/chat_workflow/manager.py",
-        "autobot-backend/modern_ai_integration.py",
-    ),
+    "provider-tool-schema-scan": ("autobot-backend", "autobot_shared", "plugins", "libs"),
     "redis-direct-constructor-scan": (
         "autobot-backend",
         "autobot-slm-backend",

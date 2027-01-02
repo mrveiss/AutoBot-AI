@@ -25,6 +25,8 @@ from autobot_shared.error_boundaries import ROUTE_DEADLINE_GRACE, ErrorCategory,
 from autobot_shared.logging_manager import get_logger
 from utils.last_analysis_results import AnalysisSection, names_whole_root, remember_result
 
+from .shared import refused_scan_path_message
+
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/ownership", tags=["ownership"])
@@ -71,26 +73,6 @@ def _get_ownership_analyzer():
         return None
 
 
-def _escapes_root(path: str, project_root: str) -> bool:
-    """True only when ``path`` climbs OUT of ``project_root`` after normalising.
-
-    #13602: distinguishes a genuine traversal attempt ("../../etc/passwd") from
-    a request scoped to a different, legitimate root. Both were logged as
-    attacks, so ordinary use filled the security log with false alerts.
-    """
-    from pathlib import Path as _Path
-
-    try:
-        resolved = _Path(path).resolve()
-        root = _Path(project_root).resolve()
-    except (OSError, ValueError):
-        return True
-    if resolved == root or root in resolved.parents:
-        return False
-    # Inside the root before normalising but outside after => it climbed out.
-    return ".." in _Path(path).parts
-
-
 def _validate_path_security(path: str, project_root: str) -> JSONResponse | None:
     """
     Validate that path is within project root.
@@ -101,28 +83,13 @@ def _validate_path_security(path: str, project_root: str) -> JSONResponse | None
         JSONResponse error if validation fails, None if valid
     """
     from autobot_shared.security.path_validator import validate_source_path
+    from autobot_shared.security.redaction import sanitize_log_value
 
     try:
         validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
-        # #13602: this fired on every legitimate source-scoped request and read
-        # as an attack, which devalues the real ones — and it echoed the
-        # internal clone path into the log. A path that stays inside its root
-        # after normalisation is a scope mismatch, not an escape attempt; only
-        # a path that climbs out of it is worth an attack-shaped warning.
-        if _escapes_root(path, project_root):
-            # The requested path is the attacker-supplied string and the only
-            # forensically useful field; the root is ours and stays out of the
-            # log. The first version of this logged exactly the wrong one.
-            # %r, truncated: the attacker controls this string, and an
-            # unescaped newline in it forges log lines.
-            logger.warning("Path traversal attempt blocked: %r", str(path)[:200])
-        else:
-            # Still WARNING, deliberately: an alert keyed on a rejected path must
-            # keep firing. Only the misleading "attack" wording is scoped to an
-            # actual climb out of the root.
-            logger.warning("Rejected a path outside the resolved scan root for this source")
+        logger.warning("%s", sanitize_log_value(refused_scan_path_message(path, project_root)))
         return JSONResponse(
             {
                 "status": "error",
@@ -356,7 +323,7 @@ async def get_ownership_analysis(
     if not path:
         path = scan_root
 
-    error_response = _validate_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_path_security, path, scan_root)
     if error_response:
         return error_response
 
@@ -431,7 +398,7 @@ async def get_expertise_scores(
         path = scan_root
 
     # Security: Validate path is within the resolved scan root
-    error_response = _validate_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_path_security, path, scan_root)
     if error_response:
         return error_response
 
@@ -492,7 +459,7 @@ async def get_knowledge_gaps(
         path = scan_root
 
     # Security: Validate path is within the resolved scan root
-    error_response = _validate_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_path_security, path, scan_root)
     if error_response:
         return error_response
 

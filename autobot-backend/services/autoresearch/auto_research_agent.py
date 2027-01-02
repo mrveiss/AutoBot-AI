@@ -27,9 +27,8 @@ Architecture:
       ├─ _evaluate_results()   ─► ImprovementMetrics
       └─ _should_continue()    ─► bool (plateau / cancellation guard)
 
-ApprovalGate is a lightweight Redis-backed gate; it does NOT replace the
-full ApprovalGateService (SQL-backed) — it is intentionally scoped to
-autoresearch sessions only.
+ApprovalGate (``approval_gate.py``) files the request in the ``approvals``
+table, where the approvals inbox shows it (#13421).
 """
 
 from __future__ import annotations
@@ -54,6 +53,7 @@ from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 from services.plateau_detector import plateau_reached
 from services.web_search_privacy import outbound_query
 
+from .approval_gate import ApprovalGate, settle_held_experiment, settle_if_cancelled
 from .config import AutoResearchConfig
 from .hypothesis_helpers import _extract_themes, _summarise_prior_results, _themes_to_hyperparams
 from .models import Experiment, ExperimentResult, HyperParams
@@ -301,128 +301,6 @@ class ResearchCheckpointGate(AsyncRedisClientMixin):
             session_id,
         )
         return CheckpointResult(decision=CheckpointDecision.TIMEOUT)
-
-
-# ---------------------------------------------------------------------------
-# ApprovalGate
-# ---------------------------------------------------------------------------
-
-
-class ApprovalGate(AsyncRedisClientMixin):
-    """
-    Lightweight Redis-backed gate for autoresearch significant improvements.
-
-    Significant improvements (above *threshold*) are held in a Redis key and
-    require the human operator to explicitly approve them before the improvement
-    is applied to the live baseline.
-
-    Issue #2599: This is intentionally NOT a full DB-backed approval; it is a
-    scoped, in-session gate.  Full workflow approvals continue to go through
-    ApprovalGateService.
-    """
-
-    _PENDING_KEY_TEMPLATE = "autoresearch:approval:pending:{session_id}:{exp_id}"
-    _STATUS_KEY_TEMPLATE = "autoresearch:approval:status:{session_id}:{exp_id}"
-    _TTL_SECONDS = TTL_24_HOURS
-
-    def __init__(self, config: AutoResearchConfig | None = None) -> None:
-        self.config = config or AutoResearchConfig()
-        self._redis_database = self.config.redis_database
-
-    def check_approval_needed(self, improvement_pct: float | None, threshold: float) -> bool:
-        """Return True when improvement_pct meets or exceeds threshold.
-
-        Args:
-            improvement_pct: Percentage improvement over baseline (positive = better).
-            threshold: Minimum percentage to require approval.
-
-        Returns:
-            True if human approval is required before accepting the improvement.
-        """
-        if improvement_pct is None:
-            return False
-        return improvement_pct >= threshold
-
-    async def request_approval(
-        self,
-        session_id: str,
-        experiment_id: str,
-        details: Dict[str, Any],
-    ) -> str:
-        """Persist a pending approval record to Redis and return its status key.
-
-        The approval starts in "pending" state.  External callers (e.g. a UI or
-        operator CLI) can write "approved" or "rejected" to the status key.
-
-        Args:
-            session_id: ID of the owning ExperimentSession.
-            experiment_id: ID of the experiment requiring approval.
-            details: Arbitrary context dict stored alongside the request.
-
-        Returns:
-            The Redis status key so callers can poll for a decision.
-        """
-        redis = await self._get_redis()
-        pending_key = self._PENDING_KEY_TEMPLATE.format(session_id=session_id, exp_id=experiment_id)
-        status_key = self._STATUS_KEY_TEMPLATE.format(session_id=session_id, exp_id=experiment_id)
-        payload = json.dumps(
-            {
-                "session_id": session_id,
-                "experiment_id": experiment_id,
-                "details": details,
-                "requested_at": time.time(),
-            }
-        )
-        await redis.set(pending_key, payload, ex=self._TTL_SECONDS)
-        await redis.set(status_key, "pending", ex=self._TTL_SECONDS)
-        logger.info(
-            "ApprovalGate: approval requested for experiment %s (session %s)",
-            experiment_id,
-            session_id,
-        )
-        return status_key
-
-    async def get_approval_status(self, session_id: str, experiment_id: str) -> str:
-        """Return current approval status: 'pending', 'approved', or 'rejected'."""
-        redis = await self._get_redis()
-        status_key = self._STATUS_KEY_TEMPLATE.format(session_id=session_id, exp_id=experiment_id)
-        raw = await redis.get(status_key)
-        return "unknown" if raw is None else decode_redis_value(raw)
-
-    async def wait_for_approval(
-        self,
-        session_id: str,
-        experiment_id: str,
-        poll_interval: float = 5.0,
-        timeout: float = 300.0,
-    ) -> str:
-        """Poll until approval is granted/rejected or timeout is reached.
-
-        Args:
-            session_id: Session ID.
-            experiment_id: Experiment ID.
-            poll_interval: Seconds between polls.
-            timeout: Maximum seconds to wait before returning 'timeout'.
-
-        Returns:
-            Final status string: 'approved', 'rejected', or 'timeout'.
-        """
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            status = await self.get_approval_status(session_id, experiment_id)
-            if status in ("approved", "rejected"):
-                logger.info(
-                    "ApprovalGate: experiment %s received status=%s",
-                    experiment_id,
-                    status,
-                )
-                return status
-            await asyncio.sleep(poll_interval)
-        logger.warning(
-            "ApprovalGate: timed out waiting for experiment %s approval",
-            experiment_id,
-        )
-        return "timeout"
 
 
 # ---------------------------------------------------------------------------
@@ -762,41 +640,45 @@ class AutoResearchAgent(AsyncRedisClientMixin):
 
         # 4. Checkpoint: draft conclusions — let the user review the hypothesis
         if self.config.checkpoints_enabled:
-            result = await self._pause_at_checkpoint(
-                session=session,
-                cp_type=ResearchCheckpointType.DRAFT_CONCLUSIONS,
-                context={
-                    "iteration": iteration,
-                    "hypothesis": hypothesis.to_dict(),
-                    "description": "Review the hypothesis before running the experiment.",
-                },
-            )
-            if result.decision == CheckpointDecision.CANCELLED:
-                session.status = SessionStatus.CANCELLED
+            hypothesis = await self._review_hypothesis(session, iteration, hypothesis)
+            if hypothesis is None:
                 return
-            if result.decision == CheckpointDecision.REDIRECT and result.redirect_instructions:
-                hypothesis = ResearchHypothesis(
-                    statement=(f"[User override: {result.redirect_instructions}] " f"{hypothesis.statement}"),
-                    rationale=hypothesis.rationale,
-                    suggested_hyperparams=hypothesis.suggested_hyperparams,
-                    tags=hypothesis.tags,
-                )
-                # Update the hypothesis already appended to the session
-                session.hypotheses[-1] = hypothesis
 
         # 5. Run experiment
         experiment = self._build_experiment(hypothesis, session)
-        experiment = await self._run_experiment(experiment)
+        experiment = await self._run_experiment(experiment, approval_threshold_pct)
 
         # 6. Evaluate
         metrics = self._evaluate_results(experiment)
         session.results.append(metrics)
 
         # 7. Approval gate for significant improvements
-        if metrics.improved and self.approval_gate.check_approval_needed(
-            metrics.improvement_pct, approval_threshold_pct
-        ):
-            await self._handle_approval_gate(session, experiment, metrics)
+        if self._needs_approval(metrics, approval_threshold_pct):
+            handling = self._handle_approval_gate(session, experiment, metrics)
+            await settle_if_cancelled(handling, self.store, experiment, metrics)
+
+    async def _review_hypothesis(
+        self, session: ExperimentSession, iteration: int, hypothesis: ResearchHypothesis
+    ) -> ResearchHypothesis | None:
+        """Pause for a review of *hypothesis*; None when the session was cancelled there."""
+        result = await self._pause_at_checkpoint(
+            session=session,
+            cp_type=ResearchCheckpointType.DRAFT_CONCLUSIONS,
+            context={
+                "iteration": iteration,
+                "hypothesis": hypothesis.to_dict(),
+                "description": "Review the hypothesis before running the experiment.",
+            },
+        )
+        if result.decision == CheckpointDecision.CANCELLED:
+            session.status = SessionStatus.CANCELLED
+            return None
+        if result.decision == CheckpointDecision.REDIRECT and result.redirect_instructions:
+            reviewed = f"[User override: {result.redirect_instructions}] {hypothesis.statement}"
+            hypothesis = dataclasses.replace(hypothesis, statement=reviewed)
+            # Update the hypothesis already appended to the session
+            session.hypotheses[-1] = hypothesis
+        return hypothesis
 
     # ------------------------------------------------------------------
     # Private: web search
@@ -901,21 +783,22 @@ class AutoResearchAgent(AsyncRedisClientMixin):
             tags=hypothesis.tags + [f"session:{session.id}"],
         )
 
-    async def _run_experiment(self, experiment: Experiment) -> Experiment:
-        """Delegate to ExperimentRunner (M1) and return the completed experiment.
+    def _needs_approval(self, outcome: Experiment | ImprovementMetrics, threshold_pct: float) -> bool:
+        """Whether a person must say yes to *outcome*; the runner holds exactly these."""
+        if outcome.improvement is None or outcome.improvement <= _PLATEAU_NO_IMPROVEMENT:
+            return False
+        return self.approval_gate.check_approval_needed(outcome.improvement_pct, threshold_pct)
 
-        Args:
-            experiment: Experiment to execute.
-
-        Returns:
-            Experiment with result populated.
-        """
+    async def _run_experiment(self, experiment: Experiment, threshold_pct: float) -> Experiment:
+        """Run on the ExperimentRunner; a result that needs approval comes back held, not kept."""
         logger.info(
             "_run_experiment: launching experiment %s — hypothesis: %s",
             experiment.id,
             experiment.hypothesis[:80],
         )
-        return await self.runner.run_experiment(experiment)
+        return await self.runner.run_experiment(
+            experiment, hold_for_approval=lambda done: self._needs_approval(done, threshold_pct)
+        )
 
     # ------------------------------------------------------------------
     # Private: evaluation
@@ -979,35 +862,39 @@ class AutoResearchAgent(AsyncRedisClientMixin):
         experiment: Experiment,
         metrics: ImprovementMetrics,
     ) -> None:
-        """Request and await human approval for a significant improvement.
-
-        Does NOT block the loop indefinitely — uses the configured timeout in
-        ApprovalGate.wait_for_approval.  If timeout or rejection occurs, the
-        baseline is NOT updated (which the ExperimentRunner already handles).
-
-        Args:
-            session: Parent session.
-            experiment: Completed experiment with significant improvement.
-            metrics: Improvement metrics for the approval request.
-        """
+        """Ask for approval of a held experiment; kept, and the baseline moved, only on ``approved``."""
         details: Dict[str, Any] = {
             "topic": session.topic,
             "iteration": session.iterations_completed,
             "metrics": metrics.to_dict(),
             "hypothesis": (session.hypotheses[-1].to_dict() if session.hypotheses else {}),
         }
-        status_key = await self.approval_gate.request_approval(
-            session_id=session.id,
-            experiment_id=experiment.id,
-            details=details,
-        )
-        logger.info(
-            "_handle_approval_gate: significant improvement %.2f%% — awaiting approval at %s",
-            metrics.improvement_pct,
-            status_key,
-        )
+        try:
+            approval = await self.approval_gate.request_approval(
+                session_id=session.id,
+                experiment_id=experiment.id,
+                details=details,
+            )
+        except Exception:
+            logger.exception("Could not file experiment %s for approval; it is not approved", experiment.id)
+            await settle_held_experiment(self.store, experiment, metrics, approved=False)
+            return
+        logger.info("_handle_approval_gate: improvement %.2f%% — awaiting approval", metrics.improvement_pct)
+        await self._notify_approval_needed(session, experiment, metrics)
 
-        # Dispatch notification for approval_needed event
+        decision = await self.approval_gate.wait_for_approval(approval)
+        if decision != "approved":
+            logger.info(
+                "_handle_approval_gate: experiment %s not approved (decision=%s) — skipping",
+                experiment.id,
+                decision,
+            )
+        await asyncio.shield(settle_held_experiment(self.store, experiment, metrics, decision == "approved"))
+
+    async def _notify_approval_needed(
+        self, session: ExperimentSession, experiment: Experiment, metrics: ImprovementMetrics
+    ) -> None:
+        """Send the ``approval_needed`` notification; a failure is logged, never raised."""
         try:
             from services.notification_service import (
                 NotificationEvent,
@@ -1031,19 +918,6 @@ class AutoResearchAgent(AsyncRedisClientMixin):
             logger.exception(
                 "Failed to send approval notification for experiment %s",
                 experiment.id,
-            )
-
-        # Non-blocking poll with short timeout so we don't freeze the loop
-        decision = await self.approval_gate.wait_for_approval(
-            session_id=session.id,
-            experiment_id=experiment.id,
-            timeout=60.0,
-        )
-        if decision != "approved":
-            logger.info(
-                "_handle_approval_gate: experiment %s not approved (decision=%s) — skipping",
-                experiment.id,
-                decision,
             )
 
     # ------------------------------------------------------------------

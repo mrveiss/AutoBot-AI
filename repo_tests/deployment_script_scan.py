@@ -19,6 +19,8 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from tools.lint._scan_helpers import tracked_shell_scripts
+
 REPO_ROOT = repo_root()
 SCRIPT_DIR = REPO_ROOT / "autobot-infrastructure" / "shared" / "scripts"
 
@@ -57,7 +59,8 @@ _INDIRECTION = re.compile(r"^\$\{?\w+\}?$")
 
 def shell_scripts() -> list[Path]:
     """Every deployment shell script, in a stable order."""
-    return sorted(p for p in SCRIPT_DIR.rglob("*.sh"))
+    prefix = SCRIPT_DIR.relative_to(REPO_ROOT).as_posix() + "/"
+    return sorted(REPO_ROOT / rel for rel in tracked_shell_scripts(REPO_ROOT) if rel.startswith(prefix))
 
 
 def python_programs(text: str) -> list[str]:
