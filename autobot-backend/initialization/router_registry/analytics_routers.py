@@ -159,32 +159,8 @@ ANALYTICS_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["analytics-maintenance", "analytics", "bi"],
         "analytics_maintenance",
     ),
-    # Issue #4252: Registered analytics routers (previously flagged as unregistered)
-    # analytics_code is mounted by api.analytics via include_router (#22364), not here or in feature_routers.py
-    (
-        "api.analytics_agents",
-        "/analytics/agents",
-        ["analytics", "agents"],
-        "analytics_agents",
-    ),
-    (
-        "api.analytics_behavior",
-        "/analytics/behavior",
-        ["analytics", "behavior"],
-        "analytics_behavior",
-    ),
-    (
-        "api.analytics_cost",
-        "/analytics/cost",
-        ["analytics", "cost"],
-        "analytics_cost",
-    ),
-    (
-        "api.analytics_export",
-        "/analytics/export",
-        ["analytics", "export"],
-        "analytics_export",
-    ),
+    # analytics_code, _agents, _behavior, _cost and _export are mounted by api.analytics via include_router
+    # (#22364, #24382), not here or in feature_routers.py: a second mount serves each route twice.
 ]
 
 

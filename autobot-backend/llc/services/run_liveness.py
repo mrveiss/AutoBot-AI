@@ -15,9 +15,10 @@ The sweep depends on this leaf and on ``run_status``'s callers, never the revers
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 
 from autobot_shared.env_utils import env_int
+from llc.models.enums import LLCRunStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
 
 # The default when LLC_RUN_STALL_TIMEOUT_SECONDS is unset. Six hours is longer than
@@ -46,11 +47,13 @@ def stall_cutoff(now: datetime | None = None) -> datetime:
 
 
 def run_age_anchor(entity=LLCHeartbeatRun):  # noqa: ANN001,ANN201 - an ORM entity or alias
-    """How old a run is: ``started_at``, else ``created_at`` for one never picked up.
+    """How old a run is: ``started_at``, else ``created_at``; one that is ``queued`` counts from its last change.
 
-    One definition for the sweep and ``run_status``'s busy check (#19582 review).
+    A rate-limited run that is queued again keeps the ``started_at`` of its first attempt, so that time does not say how
+    long it has been waiting (#24484). One definition for the sweep and ``run_status``'s busy check (#19582 review).
     """
-    return func.coalesce(entity.started_at, entity.created_at)
+    waiting_since = (entity.status == LLCRunStatus.QUEUED.value, entity.updated_at)
+    return case(waiting_since, else_=func.coalesce(entity.started_at, entity.created_at))
 
 
 __all__ = ["DEFAULT_STALL_TIMEOUT_SECONDS", "run_age_anchor", "stall_cutoff", "stall_timeout_seconds"]

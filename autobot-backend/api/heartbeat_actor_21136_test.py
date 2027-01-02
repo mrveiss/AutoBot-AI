@@ -26,6 +26,7 @@ def _state(status, paused_by=None):
         agent_id="a1",
         status=status.value,
         paused_by=paused_by,
+        pre_pause_status=None,
         control_id=None,  # the row's last control (#21376); every control reads it to restore only its own change
         paused_reason=None,
         paused_at=None,

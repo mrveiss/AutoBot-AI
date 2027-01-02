@@ -5766,6 +5766,16 @@
       "empty": "Aucun enregistrement pour l’instant.",
       "emptyHint": "Téléversez un fichier audio ou vidéo pour commencer la transcription.",
       "viewTranscript": "Voir la transcription",
+      "progress": {
+        "label": "Progression du traitement",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Lecture de l’audio",
+          "separating": "Séparation des intervenants",
+          "transcribing": "Transcription en cours",
+          "saving": "Enregistrement du résultat"
+        }
+      },
       "status": {
         "pending": "En attente",
         "processing": "En cours",
