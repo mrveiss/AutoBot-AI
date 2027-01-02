@@ -51,6 +51,7 @@ from ..models.enums import (
 from ..models.label import LLCWorkItemLabel
 from ..models.work_item import LLCWorkItem, LLCWorkItemComment
 from .actor import ActivityRecordError, audit, resolve_actor, resolve_actor_as
+from .agent_reference import held_by
 from .base import LLCServiceBase
 from .commit_publish import run_after_commit
 from .company_os.errors import CompanyOsError, CompanyOsNotFound
@@ -89,8 +90,7 @@ from .work_item_reopen import record_reopen
 
 logger = logging.getLogger(__name__)
 
-# References to fire-and-forget background tasks so the GC cannot collect them before they complete;
-# each task removes itself via add_done_callback.  (GH#9532)
+# Fire-and-forget tasks, referenced so the GC cannot collect them early; each removes itself when done (GH#9532).
 _bg_tasks: set = set()
 
 _CHECKOUT_TTL = 1800  # seconds
@@ -454,7 +454,7 @@ class WorkItemService(LLCServiceBase):
 
         if holder := other_checkout_holder(item, agent_id):
             await drop_fence(redis, redis_key, fence_value, acquired)
-            raise CheckoutConflict(f"Work item {work_item_id} already checked out by {holder}")
+            raise CheckoutConflict(await held_by(session, company_id, work_item_id, "already checked out", holder))
 
         stamp_agent_checkout(item, agent_id, run_id, work_intent)
         if redis is not None and not acquired:  # same agent again: the fence names THIS generation
@@ -535,7 +535,7 @@ class WorkItemService(LLCServiceBase):
         # Row lock is the authority (the fence may have expired): a live agent checkout is never overwritten.
         if holder := claim_conflict_holder(item, user_id):
             await drop_fence(redis, redis_key, redis_value, acquired)  # only a fence THIS call took
-            raise CheckoutConflict(f"Work item {work_item_id} is already claimed by {holder}")
+            raise CheckoutConflict(await held_by(session, company_id, work_item_id, "is already claimed", holder))
 
         item.assignee_user_id = uuid.UUID(user_id)
         item.assignee_agent_id = None

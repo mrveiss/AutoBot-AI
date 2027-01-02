@@ -25,6 +25,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from ..exceptions import PublicMessageMixin
 from ..models.enums import ActivityEventType, LLCAgentStatus
 from .activity_log import LLCActivityLogService
+from .agent_reference import agent_reference
 from .capability_index import remove_after_commit
 from .company import CompanyNotFoundError
 from .controls_errors import (  # noqa: F401 -- re-exported
@@ -173,7 +174,7 @@ class ControlsService(HeartbeatControlsMixin):
                 )
             row = await self._require_agent_row(session, company_id, agent_id)
         if row["status"] != LLCAgentStatus.PAUSED.value:
-            raise AgentNotPausableError(agent_id, row["status"])
+            raise AgentNotPausableError(await agent_reference(session, company_id, agent_id), row["status"])
         return await self._repeat_pause(session, company_id, agent_id, row, actor_user_id, reason, actor_type)
 
     async def _repeat_pause(
@@ -224,7 +225,7 @@ class ControlsService(HeartbeatControlsMixin):
 
         if not await self._resume_row(session, company_id, agent_id, restore_status):
             stopped = await self._require_agent_row(session, company_id, agent_id)
-            raise AgentNotResumableError(agent_id, stopped["status"])
+            raise AgentNotResumableError(await agent_reference(session, company_id, agent_id), stopped["status"])
 
         await self._activity_log.record(
             session=session,

@@ -80,7 +80,7 @@ def _agent_row(node: AgentOrgNode, run: Any) -> Dict[str, Any]:
         "org_role": node.org_role,
         # #16950: the bound this role runs under, and what its adapter cannot enforce.
         "role_bound": describe_role_bound(node.org_role, node.adapter_type),
-        "title": node.title,
+        "title": node.title or node.org_role,  # the org chart's fallback, so labels match
         "adapter_type": node.adapter_type or "",
         "can_run": reason is None,
         "cannot_run_reason": reason,

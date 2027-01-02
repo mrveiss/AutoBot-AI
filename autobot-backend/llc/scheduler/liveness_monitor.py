@@ -43,6 +43,7 @@ from ..models.work_item import LLCWorkItem
 from ..services.accessors import get_work_item_service
 from ..services.activity_log import LLCActivityLogService
 from ..services.actor import audit
+from ..services.agent_reference import agent_reference
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ..services.work_item_hierarchy import HierarchyViolation, parent_if_allowed
 from ..services.work_item_references import own_goal_or_none
@@ -190,9 +191,10 @@ class LivenessMonitor(PollLoopScheduler):
         released_items: Sequence[LLCWorkItem] = (),
     ) -> None:
         identifier = work_item.identifier if work_item else run_id_label(str(run.id))
-        title = f"Recovery: agent {agent_id} timed out on {identifier}"
+        named = await agent_reference(session, company_id, agent_id)
+        title = f"Recovery: agent {named} timed out on {identifier}"
         description = (
-            f"Automatic recovery item. Run {run.id} for agent {agent_id} "
+            f"Automatic recovery item. Run {run.id} for agent {named} "
             f"exceeded the liveness timeout and was marked {LLCRunStatus.TIMEOUT.value}. "
             f"{_released_sentence(released_items or ([work_item] if work_item else []))}"
             f"Investigate and unblock manually."

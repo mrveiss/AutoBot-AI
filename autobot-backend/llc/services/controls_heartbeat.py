@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.agent_org import AgentOrgNode
 
 from ..models.enums import UNDISPATCHABLE_AGENT_STATUSES, LLCAgentStatus
+from .agent_reference import agent_reference
 from .company import CompanyService
 from .controls_errors import AgentNotFoundError, AgentNotSchedulableError
 from .heartbeat_activity import record_heartbeat_set
@@ -60,7 +61,7 @@ class HeartbeatControlsMixin:
         if row is None:
             raise AgentNotFoundError(agent_id)
         if enabled and row["status"] in NEVER_SCHEDULED_STATUSES:
-            raise AgentNotSchedulableError(agent_id, row["status"])
+            raise AgentNotSchedulableError(await agent_reference(session, company_id, agent_id), row["status"])
 
         cron = row["heartbeat_cron"] or (default_cron if enabled else None)
         await session.execute(

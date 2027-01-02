@@ -34,6 +34,7 @@ from ..models.budget import TOKEN_LIMIT_MAX, TOKEN_LIMIT_MIN, LLCAgentBudget
 from ..models.enums import ActivityEventType, ApprovalStatus, ApprovalType
 from .activity_log import LLCActivityLogService
 from .agent_hire_service import HirePayload, insert_hired_agent, schedule_hired_agent
+from .agent_reference import agent_reference
 from .authz import require_four_eyes
 
 logger = get_logger(__name__)
@@ -157,7 +158,8 @@ async def _budget_override_approved(session: AsyncSession, approval: Approval, d
         )
     ).scalar_one_or_none()
     if row is None:
-        raise ApprovalHookError(f"agent {ask.agent_id!r} has no budget in this company")
+        who = await agent_reference(session, approval.company_id, ask.agent_id)
+        raise ApprovalHookError(f"agent {who} has no budget in this company")
     _check_override_applies(row, ask)
     before = {
         "budget_mode": str(row.budget_mode),

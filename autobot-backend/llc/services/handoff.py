@@ -25,6 +25,7 @@ from ..models.enums import ActivityEventType, AssigneeType, WorkItemStatus, Work
 from ..models.work_item import LLCWorkItem
 from .accessors import get_review_gate_service, get_work_item_service
 from .actor import audit
+from .agent_reference import agent_reference
 from .base import LLCServiceBase
 from .commit_publish import publish_after_commit, run_after_commit
 from .company_os.errors import CompanyOsNotFound
@@ -44,10 +45,7 @@ _LLC_H2A_BRIEF_CACHE_TTL = env_int("AUTOBOT_LLC_H2A_BRIEF_CACHE_TTL", 86400)
 
 
 class HandoffNotAuthorized(PublicMessageMixin, Exception):
-    """Raised when the human does not hold the item.
-
-    Public: the holder named in the message is a member of the caller's own company.
-    """
+    """Raised when the human does not hold the item. Public: the holder named is a member of the caller's company."""
 
 
 class HandoffNotAllowed(PublicMessageMixin, Exception):
@@ -194,7 +192,8 @@ class HandoffService(PersonReviewHandoff, LLCServiceBase):
         if item is None:
             raise CompanyOsNotFound(f"Work item {work_item_id} not found")
         if item.assignee_agent_id is None or str(item.assignee_agent_id) != agent_id:
-            raise HandoffNotAllowed(f"Agent {agent_id} does not hold checkout for work item {work_item_id}")
+            who = await agent_reference(session, company_id, agent_id)
+            raise HandoffNotAllowed(f"Agent {who} does not hold checkout for work item {work_item_id}")
         return item
 
     @staticmethod
