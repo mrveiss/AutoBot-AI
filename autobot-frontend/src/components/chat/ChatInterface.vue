@@ -276,8 +276,6 @@ import { useOverseerAgent } from '@/composables/useOverseerAgent'
 import { useEventBus } from '@/composables/useEventBus'
 import batchApiService from '@/services/BatchApiService'
 // MIGRATED: Using AppConfig.js for better configuration management
-import appConfig from '@/config/AppConfig.js'
-import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('ChatInterface')
@@ -299,7 +297,6 @@ import WorkflowProgressWidget from '@/components/workflow/WorkflowProgressWidget
 import VoiceConversationOverlay from './VoiceConversationOverlay.vue'
 import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { approvalErrorMessage } from '@/utils/approvalResult'
 import type { WireRiskLevel } from '@/utils/riskLevel'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
@@ -494,7 +491,7 @@ function toggleVoiceConversation(): void {
 
 // Toast notifications
 const { showToast } = useNotificationBus()
-const { postComment } = useCommandPermissions()
+const { denyWithComment, postComment } = useCommandPermissions()
 const notify = (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
   showToast(message, type, type === 'error' ? 0 : type === 'warning' ? 6000 : 4000)
 }
@@ -899,19 +896,7 @@ const onCommandCommented = async ({ comment }: { command: string; comment: strin
   const chatId = store.currentSessionId
   try {
     if (pendingCommand.value.terminalSessionId) {
-      const approvalUrl = await appConfig.getApiUrl(
-        `${getApiBase()}/agent-terminal/sessions/${pendingCommand.value.terminalSessionId}/approve`
-      )
-
-      const response = await fetchWithAuth(approvalUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          approved: false,  // Deny the command; the server records the signed-in caller (#17052)
-          comment  // the person's alternative suggestion
-        })
-      })
-
+      const response = await denyWithComment(pendingCommand.value.terminalSessionId, comment)
       if (response.status === 409) notify(t('chat.interface.alreadyDecided'), 'info') // #19951
       else {
         if (!response.ok) throw new Error(`Server returned ${response.status}`)
