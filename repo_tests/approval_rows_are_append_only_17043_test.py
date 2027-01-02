@@ -81,6 +81,8 @@ NOT_APPROVAL_ROWS = {
     (_EXECUTOR, "handle_plan_approval_response", "status"): 3,
     # a private attribute that is never persisted (the verified decider)
     ("autobot-backend/services/approval_execution.py", "set_verified_decider", "setattr"): 1,
+    # an unmapped attribute, never stored (the handler's word that its action did not complete)
+    ("autobot-backend/services/approval_execution.py", "note_not_done", "setattr"): 1,
 }
 
 #: Targets whose model is chosen at run time, read and found not to reach an approval table.
