@@ -15,7 +15,6 @@
  *    driven here; the section and the export read `useDeclarationPages`, whose own
  *    spec covers them.
  */
-import { dirname, resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 
