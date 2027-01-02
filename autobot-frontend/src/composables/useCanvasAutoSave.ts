@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, getCurrentScope, onScopeDispose } from 'vue'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { useCanvasStore } from '@/stores/useCanvasStore'
 import { useDebounce } from '@/composables/useDebounce'
@@ -10,6 +10,9 @@ import { coalescedRead } from '@/utils/coalescedRead'
 import { CANVAS_AUTOSAVE_DEBOUNCE_MS } from '@/constants/canvas'
 import { createLogger } from '@/utils/debugUtils'
 import type { AutoSaveStatus, CanvasCell } from '@/types/canvas'
+
+/** The longest an unsaved edit waits: updates that keep arriving restart the debounce, not this. */
+export const CANVAS_AUTOSAVE_MAX_WAIT_MS = 5000
 
 const logger = createLogger('useCanvasAutoSave')
 const formatClockMinutes = createDateFormatter({ kind: 'time', intl: { hour: '2-digit', minute: '2-digit' } })
@@ -55,6 +58,20 @@ export function useCanvasAutoSave(
   watch(debounced, (text) => {
     if (text) retry()
   })
+
+  let overdue: ReturnType<typeof setTimeout> | undefined
+  function stopWaiting() {
+    clearTimeout(overdue)
+    overdue = undefined
+  }
+  watch(pending, (text) => {
+    if (!text) return stopWaiting()
+    overdue ??= setTimeout(() => {
+      overdue = undefined
+      retry()
+    }, CANVAS_AUTOSAVE_MAX_WAIT_MS)
+  })
+  if (getCurrentScope()) onScopeDispose(stopWaiting)
 
   function loadFromLocalStorage(canvasId: string) {
     const raw = localStorage.getItem(`canvas:${canvasId}`)

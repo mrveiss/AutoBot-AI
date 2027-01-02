@@ -918,7 +918,7 @@ the event to its own clients at once, without an `event_id`, and the other proce
 again until Redis takes it, and is lost if the publishing process stops first. A client that resumes
 while more events arrive than can be handed over at once is sent `resync` with reason
 `resume_overflow`. Workflow reads and controls still answer only on the process that holds the workflow
-(#19806).
+(#20710).
 
 **Followed MCP resources (#24551).** The subscribe route of a filesystem, git or knowledge resource
 answers with its channel, `mcp:resource:{hash}` (`services/mcp_resource_channels.py`). Who may

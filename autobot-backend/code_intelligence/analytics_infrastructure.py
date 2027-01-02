@@ -32,6 +32,7 @@ from typing import Any, Dict, List
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.slug import sanitize_token
 from code_intelligence.similarity_thresholds import SIMILARITY_LOW, SIMILARITY_MEDIUM
 from knowledge.index_embedding_space import CollectionEmbeddingSpace
@@ -171,8 +172,9 @@ class AnalyticsInfrastructureMixin(CollectionEmbeddingSpace):
         self._redis_client = None
         self._embedding_cache = None
 
-        # Thread-safe initialization lock
+        # Lock for the embedding cache; concurrent first uses of a client share one setup
         self._infra_lock = asyncio.Lock()
+        self._setup_flight: SingleFlight[str, None] = SingleFlight()
 
         # Metrics tracking
         self._metrics = InfrastructureMetrics()
@@ -180,45 +182,42 @@ class AnalyticsInfrastructureMixin(CollectionEmbeddingSpace):
     async def _get_chromadb_collection(self):
         """Get or create ChromaDB collection for vector storage."""
         if self._chromadb_collection is None:
-            async with self._infra_lock:
-                if self._chromadb_collection is None:
-                    try:
-                        from knowledge.backends import get_async_default_client
-
-                        self._chromadb_client = await get_async_default_client()
-                        self._chromadb_collection = await self._chromadb_client.get_or_create_collection(
-                            name=self._collection_name,
-                            metadata={
-                                "description": f"Vectors for {self._collection_name}",
-                                "hnsw:space": "cosine",
-                                "hnsw:construction_ef": 200,
-                                "hnsw:search_ef": 100,
-                                "hnsw:M": 24,
-                            },
-                        )
-                        logger.info(
-                            "ChromaDB collection '%s' initialized",
-                            self._collection_name,
-                        )
-                    except Exception as e:
-                        logger.error("Failed to initialize ChromaDB: %s", e)
-                        self._metrics.add_error(f"ChromaDB init failed: {e}")
-                        self._chromadb_collection = None
+            await self._setup_flight.run("chroma", self._open_chromadb_collection)
         return self._chromadb_collection
+
+    async def _open_chromadb_collection(self) -> None:
+        try:
+            from knowledge.backends import get_async_default_client
+
+            self._chromadb_client = await get_async_default_client()
+            self._chromadb_collection = await self._chromadb_client.get_or_create_collection(
+                name=self._collection_name,
+                metadata={
+                    "description": f"Vectors for {self._collection_name}",
+                    "hnsw:space": "cosine",
+                    "hnsw:construction_ef": 200,
+                    "hnsw:search_ef": 100,
+                    "hnsw:M": 24,
+                },
+            )
+            logger.info("ChromaDB collection '%s' initialized", self._collection_name)
+        except Exception as e:
+            logger.error("Failed to initialize ChromaDB: %s", e)
+            self._metrics.add_error(f"ChromaDB init failed: {e}")
 
     async def _get_redis_client(self):
         """Get Redis client for caching."""
         if self._redis_client is None and self._use_cache:
-            async with self._infra_lock:
-                if self._redis_client is None:
-                    try:
-                        self._redis_client = await get_async_redis_client(database=self._redis_database)
-                        logger.info("Redis client initialized for '%s'", self._redis_database)
-                    except Exception as e:
-                        logger.warning("Redis not available for caching: %s", e)
-                        self._metrics.add_error(f"Redis init failed: {e}")
-                        self._redis_client = None
+            await self._setup_flight.run("redis", self._open_redis_client)
         return self._redis_client
+
+    async def _open_redis_client(self) -> None:
+        try:
+            self._redis_client = await get_async_redis_client(database=self._redis_database)
+            logger.info("Redis client initialized for '%s'", self._redis_database)
+        except Exception as e:
+            logger.warning("Redis not available for caching: %s", e)
+            self._metrics.add_error(f"Redis init failed: {e}")
 
     async def _get_embedding_cache(self):
         """Get embedding cache with thread-safe lazy initialization."""

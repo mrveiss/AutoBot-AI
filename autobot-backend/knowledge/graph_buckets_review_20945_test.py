@@ -10,9 +10,11 @@ import pytest
 from fastapi import HTTPException
 
 from api.knowledge_graph_facts import visible_facts_page
+from knowledge.graph_bucket_visibility import _may_read_source
 from knowledge.graph_buckets import build_bucket_sections, section_for
 from knowledge.graph_limits import SCAN_BATCH
 from knowledge.root_read import AdminReadLedger
+from module_connections import connections
 from tests.fixtures.graph_buckets_fakes_20945 import (
     ALICE,
     TENANT_A,
@@ -250,3 +252,10 @@ async def test_no_next_page_is_promised_for_facts_only_another_owner_holds(monke
     assert len(exact.facts) == 3 and exact.cursor is None, "a page filled by the last readable fact ends the listing"
     seen = await _walk_by_cursor(kb, 2)
     assert seen == ["mine0", "mine1", "mine2"], "no item of another owner on any page"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [False, True])
+async def test_an_authorizer_that_answers_instead_of_returning_nothing_grants_no_source(answer):
+    with patch.object(connections, "provider", return_value=AsyncMock(return_value=answer)):
+        assert await _may_read_source("source", viewer()) is False

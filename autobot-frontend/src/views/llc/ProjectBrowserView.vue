@@ -1158,12 +1158,9 @@ onMounted(async () => {
 .action-link {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
-  text-decoration: none;
-}
-
-.action-link:hover {
+  color: var(--text-link);
   text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 .create-form {
@@ -1247,13 +1244,15 @@ onMounted(async () => {
 
 .repo-link {
   font-size: 0.8125rem;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
-  text-decoration: none;
+  color: var(--text-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
   word-break: break-all;
 }
 
+.action-link:hover,
 .repo-link:hover {
-  text-decoration: underline;
+  color: var(--text-link-hover);
 }
 
 .repo-path {

@@ -1,0 +1,24 @@
+{
+  "name": "codebase_analytics",
+  "version": "1.0.0",
+  "display_name": "Codebase Analytics",
+  "description": "Indexes codebases and answers who may read a code source.",
+  "author": "mrveiss",
+  "level": "module",
+  "extends": "base",
+  "base_version": "1.0",
+  "provides": {
+    "knowledge.source_access": {
+      "target": "api.codebase_analytics.endpoints.shared:authorize_source_access",
+      "contract": "1.0"
+    },
+    "knowledge.graph_code_count": {
+      "target": "api.codebase_analytics.knowledge_graph_nodes:codebase_count_for_graph",
+      "contract": "1.0"
+    },
+    "knowledge.graph_code_nodes": {
+      "target": "api.codebase_analytics.knowledge_graph_nodes:codebase_nodes_for_graph",
+      "contract": "1.0"
+    }
+  }
+}

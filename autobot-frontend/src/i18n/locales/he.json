@@ -1109,6 +1109,8 @@
   },
   "voice": {
     "confirmDeleteVoiceTitle": "מחיקת פרופיל קול",
+    "voiceNotOffered": "הקול הזה אינו זמין לך, לכן נעשה שימוש בקול ברירת המחדל.",
+    "speechNotPermitted": "לחשבון שלך אין הרשאה להשתמש בדיבור.",
     "tapToEnableAudio": "הקש בכל מקום כדי להפעיל את השמעת האודיו",
     "speech": {
       "url": "קישור",

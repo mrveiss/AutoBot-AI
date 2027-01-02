@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Tests for terminal completion service."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -63,3 +63,59 @@ class TestTerminalCompletionService:
                 result = await service._complete_paths("D", "/home/user")
                 assert "Desktop/" in result
                 assert "Documents/" in result
+
+
+_SPECIAL_WORDS = [
+    "it's",
+    'say"hi',
+    "a b",
+    "$HOME",
+    "$(true)",
+    "a;b",
+    "a`b`",
+    "first\nsecond",
+    "back\\slash",
+    "-n",
+]
+
+
+def _finished_process(stdout: bytes) -> MagicMock:
+    proc = MagicMock()
+    proc.communicate = AsyncMock(return_value=(stdout, b""))
+    proc.returncode = 0
+    return proc
+
+
+class TestCompletionArguments:
+    """The typed word is one argument of the completion process."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("word", _SPECIAL_WORDS)
+    @pytest.mark.parametrize("method", ["_complete_commands", "_complete_env_vars"])
+    async def test_special_characters_stay_in_one_argument(self, method, word) -> None:
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=_finished_process(b""))) as start:
+            await getattr(TerminalCompletionService(), method)(word, {"PATH": "/usr/bin"})
+
+        argv = start.call_args.args
+        assert argv[:4] == ("bash", "--norc", "--noprofile", "-c")
+        assert argv[5:] == ("bash", word)
+        assert '-- "$1"' in argv[4]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("word", _SPECIAL_WORDS)
+    async def test_path_with_special_characters_stays_in_one_argument(self, word) -> None:
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=_finished_process(b""))) as start:
+            await TerminalCompletionService()._complete_paths(word, "/home/user")
+
+        assert start.call_args.args[5:] == ("bash", word)
+        assert start.call_args.kwargs["cwd"] == "/home/user"
+        assert start.call_args.kwargs["start_new_session"] is True
+
+    @pytest.mark.asyncio
+    async def test_ordinary_word_completes(self) -> None:
+        process = _finished_process(b"echo\nenable\n")
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=process)):
+            result = await TerminalCompletionService().get_completions("e", 1, "/home/user", {"PATH": "/usr/bin"})
+
+        assert result.completions == ["echo", "enable"]
+        assert result.common_prefix == "e"

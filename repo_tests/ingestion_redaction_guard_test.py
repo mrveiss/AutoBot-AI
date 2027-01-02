@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Three historical ingestion paths still call the redactor (#13708 review, #16985).
+"""Three historical ingestion paths still reach the redactor (#13708 review, #16985).
 
 **This guard is not the coverage argument, and its list is not the set of ingestion
 entry points.** Read `_AUTHORITATIVE_GUARDS` below before drawing any conclusion
@@ -15,13 +15,13 @@ transitive connector subclass and every durable-store write rather than naming p
 A connector added tomorrow is covered without anyone editing a list.
 
 What remains here is narrower and deliberately so: the three specific paths that
-#13708's review found unguarded and #16895 fixed. Verifying they *still* call the
-redactor directly is a second layer under the chokepoint, not a statement about
-completeness.
+#13708's review found unguarded and #16895 fixed. Verifying they *still* reach the
+redactor, through the one function each hands its text to, is a second layer under
+the chokepoint, not a statement about completeness.
 
 ## Why this docstring exists
 
-The three-entry list is correct and was never wrong. But under the chokepoint design
+The short list is correct and was never wrong. But under the chokepoint design
 it became **misleading by understatement**: a reader who found this file first would
 conclude coverage was three entry points when the real coverage is every write path
 (#16985's remaining criterion). That is the mirror image of the usual defect -- a
@@ -64,23 +64,28 @@ import pytest
 
 from tools.lint import _parse_cache as parse_cache
 
-#: The three paths #13708's review found unguarded and #16895 fixed. NOT the set of
+#: Where the three paths #13708's review found unguarded (fixed by #16895) redact today. NOT the set of
 #: ingestion entry points -- see the module docstring. Named for what it is so the
 #: next reader cannot mistake its length for a coverage number.
 _HISTORICAL_ENTRY_POINTS = [
-    ("knowledge.connectors.gdrive", "GoogleDriveConnector.fetch_content"),
-    ("knowledge.connectors.onedrive", "OneDriveConnector.fetch_content"),
+    # #24245: the Google Drive and OneDrive ``fetch_content`` share the step that redacts their text.
+    ("knowledge.connectors.drive_base", "DriveConnector._with_header"),
     # #19713: the upload route's redaction moved into the shared function both upload routes call, so the
     # redacting entry point is that function; the routes are checked to still reach it (below).
     ("api.knowledge", "ingest_uploaded_document"),
 ]
 
+_DRIVE_TEXT = ("knowledge.connectors.drive_base", "DriveConnector._with_header")
+_UPLOAD = ("api.knowledge", "ingest_uploaded_document")
+
 #: Entry points that hand their content to a registered redacting entry point instead of calling the
-#: redactor themselves: (module, function, the function it must call). Redaction is proven at the
-#: delegate by the list above; this proves the route still goes through it (#19713).
+#: redactor themselves: (module, function, the call as it is written, the entry point it reaches). Redaction
+#: is proven at the delegate by the list above; this proves the path still goes through it (#19713).
 _DELEGATING_ENTRY_POINTS = [
-    ("api.knowledge", "upload_file_to_knowledge", "ingest_uploaded_document"),
-    ("api.knowledge_chunked_upload", "_hand_to_document", "ingest_uploaded_document"),
+    ("knowledge.connectors.gdrive", "GoogleDriveConnector.fetch_content", "self._with_header", _DRIVE_TEXT),
+    ("knowledge.connectors.onedrive", "OneDriveConnector.fetch_content", "self._with_header", _DRIVE_TEXT),
+    ("api.knowledge", "upload_file_to_knowledge", "ingest_uploaded_document", _UPLOAD),
+    ("api.knowledge_chunked_upload", "_hand_to_document", "ingest_uploaded_document", _UPLOAD),
 ]
 
 #: The guards that actually establish coverage, and the test in each that does the
@@ -189,10 +194,19 @@ def _calls_redact_content(source: str, *, function_name: str | None = None) -> b
     )
 
 
+def _called_as(func: ast.expr) -> str | None:
+    """``name`` or ``self.name`` as a call writes it; None for any other callee."""
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "self":
+        return f"self.{func.attr}"
+    return None
+
+
 def _calls_function(source: str, name: str) -> bool:
     """True if *source* actually calls ``name(...)`` (ast, so a comment or docstring mention does not count)."""
     return any(
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+        isinstance(node, ast.Call) and _called_as(node.func) == name
         for node in ast.walk(parse_cache.parse(textwrap.dedent(source)))
     )
 
@@ -220,20 +234,25 @@ def test_historical_entry_point_still_redacts_credentials(module_path: str, qual
 
 
 @pytest.mark.parametrize(
-    "module_path,qualname,delegate",
+    "module_path,qualname,call,delegate",
     _DELEGATING_ENTRY_POINTS,
-    ids=[f"{m}.{q}" for m, q, _ in _DELEGATING_ENTRY_POINTS],
+    ids=[f"{m}.{q}" for m, q, _, _ in _DELEGATING_ENTRY_POINTS],
 )
 def test_a_delegating_entry_point_still_reaches_its_redacting_delegate(
-    module_path: str, qualname: str, delegate: str
+    module_path: str, qualname: str, call: str, delegate: tuple[str, str]
 ) -> None:
-    assert any(
-        d == delegate for m, d in _HISTORICAL_ENTRY_POINTS if m == "api.knowledge"
+    assert (
+        delegate in _HISTORICAL_ENTRY_POINTS
     ), f"{delegate} is not a registered redacting entry point, so delegating to it proves nothing"
+    if call.startswith("self."):  # the method the class really has, so an override cannot stand in unchecked
+        owner = _resolve(module_path, qualname.rsplit(".", 1)[0])
+        assert getattr(owner, call.removeprefix("self.")) is _resolve(
+            *delegate
+        ), f"{module_path}.{qualname} calls a {call} that is not {delegate}"
     source = inspect.getsource(_resolve(module_path, qualname))
-    assert _calls_function(source, delegate), (
-        f"{module_path}.{qualname} no longer calls {delegate}(...), which is where its content is redacted -- "
-        "a credential in an upload would reach the indexer/embedder unmasked (#13708)."
+    assert _calls_function(source, call), (
+        f"{module_path}.{qualname} no longer calls {call}(...), which is where its content is redacted -- "
+        "a credential in it would reach the indexer/embedder unmasked (#13708)."
     )
 
 
@@ -252,9 +271,12 @@ def test_negative_control_a_route_that_stops_delegating_is_caught() -> None:
     assert _calls_function(inspect.getsource(_route_that_delegates), "ingest_uploaded_document")
 
 
-def test_negative_control_a_delegate_that_loses_its_redaction_is_caught() -> None:
-    """The delegate keeps its own check: ingest_uploaded_document without redact_content(...) fails the scan."""
-    source = inspect.getsource(_resolve("api.knowledge", "ingest_uploaded_document"))
+@pytest.mark.parametrize(
+    "module_path,qualname", _HISTORICAL_ENTRY_POINTS, ids=[f"{m}.{q}" for m, q in _HISTORICAL_ENTRY_POINTS]
+)
+def test_negative_control_a_delegate_that_loses_its_redaction_is_caught(module_path: str, qualname: str) -> None:
+    """Each delegate keeps its own check: without its redact_content(...) it fails the scan."""
+    source = inspect.getsource(_resolve(module_path, qualname))
     assert _calls_redact_content(source)
     stripped = source.replace("redact_content(", "str(")
     assert not _calls_redact_content(stripped), "removing the call must be visible to the guard"

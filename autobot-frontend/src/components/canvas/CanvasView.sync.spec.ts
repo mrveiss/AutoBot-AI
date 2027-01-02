@@ -18,6 +18,7 @@ import CanvasView from './CanvasView.vue'
 import CanvasPanel from './CanvasPanel.vue'
 import { useCanvasStore } from '@/stores/useCanvasStore'
 import { CANVAS_AUTOSAVE_DEBOUNCE_MS } from '@/constants/canvas'
+import { CANVAS_AUTOSAVE_MAX_WAIT_MS } from '@/composables/useCanvasAutoSave'
 
 const cell = { id: 'a1', position: 4, type: 'text', content: 'held', state: 'committed', owner: 'user', version: 1, created_at: 'x', updated_at: 'y' }
 const reply = { canvas: { id: 'cv-1', title: 'T', undo_cursor: 0, updated_at: 'y' }, cells: [cell] }
@@ -117,6 +118,23 @@ describe('CanvasView autosave', () => {
       cells: [{ id: 'a1', position: 4, content: 'edited', type: 'text' }],
     })
     expect(useCanvasStore().isDirty).toBe(false)
+  })
+
+  it('saves an edit within the longest wait while agent updates keep coming', async () => {
+    api.get.mockResolvedValue(reply)
+    await open()
+    const store = useCanvasStore()
+
+    store.updateCellContent('a1', 'edited')
+    const step = CANVAS_AUTOSAVE_DEBOUNCE_MS / 2
+    for (let seq = 1; seq * step <= CANVAS_AUTOSAVE_MAX_WAIT_MS; seq++) {
+      store.upsertStreamCell({ cellId: 'agent-1', seq, content: `part ${seq}`, state: 'streaming', owner: 'agent' })
+      await vi.advanceTimersByTimeAsync(step)
+    }
+
+    expect(api.put).toHaveBeenCalledWith('/api/canvas/cv-1', {
+      cells: [{ id: 'a1', position: 4, content: 'edited', type: 'text' }],
+    })
   })
 
   it('creates a new cell once and takes the id the server gave it', async () => {

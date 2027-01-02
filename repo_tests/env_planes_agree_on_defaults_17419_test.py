@@ -27,6 +27,9 @@ from autobot_shared.env_registry import REGISTRY
 MIN_NAMES_COMPARED = 20
 #: Names bound across the SSOT classes on main when this guard landed (~430), less a wide margin.
 MIN_ALIASES_SCANNED = 300
+#: The SSOT default of these is the checkout or install root of the running host, so no declaration can state it:
+#: the registry says None ("unset") and the comparison leaves them out (#15719).
+HOST_DERIVED = frozenset({"AUTOBOT_BASE_DIR", "AUTOBOT_CODE_SOURCE"})
 
 
 def _normalized(value: Any) -> str:
@@ -44,7 +47,7 @@ def _ssot_defaults() -> dict[str, set[str]]:
     for cls in _settings_classes():
         plain = {name: field.default for name, field in cls.model_fields.items()}
         for field in cls.model_fields.values():
-            if not (field.alias or "").startswith("AUTOBOT_"):
+            if not (field.alias or "").startswith("AUTOBOT_") or field.alias in HOST_DERIVED:
                 continue
             default = field.default
             if field.default_factory:  # one that builds on the other fields' values gets their defaults (#19772)
@@ -68,6 +71,10 @@ def test_every_name_in_both_planes_has_one_default() -> None:
     compared = set(registry) & set(ssot)
     assert len(compared) >= MIN_NAMES_COMPARED, f"compared only {len(compared)} names"
     assert disagreements(registry, ssot) == {}
+
+
+def test_a_host_derived_name_is_declared_unset() -> None:
+    assert {name: REGISTRY[name].default for name in HOST_DERIVED} == dict.fromkeys(HOST_DERIVED)
 
 
 def test_a_different_value_is_caught_and_a_different_spelling_is_not() -> None:

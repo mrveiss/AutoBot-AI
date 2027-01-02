@@ -23,6 +23,7 @@ SCOPE = AgentScope(company_id=None, platform_admin=True)
 
 def _state(status, paused_by=None):
     return SimpleNamespace(
+        agent_id="a1",
         status=status.value,
         paused_by=paused_by,
         control_id=None,  # the row's last control (#21376); every control reads it to restore only its own change
