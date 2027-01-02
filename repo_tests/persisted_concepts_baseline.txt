@@ -726,9 +726,6 @@ redis manual_mcp:doc_index
 redis manual_mcp:man:*:*
 redis marketplace:catalog
 redis marketplace:installed:*
-redis mcp:token:by_secret:*
-redis mcp:token:id:*
-redis mcp:tokens:index
 redis mcp_approval_grant:spent:*
 redis mcp_bridge:enabled:*
 redis mcp_external_server:*
