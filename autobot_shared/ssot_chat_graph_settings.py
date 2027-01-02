@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from autobot_shared.llm_provider_names import current_provider_name
 from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.status_enums import LLMProvider
@@ -69,7 +70,7 @@ class ChatGraphSettings(BaseSettings):
         failing fast would stop an install that never needed the chat route's registry. The chat route's
         ``configured_provider()`` would raise on it before its try/except, so the typo is replaced by the default.
         """
-        name = str(value).strip().lower()
+        name = current_provider_name(str(value).strip().lower())
         if name in {p.value for p in LLMProvider}:
             return name
         allowed = ", ".join(sorted(p.value for p in LLMProvider))
