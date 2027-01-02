@@ -275,7 +275,6 @@ import { useOverseerAgent } from '@/composables/useOverseerAgent'
 // LiveEventManager (global channel), so useEventBus is the correct subscriber
 import { useEventBus } from '@/composables/useEventBus'
 import batchApiService from '@/services/BatchApiService'
-// MIGRATED: Using AppConfig.js for better configuration management
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('ChatInterface')
