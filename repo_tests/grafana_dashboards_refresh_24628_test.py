@@ -27,13 +27,24 @@ def _grafana_play() -> dict:
     return play
 
 
+def _sets_the_report(tasks: list[dict]) -> bool:
+    """Whether one of *tasks* assigns the line the summary shows, not merely mentions its name."""
+    return any("grafana_dashboards_report" in (task.get("ansible.builtin.set_fact") or {}) for task in tasks)
+
+
 def test_play_2d_ends_with_the_refresh_which_never_creates_and_is_rescued() -> None:
     last = _grafana_play()["tasks"][-1]
     assert includes_tasks_file([last], "grafana_dashboards")
     include, report = last["block"]
     assert include["vars"] == {"grafana_dashboards_create": False}
     assert include["ansible.builtin.include_role"]["apply"]["become"] is True
-    assert all("grafana_dashboards_report" in str(tasks) for tasks in (report, last["rescue"]))
+    assert _sets_the_report([report]) and _sets_the_report(last["rescue"])
+
+
+def test_only_an_assignment_counts_as_recording_the_report() -> None:
+    assert _sets_the_report([{"ansible.builtin.set_fact": {"grafana_dashboards_report": "a: not refreshed"}}])
+    assert not _sets_the_report([{"ansible.builtin.debug": {"msg": "grafana_dashboards_report not recorded"}}])
+    assert not _sets_the_report([{"ansible.builtin.set_fact": {"other": "grafana_dashboards_report"}}])
 
 
 def test_the_switch_of_the_role_keeps_the_updater_from_writing_dashboards() -> None:

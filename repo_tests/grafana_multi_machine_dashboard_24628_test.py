@@ -17,6 +17,8 @@ sys.path.insert(0, str(_REPO / "tools" / "lint"))
 from check_fleet_addressing_uncovered import private_address_lines  # noqa: E402
 
 _DASHBOARDS = _REPO / "autobot-infrastructure/shared/config/grafana/dashboards"
+# A selector body may hold ``${variable}``; the file is JSON, so a quote inside it is escaped.
+_SERVICE_SELECTOR = re.compile(r"autobot_service_\w+\{((?:\$\{[^}]*\}|[^{}])*)\}")
 _FILE = _DASHBOARDS / "autobot-multi-machine.json"
 
 
@@ -76,19 +78,23 @@ def test_the_datasource_is_the_one_the_other_dashboards_use(dashboard) -> None:
     assert (dashboard["uid"], dashboard["title"]) == ("autobot-multi-machine", "AutoBot Multi-Machine Infrastructure")
 
 
+def _wrong_service_selectors(text: str) -> list[str]:
+    """Selectors of an ``autobot_service_*`` metric by ``service``; the label is ``service_name``."""
+    return [body for body in _SERVICE_SELECTOR.findall(text) if re.search(r"\bservice\s*(?:=|!=|!~)", body)]
+
+
 def test_no_dashboard_selects_a_label_the_service_metrics_do_not_have() -> None:
-    """``autobot_service_*`` is labelled ``service_name``, never ``service``."""
-    files = sorted(_DASHBOARDS.glob("*.json"))
+    files = sorted(_REPO.glob("autobot-infrastructure/shared/config/grafana/dashboards/*.json"))
     assert len(files) >= 10, f"only {len(files)} dashboards read"
-    # A selector body may hold ``${variable}``; the file is JSON, so a quote inside it is escaped.
-    selector = re.compile(r"autobot_service_\w+\{((?:\$\{[^}]*\}|[^{}])*)\}")
-    wrong = [
-        path.name
-        for path in files
-        for body in selector.findall(path.read_text(encoding="utf-8"))
-        if re.search(r"\bservice\s*(?:=|!=|!~)", body)
-    ]
-    assert not wrong
+    assert not [path.name for path in files if _wrong_service_selectors(path.read_text(encoding="utf-8"))]
+
+
+@pytest.mark.parametrize("operator", ["=", "!=", "=~", "!~"])
+@pytest.mark.parametrize("value", ["redis", "${service:raw}"])
+def test_the_label_detector_tells_service_from_service_name(operator: str, value: str) -> None:
+    template = json.dumps({"expr": 'autobot_service_status{host="a", LABEL%s"%s"}' % (operator, value)})
+    assert len(_wrong_service_selectors(template.replace("LABEL", "service"))) == 1
+    assert _wrong_service_selectors(template.replace("LABEL", "service_name")) == []
 
 
 def test_the_api_health_dashboard_reads_the_backends_status() -> None:

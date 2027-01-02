@@ -275,8 +275,10 @@ After tests pass locally, verify the fix works on remote server:
 # Verify the original error is gone
 ssh "autobot@${AUTOBOT_BACKEND_HOST:?not set}" "journalctl -u autobot-backend --since '1 hour ago' | grep 'ConnectionRefusedError' || echo 'Error is gone'"
 
-# Hit the affected endpoint
-curl -s "http://${AUTOBOT_BACKEND_HOST:?not set}:8001/api/health" | jq
+# Hit the affected endpoint (an IPv6 address needs brackets in a URL)
+host="${AUTOBOT_BACKEND_HOST:?not set}"
+case "$host" in \[*) ;; *:*) host="[$host]" ;; esac
+curl -s "http://${host}:8001/api/health" | jq
 
 # Check for new errors
 ssh "autobot@${AUTOBOT_BACKEND_HOST:?not set}" "journalctl -u autobot-backend --since '1 minute ago' | grep -i error || echo 'No new errors'"

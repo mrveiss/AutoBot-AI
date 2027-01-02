@@ -35,8 +35,11 @@ Both roles deploy the same 14 AutoBot dashboards:
 - `autobot-performance.json` - Performance metrics
 - `autobot-multi-machine.json` - Fleet-wide monitoring: one row for each machine the `node` job of Prometheus measures,
   named from the `node_name` and `node_roles` labels. A machine added or removed changes the dashboard once the
-  monitoring role has written the Prometheus configuration again (Update All does that).
-  A deploy of the monitoring role to one machine writes that machine only; the next Update All writes all of them.
+  monitoring role has written the Prometheus configuration again. Update All does that on a host that has the
+  `monitoring` or `slm-monitoring` role assigned in the SLM. On a host without either role it does not, and the
+  dashboard keeps showing the machines of the last configuration written there.
+  Deploying the monitoring role to one machine writes that machine only; the next Update All of a host with the role
+  writes all of them.
 - `autobot-redis.json` - Redis metrics
 - `autobot-api-health.json` - API health
 - Plus 8 additional specialized dashboards
