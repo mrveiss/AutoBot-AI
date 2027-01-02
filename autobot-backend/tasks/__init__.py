@@ -28,6 +28,7 @@ from .batch_job_tasks import dispatch_due_batch_schedules, run_batch_job
 from .capability_audit_task import run_capability_audit_task
 from .chat_retention import cleanup_expired_chats
 from .credential_reconcile import reconcile_credentials
+from .cross_language_tasks import run_cross_language_analysis_task
 from .file_retention import cleanup_expired_files
 from .knowledge_retention import cleanup_expired_kb_entries
 from .knowledge_tasks import (
@@ -73,6 +74,7 @@ __all__ = [
     "run_bug_prediction_analysis",
     "run_security_analysis",
     "run_dashboard_analysis",
+    "run_cross_language_analysis_task",
     # anti-pattern background analysis + daily cache population (Issue #12365)
     "run_anti_pattern_analysis",
     "populate_all_caches",

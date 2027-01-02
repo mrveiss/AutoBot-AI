@@ -150,14 +150,17 @@ async def enforce_session_company(session_id: str, request: Request, user: dict 
 async def require_session_company(conn: HTTPConnection) -> None:
     """Route dependency for a router whose paths name a chat session: another company's chat is the canonical 403.
 
-    The session is the path's ``session_id`` / ``chat_id``; a path with neither, or with an id that is not a chat
-    session id (read as such nowhere else), is left to its route. HTTP and WebSocket routes both take it.
+    The session is the path's ``session_id`` / ``chat_id``; a path with neither is left to its route. A chat id is
+    checked before it is used: one that is not a chat session id is a 400. HTTP and WebSocket routes both take it.
     """
     from utils.chat_utils import validate_chat_session_id
 
     session_id = next((conn.path_params[k] for k in ("session_id", "chat_id") if k in conn.path_params), None)
-    if session_id and validate_chat_session_id(str(session_id)):
-        await enforce_session_company(str(session_id), conn)  # type: ignore[arg-type]
+    if session_id is None:
+        return
+    if not validate_chat_session_id(str(session_id)):
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
+    await enforce_session_company(str(session_id), conn)  # type: ignore[arg-type]
 
 
 async def connection_company(websocket: WebSocket, user: dict | None) -> ActiveCompany | None:

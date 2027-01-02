@@ -14,7 +14,7 @@ collection with no source scoping, so two projects sharing a fallback ChromaDB
 path could cross-match.
 
 These tests assert the fix end-to-end:
-- the endpoint scopes both the scan root and the per-source cache to the caller;
+- the read routes serve only the requested source's stored analysis;
 - one source can never read another source's cached analysis;
 - the detector tags every stored pattern with ``source_id``, filters queries by
   it, and keys its embedding cache per source.
@@ -25,7 +25,7 @@ import json
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -33,97 +33,72 @@ import pytest
 # ---------------------------------------------------------------------------
 # Endpoint-level isolation
 # ---------------------------------------------------------------------------
-class TestCrossLanguageCacheScoping:
-    """The analysis cache and detector must be keyed per source, not global."""
+def _stored(owner):
+    """A stored analysis (``to_dict`` shape) that names its owner."""
+    return {"dto_mismatches": [{"owner": owner}]}
 
-    def test_cache_key_is_per_source(self):
-        from api.codebase_analytics.endpoints.cross_language_patterns import _cache_key
+
+@pytest.fixture
+def stored(monkeypatch):
+    """Per-source stored analyses behind the read routes; ``analysis_holder`` finds no run."""
+    from utils import cross_language_runs as runs
+
+    analyses: dict = {}
+
+    async def _latest(source_id):
+        return analyses.get(source_id)
+
+    monkeypatch.setattr(runs, "latest_analysis", _latest)
+    monkeypatch.setattr(runs, "analysis_holder", AsyncMock(return_value=None))
+    return analyses
+
+
+class TestCrossLanguageCacheScoping:
+    """The stored analysis must be keyed per source, not global."""
+
+    def test_the_run_claim_is_per_source(self):
+        from utils import cross_language_runs as runs
 
         with pytest.raises(ValueError):
-            _cache_key(None)
-        assert _cache_key("A") == "A"
-        assert _cache_key("A") != _cache_key("B")
+            runs._scope(None)
+        assert runs._scope("A") != runs._scope("B")
 
-    async def test_analyze_scopes_detector_and_caches_per_source(self, tmp_path, monkeypatch):
-        """POST /analyze binds the detector to the source root/tag and caches per source."""
+    async def test_one_source_never_reads_anothers_analysis(self, stored):
+        """Project A's stored patterns are invisible to a project-B request."""
         from api.codebase_analytics.endpoints import cross_language_patterns as clp
 
-        root_a = tmp_path / "proj_a"
-        root_a.mkdir()
+        stored["A"] = _stored("A")
 
-        async def fake_scan_root(source_id, strict=False):
-            return {"A": root_a}.get(source_id, clp.Path("/tmp"))
-
-        captured: dict = {}
-        analysis_a = MagicMock(name="analysis_A")
-        analysis_a.to_dict.return_value = {"marker": "A"}
-
-        def fake_get_detector(project_root=None, source_id=None, use_llm=True, use_cache=True):
-            captured["project_root"] = project_root
-            captured["source_id"] = source_id
-            detector = MagicMock()
-            detector.run_analysis = AsyncMock(return_value=analysis_a)
-            return detector
-
-        clp._analysis_cache.clear()
-        monkeypatch.setattr(clp, "resolve_scan_root", fake_scan_root)
-        monkeypatch.setattr(clp, "_get_detector", fake_get_detector)
-
-        await clp.run_cross_language_analysis(source_id="A")
-
-        # Detector bound to the requested source's clone path and scope tag.
-        assert captured["project_root"] == root_a
-        assert captured["source_id"] == "A"
-        # Cached under the per-source key, never the old global "latest".
-        assert clp._analysis_cache["A"] is analysis_a
-        assert "latest" not in clp._analysis_cache
-
-    async def test_one_source_never_reads_anothers_analysis(self, tmp_path):
-        """Project A's cached patterns are invisible to a project-B request."""
-        from api.codebase_analytics.endpoints import cross_language_patterns as clp
-
-        # Seed only source A.
-        a_only = MagicMock()
-        a_only.dto_mismatches = [MagicMock(to_dict=MagicMock(return_value={"owner": "A"}))]
-        clp._analysis_cache.clear()
-        clp._analysis_cache["A"] = a_only
-
-        # B has no cached analysis → error, and A's data never leaks across.
         resp_b = await clp.get_dto_mismatches(source_id="B")
         assert resp_b.status_code == 400
         assert b"owner" not in resp_b.body
 
-        # A still sees its own data.
-        resp_a = await clp.get_dto_mismatches(source_id="A")
-        data_a = json.loads(resp_a.body)
+        data_a = json.loads((await clp.get_dto_mismatches(source_id="A")).body)
         assert data_a["status"] == "success"
         assert data_a["total"] == 1
         assert data_a["mismatches"] == [{"owner": "A"}]
 
-    async def test_summary_scoped_to_source(self, tmp_path):
+    async def test_summary_scoped_to_source(self, stored):
         """/summary returns 'empty' for an unseeded source rather than another's summary."""
         from api.codebase_analytics.endpoints import cross_language_patterns as clp
 
-        clp._analysis_cache.clear()
-        clp._analysis_cache["A"] = MagicMock()  # A seeded, B not
+        stored["A"] = _stored("A")
 
-        resp_b = await clp.get_cross_language_summary(source_id="B")
-        data_b = json.loads(resp_b.body)
+        data_b = json.loads((await clp.get_cross_language_summary(source_id="B")).body)
         assert data_b["status"] == "empty"
         assert data_b["has_cached_data"] is False
 
-    async def test_clear_cache_scoped_to_source(self):
-        """Clearing one source's cache leaves other sources' entries intact."""
+    async def test_clear_cache_scoped_to_source(self, monkeypatch):
+        """Clearing one source's cache names that source only."""
         from api.codebase_analytics.endpoints import cross_language_patterns as clp
+        from utils import cross_language_runs as runs
 
-        clp._analysis_cache.clear()
-        clp._analysis_cache["A"] = MagicMock(name="A")
-        clp._analysis_cache["B"] = MagicMock(name="B")
+        cleared = AsyncMock()
+        monkeypatch.setattr(runs, "clear_latest", cleared)
 
         await clp.clear_cross_language_cache(source_id="A")
 
-        assert "A" not in clp._analysis_cache
-        assert "B" in clp._analysis_cache
+        cleared.assert_awaited_once_with("A")
 
 
 # ---------------------------------------------------------------------------

@@ -46,11 +46,14 @@ narrows to a test-shaped script rather than every npm invocation:
   shape as "already partly mitigated", which protected the population it
   drained while leaving eleven converted sites free to come back.
 
+* **and through arithmetic** -- a cast that is an operand of a binary or unary
+  operator, such as ``int(os.environ.get(...)) * 1024 * 1024`` (#15717): the
+  operator runs after the cast, so it fails at import all the same.
+
   Not covered: a subscript form (``os.environ["VAR"]``), which raises
   ``KeyError`` rather than silently defaulting and so is a different,
-  already-loud failure mode; and a cast embedded in a larger expression
-  such as ``int(os.environ.get(...)) * 1024`` (#15717), which is the same
-  crash in a shape this classifier does not yet reach.
+  already-loud failure mode; and a cast handed to any other call, which may
+  not run when the module does. None was found when #15717 was measured.
 """
 
 from __future__ import annotations
@@ -97,6 +100,9 @@ def bare_cast_scanned_files(root: Path) -> list[str]:
 #: exactly as the bare form does -- the floor applies to the parsed number, not
 #: to the parse. #15691 converted eleven of these; without them in scope the
 #: guard would protect the sites it drained and not the ones it fixed.
+#: Binary and unary operators are transparent for the same reason (#15717).
+#: The scope stops there rather than at "anywhere in the expression": an
+#: operator cannot change when its operand runs, another callee can.
 _TRANSPARENT_WRAPPERS = frozenset({"max", "min", "abs", "round"})
 
 
@@ -135,6 +141,10 @@ def _is_bare_env_cast(value: ast.expr) -> str | None:
     ...)))`` raises at the same moment the bare one does, so treating the two
     differently would let the shape come back under a floor.
     """
+    if isinstance(value, ast.BinOp):
+        return _is_bare_env_cast(value.left) or _is_bare_env_cast(value.right)
+    if isinstance(value, ast.UnaryOp):
+        return _is_bare_env_cast(value.operand)
     if not isinstance(value, ast.Call):
         return None
     if isinstance(value.func, ast.Name) and value.func.id in _TRANSPARENT_WRAPPERS:
@@ -426,3 +436,25 @@ def test_an_unparseable_file_raises_rather_than_reading_as_clean(tmp_path: Path)
     target.write_text("def (:\n", encoding="utf-8")
     with pytest.raises(SyntaxError):
         bare_casts_in_file(target)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        'int(os.environ.get("VAR", "25")) * 1024 * 1024',
+        '1024 * int(os.getenv("VAR", "25"))',
+        '-float(os.getenv("VAR", "1"))',
+        'max(1, int(os.getenv("VAR", "1")) + 1)',
+    ],
+    ids=["left-operand", "right-operand", "unary", "inside-a-wrapper"],
+)
+def test_a_cast_inside_arithmetic_is_found(tmp_path: Path, expression: str) -> None:
+    target = tmp_path / "arithmetic.py"
+    target.write_text(f"import os\n_CAP = {expression}\n", encoding="utf-8")
+    assert bare_casts_in_file(target) == ["_CAP"]
+
+
+def test_arithmetic_without_a_bare_cast_is_not_found(tmp_path: Path) -> None:
+    target = tmp_path / "safe.py"
+    target.write_text('_CAP = env_int("VAR", 25) * 1024 * 1024\n_N = int("3") * 2\n', encoding="utf-8")
+    assert bare_casts_in_file(target) == []

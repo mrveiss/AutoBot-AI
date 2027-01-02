@@ -487,6 +487,8 @@
     "custom": "مخصص",
     "loadingVoices": "جارٍ تحميل الأصوات...",
     "confirmDeleteVoiceTitle": "حذف ملف الصوت",
+    "voiceNotOffered": "هذا الصوت غير متاح لك، لذا يُستخدم الصوت الافتراضي.",
+    "speechNotPermitted": "حسابك غير مصرح له باستخدام الكلام.",
     "tapToEnableAudio": "انقر في أي مكان لتمكين تشغيل الصوت",
     "speech": {
       "url": "رابط",
@@ -573,6 +575,10 @@
       },
       "shared": {
         "files": "ملف واحد ({count}) | الملفات: {count}"
+      },
+      "crossLanguage": {
+        "scanFailed": "فشل التحليل عبر اللغات.",
+        "scanLost": "لم يكتمل التحليل عبر اللغات: تعذر العثور على حالته أو قراءتها. شغّله مرة أخرى."
       }
     },
     "patterns": {

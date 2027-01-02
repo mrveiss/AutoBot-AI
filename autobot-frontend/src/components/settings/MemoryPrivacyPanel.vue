@@ -89,7 +89,7 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
 import { computed, onMounted, ref } from 'vue'
 import { formatISOString } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
-import { isHttpError, BaseButton, saveTextFile } from '@autobot/ui'
+import { isHttpError, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -124,9 +124,9 @@ const deletingIds = ref<Set<string>>(new Set())
 // ---------------------------------------------------------------------------
 
 const storeCounts = computed(() => {
-  const counts: Record<string, number> = {}
+  const counts: Record<string, number> = Object.create(null)
   for (const m of memories.value) {
-    counts[m.store] = (counts[m.store] || 0) + 1
+    counts[m.store] = ownValue(counts, m.store, 0) + 1
   }
   return counts
 })

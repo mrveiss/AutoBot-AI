@@ -216,7 +216,7 @@
         :analysis="crossLanguageAnalysis"
         :loading="loadingCrossLanguage"
         :error="crossLanguageError"
-        @refresh="getCrossLanguageAnalysis"
+        @refresh="retryCrossLanguage"
         @run-full-scan="runCrossLanguageAnalysis"
         @export="(fmt: string) => exportSection('cross-language', fmt as 'md' | 'json')"
       />
@@ -670,7 +670,7 @@ const {
   loadingCrossLanguage,
   crossLanguageError,
   getCrossLanguageAnalysis,
-  runCrossLanguageAnalysis,
+  runCrossLanguageAnalysis, retryCrossLanguage,
 } = useCodeIntelAnalysis({
   rootPath,
   sourceIdParam,
@@ -872,12 +872,9 @@ const runFullAnalysis = async () => {
         }
       },
     },
-    {
-      id: 'crossLanguage',
-      label: t('analytics.codebase.scans.crossLanguage'),
-      run: () => runCrossLanguageAnalysis(),
-    },
   ])
+  // A background task, so not a counted step: the panel shows how it ends. Not started after Stop.
+  if (!scanRunner.cancelled.value) void runCrossLanguageAnalysis()
   reportScanRun(scanRunner)
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
@@ -977,7 +974,7 @@ onUnmounted(() => {
 .project-header-llc-label {
   font-size: 0.75em;
   font-weight: 500;
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.125rem 0.5rem;
   border-radius: 999px;

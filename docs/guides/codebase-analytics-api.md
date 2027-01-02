@@ -1339,6 +1339,18 @@ Clear all codebase analytics data from Redis.
 }
 ```
 
+### Cross-language analysis (a background task)
+
+All under `/api/analytics/codebase/cross-language`, all with `?source_id=`.
+
+| Route | Answer |
+|-------|--------|
+| `POST /analyze` | `{"status": "running", "task_id": ..., "already_running": false}` at once. While a run of the source is going, its task id comes back with `already_running: true`. |
+| `GET /status/{task_id}` | `running` (`stage`: `queued` or `analyzing`), `completed` (the results are read through the other routes), `failed` (a fixed sentence; `reason: "timeout"` when it ran out of time) or `unknown` (never existed, expired, another source's, or its process died). |
+| `GET /summary` | The last successful analysis, and `running_task_id` when one is going. |
+
+The analysis runs on the Celery `analytics` queue. One run may take up to `AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS` (1 hour). A task that waits longer than `AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS` (1 hour) for a worker is discarded and does not run. A successful result stays readable for 24 hours.
+
 ---
 
 ## 7. Code Source Registry
@@ -2081,7 +2093,7 @@ ChromaDB operations from the main FastAPI process. This prevents SIGSEGV
 crashes that occur when ChromaDB's C++ internals run in a forked process.
 
 Key configuration:
-- **Hard timeout:** 30 minutes (`_SUBPROCESS_HARD_TIMEOUT`)
+- **Hard timeout:** the absolute maximum of one run, 24 hours by default (`AUTOBOT_INDEXING_HARD_TIMEOUT`)
 - **Progress timeout:** 5 minutes without progress = stale
   (`_SUBPROCESS_PROGRESS_TIMEOUT`)
 - **Watchdog interval:** 30 seconds (`_SUBPROCESS_WATCHDOG_INTERVAL`)
