@@ -291,12 +291,13 @@ cleanup_counts = await manager.adaptive_cleanup(memory_threshold=0.8)
 
 ### EnhancedMemoryManager Wrapper
 
-**Used by 6 files** (no changes required):
+**Used by 7 files** (no changes required):
 - `src/voice_processing_system.py`
 - `src/context_aware_decision_system.py`
 - `src/markdown_reference_system.py`
 - `src/computer_vision_system.py`
 - `src/takeover_manager.py`
+- `src/modern_ai_integration.py`
 - `autobot-backend/api/enhanced_memory.py`
 
 ```python

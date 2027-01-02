@@ -219,10 +219,13 @@ class BaseAgent:
   - Automatic approval routing based on confidence levels
 - **Integration**: Central decision engine for all agents
 
-### **Language Model Access (`autobot-backend/llm_shared/providers`, through `services/llm_service.py`)**
-- **One provider layer**: every agent and page asks through `LLMService`; no module builds its own vendor client
-- **Questions about a screenshot** (`screen_ai_tasks.py`): the image travels in the same request, and each provider puts it into its own format
-- **Where an image may go**: a local model, or the one external provider the user selected; a model that cannot read images is refused with a clear message
+### **Modern AI Model Integration (`src/modern_ai_integration.py`)**
+- **Supported Providers**: OpenAI GPT-4V, Anthropic Claude-3, Google Gemini
+- **Capabilities**:
+  - Intelligent model selection based on task requirements
+  - Cost optimization through usage tracking
+  - Rate limiting and quota management
+  - Automatic fallback to local models for privacy
 
 ## 🛡️ Security Architecture
 
