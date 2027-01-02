@@ -49,6 +49,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from utils.last_analysis_results import AnalysisSection, remember_result
 
 logger = get_logger(__name__)
 
@@ -1012,17 +1013,7 @@ async def get_health_score(
     data = await get_quality_data_from_storage(source_root=source_root, source_id=source_id)
 
     # Issue #543: Handle no data case
-    if data is None:
-        return no_data_response(
-            "No analysis data. Run codebase indexing first.",
-            metrics={},
-            patterns=[],
-            complexity={},
-            stats={},
-            trends=[],
-        )
-
-    metrics = data.get("metrics", {})
+    metrics = (data or {}).get("metrics", {})
     if not metrics:
         return no_data_response(
             "No analysis data. Run codebase indexing first.",
@@ -1035,7 +1026,7 @@ async def get_health_score(
 
     health = calculate_health_score(metrics)
 
-    return {
+    answer = {
         "status": "success",
         "overall": health.overall,
         "grade": health.grade.value,
@@ -1044,6 +1035,8 @@ async def get_health_score(
         "recommendations": health.recommendations,
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
+    await remember_result(AnalysisSection.QUALITY_SCORE, source_id, answer)
+    return answer
 
 
 @router.get("/metrics", response_model=QualityMetricsResponse)

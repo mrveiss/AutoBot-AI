@@ -334,4 +334,13 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "how the last run ended, each kept for 24 hours. The findings are derived from the source tree. The "
         "latest-task pointer is written through utils/celery_task_status.py, which other analyses share.",
     ),
+    "codebase_last_results": Concept(
+        name="codebase_last_results",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/utils/last_analysis_results.py",),
+        rebuilt_by="Running the analysis again writes the result.",
+        note="Deliberate exception (#20491). The last finished result of each analysis of a code source, derived "
+        "from the source tree. It expires after AUTOBOT_LAST_ANALYSIS_RESULT_TTL_SECONDS and goes with its source.",
+    ),
 }

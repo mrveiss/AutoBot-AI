@@ -1735,11 +1735,11 @@ class CachedSecurityScoreResponse(BaseModel):
     severity_breakdown: Dict[str, Any] | None = None
     owasp_breakdown: Dict[str, Any] | None = None
     message: str | None = None
+    latest_run: str | None = None  # #20491: "running" | "failed" beside an earlier result
 
 
 # ---------------------------------------------------------------------------
 # code_intelligence.py route response schemas (GH #6509 Batch A)
-# ---------------------------------------------------------------------------
 
 
 class CodeIntelAnalysisResultResponse(BaseModel):

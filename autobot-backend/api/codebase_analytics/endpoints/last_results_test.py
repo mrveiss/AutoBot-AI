@@ -1,0 +1,81 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""``GET /last-results/{section}``: access before the read, and what each outcome answers (#20491)."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import auth_middleware
+from api.codebase_analytics import source_storage
+from api.codebase_analytics.endpoints import last_results
+from api.codebase_analytics.router import router
+from api.codebase_analytics.source_models import CodeSource, SourceAccess
+from utils.last_analysis_results import LastResultUnreadable, StoredResult
+
+SOURCE = CodeSource(name="alpha", owner_id="alice", access=SourceAccess.PRIVATE)
+URL = f"/last-results/dependencies?source_id={SOURCE.id}"
+
+
+@pytest.fixture
+def call(monkeypatch):
+    """A GET as *user*, with the store read stood in; returns the response and the read."""
+    monkeypatch.setattr(source_storage, "get_source", AsyncMock(return_value=SOURCE))
+    monkeypatch.setattr(source_storage, "get_source_or_none_if_unreadable", AsyncMock(return_value=SOURCE))
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[auth_middleware.check_admin_permission] = lambda: True
+
+    def run(user="alice", url=URL, **read):
+        monkeypatch.setattr(auth_middleware, "get_current_user", AsyncMock(return_value={"id": user}))
+        reader = AsyncMock(**read)
+        monkeypatch.setattr(last_results, "last_analysis_result", reader)
+        return TestClient(app, raise_server_exceptions=False).get(url), reader
+
+    return run
+
+
+def test_a_caller_without_source_access_is_refused_before_the_read(call):
+    response, reader = call(user="bob", return_value=None)
+
+    assert response.status_code == 404
+    reader.assert_not_awaited()
+
+
+def test_nothing_kept_is_no_data(call):
+    response, _ = call(return_value=None)
+
+    assert (response.status_code, response.json()["status"]) == (200, "no_data")
+
+
+def test_a_kept_result_is_served_with_when_it_finished(call):
+    kept = StoredResult("2026-01-01T00:00:00+00:00", None, {"modules": 3})
+
+    response, _ = call(return_value=kept)
+
+    body = response.json()
+    assert (body["status"], body["result"], body["completed_at"]) == ("success", {"modules": 3}, kept.completed_at)
+
+
+def test_a_result_too_large_to_keep_says_so(call):
+    response, _ = call(return_value=StoredResult("2026-01-01T00:00:00+00:00", None, None))
+
+    assert (response.json()["status"], response.json()["result"]) == ("too_large", None)
+
+
+def test_an_unreadable_store_is_503_without_the_reason(call):
+    response, _ = call(side_effect=LastResultUnreadable("internal detail"))
+
+    assert response.status_code == 503
+    assert "internal detail" not in response.text
+
+
+def test_an_unknown_section_is_refused(call):
+    response, reader = call(url=f"/last-results/nothing?source_id={SOURCE.id}", return_value=None)
+
+    assert response.status_code == 422
+    reader.assert_not_awaited()

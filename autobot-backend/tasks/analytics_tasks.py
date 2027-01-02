@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 from tasks.pattern_checkpoint import checkpoint_options, load_path_checkpoint, save_path_checkpoint
+from utils.last_analysis_results import AnalysisSection, remember_result
 
 logger = get_logger(__name__)
 
@@ -133,6 +134,17 @@ def _wrap(result: object, started: str) -> dict:
     }
 
 
+async def _kept(section: AnalysisSection, source_id: "str | None", work, keep: bool = True):
+    """Await *work* and keep a finished answer as the section's last result; a refusal is not kept (#20491).
+
+    ``keep`` is False for a run whose parameters narrow the answer.
+    """
+    result = await work
+    if keep and result.get("status") not in ("error", "no_data"):
+        await remember_result(section, source_id, result)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # 1. Import tree (api/codebase_analytics/endpoints/import_tree.py)
 # ---------------------------------------------------------------------------
@@ -206,7 +218,7 @@ def run_import_tree_analysis(self, source_id: "str | None" = None) -> dict:
         _progress(self, "Building import tree", 80.0, started)
         return {"status": "success", **_import_tree_result(*scanned)}
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.IMPORT_TREE, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +253,7 @@ def run_duplicate_analysis(self, source_id: "str | None" = None) -> dict:
         _progress(self, "Processing results", 80.0, started)
         return _process_and_cache_analysis(analysis, project_root, source_id=source_id)
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.DUPLICATES, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +317,7 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         _progress(self, "Building visualization", 90.0, started)
         return _build_visualization_graph(modules, import_relationships, external_deps, circular, tree, counts)
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.DEPENDENCIES, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +410,12 @@ def run_bug_prediction_analysis(self, source_id: str, include_pattern: str, limi
         _progress(self, "Finalizing results", 95.0, started)
         return result
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(
+        _run_async(
+            _kept(AnalysisSection.BUG_PREDICTION, source_id, _work(), include_pattern == "*.py" and limit == 10000)
+        ),
+        started,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -443,7 +460,7 @@ def run_security_analysis(self, path: str, source_id: str | None = None) -> dict
             "owasp_breakdown": summary["by_owasp_category"],
         }
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.SECURITY_SCORE, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -577,4 +594,4 @@ def run_pattern_summary_analysis(self, path: str, source_id: str) -> dict:
             "complexity_score": report.complexity_score,
         }
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.PATTERN_SUMMARY, source_id, _work())), started)

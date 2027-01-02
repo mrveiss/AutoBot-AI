@@ -19,6 +19,7 @@ from .endpoints import api_endpoints  # Issue #527: API Endpoint Checker
 from .endpoints import environment  # Issue #538: Environment analysis
 from .endpoints import environment_default_model  # Issue #15502: AI filter model served to the UI
 from .endpoints import impact  # Issue #13506: impact analysis (REST/GUI path)
+from .endpoints import last_results  # Issue #20491: the last finished result of each analysis
 from .endpoints import ownership  # Issue #248: Code Ownership and Expertise Map
 from .endpoints import (
     cache,
@@ -70,3 +71,4 @@ router.include_router(ownership.router)  # Issue #248: Code Ownership and Expert
 router.include_router(sources.router)  # Issue #1133: Code Source Registry
 router.include_router(queue_router.router)  # Issue #1133: Index job queue
 router.include_router(impact.router)  # Issue #13506: what transitively calls a node
+router.include_router(last_results.router)  # Issue #20491

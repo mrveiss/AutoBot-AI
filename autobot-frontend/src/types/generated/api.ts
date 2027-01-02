@@ -15188,6 +15188,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/codebase/last-results/{section}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_last_analysis_result_api_analytics_codebase_last_results__section__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reporting/report": {
         parameters: {
             query?: never;
@@ -39313,6 +39329,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * AnalysisSection
+         * @enum {string}
+         */
+        AnalysisSection: "dependencies" | "import_tree" | "duplicates" | "pattern_summary" | "bug_prediction" | "security_score" | "call_graph" | "security_findings" | "performance_findings" | "redis_findings" | "api_endpoints" | "environment" | "ownership" | "config_duplicates" | "health_score" | "performance_score" | "redis_health_score" | "quality_score";
         /** AnalysisTrendPoint */
         AnalysisTrendPoint: {
             /** Date */
@@ -43580,6 +43601,8 @@ export interface components {
             } | null;
             /** Message */
             message?: string | null;
+            /** Latest Run */
+            latest_run?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -61339,6 +61362,31 @@ export interface components {
             holder_kind?: components["schemas"]["HolderKind"] | null;
             /** Role Id */
             role_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LastResultResponse */
+        LastResultResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "success" | "no_data" | "too_large";
+            /** Section */
+            section: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Commit */
+            commit?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
         } & {
             [key: string]: unknown;
         };
@@ -110784,6 +110832,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_last_analysis_result_api_analytics_codebase_last_results__section__get: {
+        parameters: {
+            query: {
+                source_id: string;
+            };
+            header?: never;
+            path: {
+                section: components["schemas"]["AnalysisSection"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastResultResponse"];
                 };
             };
             422: {

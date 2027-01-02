@@ -4,10 +4,8 @@
 # Author: mrveiss
 """Codebase-analytics AUTOBOT_* environment variables (added with #18013; sibling rationale recorded per #18571).
 
-A new ``env_registry_<component>.py`` sibling rather than an addition to
-``env_registry_backend.py``, which sat 5 lines under the 600-line ceiling.
-Importing this module is what registers them, so ``env_registry`` imports it
-for its side effect.
+A sibling of ``env_registry_backend.py``, which sat 5 lines under the 600-line ceiling.
+Importing this module registers them, so ``env_registry`` imports it for its side effect.
 """
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
@@ -576,5 +574,27 @@ register_env_var(
         description="A larger file is left out of code analyses and counted as left out (#24409).",
         component="analytics",
         range=(1_000, 100_000_000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LAST_ANALYSIS_RESULT_TTL_SECONDS",
+        type=int,
+        default=7_776_000,
+        component="analytics",
+        range=(3600, 31_536_000),
+        description="Seconds the last finished result of each code analysis is kept; each run renews it (#20491).",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LAST_ANALYSIS_RESULT_MAX_BYTES",
+        type=int,
+        default=33_554_432,
+        component="analytics",
+        range=(1024, 268_435_456),
+        description="An analysis result above this size (as JSON) is not kept; the reader is told (#20491).",
     )
 )

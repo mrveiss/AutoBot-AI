@@ -23,6 +23,7 @@ from api.analytics_shared import require_source_git_root
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ROUTE_DEADLINE_GRACE, ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from utils.last_analysis_results import AnalysisSection, names_whole_root, remember_result
 
 logger = get_logger(__name__)
 
@@ -380,6 +381,8 @@ async def get_ownership_analysis(
 
         result = _build_ownership_result(analysis, path)
         await _cache_ownership_result(result, source_id=source_id)
+        if days == 90 and patterns == "**/*.py,**/*.ts,**/*.vue" and names_whole_root(path, scan_root):
+            await remember_result(AnalysisSection.OWNERSHIP, source_id, {**result, "source_id": source_id})
 
         logger.info(
             "Ownership analysis complete: %d files, %d gaps",

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import HTTPException, Query
 from pydantic import Field
@@ -37,6 +37,9 @@ from pydantic import Field
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.source_id import SOURCE_ID_PATTERN, require_source_id
 from autobot_shared.time_utils import parse_utc_iso
+
+if TYPE_CHECKING:
+    from utils.last_analysis_results import AnalysisSection  # which imports this module
 
 logger = get_logger(__name__)
 
@@ -122,7 +125,7 @@ def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:
     return scoped_prefix(prefix, require_source_id(source_id, "task-result prefix"), "source_id")
 
 
-async def _predates_last_sync(source_id: str, completed_at: "str | None") -> bool:
+async def predates_last_sync(source_id: str, completed_at: "str | None") -> bool:
     """Whether the source was re-synced after a stored result completed (#17982).
 
     ``completed_at`` is written by ``tasks/analytics_tasks._wrap`` and ``last_synced`` by
@@ -169,7 +172,49 @@ def _refuse_a_failed_scan(prefix: str, source_id: str, error: str):
     )
 
 
-async def cached_task_result(prefix: str, source_id: str) -> dict:
+async def _stored_answer(source_id: str, payload: dict, completed_at: "str | None") -> dict:
+    """The reply that serves a finished result from storage."""
+    # #17982: a result older than the source's last sync is served, flagged, not hidden.
+    stale = await predates_last_sync(source_id, completed_at)
+    # The stored payload is spread FIRST: it carries the scan's own ``from_cache: False``, which
+    # must not override what this reply is (#18030).
+    return {**payload, "status": "success", "from_cache": True, "completed_at": completed_at, "stale": stale}
+
+
+async def _latest_run_state(prefix: str) -> "str | None":
+    """``running`` or ``failed`` for the latest task under *prefix*; None when it says neither."""
+    from utils.celery_task_status import LatestTaskUnreadable, get_latest_task_status
+
+    try:
+        status = await get_latest_task_status(prefix)
+    except LatestTaskUnreadable:  # logged there
+        return None
+    state = (status or {}).get("status")
+    if state in ("pending", "running"):
+        return "running"
+    return "failed" if state == "failed" else None
+
+
+async def last_finished_answer(prefix: str, source_id: str, section: "AnalysisSection") -> "dict | None":
+    """The kept result of *section* for a scoped *prefix* whose latest task has none to give (#20491).
+
+    None when nothing is kept or the store cannot be read, so the caller answers from the task alone.
+    ``latest_run`` says that a newer run is still going, or that it failed.
+    """
+    from utils.last_analysis_results import LastResultUnreadable, last_analysis_result
+
+    try:
+        stored = await last_analysis_result(section, source_id)
+    except LastResultUnreadable:  # logged there
+        return None
+    if stored is None or stored.result is None:
+        return None
+    answer = await _stored_answer(source_id, stored.result, stored.completed_at)
+    latest_run = await _latest_run_state(prefix)
+    return {**answer, "latest_run": latest_run} if latest_run else answer
+
+
+async def cached_task_result(prefix: str, source_id: str, section: "AnalysisSection | None" = None) -> dict:
     """The ``*/cached`` response for ONE source, or ``no_data`` (#17758).
 
     The three analytics ``*/cached`` endpoints had byte-identical nine-line
@@ -177,22 +222,18 @@ async def cached_task_result(prefix: str, source_id: str) -> dict:
     applied in three places and was applied in none. There is one body now, so
     the next correction to it reaches every endpoint instead of the one whose
     symptom was reported.
+
+    With *section*, the last finished result is served while a newer run has none (#20491).
     """
     from utils.celery_task_status import get_latest_task_result
 
-    cached = await get_latest_task_result(source_scoped_prefix(prefix, source_id))
+    scoped = source_scoped_prefix(prefix, source_id)
+    cached = await get_latest_task_result(scoped)
+    if cached and cached.get("result"):
+        return await _stored_answer(source_id, cached["result"], cached.get("completed_at"))
+    kept = await last_finished_answer(scoped, source_id, section) if section else None
+    if kept:
+        return kept
     if cached and cached.get("error"):
         _refuse_a_failed_scan(prefix, source_id, cached["error"])
-    if cached and cached.get("result"):
-        # #17982: a result older than the source's last sync is served, flagged, not hidden.
-        stale = await _predates_last_sync(source_id, cached.get("completed_at"))
-        # The stored payload is spread FIRST: it carries the scan's own ``from_cache: False``, which
-        # must not override what this reply is (#18030).
-        return {
-            **cached["result"],
-            "status": "success",
-            "from_cache": True,
-            "completed_at": cached.get("completed_at"),
-            "stale": stale,
-        }
     return {"status": "no_data"}
