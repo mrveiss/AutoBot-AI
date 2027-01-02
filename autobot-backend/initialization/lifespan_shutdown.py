@@ -51,7 +51,9 @@ async def cancel_background_init_task(app: FastAPI, report: "_ShutdownReport") -
 
 
 async def shutdown_code_analysis_pool(report: "_ShutdownReport") -> None:
-    """Tear down the code-analysis process pool and its children (#12866)."""
+    """Stop the duplicate scan (#14102); tear down the code-analysis process pool and its children (#12866)."""
+    scan = _stopped("api.codebase_analytics.endpoints.duplicates", "stop_duplicate_scan")
+    await report.run("Duplicate scan stop", scan)
     # #12866: the code-analysis process pool holds spawned children. They are not
     # daemons, so leaving them behind keeps the unit in "deactivating" until
     # systemd's timeout expires and SIGKILLs it. Torn down here, before the
