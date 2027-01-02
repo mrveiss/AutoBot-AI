@@ -22,6 +22,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Dict
 from fastapi import HTTPException
 from redis.exceptions import RedisError
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.content_digest import content_digest
 from autobot_shared.coordination.work_claims import (
     CLAIM_TTL_S,
@@ -75,6 +76,11 @@ class FactClaimUnavailable(FactNotWritten):
 def fact_refusal(refused: FactNotWritten) -> Dict:
     """The error answer a knowledge-base method gives for *refused*."""
     return {"status": "error", "message": refused.reason, refused.flag: True}
+
+
+async def claimed_write(write: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run one store write of a claimed entry in a thread; a cancel waits for it, so the claim outlives it."""
+    return await finish_through_cancel(asyncio.to_thread(write, *args, **kwargs), name="knowledge entry write")
 
 
 async def _keep_claim(scope: str, task_id: str) -> None:
@@ -155,7 +161,7 @@ async def change_stored_metadata(
         metadata = json.loads(raw) if raw else ({} if create else None)
         if metadata is None or change(metadata) is False:
             return False
-        await asyncio.to_thread(redis_client.hset, key, "metadata", json.dumps(metadata))
+        await claimed_write(redis_client.hset, key, "metadata", json.dumps(metadata))
         return True
 
 
@@ -171,7 +177,8 @@ def under_fact_claim(update_fact: Callable[..., Awaitable[Dict]]) -> Callable[..
     ) -> Dict:
         try:
             async with fact_claim(fact_id):
-                return await update_fact(self, fact_id, content, metadata, touch=touch)
+                update = update_fact(self, fact_id, content, metadata, touch=touch)
+                return await finish_through_cancel(update, name="knowledge entry update")  # claim held to its end
         except FactNotWritten as refused:
             return {**fact_refusal(refused), "fact_id": fact_id}
 

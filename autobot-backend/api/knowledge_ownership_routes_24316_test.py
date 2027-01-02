@@ -106,7 +106,8 @@ async def test_visibility_change_works_through_the_real_signature():
         answer = await _visibility()
 
     assert answer == {"success": True, "fact_id": "f1", "visibility": "private"}
-    cleared = {"visibility": "private", "shared_with": [], "group_ids": []}  # an earlier share does not come back (#24137)
+    # An earlier share does not come back (#24137).
+    cleared = {"visibility": "private", "shared_with": [], "group_ids": []}
     kb.update_fact.assert_awaited_once_with(fact_id="f1", metadata=cleared)
 
 
