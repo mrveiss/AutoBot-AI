@@ -51,12 +51,20 @@ _DATABASE_NOT_USABLE = (
 )
 # State classes: connection (08), login (28), no such database (3D), resources (53), operator (57); 42501 is no right.
 _NOT_USABLE_STATES = ("08", "28", "3D", "42501", "53", "57")
+# State class "data exception": asyncpg's refused values arrive as a plain DBAPIError, not as a DataError.
+_REFUSED_VALUE_STATE = "22"
 _AUTOBOT_USERS_NOT_USABLE = "AutoBot's user database refused the SLM or did not answer. The SLM's log names the cause."
 
 # Engine + session maker per database, each behind its own lazy double-checked
 # holder (#2854, shared in #22559).
 _slm = LazyEngine()
 _autobot = LazyEngine()
+
+
+def _sqlstate(exc: Exception) -> str:
+    """The server's state code for *exc*, wrapped by SQLAlchemy or not; empty when it carries none."""
+    state = getattr(getattr(exc, "orig", exc), "sqlstate", None)
+    return state if isinstance(state, str) else ""
 
 
 def _database_not_usable(exc: Exception) -> bool:
@@ -67,8 +75,12 @@ def _database_not_usable(exc: Exception) -> bool:
     """
     if isinstance(exc, _DATABASE_NOT_USABLE) or type(exc) is OSError:
         return True
-    state = getattr(getattr(exc, "orig", exc), "sqlstate", None)
-    return isinstance(state, str) and state.startswith(_NOT_USABLE_STATES)
+    return _sqlstate(exc).startswith(_NOT_USABLE_STATES)
+
+
+def _value_refused(exc: Exception) -> bool:
+    """Whether the database answered, and refused a value of the request."""
+    return isinstance(exc, (IntegrityError, DataError)) or _sqlstate(exc).startswith(_REFUSED_VALUE_STATE)
 
 
 def reraise_database_fault(exc: Exception) -> None:
@@ -77,8 +89,7 @@ def reraise_database_fault(exc: Exception) -> None:
     An unusable database then reaches ``get_autobot_db`` (503), and any other database error is a 500.
     A value the database refuses (integrity, data) is the request's fault and stays with the route.
     """
-    refused_value = isinstance(exc, (IntegrityError, DataError))
-    if _database_not_usable(exc) or (isinstance(exc, SQLAlchemyError) and not refused_value):
+    if _database_not_usable(exc) or (isinstance(exc, SQLAlchemyError) and not _value_refused(exc)):
         raise exc
 
 

@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from autobot_shared.paths import project_root
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _real_orm_import import SLM_ROOT, import_modules_with_real_orm  # noqa: E402
+from _real_orm_import import REAL_MODULES, SLM_ROOT, import_modules_with_real_orm  # noqa: E402
 
 autobot_users = import_modules_with_real_orm(
     ("api.autobot_users",),
@@ -36,6 +36,7 @@ users_db = import_modules_with_real_orm(
         "user_management.database": SLM_ROOT / "user_management" / "database.py",
     },
 )[-1]
+db_errors = REAL_MODULES["sqlalchemy.exc"]  # the classes users_db was loaded with
 
 
 def _user(username: str, **changes) -> SimpleNamespace:
@@ -94,8 +95,8 @@ class _DriverError(Exception):
         self.sqlstate = sqlstate
 
 
-def _programming_error(sqlstate: str) -> Exception:
-    return users_db.ProgrammingError("SELECT 1", {}, _DriverError(sqlstate))
+def _wrapped(kind: str, sqlstate: str) -> Exception:
+    return getattr(db_errors, kind)("SELECT 1", {}, _DriverError(sqlstate))
 
 
 def _answer_when_the_query_raises(monkeypatch, error: Exception):
@@ -124,8 +125,8 @@ class _RefusedLogin(Exception):
 @pytest.mark.parametrize(
     "error",
     (
-        _programming_error("42501"),
-        users_db.OperationalError("SELECT 1", {}, Exception("the connection was closed")),
+        _wrapped("ProgrammingError", "42501"),
+        db_errors.OperationalError("SELECT 1", {}, Exception("the connection was closed")),
         ConnectionRefusedError("no listener"),
         OSError("every address failed"),
         _RefusedLogin("no such login"),
@@ -140,7 +141,7 @@ def test_a_database_that_cannot_serve_is_a_503_without_its_own_words(monkeypatch
 
 @pytest.mark.parametrize(
     "error",
-    (ValueError("a bug"), _programming_error("42703"), FileNotFoundError("a file of ours")),
+    (ValueError("a bug"), _wrapped("ProgrammingError", "42703"), FileNotFoundError("a file of ours")),
     ids=("code", "statement", "file"),
 )
 def test_a_fault_of_our_own_stays_a_500(monkeypatch, error):
@@ -155,8 +156,8 @@ async def _delete_when_the_service_raises(monkeypatch, error: Exception):
 
 
 async def test_a_catch_all_lets_a_database_error_through(monkeypatch):
-    error = users_db.OperationalError("SELECT 1", {}, Exception("the connection was closed"))
-    with pytest.raises(users_db.OperationalError):
+    error = db_errors.OperationalError("SELECT 1", {}, Exception("the connection was closed"))
+    with pytest.raises(db_errors.OperationalError):
         await _delete_when_the_service_raises(monkeypatch, error)
 
 
@@ -166,7 +167,17 @@ async def test_a_missing_row_stays_a_404(monkeypatch):
     assert refused.value.status_code == 404
 
 
-@pytest.mark.parametrize("refusal", ("IntegrityError", "DataError"))
-def test_a_value_the_database_refuses_stays_with_the_route(refusal):
-    error = getattr(users_db, refusal)("INSERT", {}, Exception("refused"))
+@pytest.mark.parametrize(
+    "error",
+    (_wrapped("IntegrityError", "23505"), _wrapped("DataError", ""), _wrapped("DBAPIError", "22021")),
+    ids=("integrity", "data", "asyncpg"),
+)
+def test_a_value_the_database_refuses_stays_with_the_route(error):
+    """asyncpg's refused value, such as a NUL character in a name, comes as a plain DBAPIError with its state."""
     assert users_db.reraise_database_fault(error) is None
+
+
+def test_another_plain_database_error_passes_the_catch_all():
+    error = _wrapped("DBAPIError", "XX000")
+    with pytest.raises(db_errors.DBAPIError):
+        users_db.reraise_database_fault(error)
