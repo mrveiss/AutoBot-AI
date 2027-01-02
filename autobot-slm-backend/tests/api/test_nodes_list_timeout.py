@@ -17,39 +17,54 @@ backend fails fast with ``504 Gateway Timeout`` instead of hanging.
 Follows the code_version_test.py real-module-swap pattern (#11737): the
 slm-backend root conftest stubs ``sqlalchemy``/``models.database``/
 ``models.schemas`` as MagicMocks for import-time safety, so ``api.nodes``
-is imported inside ``real_modules_swapped`` to get the real FastAPI/
-pydantic machinery ``asyncio.wait_for`` and ``HTTPException`` need.
+is imported with ``import_modules_with_real_orm`` to get the real FastAPI/
+pydantic machinery ``asyncio.wait_for`` and ``HTTPException`` need. That
+helper leaves ``sys.modules`` as it found it (#23158).
 """
 
 from __future__ import annotations
 
 import asyncio
-import importlib
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from _real_orm_import import build_real_modules, real_modules_swapped
+from _real_orm_import import import_modules_with_real_orm
 from fastapi import HTTPException
 
 _SLM_ROOT = Path(__file__).parent.parent.parent
 if str(_SLM_ROOT) not in sys.path:
     sys.path.insert(0, str(_SLM_ROOT))
 
-_REAL_MODULES = build_real_modules(("models.database", "models.schemas"))
-
 
 def _load_nodes_module():
-    """Import the real ``api.nodes`` module under the real-module swap."""
-    with real_modules_swapped(_REAL_MODULES):
-        sys.modules.pop("api.nodes", None)
-        sys.modules.pop("services.node_events", None)  # bind to the real models, then do not leak them (#17856)
-        try:
-            return importlib.import_module("api.nodes")
-        finally:
-            sys.modules.pop("services.node_events", None)
+    """The real ``api.nodes``, held by reference only."""
+    (nodes_module,) = import_modules_with_real_orm(("api.nodes",))
+    return nodes_module
+
+
+class TestLoadLeavesSysModulesAlone:
+    """Loading the real module for a test installs nothing (#23158)."""
+
+    def test_an_absent_module_stays_absent(self, monkeypatch):
+        monkeypatch.delitem(sys.modules, "api.nodes", raising=False)
+        monkeypatch.delattr(sys.modules["api"], "nodes", raising=False)
+
+        assert _load_nodes_module().list_nodes
+        assert "api.nodes" not in sys.modules
+        assert "nodes" not in vars(sys.modules["api"])
+
+    def test_an_entry_that_was_there_is_put_back(self, monkeypatch):
+        there = SimpleNamespace()
+        monkeypatch.setitem(sys.modules, "api.nodes", there)
+        monkeypatch.setattr(sys.modules["api"], "nodes", there, raising=False)
+
+        assert _load_nodes_module() is not there
+        assert sys.modules["api.nodes"] is there
+        assert sys.modules["api"].nodes is there
 
 
 class TestListNodesTimeout:
