@@ -23,7 +23,7 @@ from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.singleton_factory import lazy_singleton
 from services.secrets_audit_store import REASON_NOT_FOUND
 from services.secrets_service import SecretsService, get_secrets_service
-from services.workflow_secret_row import NewSecret, claim_name
+from services.workflow_secret_row import NewSecret, claim_name, stored_secret_metadata
 
 logger = get_logger(__name__)
 
@@ -147,8 +147,8 @@ class WorkflowSecretService:
         """
         Store an encrypted workflow secret.
 
-        A row of this name and workflow that nobody can use (no recorded owner, deleted or expired) is replaced
-        when *owner_id* stored it or owns the workflow; ``replaced`` in the answer then says why it was unusable.
+        A deleted or expired row of this name and workflow is set aside, unchanged but for its name, when
+        *owner_id* stored it or owns the workflow; ``set_aside_id`` in the answer is then that row's id.
 
         Args:
             name: Identifier used in ${secrets.NAME} references.
@@ -162,13 +162,13 @@ class WorkflowSecretService:
         Returns:
             Metadata dict (no value field — never returned after creation).
 
-        Raises ``ValueError`` when *owner_id* already has an unexpired secret of this name and workflow, or when
-        another person's row holds the name for the workflow.
+        Raises ``ValueError`` when *owner_id* already has an unexpired secret of this name and workflow, and
+        ``SecretNameHeld`` (a ``ValueError``) when another stored row holds the name for the workflow.
 
         Issue #2153.
         """
         chat_id = self._build_chat_id(workflow_id)
-        new = NewSecret(name, WORKFLOW_SCOPE, chat_id, secret_type, owner_id, description)
+        new = NewSecret(name, WORKFLOW_SCOPE, chat_id, owner_id)
         result = self._svc.create_secret(
             name=name,
             secret_type=secret_type,
@@ -177,7 +177,7 @@ class WorkflowSecretService:
             chat_id=chat_id,
             description=description,
             created_by=owner_id,
-            claim=lambda cursor, encrypted: claim_name(cursor, new, encrypted, workflow_owner_id),
+            claim=lambda cursor: claim_name(cursor, new, workflow_owner_id),
         )
         logger.info(
             "Workflow secret created: owner=%s workflow=%s",
@@ -335,7 +335,7 @@ class WorkflowSecretService:
             workflow_id = judged[0]["chat_id"] if judged else None
         mine = self._of_workflow(mine, workflow_id)
         if not mine:
-            self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE)
+            self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE, accessed_by=owner_id)
             return False
         deleted = sum(
             self._svc.delete_secret(secret_id=row["id"], deleted_by=owner_id, owned_by=owner_id) for row in mine
@@ -343,6 +343,24 @@ class WorkflowSecretService:
         if deleted:
             logger.info("Workflow secret deleted: owner=%s count=%d", owner_id, deleted)
         return deleted > 0
+
+    # ------------------------------------------------------------------
+    # Administrator view (the caller has checked the role)
+    # ------------------------------------------------------------------
+
+    def list_for_administrator(self) -> List[Dict]:
+        """Metadata of every stored workflow secret, whoever owns it; never a value."""
+        return stored_secret_metadata(self._svc.db_path, WORKFLOW_SCOPE)
+
+    def find_for_administrator(self, secret_id: str) -> Dict | None:
+        """The metadata of one workflow secret, or ``None`` when the id is not one."""
+        return next(iter(stored_secret_metadata(self._svc.db_path, WORKFLOW_SCOPE, secret_id)), None)
+
+    def deactivate_for_administrator(self, secret_id: str, administrator_id: str) -> bool:
+        """Deactivate one workflow secret by id; the row stays. False when it is not one or already inactive."""
+        if self.find_for_administrator(secret_id) is None:
+            return False
+        return self._svc.delete_secret(secret_id=secret_id, deleted_by=administrator_id)
 
     # ------------------------------------------------------------------
     # Secret resolution

@@ -195,6 +195,14 @@ class UserServiceBase(BaseService):
         """
         return await self._get_by_field_for_auth("username", username)
 
+    async def get_user_by_username_exact(self, username: str) -> UserCore | None:
+        """The account a session token names: its username equals *username*, compared by the database as written.
+
+        The same accounts as the login lookup sees (deleted ones are not among them), without its case folding.
+        """
+        query = self._user_with_roles().where(self.user_model.username == username)
+        return (await self.session.execute(query)).scalar_one_or_none()
+
     async def _find_by_email_or_username(self, email: str, username: str) -> UserCore | None:
         """Find any user (deleted included) holding this email or username."""
         user = self.user_model

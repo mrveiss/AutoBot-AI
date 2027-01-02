@@ -71,6 +71,11 @@ def _stored_workflow(manager, workflow_id: str):
     return manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
 
 
+def holds_workflow(manager, workflow_id: str) -> bool:
+    """Whether *manager* has the workflow, active or completed."""
+    return _stored_workflow(manager, workflow_id) is not None
+
+
 def recorded_owner(manager, workflow_id: str) -> str | None:
     """The owner the stored workflow records; ``None`` (nobody) when it has none or is not stored."""
     return getattr(_stored_workflow(manager, workflow_id), "owner_id", None) or None

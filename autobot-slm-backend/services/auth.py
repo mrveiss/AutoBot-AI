@@ -236,10 +236,10 @@ class AuthService:
         return SlmAdminUserResponse.model_validate(user)
 
     async def get_user_by_username(self, db: AsyncSession, username: str) -> User | None:
-        """The account a session names, by the login's case policy: an ambiguous case-variant pair is None (#22504)."""
+        """The account a token names: the one whose username is exactly that name (#22504). Login keeps its policy."""
         from user_management.services.user_service import UserService  # only this lookup needs the user services
 
-        return await UserService(db).get_user_by_username_for_auth(username)
+        return await UserService(db).get_user_by_username_exact(username)
 
     async def create_token_response(self, user: User) -> TokenResponse:
         """Create a token response for a user. Every SLM session starts here, so only admins get one (#20628)."""

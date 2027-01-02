@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from api import workflow_secrets as routes
 from autobot_shared.time_utils import now_utc
+from services.secrets_audit_store import ACTION_ACCESS_FAILED
 from services.secrets_service import SecretsService
 from services.workflow_automation import executor
 from services.workflow_secret_service import WORKFLOW_SCOPE, SecretNameAmbiguous, WorkflowSecretService
@@ -65,6 +66,12 @@ def test_a_delete_removes_only_the_callers_secret(secrets, owner, other) -> None
     before = _values(secrets)
     assert secrets.delete_secret(_NAME, owner) is True
     assert _values(secrets) == {owner: None, other: before[other]}
+
+
+def test_a_delete_that_finds_nothing_is_recorded_under_the_caller(secrets, store) -> None:
+    assert secrets.delete_secret(_NAME, _CAROL) is False
+    failed = [entry for entry in store.get_audit_log() if entry["action"] == ACTION_ACCESS_FAILED]
+    assert [entry["performed_by"] for entry in failed] == [_CAROL]
 
 
 def test_a_person_with_no_such_secret_changes_nothing(secrets) -> None:

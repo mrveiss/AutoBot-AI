@@ -105,6 +105,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22033: the stale code-sync file listing and proposal are an explicit admin trigger per node (owner decision D4);
     # there is no UI for it yet. The removal itself is the backend's approved-action executor calling the SLM.
     "/api/code-sync/stale-files": "an administrator, over HTTP (no UI yet)",
+    # #22627: the list of stored workflow secrets (metadata only) and the deactivation by id are an administrator's,
+    # over HTTP; the page is #24676.
+    "/api/workflow-secrets/admin": "an administrator, over HTTP (the page is #24676)",
     # #17219: the audit-chain verification is run by an administrator over HTTP, and by the CLI
     # (`python -m services.audit.integrity_command`) through the same function. The admin-view status card is #22006.
     "/api/audit/integrity": "an administrator, over HTTP (the admin-view status card is #22006)",

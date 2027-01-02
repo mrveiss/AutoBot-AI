@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from api import workflow_secrets as routes
 from api.schemas_workflows import WorkflowSecretCreateRequest, WorkflowSecretUpdateRequest
+from services.workflow_secret_row import SecretNameHeld
 from services.workflow_secret_service import SecretNameAmbiguous
 
 _NAME = "BILLING_GATEWAY_LOGIN"
@@ -29,6 +30,7 @@ _USER = {"sub": "s-1", "username": "alice"}
 def trail():
     """What was written: ``rows`` are the durable attempt and outcome events, ``plain`` the best-effort ones."""
     state = SimpleNamespace(rows=[], stored=True, svc=MagicMock(), order=[])
+    state.svc.find_for_administrator.return_value = {"id": "row-1", "name": _NAME}
 
     async def record(event) -> bool:
         state.rows.append(event)
@@ -61,6 +63,10 @@ def _create():
     return routes.create_workflow_secret(WorkflowSecretCreateRequest(name=_NAME, value=_VALUE), _request(), _USER)
 
 
+def _deactivate():
+    return routes.deactivate_workflow_secret("row-1", _request(), _USER)
+
+
 def _stored_or_changed(method: str):
     return {"id": "row-1", "name": _NAME} if method == "create_secret" else True
 
@@ -69,6 +75,7 @@ _CHANGES = [
     (_create, "create_secret", "secret.create"),
     (_update, "update_secret", "secret.update"),
     (_delete, "delete_secret", "secret.delete"),
+    (_deactivate, "deactivate_for_administrator", "secret.delete"),
 ]
 
 
@@ -100,7 +107,9 @@ async def test_a_change_that_cannot_be_recorded_first_does_not_happen(trail, cal
     [
         (_update, "update_secret", [False], "denied", 404),
         (_delete, "delete_secret", [False], "denied", 404),
-        (_create, "create_secret", ValueError(f"cannot store {_VALUE}"), "failed", 409),
+        (_create, "create_secret", ValueError(f"cannot store {_VALUE}"), "denied", 409),
+        (_create, "create_secret", SecretNameHeld(), "denied", 409),
+        (_deactivate, "deactivate_for_administrator", [False], "denied", 404),
         (_create, "create_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
         (_update, "update_secret", SecretNameAmbiguous(["wf-1", ""]), "denied", 409),
         (_delete, "delete_secret", SecretNameAmbiguous(["wf-1", ""]), "denied", 409),

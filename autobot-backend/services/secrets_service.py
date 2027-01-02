@@ -250,16 +250,17 @@ class SecretsService:
         metadata: Dict | None = None,
         created_by: str | None = None,
         secret_id: str | None = None,
-        claim: Callable[[sqlite3.Cursor, str], Dict | None] | None = None,
+        claim: Callable[[sqlite3.Cursor], Dict | None] | None = None,
     ) -> Metadata:
         """Create a new secret with encryption.
 
-        *claim* runs in the same write transaction, before the insert, with the encrypted value: it raises to refuse
-        the name, or returns the metadata of a row it wrote itself, and then nothing is inserted.
+        *claim* runs in the same write transaction, before the insert: it raises to refuse the name, and what it
+        returns is added to the answer.
         """
         secret_id = secret_id or str(uuid4())
         encrypted_value = self._encrypt_value(value)
         now = now_utc().isoformat()
+        claimed = None
 
         conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
@@ -267,9 +268,7 @@ class SecretsService:
         try:
             if claim is not None:
                 cursor.execute("BEGIN IMMEDIATE")  # the write lock first, so what it reads stays true
-                if (claimed := claim(cursor, encrypted_value)) is not None:
-                    conn.commit()
-                    return claimed
+                claimed = claim(cursor)
             cursor.execute(
                 _INSERT_SECRET_SQL,
                 (
@@ -290,7 +289,10 @@ class SecretsService:
 
             self._audit_action(cursor, secret_id, "created", created_by)
             conn.commit()
-            return self._build_secret_result(secret_id, name, description, secret_type, scope, chat_id, now, expires_at)
+            result = self._build_secret_result(
+                secret_id, name, description, secret_type, scope, chat_id, now, expires_at
+            )
+            return {**result, **(claimed or {})}
         except sqlite3.IntegrityError:
             conn.rollback()
             raise ValueError(f"A secret with this name already exists in scope '{scope}' for chat '{chat_id}'")

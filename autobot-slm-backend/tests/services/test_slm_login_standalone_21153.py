@@ -136,8 +136,8 @@ async def _session_account(db, monkeypatch, name):
 
 
 @pytest.mark.asyncio
-async def test_a_session_account_is_looked_up_by_the_logins_case_policy(session, monkeypatch):
-    """#22504: with two accounts that differ only in case, the exact name wins and any other spelling is nobody."""
+async def test_a_session_account_is_the_one_with_exactly_that_username(session, monkeypatch):
+    """#22504: a token names one account; another spelling of its name is nobody, with or without a twin."""
     for name in ("Bob", "bob", "carol"):
         session.add(User(id=uuid.uuid4(), username=name, email=f"{name}-{uuid.uuid4()}@example.test", is_active=True))
     await session.commit()
@@ -145,7 +145,41 @@ async def test_a_session_account_is_looked_up_by_the_logins_case_policy(session,
     assert (await _session_account(session, monkeypatch, "Bob")).username == "Bob"
     assert (await _session_account(session, monkeypatch, "bob")).username == "bob"
     assert await _session_account(session, monkeypatch, "BOB") is None
-    assert (await _session_account(session, monkeypatch, "Carol")).username == "carol"
+    assert (await _session_account(session, monkeypatch, "carol")).username == "carol"
+    assert await _session_account(session, monkeypatch, "Carol") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "variants"),
+    [
+        ("\u039f\u0394\u039f\u03a3", ("\u03bf\u03b4\u03bf\u03c2", "\u03bf\u03b4\u03bf\u03c3")),
+        ("\u0130lker", ("ilker", "\u0130LKER")),
+    ],
+    ids=("final-sigma", "dotted-capital-i"),
+)
+async def test_a_name_whose_lower_case_differs_between_languages_is_found_by_its_token(
+    session, monkeypatch, main_app_down, name, variants
+):
+    """The token carries the stored username; the database compares it as written."""
+    svc = await _seed_admin(session)
+    session.add(
+        User(
+            id=uuid.uuid4(),
+            username=name,
+            email="other@example.test",
+            password_hash=svc.hash_password(_PASSWORD),
+            is_active=True,
+        )
+    )
+    await session.commit()
+
+    signed_in = await svc.authenticate("other@example.test", _PASSWORD)
+
+    assert signed_in is not None and signed_in.username == name
+    assert (await _session_account(session, monkeypatch, signed_in.username)).id == signed_in.id
+    for variant in variants:
+        assert await _session_account(session, monkeypatch, variant) is None
 
 
 @pytest.mark.parametrize(
@@ -153,7 +187,7 @@ async def test_a_session_account_is_looked_up_by_the_logins_case_policy(session,
     ("api/auth.py", "api/mfa.py", "api/api_keys.py", "services/auth.py", "user_management/services/sso_service.py"),
 )
 def test_no_session_route_matches_a_username_by_its_own_query(rel):
-    """#22504: the one lookup is the user service's ``*_for_auth``; a second query would be a second policy."""
+    """#22504: the one query is the user service's; a second query would be a second policy."""
     tree = ast.parse((_SLM / rel).read_text(encoding="utf-8"))
     own = [
         node.lineno
