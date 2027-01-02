@@ -3,9 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
-/** The backend's stable desktop-control error codes (api/vnc_host_target.py) mapped to i18n keys (#22191). */
 import { ownValue } from '@autobot/ui'
 
+/** The backend's stable desktop-control error codes (api/vnc_host_target.py) mapped to i18n keys (#22191). */
 export const CONTROL_ERROR_KEYS: Record<string, string> = {
   vnc_credential_missing: 'desktop.interface.vncCredentialMissing',
   host_not_found: 'desktop.interface.hostNotFound',
