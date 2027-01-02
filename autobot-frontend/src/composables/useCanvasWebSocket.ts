@@ -49,7 +49,7 @@ export function useCanvasWebSocket(canvasId: string, onResync?: () => void) {
       // The bus delivers the payload already parsed, so the JSON.parse the
       // raw-socket version needed is gone. The event's name is `event_type`;
       // a `type` inside the payload is the cell's own kind.
-      const msg = event.payload as CanvasWsMessage
+      const msg = event.payload as unknown as CanvasWsMessage
 
       if (store.conflict?.cellId === msg.cellId) {
         // The echo of the user's own save is not a second version to keep.
