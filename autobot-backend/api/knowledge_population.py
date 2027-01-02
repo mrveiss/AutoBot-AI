@@ -42,9 +42,11 @@ from knowledge_factory import get_or_create_knowledge_base
 from services.man_page_ingestion import (
     changed_commands,
     get_all_available_commands,
+    held_changes,
     index_commands_in_batches,
     key_section,
 )
+from services.man_page_store import BatchOutcome
 from utils.template_loader import knowledge_data_exists, load_knowledge_data
 
 logger = get_logger(__name__)
@@ -904,13 +906,13 @@ async def get_index_code_status(task_id: str):
 # =========================================================================
 
 
-def _build_man_scan_result(items_added: int, items_failed: int, total: int, machine_id: str) -> dict:
+def _build_man_scan_result(outcome: BatchOutcome, total: int, machine_id: str) -> dict:
     """Build result dict for man page scan (Issue #398: extracted)."""
     return {
         "status": "success",
-        "message": f"Indexed {items_added} man pages ({items_failed} failed)",
-        "items_added": items_added,
-        "items_failed": items_failed,
+        "message": f"Indexed {outcome}",
+        "items_added": outcome.indexed,
+        **outcome.open_items,
         "total_scanned": total,
         "machine_id": machine_id,
     }
@@ -923,13 +925,11 @@ async def _scan_and_store_man_pages(
     try:
         listed = await get_all_available_commands(None)
         # A requested "3" takes the 3pm pages too: they live in man3 and are recorded as section 3 (#22272).
-        commands = sorted(c for c in listed if not sections or c[1] in sections or key_section(c[1]) in sections)[
-            :limit
-        ]
+        commands = [c for c in sorted(listed) if not sections or {c[1], key_section(c[1])} & set(sections)][:limit]
         if not commands:
             return {"status": "success", "message": "No man pages found to index", "items_added": 0, "items_failed": 0}
         outcome = await index_commands_in_batches(kb_to_use, commands, system_context)
-        return _build_man_scan_result(outcome.indexed, outcome.storage_failed, len(commands), socket.gethostname())
+        return _build_man_scan_result(outcome, len(commands), socket.gethostname())
     except Exception as e:
         logger.error("Man page scan failed: %s", e)
         return {"status": "error", "message": "Operation failed", "items_added": 0, "items_failed": 0}
@@ -1008,23 +1008,22 @@ async def scan_man_pages_changes(
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         return {"status": "error", "message": "Knowledge base not initialized"}
-
     limit = request.get("limit") if request else None
     system_context = get_system_context()
     machine_id = socket.gethostname()  # the scanner's state is kept under the hostname, as before (#22272)
     scanner = FastDocumentScanner(get_redis_client(async_client=False, database="main"))
 
-    # Issue #666: Wrap blocking scanner call in asyncio.to_thread to avoid event loop blocking
     scan_result = await asyncio.to_thread(scanner.scan_for_changes, machine_id=machine_id, limit=limit)
     commands = changed_commands(scan_result)
-    outcome = await index_commands_in_batches(kb_to_use, commands, system_context)
-
+    held: list = []
+    outcome = await index_commands_in_batches(kb_to_use, commands, system_context, on_held=held.append)
+    await asyncio.to_thread(scanner.record_stored, held_changes(scan_result, held))  # only now seen (#24106)
     return {
         "status": "success",
         "machine_id": machine_id,
         "scan_duration_seconds": scan_result.get("scan_duration_seconds", 0),
         "summary": scan_result.get("summary", {}),
         "items_stored": outcome.indexed,
-        "items_failed": outcome.storage_failed,
+        **outcome.open_items,
         "parsed_count": len(commands),
     }

@@ -70,6 +70,18 @@ class HeartbeatStatus(str, Enum):
     TERMINATED = "terminated"
 
 
+#: An agent in one of these is stopped: no run of it starts until the stop ends (#24484).
+STOPPED_STATUSES = frozenset(
+    {HeartbeatStatus.PAUSED.value, HeartbeatStatus.ERROR.value, HeartbeatStatus.TERMINATED.value}
+)
+
+
+def status_before_stop(state: Any) -> str | None:
+    """What a stop of *state* keeps in ``pre_pause_status``: active or disabled. An agent that is already stopped
+    keeps the value of its first stop (#24484)."""
+    return state.pre_pause_status if state.status in STOPPED_STATUSES else state.status
+
+
 def new_control_id() -> uuid.UUID:
     """A fresh ``control_id``: every writer of a new status stamps one, so a failed control can tell its own change
     from any newer one, even one that wrote the same status and actor (#21376). A writer that puts an earlier
@@ -124,19 +136,21 @@ class AgentRuntimeState(Base):
     max_run_duration_seconds = Column(Integer, nullable=False, default=DEFAULT_MAX_RUN_DURATION_SECONDS)
     current_task_id = Column(String(255), nullable=True, index=True)
     session_params = Column(JSONB, nullable=True)
-    last_heartbeat_at = Column(DateTime, nullable=True)
+    last_heartbeat_at = Column(DateTime(timezone=True), nullable=True)
     extra = Column(JSONB, nullable=True)
     # Explicit status replaces the old heartbeat_enabled boolean (GH#6476).
     # A new row starts OFF: the heartbeat is opt-in, enabled only by a deliberate write (#21992, #15907).
     status = Column(String(32), nullable=False, default=HeartbeatStatus.DISABLED.value, index=True)
     paused_reason = Column(Text, nullable=True)
-    paused_at = Column(DateTime, nullable=True)
+    paused_at = Column(DateTime(timezone=True), nullable=True)
     paused_by = Column(String(255), nullable=True)
+    # Active or disabled, as it was before the stop: the end of the stop restores it. NULL means active (#24484)
+    pre_pause_status = Column(String(32), nullable=True)
     # A fresh id per committed pause/resume/terminate: a failed control restores only its own change (#21376)
     control_id = Column(Uuid(as_uuid=True), nullable=True)
     # Error state metadata (MVA-1411)
     error_detail = Column(Text, nullable=True)
-    error_at = Column(DateTime, nullable=True)
+    error_at = Column(DateTime(timezone=True), nullable=True)
     error_code = Column(String(64), nullable=True)
     # Per-task worktree workspace (GH#6471)
     workspace_dir = Column(String(1024), nullable=True)
@@ -154,6 +168,7 @@ class AgentRuntimeState(Base):
             raise ValueError("an automatic pause asks for approval before it ends")
         self.status = HeartbeatStatus.ACTIVE.value if value else HeartbeatStatus.DISABLED.value
         self.control_id = new_control_id()
+        self.pre_pause_status = None
         if value:
             # Clear pause metadata whenever the agent is re-enabled (P1: GH#6476)
             self.paused_reason = None
@@ -203,9 +218,8 @@ class HeartbeatRun(Base):
     )
     trigger = Column(String(30), nullable=False, default=WakeupTrigger.INTERVAL.value)
     wakeup_context = Column(JSONB, nullable=True)
-    created_at = Column(DateTime, nullable=True)
-    started_at = Column(DateTime, nullable=True)
-    finished_at = Column(DateTime, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
     tokens_used = Column(Integer, nullable=True)
     cost_usd = Column(Float, nullable=True)
     model = Column(String(255), nullable=True)
@@ -263,7 +277,7 @@ class AgentWakeupRequest(Base):
     priority = Column(Integer, nullable=False, default=0, index=True)
     context = Column(JSONB, nullable=True)
     reason = Column(String(255), nullable=True)
-    consumed_at = Column(DateTime, nullable=True)
+    consumed_at = Column(DateTime(timezone=True), nullable=True)
     consumed_by_run_id = Column(Uuid(as_uuid=True), nullable=True)
     merged_count = Column(Integer, nullable=False, default=0)
 

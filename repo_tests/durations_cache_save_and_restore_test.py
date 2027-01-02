@@ -69,12 +69,52 @@ def test_the_save_is_scoped_to_the_default_branch_and_fails_closed() -> None:
     assert "durations-check" in _save_step()["if"], "the save must wait for the check"
 
 
+def _write_grants(doc: dict) -> set[tuple[str, str]]:
+    """``(holder, scope)`` for every write grant, at workflow level and per job; ``write-all`` is its own scope."""
+    grants = set()
+    for holder, block in [("workflow", doc), *doc["jobs"].items()]:
+        perms = block.get("permissions") or {}
+        if isinstance(perms, str):
+            grants |= {(holder, perms)} if perms == "write-all" else set()
+        else:
+            grants |= {(holder, scope) for scope, level in perms.items() if level == "write"}
+    return grants
+
+
+@pytest.mark.parametrize(
+    ("text", "grants"),
+    [
+        ("permissions: read-all\njobs: {a: {permissions: {contents: read}}}", set()),
+        (
+            'permissions: write-all\njobs: {a: {permissions: {pull-requests: "write"}}}',
+            {("workflow", "write-all"), ("a", "pull-requests")},
+        ),
+    ],
+    ids=["read-only", "write-grants"],
+)
+def test_the_write_grant_detector(text: str, grants: set) -> None:
+    assert _write_grants(yaml.safe_load(text)) == grants
+
+
 def test_the_measuring_job_never_holds_a_write_token() -> None:
-    """The job runs the whole suite; no test, fixture or import may reach a write scope (#17313, #20825)."""
+    """The job runs the whole suite; no test, fixture or import may reach a write scope (#17313, #20825).
+
+    The one write grant in the workflow is ``pr-context``'s, which runs no test and cancels a stale dispatch.
+    """
     doc = yaml.safe_load((WORKFLOWS / "test-durations.yml").read_text(encoding="utf-8"))
-    perms = doc["jobs"]["store-durations"].get("permissions") or {}
-    assert not {k: v for k, v in perms.items() if v == "write"}, f"write scope in the suite-running job: {perms}"
+    assert _write_grants(doc) == {("pr-context", "actions")}
     assert "land" not in doc["jobs"], "the PR-opening land job is gone: nothing commits the durations any more"
+
+
+def test_the_measuring_workflow_opens_no_pull_request() -> None:
+    """#19446: the refresh used to open a bot PR with github.token, which never starts CI, so none ever opened.
+
+    The durations are now cached, not committed (#22743), so the workflow has no PR to open and needs no token that
+    could: pinning that keeps the old defect from returning through a re-added `gh pr create`.
+    """
+    text = (WORKFLOWS / "test-durations.yml").read_text(encoding="utf-8")
+    assert "gh pr " not in text and "retry_gh_pr_create" not in text and "/pulls" not in text
+    assert "AUTOBOT_PUSH_TOKEN" not in text
 
 
 def test_the_restore_action_restores_both_files_by_prefix() -> None:

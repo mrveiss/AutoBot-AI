@@ -44,6 +44,7 @@ async def main():
     logger.info("INDEXING COMPLETE")
     logger.info("Commands scanned: %s", result["commands_scanned"])
     logger.info("Successfully indexed: %s", result["commands_indexed"])
+    logger.info("Of these without vectors yet: %s", result["without_vectors"])
     logger.info("Total facts in KB: %s", result["total_facts"])
     logger.info("Total vectors: %s", result["total_vectors"])
     return 0

@@ -12,6 +12,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
 from media.audio.wav_slices import turn_slice
 from transcriber.draft import Draft, DraftSegment, SeparationResult
+from transcriber.run_progress import reporting_turns
 from transcriber.turn_language import transcribe_turn_in
 from transcriber.turns import is_overlapping, join_turns, overlap_regions
 from voice_processing import hallucination_filter
@@ -125,7 +126,7 @@ async def draft_per_turn(
     await route.prepare(turns)
     session, tally = session or ExternalSession(), _Tally()
     session.by_turn = True  # from here a failure ends that provider's part in this recording
-    for turn in turns:
+    for turn in reporting_turns(turns):
         await _transcribe_turn(registry, wav_path, turn, route, session, tally)
     if tally.failed and not tally.heard:
         raise TranscriptionUnavailableError(route.recording_route, sorted(set(tally.reasons)))

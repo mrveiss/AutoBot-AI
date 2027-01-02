@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from api.nl_database import _resolve_db_url
+from api.nl_database import DB_ENTRY_REFUSED_CODE, _resolve_db_url
 from testkit.isolated_child import isolated_child_env
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -63,7 +63,7 @@ def test_module_imports_in_a_realistic_subprocess(tmp_path):
 
 @pytest.mark.asyncio
 async def test_resolve_db_url_returns_none_when_no_secret_id():
-    assert await _resolve_db_url(None, request=None) is None
+    assert await _resolve_db_url(None) is None
 
 
 @pytest.mark.asyncio
@@ -75,32 +75,34 @@ async def test_resolve_db_url_returns_value_for_a_database_url_secret(monkeypatc
 
     monkeypatch.setattr("api.secrets.secrets_manager.get_secret", fake_get_secret)
 
-    result = await _resolve_db_url("secret-123", request=None)
+    result = await _resolve_db_url("secret-123")
 
     assert result == _FAKE_DB_URL
 
 
 @pytest.mark.asyncio
-async def test_resolve_db_url_404s_when_secret_missing(monkeypatch):
+async def test_resolve_db_url_refuses_a_missing_secret(monkeypatch):
     monkeypatch.setattr("api.secrets.secrets_manager.get_secret", lambda *a, **kw: None)
 
     with pytest.raises(HTTPException) as exc_info:
-        await _resolve_db_url("missing-secret", request=None)
+        await _resolve_db_url("missing-secret")
 
-    assert exc_info.value.status_code == 404
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["code"] == DB_ENTRY_REFUSED_CODE
 
 
 @pytest.mark.asyncio
-async def test_resolve_db_url_400s_for_wrong_secret_type(monkeypatch):
+async def test_resolve_db_url_refuses_another_secret_type(monkeypatch):
     monkeypatch.setattr(
         "api.secrets.secrets_manager.get_secret",
         lambda *a, **kw: {"type": "api_key", "value": "not-a-db-url"},
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        await _resolve_db_url("wrong-type-secret", request=None)
+        await _resolve_db_url("wrong-type-secret")
 
     assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["code"] == DB_ENTRY_REFUSED_CODE
 
 
 @pytest.mark.asyncio
@@ -115,6 +117,6 @@ async def test_resolve_db_url_500s_when_the_data_layer_raises(monkeypatch):
     monkeypatch.setattr("api.secrets.secrets_manager.get_secret", boom)
 
     with pytest.raises(HTTPException) as exc_info:
-        await _resolve_db_url("any-secret", request=None)
+        await _resolve_db_url("any-secret")
 
     assert exc_info.value.status_code == 500
