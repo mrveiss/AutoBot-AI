@@ -9,9 +9,11 @@ whose logger got a stdout handler before the entry point could send logs elsewhe
 from __future__ import annotations
 
 import json
-import os
 import subprocess  # nosec B404  # runs this interpreter on a constant module
 import sys
+
+from autobot_shared.paths import project_root
+from testkit.isolated_child import isolated_child_env
 
 _REQUESTS = [
     {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
@@ -19,13 +21,12 @@ _REQUESTS = [
 ]
 
 
-def test_stdout_holds_protocol_lines_only():
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-
+def test_stdout_holds_protocol_lines_only(tmp_path):
     result = subprocess.run(  # nosec B603  # fixed argv, no shell
         [sys.executable, "-m", "acp"],
         input="".join(json.dumps(request) + "\n" for request in _REQUESTS),
-        env=env,
+        cwd=tmp_path,
+        env=isolated_child_env(tmp_path, [project_root() / "autobot-backend", project_root()]),
         capture_output=True,
         text=True,
         timeout=120,
