@@ -489,13 +489,16 @@ class KBFolderWatcherService:
         result = await remove_watched_file(folder_id, file_path)
         status = result.get("status")
 
-        if status == "removed":
+        if status in ("removed", "partly_removed"):
             if folder_id in self._stats:
                 self._stats[folder_id]["files_removed"] = (
                     self._stats[folder_id].get("files_removed", 0) + result["removed"]
                 )
                 self._stats[folder_id]["last_change"] = utc_timestamp()
             logger.info("Removed %d KB document(s) for file %s", result["removed"], file_path.name)
+            if status == "partly_removed":  # for a person to see: nothing comes back to the rest by itself
+                counts = f"{result['removed']} removed, {result['kept']} kept"
+                self._record_error(folder_id, f"{file_path.name} was removed only in part: {counts}")
             return
         if status in ("not_found", "kept"):
             logger.info("Nothing of the watch folder's own to remove for %s (%s)", file_path.name, status)

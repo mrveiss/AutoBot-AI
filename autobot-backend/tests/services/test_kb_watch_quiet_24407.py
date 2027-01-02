@@ -324,7 +324,7 @@ async def test_when_only_a_persons_document_is_left_nothing_is_deleted(monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("changed", "removed"), [(0, 0), (1, 1)])
 async def test_a_delete_checks_the_owner_at_the_delete(
-    monkeypatch: pytest.MonkeyPatch, changed: int, removed: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: int, removed: int
 ) -> None:
     ids = ["d1", "d1_chunk_1", "d1_chunk_2"]
     store = _store(monkeypatch, {i: _about("d1") for i in ids})
@@ -336,11 +336,23 @@ async def test_a_delete_checks_the_owner_at_the_delete(
         return answer
 
     store.watched_file_facts = _taken_over_after_the_judgement
+    service, _handler = _watch(tmp_path)
+    answers: list[dict] = []
 
-    result = await ingest_module.remove_watched_file("f1", Path("/watched/a.txt"))
+    async def _remove(folder_id, file_path):
+        answers.append(await ingest_module.remove_watched_file(folder_id, file_path))
+        return answers[-1]
 
-    assert result == {"status": "removed" if removed else "kept", "removed": removed}
+    monkeypatch.setattr(watcher_module, "remove_watched_file", _remove)
+
+    await service._remove_ingested_file("f1", Path("/watched/a.txt"))
+
+    in_part = {"status": "partly_removed", "removed": 1, "kept": 2}
+    assert answers == [in_part if removed else {"status": "kept", "removed": 0}]
     assert store.deleted == ids[:removed]
+    assert service._stats["f1"]["errors"] == removed
+    if removed:
+        assert service._stats["f1"]["last_error"] == "a.txt was removed only in part: 1 removed, 2 kept"
 
 
 @pytest.mark.asyncio

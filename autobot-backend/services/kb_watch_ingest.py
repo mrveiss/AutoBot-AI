@@ -331,6 +331,7 @@ async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]
     The result's ``status``:
 
     ``removed``     the documents were deleted (``removed`` counts the facts)
+    ``partly_removed``  a part changed during the deletes: some of its document is gone, ``kept`` facts stay
     ``not_found``   nothing is stored from this file
     ``kept``        what is stored from it belongs to a person by now
     ``error``       the lookup or a delete failed
@@ -346,11 +347,15 @@ async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]
 
     removed = 0
     failures = []
+    partly = False
     for parts in documents:
         gone, stayed, failed = await _delete_document(kb, parts)
         removed, kept, failures = removed + gone, kept + stayed, failures + failed
+        partly = partly or bool(gone and stayed)
 
-    if kept:
+    if partly:
+        logger.warning("%s was removed only in part: %d fact(s) removed, %d kept", file_path.name, removed, kept)
+    elif kept:
         logger.info("%d fact(s) stored from %s are a person's or changed, and stay", kept, file_path.name)
     if failures:
         total = sum(len(parts) for parts in documents)
@@ -359,6 +364,8 @@ async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]
             "message": f"removed {removed} of {total}; failed: {'; '.join(failures)}",
             "removed": removed,
         }
+    if partly:
+        return {"status": "partly_removed", "removed": removed, "kept": kept}
     if removed:
         return {"status": "removed", "removed": removed}
     return {"status": "kept" if kept else "not_found", "removed": 0}
