@@ -11,8 +11,7 @@ The agent export named ``llc_agent_status``, a column no migration creates, and 
 
 SQLite harness (``test_llc_org_chart``): the tables come from the real models, the export
 collectors and ``execute_import`` are the real ones, and the assertions read persisted rows.
-``_import_agent``'s INSERT and the reporting-line UPDATE are PostgreSQL text, so :func:`_on_sqlite`
-writes exactly the values they bind.
+``_import_agent``'s INSERT is PostgreSQL text, so :func:`_on_sqlite` writes exactly the values it binds.
 """
 
 from __future__ import annotations
@@ -50,18 +49,15 @@ _STOPPED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 
 
 def _on_sqlite(session):  # noqa: ANN001, ANN202
-    """Run the import's two PostgreSQL text statements against the harness tables."""
+    """Run the import's PostgreSQL INSERT against the harness tables; its UPDATE runs as it is."""
     real = session.execute
 
     async def execute(statement, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        if isinstance(statement, TextClause):
+        if isinstance(statement, TextClause) and "INSERT INTO agent_org_nodes" in statement.text:
             params = dict(statement.compile().params)
-            if "INSERT INTO agent_org_nodes" in statement.text:
-                params["adapter_config"] = json.loads(params["adapter_config"])
-                session.add(AgentOrgNode(**params))
-                return await session.flush()
-            if "UPDATE agent_org_nodes SET reports_to" in statement.text:
-                statement = statement.bindparams(cid=params["cid"].hex)
+            params["adapter_config"] = json.loads(params["adapter_config"])
+            session.add(AgentOrgNode(**params))
+            return await session.flush()
         return await real(statement, *args, **kwargs)
 
     return patch.object(session, "execute", execute)
