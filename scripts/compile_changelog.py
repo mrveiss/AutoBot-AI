@@ -245,7 +245,8 @@ def compile_fragments(version: str, cliff_notes: Path | None) -> str:
     if cliff_notes and cliff_notes.exists():
         lines += ["### Commit Log", "", read_commit_log(cliff_notes), ""]
 
-    return "\n".join(lines)
+    # Exactly one newline at the end: the end-of-file-fixer hook refuses a trailing blank line (#19535).
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def commit_entries(log: str) -> list[tuple[tuple[str, ...], str]]:
@@ -345,10 +346,10 @@ def run(args: argparse.Namespace) -> None:
     body = release_body(tag, args.cliff_notes, args.full_notes_url) if args.release_body else None
     output_path = CHANGELOG_DIR / f"{tag}.md"
     if args.dry_run:
-        print(content)
+        print(content, end="")
         print(f"\n[dry-run] Would write: {output_path}", file=sys.stderr)
         return
-    output_path.write_text(content.rstrip("\n") + "\n", encoding="utf-8")
+    output_path.write_text(content, encoding="utf-8")
     print(f"Written: {output_path}")
     if body is not None:
         args.release_body.write_text(body, encoding="utf-8")

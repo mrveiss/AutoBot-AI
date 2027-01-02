@@ -108,3 +108,10 @@ def test_released_dates_reads_every_per_version_file(tmp_path):
     (tmp_path / "v0.10.0.md").write_text("## [v0.10.0] - 2026-09-28\n", encoding="utf-8")
     (tmp_path / "v0.9.0.md").write_text("no heading\n", encoding="utf-8")
     assert fc.released_dates(tmp_path) == {"0.11.0": "2026-12-05", "0.10.0": "2026-09-28"}
+
+
+@pytest.mark.parametrize("tail", ["", "\n\n\n"])
+def test_the_index_ends_in_exactly_one_newline(tail):
+    """git-cliff left three trailing blank lines in the v0.10.0 index, and every main merge then failed (#19535)."""
+    out = fc.finalize(CLIFF + tail, "v0.11.0", "2026-12-05")
+    assert out.endswith("\n") and not out.endswith("\n\n")

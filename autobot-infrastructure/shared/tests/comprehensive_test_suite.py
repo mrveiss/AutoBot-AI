@@ -829,7 +829,7 @@ class ComprehensiveTestSuite:
         start_time = time.time()
         try:
             # Check if VNC/KeX processes are running
-            result = subprocess.run(["pgrep", "-", "vnc|kex"], capture_output=True, text=True, timeout=5)
+            result = subprocess.run(["pgrep", "-f", "vnc|kex"], capture_output=True, text=True, timeout=5)
             duration = time.time() - start_time
 
             if result.returncode == 0 and result.stdout.strip():

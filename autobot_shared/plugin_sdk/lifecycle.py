@@ -12,7 +12,7 @@ attributed to the plugin that registered them by ``registering_for_plugin``.
 import logging
 from typing import Any, Callable
 
-from autobot_shared.plugin_attribution import registering_for_plugin
+from autobot_shared.plugin_attribution import registering_for_plugin, reverse_recorded
 from autobot_shared.tool_sdk.registry import get_tool_registry
 
 from .base import BasePlugin, PluginRegistry
@@ -22,8 +22,24 @@ from .hooks import HookRegistry
 logger = logging.getLogger(__name__)
 
 
+#: ``{plugin: what it could not clean up}`` in this process, for the load report (#18023).
+_cleanup_failures: dict[str, str] = {}
+
+
+def report_cleanup_failure(plugin_name: str, action: str, error: Exception) -> None:
+    """Record and log that *plugin_name* could not *action*; the report names the error's type, never its text."""
+    _cleanup_failures[plugin_name] = f"could not {action}: {type(error).__name__}"
+    logger.error("Plugin %s could not %s", plugin_name, action, exc_info=error)
+
+
+def cleanup_failures() -> dict[str, str]:
+    return dict(_cleanup_failures)
+
+
 def reverse_registrations(plugin_name: str) -> None:
-    """Remove every hook, tool and capability grant recorded against *plugin_name*."""
+    """Remove every hook, tool, capability grant and provider recorded against *plugin_name*."""
+    for error in reverse_recorded(plugin_name):
+        report_cleanup_failure(plugin_name, "remove what it registered", error)
     HookRegistry().unregister_plugin(plugin_name)
     get_tool_registry().unregister_plugin(plugin_name)
     CapabilityChecker().revoke_capabilities(plugin_name)
@@ -56,6 +72,7 @@ async def initialize_attributed(plugin: BasePlugin) -> None:
     """Run ``plugin.initialize()`` with its tool registrations attributed to the plugin (#19302)."""
     with registering_for_plugin(plugin.manifest.name):
         await plugin.initialize()
+    _cleanup_failures.pop(plugin.manifest.name, None)  # it loaded again: what an earlier unload left is old news
 
 
 async def enable_attributed(plugin: BasePlugin) -> None:

@@ -12,7 +12,7 @@ and only those whose resolution changed are rewritten (metadata only: the docume
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from autobot_shared.code_graph import resolve_call
+from autobot_shared.code_graph import SuffixIndexedIds, resolve_call
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_graph_records import WriteFenced, _build_edge_metadata, edge_id
 
@@ -37,11 +37,16 @@ def blocked_by_failed_targets(pending_by_file: dict[str, list], known_ids: set, 
     """
     if not failed_ids:
         return []
-    widened = known_ids | failed_ids
+    known = known_ids if isinstance(known_ids, SuffixIndexedIds) else SuffixIndexedIds(known_ids)
+    failed = SuffixIndexedIds(failed_ids)
 
     def blocked(edge: dict) -> bool:
-        args = (edge["target_name"], edge["module_path"], edge["current_class"])
-        now, then = resolve_call(*args, known_ids), resolve_call(*args, widened)
+        """A call resolves among the ids ending in its name only, so just those are compared: no copy of the index."""
+        name = edge["target_name"]
+        if not (extra := failed.named(name)):
+            return False
+        args = (name, edge["module_path"], edge["current_class"])
+        now, then = resolve_call(*args, known), resolve_call(*args, known.named(name) | extra)
         return (now.target_id, now.candidate_count) != (then.target_id, then.candidate_count)
 
     return [rel_path for rel_path, pending in pending_by_file.items() if any(blocked(e) for _c, e, _f in pending)]

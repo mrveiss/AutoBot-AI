@@ -104,7 +104,8 @@ def _drop_duplicates(lines: list[str | None]) -> str:
                 res.pop()
             continue
         res.append(line)
-    return "\n".join(res).rstrip("\n") + "\n"
+    # Exactly one newline at the end, whatever git-cliff left there (#19535).
+    return "\n".join(res).rstrip() + "\n"
 
 
 def main() -> int:
