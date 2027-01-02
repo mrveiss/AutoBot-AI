@@ -109,7 +109,7 @@ export function formFromDestination(dest: LogForwardingDestination): LogForwardi
     type: dest.type,
     enabled: dest.enabled,
     url: dest.url ?? '',
-    syslog_protocol: dest.syslog_protocol,
+    syslog_protocol: dest.syslog_protocol ?? '', // the saved one is not known: nothing is chosen
     file_path: dest.file_path ?? '',
     username: dest.username ?? '',
     index: dest.index ?? '',

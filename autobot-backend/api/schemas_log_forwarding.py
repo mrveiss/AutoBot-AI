@@ -47,9 +47,11 @@ class LogForwardingDestinationItem(BaseModel):
     batch_timeout: float
     retry_count: int
     retry_delay: float
-    scope: LogFwdScope
+    scope: LogFwdScope | None = Field(..., description="Null when the saved value is not a known one")
     target_hosts: List[str] = Field(default_factory=list)
-    syslog_protocol: LogFwdSyslogProtocol
+    syslog_protocol: LogFwdSyslogProtocol | None = Field(
+        ..., description="Null when the saved value is not a known one"
+    )
     ssl_verify: bool
     ssl_ca_cert: str | None = None
     ssl_client_cert: str | None = None

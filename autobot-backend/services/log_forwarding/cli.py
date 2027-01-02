@@ -85,9 +85,9 @@ def _list(forwarder: LogForwarder) -> None:
         shown = dest.config.to_dict_sanitized()
         address = shown["url"] or shown["file_path"]
         state = "enabled" if shown["enabled"] else "disabled"
-        line = f"  - {shown['name']} ({shown['type']}): {address} [{state}] [scope: {shown['scope']}]"
+        line = f"  - {shown['name']} ({shown['type']}): {address} [{state}] [scope: {shown['scope'] or 'unknown'}]"
         if dest.config.type == DestinationType.SYSLOG:
-            line += f" [protocol: {shown['syslog_protocol']}]"
+            line += f" [protocol: {shown['syslog_protocol'] or 'unknown'}]"
         if shown["target_hosts"]:
             line += f" [hosts: {', '.join(shown['target_hosts'])}]"
         _say(line)

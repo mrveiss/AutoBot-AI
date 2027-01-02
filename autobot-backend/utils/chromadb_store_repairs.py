@@ -363,7 +363,7 @@ def _infer_hnsw_dimensionality(segment_dir: Path) -> int:
 # Trust boundary: the default persist directory is the RELATIVE path
 # "data/chromadb", so where the file lies depends on the directory the backend is
 # started in. The filesystem MCP bridge excludes the data roots
-# (security/protected_paths.py, #14081/#14124); it covers this file
+# (api/filesystem_mcp.py _EXCLUDED_DIR_PATHS, #14081/#14124); it covers this file
 # only while the start directory puts it under one of them (#14438, #18308). Do
 # not count on that exclusion. The only known writers are ChromaDB's own segment
 # code and this function, both running inside the backend process. Because

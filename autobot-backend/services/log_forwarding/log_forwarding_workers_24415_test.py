@@ -311,6 +311,7 @@ async def test_a_saved_unknown_value_stops_only_its_own_destination_and_says_why
     numbers, _ = await worker.views()
     assert "syslog_protocol is not known" in numbers["odd"]["last_error"]
     assert "scope is not known" in numbers["far"]["last_error"]
+    assert worker.destinations["odd"].config.to_dict_sanitized()["syslog_protocol"] is None
     await worker.save_destination("odd", lambda existing: merged_destination(existing, {"enabled": False}))
     assert (await _saved(tmp_path))["destinations"][1]["syslog_protocol"] == "tcp-tls"
     await worker.save_destination("odd", lambda existing: merged_destination(existing, {"syslog_protocol": "tcp"}))

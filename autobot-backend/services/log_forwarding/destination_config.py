@@ -210,8 +210,11 @@ class DestinationConfig:
         return data
 
     def to_dict_sanitized(self) -> Dict[str, Any]:
-        """The settings as an API answer may show them: no stored credential, not even a part of one."""
-        data = self._settings()
+        """The settings as an API answer may show them: no stored credential, not even a part of one.
+
+        A saved value this version does not know is None, never the value that takes its place.
+        """
+        data = {**self._settings(), **dict.fromkeys(self.rejected)}
         for name in ("api_key", "password"):
             if data.get(name):
                 data[name] = REDACTED_PLACEHOLDER
