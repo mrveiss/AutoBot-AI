@@ -1,0 +1,74 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Our Grafana dashboards, copied from the repo by name. Files with other names on the host are left alone.
+# grafana_dashboards_create: false (the updater) only refreshes a host that already has one of ours (#24628).
+# Grafana re-reads the folder itself and loads only *.json, so no restart, and a backup is not a dashboard.
+---
+
+- name: Look for our dashboards on this host
+  ansible.builtin.find:
+    paths: /var/lib/grafana/dashboards
+    patterns: "autobot-*.json"
+  register: _grafana_dashboards_present
+
+- name: Refresh or install our dashboards
+  when: grafana_dashboards_create | default(true) | bool or _grafana_dashboards_present.matched > 0
+  block:
+    # Read on the machine that runs the playbook: the repo clone when it is there, else this tree. Neither: it fails.
+    - name: Find our dashboards in the repo
+      ansible.builtin.find:
+        paths: >-
+          {{ lookup('ansible.builtin.first_found', [
+               (code_source_dir | default('')) ~ '/' ~ _dashboards ~ '/autobot-system.json',
+               role_path ~ '/../../../../' ~ _dashboards ~ '/autobot-system.json']) | dirname }}
+        patterns: "*.json"
+      vars:
+        _dashboards: autobot-infrastructure/shared/config/grafana/dashboards
+      register: _grafana_dashboards_source
+      delegate_to: localhost
+      become: false
+
+    - name: Look for the dashboards directory
+      ansible.builtin.stat:
+        path: /var/lib/grafana/dashboards
+      register: _grafana_dashboards_dir
+
+    - name: Create the dashboards directory
+      ansible.builtin.file:
+        path: /var/lib/grafana/dashboards
+        state: directory
+        owner: root
+        group: grafana
+        mode: "0755"
+      when: not _grafana_dashboards_dir.stat.exists
+
+    - name: Replace what differs and report it
+      block:
+        - name: Copy our dashboards
+          ansible.builtin.copy:
+            src: "{{ item.path }}"
+            dest: "/var/lib/grafana/dashboards/{{ item.path | basename }}"
+            owner: root
+            group: grafana
+            mode: "0640"
+            backup: true
+          loop: "{{ _grafana_dashboards_source.files | sort(attribute='path') }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          register: _grafana_dashboards_copied
+      # Also after a copy that failed: the files before it were replaced.
+      always:
+        # An older file of ours and one edited on the host look the same from here, so every replacement is named.
+        - name: Name the replaced dashboards and their backups
+          ansible.builtin.debug:
+            msg: >-
+              Replaced dashboards (a change made to one of these files on this host is in its backup):
+              {% for r in _replaced %}{{ r.item.path | basename }} (backup: {{ r.backup_file }})
+              {{- '; ' if not loop.last else '' }}{% endfor %}
+          vars:
+            _replaced: >-
+              {{ _grafana_dashboards_copied.results | default([]) | selectattr('backup_file', 'defined') | list }}
+          when: _replaced | length > 0

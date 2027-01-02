@@ -2899,6 +2899,42 @@
       vars:
         grafana_fresh_install: false
 
+    # Rescued, not left to fail the host: when the only host here fails, the run ends and Play 3 with it.
+    # Play 3's summary shows the report of each host, and "not looked at" for one without.
+    - name: "[PLAY 2d] Grafana | Refresh our dashboards (#24628)"
+      vars:
+        # The slm_manager role's switch; set to false for a host or group, this run writes no dashboard there.
+        dashboards_wanted: "{{ grafana_deploy_dashboards | default(true) | bool }}"
+      block:
+        - name: "[PLAY 2d] Grafana | Copy the repo's dashboards where ours already are (#24628)"
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: grafana_dashboards
+            apply:
+              become: true
+              tags: [monitoring, grafana]
+          vars:
+            grafana_dashboards_create: false
+          when: dashboards_wanted | bool
+
+        - name: "[PLAY 2d] Grafana | Record what was refreshed (#24628)"
+          ansible.builtin.set_fact:
+            grafana_dashboards_report: >-
+              {{ inventory_hostname }}:
+              {{ 'left alone (grafana_deploy_dashboards is false)' if not dashboards_wanted | bool
+                 else 'none of ours on this host' if _grafana_dashboards_present.matched == 0
+                 else (_grafana_dashboards_copied.results | selectattr('changed') | list | length) ~ ' written, '
+                      ~ (_grafana_dashboards_copied.results | rejectattr('changed') | list | length)
+                      ~ ' already current' }}
+      rescue:
+        - name: "[PLAY 2d] Grafana | Record that the dashboards were not refreshed (#24628)"
+          ansible.builtin.set_fact:
+            grafana_dashboards_report: >-
+              {{ inventory_hostname }}: the Grafana dashboards were not refreshed:
+              {{ ansible_failed_result.results | default([]) | selectattr('failed', 'defined')
+                 | selectattr('failed') | map(attribute='msg', default='no reason given') | unique | join('; ')
+                 or ansible_failed_result.msg | default('no reason given') }}
+
 # =============================================================================
 # PLAY 3: Verify + Cleanup
 # =============================================================================
@@ -3026,6 +3062,7 @@
           - "  Venv recovery: {{ groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | flatten | join(' | ') or 'no failure recorded' }}"
           - "  GPU torch: {{ groups['backend'] | default([]) | map('extract', hostvars, 'gpu_torch_report') | select('defined') | join(' | ') or 'nothing to report' }}"
           - "  Speech packages: {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'tts_packages_report') | select('defined') | join(' | ') or 'not looked at' }}"
+          - "  Grafana dashboards: {% for host in (groups['slm_server'] | default([]) + groups['monitoring_vm'] | default([])) | unique %}{{ hostvars[host].grafana_dashboards_report | default(host ~ ': not looked at') }}{{ ' | ' if not loop.last else '' }}{% else %}not looked at{% endfor %}"
           - "  Redis address: {{ redis_address_lines | default([]) | join(' | ') or 'nothing to report' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""

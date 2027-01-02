@@ -28,7 +28,6 @@ PENDING_REGEX_STRIPPERS = frozenset(
         "repo_tests/_frontend_source_scan.py",
         "repo_tests/_hardcoded_colour_detect.py",
         "repo_tests/_unconnected_clients.py",
-        "repo_tests/_unconnected_mounts.py",
         "repo_tests/ambient_git_vars_mirror_test.py",
         "repo_tests/analytics_page_open_reads_only_20491_test.py",
         "repo_tests/compat_module_needs_importer_18552_test.py",

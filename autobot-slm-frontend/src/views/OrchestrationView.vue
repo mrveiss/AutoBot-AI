@@ -87,7 +87,7 @@ async function fetchRoleOwners(): Promise<void> {
 }
 
 function getRoleOwnerLabel(roleName: string): string {
-  const ownerId = roleOwners.value[roleName]
+  const ownerId = ownValue(roleOwners.value, roleName, '')
   if (!ownerId) return ''
   const node = orchestration.fleetStore.nodeList.find(
     (n) => n.node_id === ownerId,
@@ -389,7 +389,7 @@ function warnIfNothingWillDeploy(unreachable?: string[]): void {
 
 async function assignRoleToNode(nodeId: string, roleName: string): Promise<void> {
   // Warn if role is already assigned to another node (#1389)
-  const currentOwner = roleOwners.value[roleName]
+  const currentOwner = ownValue(roleOwners.value, roleName, '')
   if (currentOwner && currentOwner !== nodeId) {
     const ownerLabel = getRoleOwnerLabel(roleName)
     const confirmed = confirm(
@@ -438,8 +438,8 @@ const migrationResult = ref<{
 // =============================================================================
 
 // Use reactive Record so Vue tracks property additions
-const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>({})
-const loadingRolesForNode = reactive<Record<string, boolean>>({})
+const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>(Object.create(null)) // keyed by node id
+const loadingRolesForNode = reactive<Record<string, boolean>>(Object.create(null))
 const playbookMigrateResult = ref<PlaybookMigrateResult | null>(null)
 
 watch(assignNodeId, (nodeId) => {
@@ -452,7 +452,7 @@ watch(assignNodeId, (nodeId) => {
 // Post-sync action badges state (Issue #1243)
 // =============================================================================
 
-const nodeActionsCache = reactive<Record<string, PostSyncAction[]>>({})
+const nodeActionsCache = reactive<Record<string, PostSyncAction[]>>(Object.create(null))
 const executingAction = ref<{
   nodeId: string
   roleName: string

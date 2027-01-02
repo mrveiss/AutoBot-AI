@@ -466,7 +466,7 @@ async function onPluginInstalled(): Promise<void> {
   await discoverPlugins()
   activeTab.value = 'discover'
 }
-const actionLoading = ref<Record<string, boolean>>({})
+const actionLoading = ref<Record<string, boolean>>(Object.create(null)) // keyed by name
 
 // Modal state
 const selectedPlugin = ref<PluginInfo | null>(null)

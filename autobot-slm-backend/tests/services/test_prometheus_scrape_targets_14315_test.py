@@ -38,6 +38,7 @@ role stopped matching it.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,7 @@ def _env():
     env.filters["bool"] = lambda v: (
         str(v).strip().lower() in {"true", "yes", "on", "1"} if not isinstance(v, bool) else v
     )
+    env.filters["to_json"] = json.dumps  # Ansible's filter (#24628); the keywords pass through to json
     return env
 
 
