@@ -75,7 +75,7 @@ describe('KnowledgeGraphEntityPanel', () => {
     await flushPromises()
     expect(source.summaries).toHaveBeenCalledWith('doc-1')
 
-    await wrapper.find('.summaries .relations-list button').trigger('click')
+    await wrapper.find('.summaries').find('.relations-list button').trigger('click')
     await flushPromises()
     expect(source.branch).toHaveBeenCalledWith('s1')
     expect(wrapper.find('.summaries').text()).toContain('finer')
