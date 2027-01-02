@@ -71,13 +71,13 @@ def parse_or_fallback(content: str, fallback: Any) -> Any:
 
 
 def _is_bare_item(parsed: Dict[str, Any], lists: List[List[Any]], item_field: str | None) -> bool:
-    """Whether an object is one item itself, judged by its own fields before what its lists hold."""
+    """Whether an object is one item itself: by its own fields, or because no list in it holds such items."""
     text = parsed.get(item_field) if item_field is not None else None
     if not isinstance(text, str) or not text:
         return False
     if any(parsed.get(field) for field in _OTHER_ITEM_FIELDS.get(item_field or "", ())):
         return True
-    return not any(isinstance(entry, dict) for entries in lists for entry in entries)
+    return not any(isinstance(entry, dict) and entry.get(item_field) for entries in lists for entry in entries)
 
 
 def _item_list(parsed: Any, item_field: str | None) -> List[Any]:
@@ -101,8 +101,8 @@ def reply_items(parsed: Any, item_field: str | None) -> List[Dict[str, Any]]:
     A list is itself. An object with a non-empty ``error`` is unreadable. An empty
     object is "nothing found" (a provider that only emits objects answers so). An
     object whose ``item_field`` is a non-empty string is one bare item when it has
-    another field of an item (``_OTHER_ITEM_FIELDS``) or holds no list of objects.
-    Any other object with exactly one list value is that list,
+    another field of an item (``_OTHER_ITEM_FIELDS``) or when no entry of its lists
+    has ``item_field`` too. Any other object with exactly one list value is that list,
     whatever scalar keys sit beside it. Entries that are not objects are dropped
     with a warning, and a non-empty list with no object in it is unreadable.
 
@@ -215,10 +215,10 @@ def build_indexed_chunk_blocks(contents: List[str], max_chars: int, aux: List[st
 def parse_indexed_batch_response(content: str, n_chunks: int, item_field: str | None = None) -> Dict[int, List[Any]]:
     """Parse an index-keyed batch response into ``{chunk_index: [raw items]}``.
 
-    Raises ``ValueError`` on a non-object response or one whose keys are disjoint
-    from the chunk indices, so the caller can fall back to per-chunk extraction
-    (mirrors ``FactExtractor._extract_batched`` #10647). Each value is read by
-    ``reply_items``.
+    Raises ``ValueError`` on a non-object response, one with a non-empty ``error``
+    or one whose keys are disjoint from the chunk indices, so the caller can fall
+    back to per-chunk extraction (mirrors ``FactExtractor._extract_batched``
+    #10647). Each value is read by ``reply_items``.
 
     Indices whose key is **absent** from the response, or whose value
     ``reply_items`` cannot read, are OMITTED from the result (distinct from a
@@ -229,6 +229,8 @@ def parse_indexed_batch_response(content: str, n_chunks: int, item_field: str | 
     parsed = extract_json_object(content)  # JSONDecodeError is a ValueError
     if not isinstance(parsed, dict):
         raise ValueError("batched response was not a JSON object")
+    if parsed.get("error"):
+        raise ValueError("batched response reports an error")
     if {str(i) for i in range(n_chunks)}.isdisjoint(parsed.keys()):
         raise ValueError("batched response keys do not match chunk indices")
     result: Dict[int, List[Any]] = {}

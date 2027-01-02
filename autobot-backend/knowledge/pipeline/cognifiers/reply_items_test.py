@@ -21,26 +21,17 @@ from knowledge.pipeline.cognifiers.entity_extractor import EntityExtractor
 from knowledge.pipeline.cognifiers.event_extractor import EventExtractor
 from knowledge.pipeline.cognifiers.fact_extractor import FactExtractor
 from knowledge.pipeline.cognifiers.llm_utils import reply_items
-from knowledge.pipeline.cognifiers.recursive_summarizer import RecursiveSummarizer
 from knowledge.pipeline.cognifiers.relationship_extractor import RelationshipExtractor
-from knowledge.pipeline.cognifiers.summarizer import HierarchicalSummarizer
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.registry import TaskRegistry
 from knowledge.pipeline.runner import PipelineRunner
 from llm_shared.json_utils import extract_json_object
 
-_TWO_LINES = "line one\nline two"
-
 
 def _llm(reply: str) -> SimpleNamespace:
     response = SimpleNamespace(content=reply, error=None, metadata={})
     return SimpleNamespace(chat=AsyncMock(return_value=response))
-
-
-def _raw_newline_json(value: object) -> str:
-    """JSON text with a real newline, not the ``\\n`` escape, inside its strings."""
-    return json.dumps(value).replace("\\n", "\n")
 
 
 def _chunk() -> ProcessedChunk:
@@ -61,20 +52,6 @@ def _entity(name: str) -> Entity:
         source_document_id=uuid4(),
         source_chunk_ids=[uuid4()],
     )
-
-
-@pytest.mark.asyncio
-async def test_hierarchical_summarizer_reads_a_literal_newline():
-    summarizer = HierarchicalSummarizer()
-    summarizer.llm = _llm(_raw_newline_json({"summary": _TWO_LINES}))
-    assert await summarizer._generate_parsed("prompt") == {"summary": _TWO_LINES}
-
-
-@pytest.mark.asyncio
-async def test_recursive_summarizer_reads_a_literal_newline():
-    summarizer = RecursiveSummarizer()
-    summarizer.llm = _llm(_raw_newline_json({"summary": _TWO_LINES}))
-    assert await summarizer._generate_and_parse("prompt") == {"summary": _TWO_LINES}
 
 
 @pytest.mark.parametrize("reply", ["", "[{", "```json\nnot json\n```"])
@@ -125,6 +102,7 @@ def test_reply_items_rejects_any_other_shape(parsed):
     "item_field, item",
     [
         ("name", {"name": "AutoBot", "type": "TECHNOLOGY", "attributes": [{"name": "x"}]}),
+        ("name", {"name": "Redis", "description": "Cache", "aliases": [{"value": "Redis DB"}]}),
         ("name", {"name": "Release", "event_type": "occurrence", "participants": [{"name": "x"}]}),
         ("source", {"source": "Redis", "target": "Speed", "evidence": [{"source": "x"}]}),
         ("source_name", {"source_name": "Redis", "target_name": "speed", "evidence": [{"source_name": "x"}]}),

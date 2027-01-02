@@ -36,7 +36,7 @@ _STRING_RE = re.compile(r"""\\.|"(?:[^"\\]|\\.)*"|'((?:[^'\\]|\\.)*)'""", re.DOT
 _REQUOTE_RE = re.compile(r'\\.|"', re.DOTALL)
 
 #: The start of a reply that is itself JSON; prose in brackets (``[Note: ...]``) is not.
-_STARTS_AS_JSON_RE = re.compile(r"""\s*(?:\{|\[\s*["'{\[\d-])""")
+_STARTS_AS_JSON_RE = re.compile(r"""\s*(?:\{|\[\s*(?:["'{\[\d-]|(?:null|true|false)\s*[,\]]))""")
 
 #: A string where JSON may hold one: after a bracket, comma or colon. Group 2 is its closing quote, if it has one.
 _VALUE_STRING_RE = re.compile(r"""[{\[,:]\s*(["'])(?:(?!\1)[^\\]|\\.)*(\1|\\?\Z)""", re.DOTALL)

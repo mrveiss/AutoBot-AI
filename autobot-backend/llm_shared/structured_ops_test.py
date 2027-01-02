@@ -237,11 +237,20 @@ def test_extract_json_never_takes_another_block_for_a_broken_json_block() -> Non
         extract_json_object('```json\n{"a": \n```\nor\n```\n[]\n```')
 
 
-def test_extract_json_keeps_a_fence_inside_a_string_value() -> None:
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ('{"code": "```[1]```", "note": "line1\nline2"}', {"code": "```[1]```", "note": "line1\nline2"}),
+        ("{'code': '```[1]```'}", {"code": "```[1]```"}),
+        ('[null, "```[]```\n"]', [None, "```[]```\n"]),
+        ('[true, "```[]```\n"]', [True, "```[]```\n"]),
+        ('[false, "```[]```\n"]', [False, "```[]```\n"]),
+    ],
+)
+def test_extract_json_keeps_a_fence_inside_a_string_value(raw: str, expected: object) -> None:
     from .json_utils import extract_json_object
 
-    raw = '{"code": "```[1]```", "note": "line1\nline2"}'
-    assert extract_json_object(raw) == {"code": "```[1]```", "note": "line1\nline2"}
+    assert extract_json_object(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -260,18 +269,13 @@ def test_extract_json_never_returns_the_block_inside_a_cut_off_string(raw: str) 
         extract_json_object(raw)
 
 
-def test_extract_json_keeps_a_fence_inside_a_single_quoted_value() -> None:
-    from .json_utils import extract_json_object
-
-    assert extract_json_object("{'code': '```[1]```'}") == {"code": "```[1]```"}
-
-
 @pytest.mark.parametrize(
     "prose",
     [
         '[Note: pipe is 5" wide]',
         '{Note: pipe is 5" wide}',
         "[Note: 'draft]",
+        "[true story, 'draft]",
         "[1] don't use the first one",
         '{"note": "done"} and the rest:',
     ],
@@ -282,15 +286,10 @@ def test_extract_json_takes_the_block_after_a_bracketed_note(prose: str) -> None
     assert extract_json_object(f'{prose}\n```json\n[{{"name": "a"}}]\n```') == [{"name": "a"}]
 
 
-def test_extract_json_reads_mismatched_quotes() -> None:
+def test_extract_json_reads_mismatched_and_escaped_quotes() -> None:
     from .json_utils import extract_json_object
 
     assert extract_json_object("{\"a': 1}") == {"a": 1}
-
-
-def test_extract_json_reads_an_escaped_single_quote() -> None:
-    from .json_utils import extract_json_object
-
     assert extract_json_object('{"a": "it\\\'s"}') == {"a": "it's"}
 
 
