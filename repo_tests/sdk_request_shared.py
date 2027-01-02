@@ -146,7 +146,7 @@ SDK_REQUESTS = [
     ("agents.send_command", lambda b: b.agents.send_command("ls"), "POST", "/api/agent/execute_command"),
     ("knowledge.stats", lambda b: b.knowledge.stats(), "GET", "/api/knowledge_base/stats"),
     ("knowledge.add_text", lambda b: b.knowledge.add_text("x"), "POST", "/api/knowledge_base/add_text"),
-    ("knowledge.search", lambda b: b.knowledge.search("q"), "POST", "/api/knowledge_base/search"),
+    ("knowledge.search", lambda b: b.knowledge.search("q", category="ops"), "POST", "/api/knowledge_base/search"),
     (
         "knowledge.get_entries",
         lambda b: b.knowledge.get_entries(limit=5, cursor="7", category="ops"),

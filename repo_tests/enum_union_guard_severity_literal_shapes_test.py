@@ -105,7 +105,6 @@ KNOWN_UNCONVERTED_SEVERITY_LITERAL_FILES = {
     "autobot-backend/monitoring/alertmanager_webhook_test.py",
     "autobot-backend/orchestration/capability_audit_test.py",
     "autobot-backend/security/enterprise/threat_detection/analyzers/command_injection.py",
-    "autobot-backend/services/grounded_agent.py",
     "autobot-backend/services/security_memory_integration_test.py",
     "autobot-backend/services/security_tool_parsers_test.py",
     "autobot-backend/services/security_workflow_manager_test.py",

@@ -299,10 +299,6 @@ class StartupValidator:
     async def _validate_redis_connectivity(self):
         """Test Redis connectivity using canonical Redis utility"""
         try:
-            if not ssot_config.redis.enabled:
-                self.result.add_warning("Redis is disabled in configuration")
-                return
-
             # Use canonical Redis utility instead of direct instantiation
             # This follows CLAUDE.md "🔴 REDIS CLIENT USAGE" policy
             from autobot_shared.redis_client import get_redis_client

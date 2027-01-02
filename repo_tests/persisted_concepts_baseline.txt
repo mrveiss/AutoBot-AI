@@ -10,7 +10,6 @@ process autobot-backend/agents/browser/captcha_solve_first.py:_escalations
 process autobot-backend/agents/browser/captcha_solver.py:_answer_cache
 process autobot-backend/agents/llm_failsafe_agent.py:LLMFailsafeAgent.tier_health
 process autobot-backend/agents/llm_failsafe_agent.py:LLMFailsafeAgent.tier_stats
-process autobot-backend/agents/npu_code_search_agent.py:NPUCodeSearchAgent._npu_by_source
 process autobot-backend/agents/overseer/command_explanation_service.py:CommandExplanationService._command_cache
 process autobot-backend/agents/overseer/command_explanation_service.py:CommandExplanationService._output_cache
 process autobot-backend/agents/system_command_agent.py:SystemCommandAgent.active_sessions
@@ -31,12 +30,9 @@ process autobot-backend/api/codebase_analytics/bug_prediction_scope.py:_cache
 process autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/cross_language_patterns.py:_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/duplicates.py:_duplicate_cache
-process autobot-backend/api/codebase_analytics/endpoints/environment.py:_env_analysis_cache
-process autobot-backend/api/codebase_analytics/endpoints/environment.py:_env_analysis_full_cache
 process autobot-backend/api/codebase_analytics/endpoints/ownership.py:_ownership_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/shared.py:_auto_index_inflight
 process autobot-backend/api/codebase_analytics/index_dedup.py:_keepalives
-process autobot-backend/api/codebase_analytics/index_dedup.py:_local_only
 process autobot-backend/api/codebase_analytics/index_dedup.py:_local_tasks
 process autobot-backend/api/codebase_analytics/index_dedup.py:_running
 process autobot-backend/api/codebase_analytics/progress_tracker.py:_failing_saves
@@ -65,7 +61,6 @@ process autobot-backend/api/vnc_manager.py:_macros
 process autobot-backend/api/vnc_manager.py:_recording_session
 process autobot-backend/api/vnc_manager.py:_session_states
 process autobot-backend/api/voice_bundle_helpers.py:_tool_count_cache
-process autobot-backend/api/websockets.py:_canvas_streaming_tasks
 process autobot-backend/api/websockets.py:_npu_worker_ws_clients
 process autobot-backend/api/workflow.py:pending_approvals
 process autobot-backend/cache/coordinator.py:CacheCoordinator._caches
@@ -95,10 +90,7 @@ process autobot-backend/dependencies.py:DependencyCache._cache
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.session_clients
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.websocket_clients
 process autobot-backend/enterprise_feature_manager.py:EnterpriseFeatureManager.features
-process autobot-backend/event_manager.py:EventManager._close_hooks
 process autobot-backend/event_manager.py:EventManager._listeners
-process autobot-backend/event_manager.py:EventManager._senders
-process autobot-backend/event_manager.py:EventManager._websocket_broadcast_callbacks
 process autobot-backend/events/channel_commands.py:ChannelCommandRegistry._handlers
 process autobot-backend/events/channel_stream.py:ChannelEventStream._memory_counters
 process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.available_devices
@@ -251,7 +243,6 @@ process autobot-backend/services/resource_visibility.py:_cache
 process autobot-backend/services/security_tool_parsers.py:ToolParserRegistry._parsers
 process autobot-backend/services/session_adaptive_reranker.py:_reranker_cache
 process autobot-backend/services/simple_pty.py:SimplePTYManager.sessions
-process autobot-backend/services/skill_management/skill_ranker.py:SkillRanker.skill_cache
 process autobot-backend/services/slm/deployment_bridge.py:DeploymentCoordinator.active_deployments
 process autobot-backend/services/slm_client.py:SLMClient._callbacks
 process autobot-backend/services/slm_client.py:ServiceDiscoveryCache._cache
@@ -418,8 +409,6 @@ process autobot_shared/verifier_model.py:_residency
 process autobot_shared/worker_loop.py:_ABANDONED_DISPOSERS
 process autobot_shared/worker_loop.py:_ABANDONED_THREADS
 process scripts/migrate_connector_credentials.py:_AUTH_TYPE_MAP
-redis ?autobot-backend/agents/development_speedup_agent.py
-redis ?autobot-backend/agents/npu_code_search_agent.py
 redis ?autobot-backend/api/_connector_keys.py
 redis ?autobot-backend/api/_connector_sync_result.py
 redis ?autobot-backend/api/analytics_bug_prediction.py
@@ -451,7 +440,6 @@ redis ?autobot-backend/code_analysis/src/api_consistency_analyzer.py
 redis ?autobot-backend/code_analysis/src/architectural_pattern_analyzer.py
 redis ?autobot-backend/code_analysis/src/code_analyzer.py
 redis ?autobot-backend/code_analysis/src/code_quality_dashboard.py
-redis ?autobot-backend/code_analysis/src/env_analyzer.py
 redis ?autobot-backend/code_analysis/src/frontend_analyzer.py
 redis ?autobot-backend/code_analysis/src/ownership_analyzer.py
 redis ?autobot-backend/code_analysis/src/patch_generator.py
@@ -472,7 +460,6 @@ redis ?autobot-backend/knowledge/connectors/onedrive.py
 redis ?autobot-backend/knowledge/connectors/registry.py
 redis ?autobot-backend/knowledge/connectors/sync_marks.py
 redis ?autobot-backend/knowledge/fact_content_hash.py
-redis ?autobot-backend/knowledge/fact_sharing.py
 redis ?autobot-backend/knowledge/stats.py
 redis ?autobot-backend/knowledge/tiering.py
 redis ?autobot-backend/knowledge/vector_repair.py
@@ -521,7 +508,6 @@ redis ?autobot-backend/services/knowledge/sync_queue_in_work.py
 redis ?autobot-backend/services/llm_cost_tracker.py
 redis ?autobot-backend/services/memory/redis_provider.py
 redis ?autobot-backend/services/mesh_brain/reembed_consumer.py
-redis ?autobot-backend/services/npu_worker_manager.py
 redis ?autobot-backend/services/rs256_revocation.py
 redis ?autobot-backend/services/semantic_query_cache.py
 redis ?autobot-backend/services/skill_management/skill_metrics.py
@@ -770,12 +756,6 @@ redis model_pricing:refresh_status
 redis nl_database:history:*
 redis nl_database:history:all
 redis npu:pipeline:*
-redis npu:worker:*:metrics
-redis npu:worker:*:pulse_latency:*
-redis npu:worker:*:status
-redis npu_tasks_completed
-redis npu_tasks_failed
-redis npu_tasks_processing
 redis operation:*:progress
 redis org:policy:*
 redis org:sessions:*
