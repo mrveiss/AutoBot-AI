@@ -15,7 +15,7 @@ from pathlib import Path
 import jinja2
 import pytest
 import yaml
-from repo_tests._transcriber_store_24151 import FILES, entries, names, tasks, text, tool
+from repo_tests._transcriber_store_24151 import FILES, ansible_file_text, folder_entries, names, tasks, tool
 
 _OLD = time.time() - 40 * 86400
 
@@ -34,13 +34,13 @@ def test_a_folder_goes_only_when_two_newer_complete_ones_exist(tmp_path: Path) -
     node_backups = _folders(tmp_path, *spec)
     tool_ = _retention()
     tool_.prune_node_backups(node_backups, "web", 30, 2)
-    assert entries(node_backups) == ["web-3", "web-4", "web-5", "web-6"]
+    assert folder_entries(node_backups) == ["web-3", "web-4", "web-5", "web-6"]
 
 
 def test_the_last_complete_ones_and_another_node_are_never_removed(tmp_path: Path) -> None:
     node_backups = _folders(tmp_path, ("web-1", True), ("web-2", False), ("web-2-1", True), ("web-2-2", True))
     _retention().prune_node_backups(node_backups, "web", 30, 2)
-    assert entries(node_backups) == ["web-1", "web-2", "web-2-1", "web-2-2"]
+    assert folder_entries(node_backups) == ["web-1", "web-2", "web-2-1", "web-2-2"]
     with pytest.raises(ValueError):
         _retention().prune_node_backups(node_backups, "web", 30, 0)
 
@@ -192,11 +192,11 @@ def test_the_record_is_deleted_only_after_the_services_started() -> None:
 
 
 def test_the_defaults_have_one_home() -> None:
-    shared = yaml.safe_load(text("_shared/vars/transcriber_store.yml"))
+    shared = yaml.safe_load(ansible_file_text("_shared/vars/transcriber_store.yml"))
     assert "default(10)" in shared["transcriber_min_free_gb"]
     assert "default(20)" in shared["transcriber_buffer_percent"]
     for name in ("backup-node-data.yml", "restore-transcriber-store.yml", "verify-backup-restore.yml"):
-        play = yaml.safe_load(text(name))[0]
+        play = yaml.safe_load(ansible_file_text(name))[0]
         assert "_shared/vars/transcriber_store.yml" in play["vars_files"]
         assert "transcriber_min_free_gb" not in play.get("vars", {})
 
@@ -271,10 +271,10 @@ def test_the_self_reference_check_sees_one() -> None:
 
 @pytest.mark.parametrize("name", ["backup-node-data.yml", "restore-transcriber-store.yml", "verify-backup-restore.yml"])
 def test_no_play_variable_refers_to_itself(name: str) -> None:
-    for play in yaml.safe_load(text(name)):
+    for play in yaml.safe_load(ansible_file_text(name)):
         assert _refers_to_itself(play.get("vars", {})) == []
         for listed in play.get("vars_files", []):
-            assert _refers_to_itself(yaml.safe_load(text(listed))) == []
+            assert _refers_to_itself(yaml.safe_load(ansible_file_text(listed))) == []
 
 
 def test_the_models_archive_is_awaited() -> None:
@@ -283,9 +283,9 @@ def test_the_models_archive_is_awaited() -> None:
 
 
 def test_the_record_folder_has_one_home() -> None:
-    shared = yaml.safe_load(text("inventory/group_vars/all.yml"))
+    shared = yaml.safe_load(ansible_file_text("inventory/group_vars/all.yml"))
     assert not shared["restore_record_dir"].startswith((shared["autobot"]["base_dir"] + "/", "/tmp/"))
-    record = yaml.safe_load(text("restore-transcriber-store.yml"))[0]["vars"]["transcriber_record"]
+    record = yaml.safe_load(ansible_file_text("restore-transcriber-store.yml"))[0]["vars"]["transcriber_record"]
     assert record == "{{ restore_record_dir }}/record.json"
 
 
@@ -336,7 +336,7 @@ def test_a_backup_that_holds_what_newer_ones_lack_is_kept_and_named(tmp_path: Pa
         _listed(node_backups / f"web-{number}", ["b.wav"], ["a.wav"])
     message = _retention().prune_node_backups(node_backups, "web", 30, 2)
     # web-1 is covered by web-2 and web-3; web-4 by the two after it, which hold no less.
-    assert entries(node_backups) == ["web-2", "web-3", "web-5", "web-6"]
+    assert folder_entries(node_backups) == ["web-2", "web-3", "web-5", "web-6"]
     assert "WARNING: kept past retention: web-3, web-2" in message
 
 
@@ -346,7 +346,7 @@ def test_the_last_backup_with_every_recording_is_never_pruned(tmp_path: Path) ->
     for number in (2, 3):
         _listed(node_backups / f"web-{number}", ["a.wav"], ["new.wav"])
     _retention().prune_node_backups(node_backups, "web", 30, 2)
-    assert entries(node_backups) == ["web-1", "web-2", "web-3"]
+    assert folder_entries(node_backups) == ["web-1", "web-2", "web-3"]
 
 
 def test_a_folder_with_both_marks_is_not_complete(tmp_path: Path) -> None:
@@ -354,7 +354,7 @@ def test_a_folder_with_both_marks_is_not_complete(tmp_path: Path) -> None:
     (node_backups / "web-3" / "BACKUP.INCOMPLETE").write_text("redis save", encoding="utf-8")
     os.utime(node_backups / "web-3", (_OLD, _OLD))
     _retention().prune_node_backups(node_backups, "web", 30, 2)
-    assert entries(node_backups) == ["web-1", "web-2", "web-3"]
+    assert folder_entries(node_backups) == ["web-1", "web-2", "web-3"]
 
 
 def test_a_run_has_a_folder_of_its_own_and_a_database_keeps_its_place() -> None:
@@ -381,9 +381,9 @@ def test_each_run_asks_the_node_for_its_time() -> None:
     assert order[0] == "Take the time of this run"
     asked = tasks("backup-node-data.yml")[order[0]]
     assert asked["register"] == "backup_clock" and asked["check_mode"] is False
-    variables = yaml.safe_load(text("backup-node-data.yml"))[0]["vars"]
+    variables = yaml.safe_load(ansible_file_text("backup-node-data.yml"))[0]["vars"]
     assert "backup_clock" in variables["backup_timestamp"]
-    assert "date_time" not in text("backup-node-data.yml")  # a cached fact names an earlier run's folder
+    assert "date_time" not in ansible_file_text("backup-node-data.yml")  # a cached fact names an earlier run's folder
 
 
 def test_the_space_check_renders_when_the_store_was_not_located() -> None:
@@ -410,4 +410,4 @@ def test_a_moved_store_does_not_let_the_only_copy_go(tmp_path: Path) -> None:
         (node_backups / f"web-{number}" / "transcriber" / "store.json").write_text(json.dumps(listing), "utf-8")
         os.utime(node_backups / f"web-{number}", (_OLD, _OLD))
     _retention().prune_node_backups(node_backups, "web", 30, 2)
-    assert "web-1" in entries(node_backups)
+    assert "web-1" in folder_entries(node_backups)

@@ -21,14 +21,14 @@ from repo_tests._paths import repo_root
 from repo_tests._transcriber_store_24151 import (
     FILES,
     add_recording,
+    ansible_file_text,
     back_up,
     below,
-    entries,
+    folder_entries,
     make_store,
     places,
     rows,
     tasks,
-    text,
     tool,
 )
 
@@ -90,7 +90,7 @@ def test_a_deletion_during_the_run_is_a_warning(tmp_path: Path, monkeypatch) -> 
 def test_a_node_without_a_store_is_recorded_as_such(tmp_path: Path) -> None:
     dest, message = back_up(tmp_path, places(tmp_path / "nothing"))
     assert message.startswith("SKIPPED:")
-    assert entries(dest) == ["transcriber.NONE"]
+    assert folder_entries(dest) == ["transcriber.NONE"]
 
 
 def test_a_skipped_run_is_suspect_when_an_older_backup_holds_the_store(tmp_path: Path) -> None:
@@ -99,7 +99,7 @@ def test_a_skipped_run_is_suspect_when_an_older_backup_holds_the_store(tmp_path:
         back_up(tmp_path, places(store), "node-1")
     dest, message = back_up(tmp_path, places(tmp_path / "not-mounted"), "node-2")
     assert message.startswith("SUSPECT:") and "SKIPPED:" in message
-    assert entries(dest) == ["transcriber.SUSPECT"]  # not a node without a store
+    assert folder_entries(dest) == ["transcriber.SUSPECT"]  # not a node without a store
 
 
 def test_a_configured_folder_that_is_not_there_is_reported(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ def test_short_space_fails_and_writes_nothing(tmp_path: Path) -> None:
     with contextlib.closing(make_store(store, "a.wav")):
         with pytest.raises(helper.StoreError, match="not enough space"):
             helper.backup(places(store), dest, 10**9, 20)
-    assert entries(dest) == []
+    assert folder_entries(dest) == []
 
 
 @pytest.mark.parametrize("fault", ["corrupt-database", "link", "recording-elsewhere"])
@@ -135,7 +135,7 @@ def test_a_copy_that_would_be_partial_fails_and_leaves_nothing(tmp_path: Path, f
         (store / "transcriber.db").write_bytes(b"not a database at all")
     with pytest.raises(helper.StoreError):
         helper.backup(places(store), dest, 0, 0)
-    assert entries(dest) == []
+    assert folder_entries(dest) == []
 
 
 def test_a_linked_folder_is_not_followed(tmp_path: Path) -> None:
@@ -154,7 +154,7 @@ def test_verification_shows_rows_and_sees_a_changed_file(tmp_path: Path) -> None
     message = helper.verify_store_backup(dest, 0, 0)
     assert message.startswith("VERIFIED: 1 database(s)") and "recordings=1" in message
     assert "Missing recordings: 0" in message
-    assert entries(dest.parent) == [dest.name]  # the copies are gone again
+    assert folder_entries(dest.parent) == [dest.name]  # the copies are gone again
     with pytest.raises(helper.StoreError, match="not enough space"):
         helper.verify_store_backup(dest, 10**9, 20)
     (dest / "transcriber" / "store-0" / "uploads" / "a.wav").write_bytes(b"changed")
@@ -228,6 +228,6 @@ def test_the_root_parts_never_import_backend_code() -> None:
 
 
 def test_the_hand_run_tool_is_documented_as_one() -> None:
-    readme = text("README.md")
+    readme = ansible_file_text("README.md")
     assert "Nothing schedules or calls `utils/backup.sh`" in readme
     assert "./utils/restore.sh" not in readme

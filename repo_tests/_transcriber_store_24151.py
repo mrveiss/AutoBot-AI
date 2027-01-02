@@ -24,7 +24,7 @@ def tool(job: str):
     return importlib.import_module(f"transcriber_store_{job}")
 
 
-def text(name: str) -> str:
+def ansible_file_text(name: str) -> str:
     return (ANSIBLE / name).read_text(encoding="utf-8")
 
 
@@ -39,7 +39,7 @@ def tasks(name: str) -> dict[str, dict]:
             for key in ("tasks", "block", "rescue", "always"):
                 walk(task.get(key, []))
 
-    walk(yaml.safe_load(text(name)))
+    walk(yaml.safe_load(ansible_file_text(name)))
     return found
 
 
@@ -47,7 +47,7 @@ def names(name: str) -> list[str]:
     return list(tasks(name))
 
 
-def entries(folder: Path, prefix: str = "") -> list[str]:
+def folder_entries(folder: Path, prefix: str = "") -> list[str]:
     """The names in a folder a test made, sorted."""
     return sorted(path.name for path in folder.iterdir() if path.name.startswith(prefix))
 

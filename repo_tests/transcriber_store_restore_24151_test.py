@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from repo_tests._transcriber_store_24151 import back_up, below, entries, make_store, places, rows, tool
+from repo_tests._transcriber_store_24151 import back_up, below, folder_entries, make_store, places, rows, tool
 
 _OWNER = (os.getuid(), os.getgid())
 
@@ -111,7 +111,7 @@ def test_the_relocation_set_aside_name_is_left_free(tmp_path: Path) -> None:
     _empty_store(store)
     store.with_name("transcriber.unused-store").mkdir()
     assert _restore(store, dest, record).startswith("RESTORED:")
-    assert entries(store.with_name("transcriber.unused-store")) == []
+    assert folder_entries(store.with_name("transcriber.unused-store")) == []
 
 
 @pytest.mark.parametrize("name", ["transcriber.before-restore", "transcriber.restoring"])
