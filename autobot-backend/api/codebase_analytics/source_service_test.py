@@ -264,6 +264,7 @@ def _index_client(collection=None, error=None) -> AsyncMock:
     """A ``get_async_default_client`` whose client returns *collection*, or whose lookup raises *error*."""
     client = MagicMock()
     client.get_collection_or_none = AsyncMock(return_value=collection, side_effect=error)
+    client.list_collections = AsyncMock(return_value=[])
     return AsyncMock(return_value=client)
 
 
@@ -272,6 +273,7 @@ async def _delete_with_index(monkeypatch, factory) -> tuple[bool, CodeSource, As
     source = CodeSource(name="idx")
     delete = AsyncMock(return_value=True)
     monkeypatch.setattr(storage, "get_async_default_client", factory)
+    monkeypatch.setattr("knowledge.backends.get_async_default_client", factory)  # the purge of its own collections
     monkeypatch.setattr(source_storage, "delete_source", delete)
     monkeypatch.setattr(source_service, "save_source", AsyncMock(return_value=True))
     monkeypatch.setattr(source_service, "_clean_up_after_delete", AsyncMock())

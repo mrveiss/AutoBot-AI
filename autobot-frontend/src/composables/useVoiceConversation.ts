@@ -16,6 +16,7 @@ import { ref, computed, watch } from 'vue'
 import type { ChatMessage } from '@/stores/useChatStore'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { forgetReply, unheardReplies } from '@/composables/voiceReplyEnd'
 import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { useChatController } from '@/models/controllers'
 import { useChatStore } from '@/stores/useChatStore'
@@ -218,13 +219,8 @@ function _handleWsMessage(msg: any): void {
   }
 }
 
-// #6823: `_onSpeakingDone` was a near-duplicate of `_resumeAutoListening`
-// (no hands-free cooldown timer). The single factory-level watcher now
-// uses `_resumeAutoListening` directly — removing this function eliminates
-// the path that was missing the cooldown and double-triggering listening
-// resumes when both watchers fired. Walkie-talkie semantics preserved:
-// `_resumeAutoListening` no-ops on inactive sessions and on walkie-talkie
-// (only resumes for full-duplex / hands-free per existing logic).
+// #6823: TTS completion has one handler, the module-level watcher below; a second one here resumed listening
+// twice and skipped the hands-free cooldown.
 
 // ─── AudioWorklet VAD helpers ────────────────────────────
 
@@ -732,12 +728,12 @@ export function _resetForTests(): void {
 const { isSpeaking } = useVoiceOutput()
 const { language: prefLanguage } = usePreferences()
 
-// #6823: the one TTS-completion handler; `_resumeAutoListening` sets the
-// hands-free TTS cooldown timer exactly once per burst.
-watch(isSpeaking, (speaking) => {
-  if (!speaking && state.value === 'speaking') {
-    _resumeAutoListening()
-  }
+// A new turn: an earlier reply's end is not this turn's. Below, the one end-of-reply handler (#6823, #24406).
+watch(state, (now) => { if (now === 'processing') forgetReply() }, { flush: 'sync' })
+watch([isSpeaking, unheardReplies], ([speaking, unheard], [, unheardBefore]) => {
+  const unstarted = state.value === 'processing' && mode.value === 'full-duplex' // until the server starts a "speak"
+  if (speaking) { if (unstarted) state.value = 'speaking' }
+  else if (state.value === 'speaking' || (unstarted && unheard !== unheardBefore)) _resumeAutoListening()
 })
 
 // #23697: show a refused or lost realtime handshake in the voice error state

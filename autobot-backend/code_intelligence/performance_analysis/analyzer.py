@@ -154,6 +154,7 @@ class PerformanceAnalyzer(BaseCodeAnalyzer):
                         file_path=file_path,
                         line_start=line_num,
                         line_end=line_num,
+                        column=match.start() - content.rfind("\n", 0, match.start()) - 1,
                         description=f"{call_desc} not scoped by a context manager or explicitly released",
                         recommendation=f"Use {fix} to guarantee release on all code paths",
                         estimated_complexity="Unbounded resource growth",

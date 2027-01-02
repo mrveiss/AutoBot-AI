@@ -40,7 +40,7 @@ def test_the_shipped_declaration_files_are_valid_and_complete() -> None:
     root = Path(module_connections.__file__).resolve().parent
     declared: list[str] = []
     for package in ("llc", "api/codebase_analytics"):
-        declared += json.loads((root / package / DECLARATION_FILE).read_text(encoding="utf-8"))
+        declared += json.loads((root / package / DECLARATION_FILE).read_text(encoding="utf-8"))["provides"]
 
     assert sorted(declared) == POINTS  # each point is offered once; the test above resolves every one
 

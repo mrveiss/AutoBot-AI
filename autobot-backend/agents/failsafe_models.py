@@ -34,7 +34,11 @@ def failsafe_provider(model: str, configured: str) -> str:
 
 
 def failsafe_call(model: str, configured: str) -> dict:
-    """The ``llm.chat`` arguments of one failsafe attempt."""
+    """The ``llm.chat`` arguments of one failsafe attempt.
+
+    The provider stays named when it is not registered: it is refused, and the failsafe's own static answer follows.
+    A registered provider that is only down is not refused, so the order list still applies (#23844).
+    """
     return {"provider_name": failsafe_provider(model, configured), "model_name": model, "llm_type": LLMType.TASK}
 
 

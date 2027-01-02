@@ -47,7 +47,14 @@ from typing import Sequence
 from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_validator import validate_path, validate_relative_path
+from autobot_shared.paths import project_root
+from autobot_shared.security.path_validator import (
+    canonicalize_path,
+    enters_code_sources,
+    validate_path,
+    validate_project_path,
+    validate_relative_path,
+)
 
 logger = get_logger(__name__)
 
@@ -94,3 +101,23 @@ def require_contained_relative_path(
         return validate_relative_path(user_segment, base_dir, must_exist=must_exist)
     except ValueError as exc:
         raise _refuse("relative path", user_segment, exc) from exc
+
+
+def require_project_path(user_path: str, *, must_exist: bool = False) -> str:
+    """``validate_project_path`` for a request: inside the project, in no source checkout (#12358).
+
+    Returns the path to operate on: the string as sent, or the resolved path when canonicalising changed it,
+    so what is opened is what was checked. A missing path and a refused one get the same answer.
+    """
+    try:
+        resolved = validate_project_path(user_path, must_exist=must_exist)
+    except ValueError as exc:
+        raise _refuse("project path", user_path, exc) from exc
+    return user_path if canonicalize_path(user_path) == user_path else str(resolved)
+
+
+def require_outside_checkouts(resolved: Path) -> Path:
+    """Refuse a validated path that lies in a source checkout, for a route with roots of its own (#12358)."""
+    if enters_code_sources(resolved, project_root()):
+        raise _refuse("path", resolved, ValueError("in a source checkout"))
+    return resolved

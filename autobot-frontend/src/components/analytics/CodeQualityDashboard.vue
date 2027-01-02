@@ -17,7 +17,7 @@
           {{ loading ? $t('analytics.codeQuality.loading') : $t('analytics.codeQuality.refresh') }}
         </BaseButton>
         <div class="export-dropdown" v-click-outside="closeExportMenu">
-          <BaseButton variant="info" size="sm" @click="exportMenuOpen = !exportMenuOpen">
+          <BaseButton variant="secondary" size="sm" @click="exportMenuOpen = !exportMenuOpen">
             <span class="icon">↓</span>
             {{ $t('analytics.codeQuality.export') }}
           </BaseButton>
@@ -435,7 +435,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue';
 import { createDateFormatter, formatLocalTime } from '@/utils/formatHelpers'
 import TruncationNotice from './TruncationNotice.vue';
-import { useShowMore, BaseButton, saveTextFile } from '@autobot/ui'
+import { useShowMore, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import type { DirectiveBinding } from 'vue';
 import { BaseBadge, BaseModal, BaseTable, type BadgeVariant, type BaseTableColumn } from '@autobot/ui'
 import { useRoute } from 'vue-router';
@@ -935,11 +935,11 @@ function getTrendClass(trend: number): string {
 }
 
 function getGradeDescription(grade: string): string {
-  return GRADE_DESCRIPTIONS[grade] || 'Unknown';
+  return ownValue(GRADE_DESCRIPTIONS, grade, 'Unknown');
 }
 
 function getMetricIcon(category: string): string {
-  return METRIC_ICONS[category] || '📊';
+  return ownValue(METRIC_ICONS, category, '📊');
 }
 
 // Localised label for a quality dimension. Falls back to the backend-provided
@@ -956,7 +956,7 @@ function getMetricDescription(category: string): string {
 }
 
 function getPatternIcon(severity: string): string {
-  return PATTERN_ICONS[severity] || '⚪';
+  return ownValue(PATTERN_ICONS, severity, '⚪');
 }
 
 function getComplexityClass(complexity: number): string {

@@ -57,7 +57,7 @@ from tools.lint import _parse_cache as parse_cache
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from repo_tests._paths import repo_root  # noqa: E402
-from repo_tests._ratchet_base import added_entries, base_table  # noqa: E402
+from repo_tests._ratchet_base import added_entries, base_table, keys_added_over_base  # noqa: E402
 
 from tools.lint._scan_helpers import tracked_paths  # noqa: E402
 
@@ -105,7 +105,6 @@ GRANDFATHERED = frozenset(
         "autobot-backend/tests/agents/test_memory_hooks.py",
         "autobot-backend/tests/llm_interface_pkg/test_provider_metadata.py",
         "autobot-backend/tests/test_system_health_registry.py",
-        "autobot-backend/tests/test_tool_schema_correction.py",
         "autobot-slm-backend/services/jwks_verifier_test.py",
         "autobot-slm-backend/services/reconciler_check_node_health_test.py",
         "autobot-slm-backend/tests/api/conftest.py",
@@ -126,22 +125,23 @@ GRANDFATHERED = frozenset(
 )
 
 
-def _module_scope_statements(statements, refs=None):
+def _module_scope_statements(statements, refs=None, skip_restored=True):
     """Every statement executed at import: descends `if`/`try`/`for`/`with`, stops at `def`/`class`.
 
     A `with patch.dict(sys.modules, ..)` body is not descended: the block restores the mapping on exit,
-    so nothing written inside it outlives the import.
+    so nothing written inside it outlives the import. ``skip_restored=False`` descends it anyway,
+    for writes that `patch.dict` does not undo (module attributes).
     """
     for stmt in statements:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         yield stmt
-        if _restores_sys_modules_on_exit(stmt, refs):
+        if skip_restored and _restores_sys_modules_on_exit(stmt, refs):
             continue
         for field in ("body", "orelse", "finalbody"):
-            yield from _module_scope_statements(getattr(stmt, field, []), refs)
+            yield from _module_scope_statements(getattr(stmt, field, []), refs, skip_restored)
         for handler in getattr(stmt, "handlers", []):
-            yield from _module_scope_statements(handler.body, refs)
+            yield from _module_scope_statements(handler.body, refs, skip_restored)
 
 
 def _restores_sys_modules_on_exit(stmt: ast.stmt, refs=None) -> bool:
@@ -455,3 +455,123 @@ def test_a_started_patch_dict_in_an_assignment_is_flagged_and_an_unstarted_one_i
         assert _leaks(parse_cache.parse(src), src), shape
     inactive = head + "_p = patch.dict(sys.modules, {'x': 1})\n"
     assert not module_scope_sys_modules_call_writes(parse_cache.parse(inactive))
+
+
+# ---------------------------------------------------------------------------
+# Attribute writes on a module taken from `sys.modules` (#13224)
+# ---------------------------------------------------------------------------
+# `mod = sys.modules["x"]; mod.attr = stub` rebinds an attribute on an object that may be the real module, and
+# nothing puts it back. Seen only for names bound straight from `sys.modules` at module scope: a name returned
+# by a helper, `setattr(..)` and `import_module` results are not followed. Whether the module is one the file
+# created itself is not judged either, so a listed file is not proof of a defect.
+
+#: Files that write such an attribute at module scope. Shrinks only.
+ATTRIBUTE_WRITES_GRANDFATHERED = frozenset(
+    {
+        "autobot-backend/chat_workflow/graph_inject_warning_test.py",
+        "autobot-backend/chat_workflow/graph_redis_unavailable_test.py",
+        "autobot-backend/chat_workflow/tool_loop_detection_test.py",
+        "autobot-backend/conftest.py",
+        "autobot-backend/services/knowledge/test_analyzer_service.py",
+        "autobot-backend/services/knowledge/test_contradiction_detector.py",
+        "autobot-backend/services/knowledge/test_doc_indexer.py",
+        "autobot-backend/services/knowledge/test_doc_indexer_dim_mismatch.py",
+        "autobot-backend/services/knowledge/test_kb_synthesizer.py",
+        "autobot-backend/tests/agents/test_librarian_assistant_extract.py",
+        "autobot-backend/tests/agents/test_librarian_assistant_search.py",
+        "autobot-backend/tests/integration/test_device_jwt_auth.py",
+        "autobot-backend/tests/llm_interface_pkg/test_provider_metadata.py",
+        "autobot-slm-backend/tests/api/test_node_update_availability_11964.py",
+        "autobot-slm-backend/tests/test_api_request_counter.py",
+        "autobot-slm-backend/tests/test_prometheus_registry_endpoint.py",
+        "autobot-slm-backend/tests/test_rbac_middleware_cache.py",
+        "autobot-slm-backend/tests/test_rbac_permission_denied_audit.py",
+    }
+)
+
+
+def _is_from_sys_modules(value: ast.AST, refs) -> bool:
+    """`sys.modules[..]`, `sys.modules.get/setdefault/pop(..)`, or either arm of an `or` / conditional."""
+    if isinstance(value, ast.Subscript):
+        return _is_sys_modules(value.value, refs)
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+        return value.func.attr in ("get", "setdefault", "pop") and _is_sys_modules(value.func.value, refs)
+    if isinstance(value, ast.BoolOp):
+        return any(_is_from_sys_modules(v, refs) for v in value.values)
+    if isinstance(value, ast.IfExp):
+        return _is_from_sys_modules(value.body, refs) or _is_from_sys_modules(value.orelse, refs)
+    return False
+
+
+def module_attribute_writes(tree: ast.Module) -> list[int]:
+    """Line numbers of import-time `<module from sys.modules>.attr = ...` writes."""
+    refs, bound, found = _sys_refs(tree), set(), []
+    for stmt in _module_scope_statements(tree.body, refs, skip_restored=False):
+        if not isinstance(stmt, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            continue
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if isinstance(stmt, ast.Assign) and _is_from_sys_modules(stmt.value, refs):
+            bound.update(t.id for t in targets if isinstance(t, ast.Name))
+        for target in targets:
+            if not isinstance(target, ast.Attribute):
+                continue
+            base = target.value
+            if (isinstance(base, ast.Name) and base.id in bound) or _is_from_sys_modules(base, refs):
+                found.append(stmt.lineno)
+    return found
+
+
+@functools.lru_cache(maxsize=1)
+def _attribute_scan() -> tuple[set[str], int]:
+    """(files with a module-attribute write, files parsed)."""
+    root = repo_root()
+    offenders, parsed = set(), 0
+    for path in _tracked_python():
+        try:
+            tree = parse_cache.parse(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, SyntaxError):
+            continue
+        parsed += 1
+        if module_attribute_writes(tree):
+            offenders.add(path.relative_to(root).as_posix())
+    return offenders, parsed
+
+
+def test_no_new_module_rebinds_an_attribute_of_an_imported_module() -> None:
+    offenders, parsed = _attribute_scan()
+    assert parsed >= MIN_FILES_PARSED, f"parsed {parsed} files, floor is {MIN_FILES_PARSED}"
+    new = sorted(offenders - ATTRIBUTE_WRITES_GRANDFATHERED)
+    assert not new, (
+        "module-scope attribute write on a module taken from sys.modules:\n  "
+        + "\n  ".join(new)
+        + "\n\nImport the real module, or patch the attribute in a fixture (monkeypatch.setattr) so it is put back."
+    )
+
+
+def test_the_attribute_write_list_has_not_gone_stale_or_grown() -> None:
+    offenders, _ = _attribute_scan()
+    stale = sorted(ATTRIBUTE_WRITES_GRANDFATHERED - offenders)
+    assert not stale, "entries that no longer write -- remove them:\n  " + "\n  ".join(stale)
+    grown = keys_added_over_base(
+        repo_root(), _THIS_FILE, "ATTRIBUTE_WRITES_GRANDFATHERED", ATTRIBUTE_WRITES_GRANDFATHERED
+    )
+    assert not grown, "the list gained entries against the base commit:\n  " + "\n  ".join(grown)
+
+
+def test_the_attribute_write_detector_sees_each_shape_and_skips_the_others() -> None:
+    head = "import sys\n"
+    bad = (
+        "m = sys.modules['redis']\nm.Redis = object\n",
+        "sys.modules['redis.asyncio'].Redis = object\n",
+        "m = sys.modules.get('x') or object()\nif m:\n    m.y = 1\n",
+        "from unittest.mock import patch\nwith patch.dict(sys.modules):\n    sys.modules['x'].y = 1\n",
+    )
+    good = (
+        "m = object()\nm.y = 1\n",
+        "def f():\n    sys.modules['x'].y = 1\n",
+        "sys.modules['x'] = object()\n",
+    )
+    for src in bad:
+        assert module_attribute_writes(parse_cache.parse(head + src)), src
+    for src in good:
+        assert not module_attribute_writes(parse_cache.parse(head + src)), src
