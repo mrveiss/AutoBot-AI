@@ -119,6 +119,7 @@ class MCPClient:
         Returns:
             Parsed result dict on success, None if should retry.
         """
+        # raw-session: stand-alone example that does not import autobot_shared
         async with aiohttp.ClientSession() as session:
             async with session.post(url, json=params, timeout=self.timeout) as response:
                 response_text = await response.text()
