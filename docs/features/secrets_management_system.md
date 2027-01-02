@@ -295,6 +295,7 @@ The chat page sends its chat with the host list, and the Desktop with every requ
 Desktop and the terminal both drop such a host when the chat changes. For the desktop VM the Desktop also sends
 `node_id`, the node its viewer connected to; a control for any other node is refused with 409 `desktop_moved` and
 the page asks for a reconnect (#22311). A request without `node_id` acts on the current desktop VM.
+The agent's desktop tools and the desktop page use one control lock, and a tool refuses when the lock cannot be read.
 
 **The two VNC ports of a saved host** (#24495): `vnc_port` is the raw VNC (RFB) port, which the Desktop controls
 connect to. `novnc_port` is the web (noVNC) port, which the viewer loads; it is optional, and without it the

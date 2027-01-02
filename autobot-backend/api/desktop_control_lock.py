@@ -12,9 +12,9 @@ the noVNC session and the agent both feed the same X input queue at once.
 
 This module is the single source of truth for "who currently owns desktop
 input". State is stored in Redis (not an in-process dict) so the lock is
-shared across every backend worker/process, keyed by session_id — the same
-per-session convention used by the other vnc_manager.py session endpoints
-(e.g. ``session_id: str = "default"`` on /connection/settings).
+shared across every backend worker/process, keyed by session_id: the id of the
+desktop being driven. The agent's desktop tools and the desktop page use one
+control lock.
 
 Architecture note: human input reaches the desktop over the raw VNC/RFB
 WebSocket proxy (api.vnc_proxy.websocket_proxy), which forwards binary
@@ -42,17 +42,15 @@ from services.worker_call_context import sent_values
 
 logger = get_logger(__name__)
 
-# Default/canonical session id, matching the convention already used by
-# api.vnc_manager.py's other session_id-keyed endpoints (e.g.
-# get_connection_settings / update_connection_settings default to "default").
-DEFAULT_DESKTOP_SESSION_ID = "default"
-
 # Env-driven idle-TTL (seconds): if the lock is not refreshed (re-acquired)
 # within this window, it auto-expires and the agent resumes. Never hardcode
 # -- override via AUTOBOT_DESKTOP_CONTROL_LOCK_TTL_SECONDS.
 DESKTOP_CONTROL_LOCK_TTL_SECONDS: int = env_int("AUTOBOT_DESKTOP_CONTROL_LOCK_TTL_SECONDS", 120)
 
 _LOCK_KEY_PREFIX = "autobot:desktop:control_lock:"
+
+MUTED_BY_PERSON = "Muted: a person is in control of the desktop."
+LOCK_UNREADABLE = "Refused: the desktop control lock could not be read, so nothing was done."
 
 # Atomic compare-owner-and-delete. Runs entirely inside Redis (single
 # command from the client's perspective) so there is no GET-then-DELETE
@@ -265,6 +263,8 @@ async def is_actuation_muted(session_id: str, caller: str | None = None) -> bool
       only when a DIFFERENT human holds the lock; the lock owner's own
       toolbar keeps working while they hold control.
     """
+    if caller is None:
+        return await is_human_active(session_id)
     record, redis_ok = await _get_lock_record(session_id)
     if not redis_ok:
         logger.error(
@@ -272,11 +272,15 @@ async def is_actuation_muted(session_id: str, caller: str | None = None) -> bool
             session_id,
         )
         return True
-    if record is None:
-        return False
-    if caller is not None and record.get("owner") == caller:
-        return False
-    return True
+    return record is not None and record.get("owner") != caller
+
+
+async def input_refusal(session_id: str) -> str | None:
+    """Why the agent must send no input now: a person holds the lock, or it could not be read. None when it may."""
+    state = await get_control_lock_state(session_id)
+    if not state["redis_available"]:
+        return LOCK_UNREADABLE
+    return MUTED_BY_PERSON if state["human_active"] else None
 
 
 async def get_lock_owner(session_id: str) -> str | None:

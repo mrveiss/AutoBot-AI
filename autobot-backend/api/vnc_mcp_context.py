@@ -13,7 +13,8 @@ from typing import Any, Dict
 
 import aiohttp
 
-from api.desktop_control_lock import DEFAULT_DESKTOP_SESSION_ID, control_lock_call_context
+from api.desktop_control_lock import control_lock_call_context
+from api.vnc_host_target import DESKTOP_VM_HOST_ID
 from api.vnc_proxy import probe_vnc_status
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.http_client import get_http_client
@@ -77,13 +78,8 @@ async def browser_vnc_state() -> Dict[str, Any]:
     return state
 
 
-async def _input_lock(arguments: Dict[str, Any]) -> Dict[str, Any]:
-    session_id = arguments.get("session_id")
-    return await control_lock_call_context(session_id if isinstance(session_id, str) else DEFAULT_DESKTOP_SESSION_ID)
-
-
-async def _screen_lock(_arguments: Dict[str, Any]) -> Dict[str, Any]:
-    return await control_lock_call_context(DEFAULT_DESKTOP_SESSION_ID)
+async def _desktop_lock(_arguments: Dict[str, Any]) -> Dict[str, Any]:
+    return await control_lock_call_context(DESKTOP_VM_HOST_ID)
 
 
 async def _activity(arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -105,9 +101,14 @@ async def _browser_context(_arguments: Dict[str, Any]) -> Dict[str, Any]:
     return found
 
 
-for _tool in ("desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key", "desktop_control_status"):
-    declare_call_context("vnc_mcp", _tool, _input_lock)
-declare_call_context("vnc_mcp", "desktop_observe_state", _screen_lock)
+for _tool in (
+    "desktop_mouse_click",
+    "desktop_keyboard_type",
+    "desktop_special_key",
+    "desktop_control_status",
+    "desktop_observe_state",
+):
+    declare_call_context("vnc_mcp", _tool, _desktop_lock)
 declare_call_context("vnc_mcp", "observe_vnc_activity", _activity)
 declare_call_context("vnc_mcp", "check_vnc_status", _status)
 declare_call_context("vnc_mcp", "get_browser_vnc_context", _browser_context)

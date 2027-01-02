@@ -1601,21 +1601,21 @@ class DesktopMouseClickRequest(BaseModel):
     x: int = Field(..., ge=0)
     y: int = Field(..., ge=0)
     button: str = Field(default="left")
-    session_id: str = Field(default="default", description="Desktop control-lock session id")
+    session_id: str = Field(default="default", description="Accepted; it does not choose the control lock")
 
 
 class DesktopKeyboardTypeRequest(BaseModel):
     text: str
-    session_id: str = Field(default="default", description="Desktop control-lock session id")
+    session_id: str = Field(default="default", description="Accepted; it does not choose the control lock")
 
 
 class DesktopSpecialKeyRequest(BaseModel):
     key: str
-    session_id: str = Field(default="default", description="Desktop control-lock session id")
+    session_id: str = Field(default="default", description="Accepted; it does not choose the control lock")
 
 
 class DesktopControlStatusRequest(BaseModel):
-    session_id: str = Field(default="default", description="Desktop control-lock session id")
+    session_id: str = Field(default="default", description="Accepted; it does not choose the control lock")
 
 
 class DesktopControlStatusMcpResponse(BaseModel):

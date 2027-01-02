@@ -144,8 +144,8 @@ def _install_stubs() -> dict:
     # api.desktop_control_lock (#12002, #11506 T1) — stub the control-lock
     # gate as "always unmuted" so pre-existing actuation tests keep exercising
     # the real xdotool dispatch path unchanged.
-    async def _is_human_active_stub(session_id):  # pragma: no cover
-        return False
+    async def _input_refusal_stub(session_id):  # pragma: no cover
+        return None
 
     async def _get_control_lock_state_stub(session_id):  # pragma: no cover
         return {
@@ -158,10 +158,10 @@ def _install_stubs() -> dict:
 
     _stub(
         "api.desktop_control_lock",
-        is_human_active=_is_human_active_stub,
+        input_refusal=_input_refusal_stub,
         get_control_lock_state=_get_control_lock_state_stub,
-        DEFAULT_DESKTOP_SESSION_ID="default",
     )
+    _stub("api.vnc_host_target", DESKTOP_VM_HOST_ID="autobot-desktop-vm")
 
     # api.schemas_system — exact names imported by vnc_mcp.py lines 28-45
     _schema_attrs = {
@@ -460,7 +460,7 @@ class TestControlLockGating:
         request_mock.session_id = "default"
 
         with (
-            patch.object(vnc_mcp_module, "is_human_active", new=AsyncMock(return_value=True)),
+            patch.object(vnc_mcp_module, "input_refusal", new=AsyncMock(return_value="Muted")),
             patch("asyncio.to_thread", new_callable=AsyncMock) as mock_tt,
         ):
             result = await vnc_mcp_module.desktop_mouse_click_mcp(request_mock)
@@ -476,7 +476,7 @@ class TestControlLockGating:
         request_mock.session_id = "default"
 
         with (
-            patch.object(vnc_mcp_module, "is_human_active", new=AsyncMock(return_value=True)),
+            patch.object(vnc_mcp_module, "input_refusal", new=AsyncMock(return_value="Muted")),
             patch("asyncio.to_thread", new_callable=AsyncMock) as mock_tt,
         ):
             result = await vnc_mcp_module.desktop_keyboard_type_mcp(request_mock)
@@ -492,7 +492,7 @@ class TestControlLockGating:
         request_mock.session_id = "default"
 
         with (
-            patch.object(vnc_mcp_module, "is_human_active", new=AsyncMock(return_value=True)),
+            patch.object(vnc_mcp_module, "input_refusal", new=AsyncMock(return_value="Muted")),
             patch("asyncio.to_thread", new_callable=AsyncMock) as mock_tt,
         ):
             result = await vnc_mcp_module.desktop_special_key_mcp(request_mock)
@@ -511,7 +511,7 @@ class TestControlLockGating:
         fake_result = {"status": "success", "message": "Action completed"}
 
         with (
-            patch.object(vnc_mcp_module, "is_human_active", new=AsyncMock(return_value=False)),
+            patch.object(vnc_mcp_module, "input_refusal", new=AsyncMock(return_value=None)),
             patch("asyncio.to_thread", new_callable=AsyncMock, return_value=fake_result) as mock_tt,
         ):
             result = await vnc_mcp_module.desktop_mouse_click_mcp(request_mock)

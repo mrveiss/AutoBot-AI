@@ -14,7 +14,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.desktop_control_lock import get_control_lock_state, is_human_active
+from api.desktop_control_lock import get_control_lock_state, input_refusal
 from api.schemas_system import (
     BrowserVncContextResponse,
     DesktopClickMcpResponse,
@@ -35,6 +35,7 @@ from api.schemas_system import (
     VncStatusMcpResponse,
     VNCStatusRequest,
 )
+from api.vnc_host_target import DESKTOP_VM_HOST_ID
 
 # At load, not at the first action: a slow import then would come after the control lock was read (#24191).
 from api.vnc_manager import _run_xdotool_cmd
@@ -233,7 +234,7 @@ VNC_MCP_TOOL_DEFINITIONS = (
             "properties": {
                 "session_id": {
                     "type": "string",
-                    "description": "Desktop control-lock session id",
+                    "description": "Accepted; it does not choose the control lock",
                     "default": "default",
                 }
             },
@@ -410,10 +411,10 @@ async def desktop_mouse_click_mcp(request: DesktopMouseClickRequest) -> Metadata
     Issue #74: Agent desktop interaction.
     Issue #12002 (#11506 T1): muted while a human holds the control-lock.
     """
-    if await is_human_active(request.session_id):
+    if refused := await input_refusal(DESKTOP_VM_HOST_ID):
         return {
             "success": False,
-            "message": "Muted: human is in control of the desktop session.",
+            "message": refused,
             "action": "mouse_click",
             "coordinates": {"x": request.x, "y": request.y},
             "button": request.button,
@@ -448,10 +449,10 @@ async def desktop_keyboard_type_mcp(request: DesktopKeyboardTypeRequest) -> Meta
     Issue #74: Agent desktop interaction.
     Issue #12002 (#11506 T1): muted while a human holds the control-lock.
     """
-    if await is_human_active(request.session_id):
+    if refused := await input_refusal(DESKTOP_VM_HOST_ID):
         return {
             "success": False,
-            "message": "Muted: human is in control of the desktop session.",
+            "message": refused,
             "action": "keyboard_type",
             "text_length": len(request.text),
             "muted": True,
@@ -481,10 +482,10 @@ async def desktop_special_key_mcp(request: DesktopSpecialKeyRequest) -> Metadata
     Issue #74: Agent desktop interaction.
     Issue #12002 (#11506 T1): muted while a human holds the control-lock.
     """
-    if await is_human_active(request.session_id):
+    if refused := await input_refusal(DESKTOP_VM_HOST_ID):
         return {
             "success": False,
-            "message": "Muted: human is in control of the desktop session.",
+            "message": refused,
             "action": "special_key",
             "key": request.key,
             "muted": True,
@@ -590,9 +591,7 @@ async def desktop_observe_state_mcp(request: DesktopObserveStateRequest) -> Meta
     """
     import subprocess  # nosec B404
 
-    from api.desktop_control_lock import DEFAULT_DESKTOP_SESSION_ID
-
-    lock_state = await get_control_lock_state(DEFAULT_DESKTOP_SESSION_ID)
+    lock_state = await get_control_lock_state(DESKTOP_VM_HOST_ID)
 
     state = {
         "success": True,
@@ -653,7 +652,7 @@ async def desktop_observe_state_mcp(request: DesktopObserveStateRequest) -> Meta
 def _describe_control_lock_state(lock_state: dict) -> str:
     """Build a human-readable message for the desktop control-lock state (#12002)."""
     if not lock_state["redis_available"]:
-        return "Desktop control-lock state unknown (Redis unavailable) -- actuation is muted"
+        return "Desktop control-lock could not be read -- actuation is refused"
     if lock_state["human_active"] and lock_state["owner"]:
         return f"Desktop control held by {lock_state['owner']}"
     return "Agent has control"
@@ -674,11 +673,11 @@ async def desktop_control_status_mcp(request: DesktopControlStatusRequest) -> Me
     active -- desktop_mouse_click/keyboard_type/special_key are muted
     automatically, but polling this lets the agent avoid wasted calls.
     """
-    lock_state = await get_control_lock_state(request.session_id)
+    lock_state = await get_control_lock_state(DESKTOP_VM_HOST_ID)
 
     return {
         "success": True,
-        "session_id": request.session_id,
+        "session_id": DESKTOP_VM_HOST_ID,
         "human_active": lock_state["human_active"],
         "owner": lock_state["owner"],
         "acquired_at": lock_state["acquired_at"],

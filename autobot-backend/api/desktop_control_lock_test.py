@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from api.desktop_control_lock import (
-    DEFAULT_DESKTOP_SESSION_ID,
     acquire_human_control,
     get_control_lock_state,
     get_lock_owner,
@@ -25,6 +24,8 @@ from api.desktop_control_lock import (
     is_human_active,
     release_human_control,
 )
+
+_SESSION = "desktop-a"
 
 
 class FakeAsyncRedis:
@@ -92,7 +93,7 @@ class TestAcquireRelease:
     @pytest.mark.asyncio
     async def test_acquire_sets_lock_and_owner(self, fake_redis):
         with _patch_redis(fake_redis):
-            result = await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            result = await acquire_human_control(_SESSION, "alice")
 
         assert result["success"] is True
         assert result["owner"] == "alice"
@@ -101,9 +102,9 @@ class TestAcquireRelease:
     @pytest.mark.asyncio
     async def test_is_human_active_true_after_acquire(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            assert await is_human_active(DEFAULT_DESKTOP_SESSION_ID) is True
-            assert await get_lock_owner(DEFAULT_DESKTOP_SESSION_ID) == "alice"
+            await acquire_human_control(_SESSION, "alice")
+            assert await is_human_active(_SESSION) is True
+            assert await get_lock_owner(_SESSION) == "alice"
 
     @pytest.mark.asyncio
     async def test_is_human_active_false_when_no_lock(self, fake_redis):
@@ -114,28 +115,28 @@ class TestAcquireRelease:
     @pytest.mark.asyncio
     async def test_release_by_owner_succeeds(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            result = await release_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            await acquire_human_control(_SESSION, "alice")
+            result = await release_human_control(_SESSION, "alice")
 
             assert result["success"] is True
             assert result["human_active"] is False
-            assert await is_human_active(DEFAULT_DESKTOP_SESSION_ID) is False
+            assert await is_human_active(_SESSION) is False
 
     @pytest.mark.asyncio
     async def test_release_by_non_owner_denied(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            result = await release_human_control(DEFAULT_DESKTOP_SESSION_ID, "bob")
+            await acquire_human_control(_SESSION, "alice")
+            result = await release_human_control(_SESSION, "bob")
 
             assert result["success"] is False
             assert result["owner"] == "alice"
             # Lock must still be held -- non-owner release is a no-op.
-            assert await is_human_active(DEFAULT_DESKTOP_SESSION_ID) is True
+            assert await is_human_active(_SESSION) is True
 
     @pytest.mark.asyncio
     async def test_release_with_no_lock_is_a_success_noop(self, fake_redis):
         with _patch_redis(fake_redis):
-            result = await release_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            result = await release_human_control(_SESSION, "alice")
 
             assert result["success"] is True
             assert result["human_active"] is False
@@ -143,10 +144,10 @@ class TestAcquireRelease:
     @pytest.mark.asyncio
     async def test_reacquire_by_different_owner_overwrites(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "bob")
+            await acquire_human_control(_SESSION, "alice")
+            await acquire_human_control(_SESSION, "bob")
 
-            assert await get_lock_owner(DEFAULT_DESKTOP_SESSION_ID) == "bob"
+            assert await get_lock_owner(_SESSION) == "bob"
 
 
 class TestAtomicReleaseRace:
@@ -160,27 +161,27 @@ class TestAtomicReleaseRace:
     @pytest.mark.asyncio
     async def test_stale_release_does_not_delete_a_newer_owners_lock(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            await acquire_human_control(_SESSION, "alice")
             # B's takeover interleaves before A's (stale) release reaches Redis.
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "bob")
+            await acquire_human_control(_SESSION, "bob")
 
-            result = await release_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            result = await release_human_control(_SESSION, "alice")
 
             assert result["success"] is False
             assert result["owner"] == "bob"
             # B's lock must survive A's stale release attempt.
-            assert await is_human_active(DEFAULT_DESKTOP_SESSION_ID) is True
-            assert await get_lock_owner(DEFAULT_DESKTOP_SESSION_ID) == "bob"
+            assert await is_human_active(_SESSION) is True
+            assert await get_lock_owner(_SESSION) == "bob"
 
     @pytest.mark.asyncio
     async def test_release_is_a_single_atomic_round_trip(self, fake_redis):
         """No separate GET-then-DELETE pair -- exactly one EVAL call, closing
         the TOCTOU window structurally (there is nothing to interleave with)."""
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            await acquire_human_control(_SESSION, "alice")
             fake_redis.calls.clear()
 
-            await release_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            await release_human_control(_SESSION, "alice")
 
         assert fake_redis.calls == ["eval"]
 
@@ -192,40 +193,40 @@ class TestOwnerAwareMuting:
     @pytest.mark.asyncio
     async def test_agent_muted_regardless_of_who_holds_lock(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID) is True
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID, caller=None) is True
+            await acquire_human_control(_SESSION, "alice")
+            assert await is_actuation_muted(_SESSION) is True
+            assert await is_actuation_muted(_SESSION, caller=None) is True
 
     @pytest.mark.asyncio
     async def test_lock_owner_not_muted_for_their_own_toolbar(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID, caller="alice") is False
+            await acquire_human_control(_SESSION, "alice")
+            assert await is_actuation_muted(_SESSION, caller="alice") is False
 
     @pytest.mark.asyncio
     async def test_non_owner_human_is_muted(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID, caller="bob") is True
+            await acquire_human_control(_SESSION, "alice")
+            assert await is_actuation_muted(_SESSION, caller="bob") is True
 
     @pytest.mark.asyncio
     async def test_unmuted_for_everyone_when_no_lock_held(self, fake_redis):
         with _patch_redis(fake_redis):
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID) is False
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID, caller="alice") is False
+            assert await is_actuation_muted(_SESSION) is False
+            assert await is_actuation_muted(_SESSION, caller="alice") is False
 
     @pytest.mark.asyncio
     async def test_muted_fails_safe_when_redis_down(self):
         with patch("api.desktop_control_lock.get_async_redis_client", new=AsyncMock(return_value=None)):
-            assert await is_actuation_muted(DEFAULT_DESKTOP_SESSION_ID, caller="alice") is True
+            assert await is_actuation_muted(_SESSION, caller="alice") is True
 
 
 class TestControlLockState:
     @pytest.mark.asyncio
     async def test_state_reflects_current_owner(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
-            state = await get_control_lock_state(DEFAULT_DESKTOP_SESSION_ID)
+            await acquire_human_control(_SESSION, "alice")
+            state = await get_control_lock_state(_SESSION)
 
         assert state["human_active"] is True
         assert state["owner"] == "alice"
@@ -250,7 +251,7 @@ class TestRedisUnavailableFailSafe:
             "api.desktop_control_lock.get_async_redis_client",
             new=AsyncMock(return_value=None),
         ):
-            assert await is_human_active(DEFAULT_DESKTOP_SESSION_ID) is True
+            assert await is_human_active(_SESSION) is True
 
     @pytest.mark.asyncio
     async def test_acquire_fails_cleanly_when_redis_down(self):
@@ -258,7 +259,7 @@ class TestRedisUnavailableFailSafe:
             "api.desktop_control_lock.get_async_redis_client",
             new=AsyncMock(return_value=None),
         ):
-            result = await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            result = await acquire_human_control(_SESSION, "alice")
 
         assert result["success"] is False
 
@@ -268,7 +269,7 @@ class TestRedisUnavailableFailSafe:
             "api.desktop_control_lock.get_async_redis_client",
             new=AsyncMock(return_value=None),
         ):
-            result = await release_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            result = await release_human_control(_SESSION, "alice")
 
         assert result["success"] is False
         assert result["human_active"] is True
@@ -279,16 +280,16 @@ class TestRedisUnavailableFailSafe:
             "api.desktop_control_lock.get_async_redis_client",
             new=AsyncMock(return_value=None),
         ):
-            assert await get_lock_owner(DEFAULT_DESKTOP_SESSION_ID) is None
+            assert await get_lock_owner(_SESSION) is None
 
 
 class TestRedisKeyShape:
     @pytest.mark.asyncio
     async def test_lock_stored_as_json_with_owner_and_timestamp(self, fake_redis):
         with _patch_redis(fake_redis):
-            await acquire_human_control(DEFAULT_DESKTOP_SESSION_ID, "alice")
+            await acquire_human_control(_SESSION, "alice")
 
-        raw = fake_redis._store[f"autobot:desktop:control_lock:{DEFAULT_DESKTOP_SESSION_ID}"]
+        raw = fake_redis._store[f"autobot:desktop:control_lock:{_SESSION}"]
         record = json.loads(raw)
         assert record["owner"] == "alice"
         assert "acquired_at" in record

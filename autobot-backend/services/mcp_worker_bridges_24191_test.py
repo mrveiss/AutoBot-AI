@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import fakeredis
 import pytest
 
+from api.vnc_host_target import DESKTOP_VM_HOST_ID
 from autobot_shared.auth.mcp_tool_permissions import required_permission
 from services import mcp_isolated_runtime
 from services.mcp_bridge_workers import worker_entrypoint
@@ -225,12 +226,12 @@ async def test_a_worker_reads_no_store_of_its_own(store) -> None:
 
 @pytest.mark.asyncio
 async def test_a_persons_lock_is_sent_and_mutes_input(store) -> None:
-    await control_lock.acquire_human_control("host-1", "alice")
+    await control_lock.acquire_human_control(DESKTOP_VM_HOST_ID, "alice")
 
-    sent = await read_call_context("vnc_mcp", "desktop_mouse_click", {"session_id": "host-1"})
+    sent = await read_call_context("vnc_mcp", "desktop_mouse_click", {"session_id": "another-host"})
 
     with sent_call_context(sent):
-        assert await control_lock.is_human_active("host-1") is True
+        assert await control_lock.is_human_active(DESKTOP_VM_HOST_ID) is True
         assert await control_lock.is_human_active("another-host") is True  # not sent: fails closed
     assert await control_lock.is_human_active("another-host") is False
 
@@ -250,7 +251,7 @@ async def test_the_browser_context_keeps_the_vnc_state_when_observations_fail(mo
 @pytest.mark.asyncio
 async def test_a_real_vnc_worker_needs_no_redis_setting(store, tmp_path) -> None:
     """The worker answers with the lock the backend read, from the environment it is really given."""
-    await control_lock.acquire_human_control("default", "alice")
+    await control_lock.acquire_human_control(DESKTOP_VM_HOST_ID, "alice")
     client = IsolatedBridgeClient("vnc_mcp", policy_for("vnc_mcp"))
     env = client._build_worker_env()
     assert not [name for name in env if "REDIS" in name]
@@ -361,7 +362,7 @@ async def test_a_lock_taken_while_the_worker_starts_refuses_the_action(store, mo
     async def _slow_start(request: dict, timeout: float) -> dict:
         methods.append(request["method"])
         if len(methods) == 1:  # the person takes control while the new worker is still loading
-            await control_lock.acquire_human_control("default", "alice")
+            await control_lock.acquire_human_control(DESKTOP_VM_HOST_ID, "alice")
         return await worker(request, timeout)
 
     client._raw_request = _slow_start
