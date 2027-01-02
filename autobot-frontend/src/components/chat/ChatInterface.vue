@@ -300,7 +300,7 @@ import VoiceConversationOverlay from './VoiceConversationOverlay.vue'
 import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
-import { approvalErrorMessage } from '@/utils/approvalResult'
+import { readDenialAnswer } from '@/utils/approvalResult'
 import type { WireRiskLevel } from '@/utils/riskLevel'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
@@ -912,13 +912,9 @@ const onCommandCommented = async ({ comment }: { command: string; comment: strin
         })
       })
 
-      if (response.status === 409) notify(t('chat.interface.alreadyDecided'), 'info') // #19951
-      else {
-        if (!response.ok) throw new Error(`Server returned ${response.status}`)
-        const refusal = approvalErrorMessage(await response.json(), t)
-        if (refusal) { notify(refusal, 'error'); return } // 200 can carry a refusal: still pending (#21174)
-        notify(t('chat.interface.feedbackSent'), 'success')
-      }
+      const answer = await readDenialAnswer(response, t)
+      notify(answer.message, answer.type)
+      if (answer.pending) return // a refused denial leaves the command waiting
     }
     showCommandDialog.value = false
     await postComment(chatId, `Command feedback: ${comment}`)
