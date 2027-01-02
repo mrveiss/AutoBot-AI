@@ -12,6 +12,7 @@ import pytest
 from a2a import sse_queue
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from intelligence.stream_queue import new_chunk_queue
 
 
@@ -70,15 +71,14 @@ async def test_exec_chunk_queue_blocks_the_producer_and_never_drops():
 async def test_a_pubsub_failure_ends_the_stream_with_an_error_event_then_the_sentinel():
     from api.a2a import _pubsub_reader
 
-    class _BrokenPubSub:
-        async def listen(self):
-            raise ConnectionError("output buffer limit")
-            yield  # pragma: no cover
+    broken = QueuePubSub()
+    await broken.subscribe("a2a:events:t1")
+    broken.fail(ConnectionError("output buffer limit"))
 
     queue = BoundedEventQueue(1)
     await queue.put("pending")
 
-    await _pubsub_reader(_BrokenPubSub(), queue, "t1")
+    await _pubsub_reader(broken, queue, "t1")
 
     assert queue.get_nowait() == "pending"
     assert json.loads(queue.get_nowait()) == {"event": "error", "message": "Event stream interrupted"}

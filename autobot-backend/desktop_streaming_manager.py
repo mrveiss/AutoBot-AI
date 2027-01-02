@@ -32,6 +32,7 @@ import websockets
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import first_time
 from autobot_shared.redis_mixin import AsyncRedisOverrideMixin
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
@@ -893,10 +894,9 @@ class DesktopStreamingManager(AsyncRedisOverrideMixin):
         pubsub = r.pubsub()
         await pubsub.subscribe(_DESKTOP_EVENTS_CHANNEL)
         try:
-            async for message in pubsub.listen():
-                if message.get("type") != "message":
-                    continue
-                await self._handle_pubsub_message(message.get("data", b""))
+            async for message in subscription_messages(pubsub):
+                if message.get("type") == "message":
+                    await self._handle_pubsub_message(message.get("data", b""))
         finally:
             try:
                 await pubsub.unsubscribe(_DESKTOP_EVENTS_CHANNEL)

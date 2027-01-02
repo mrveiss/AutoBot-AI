@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
@@ -48,18 +49,6 @@ class WorkerReplies:
         return self.listening is not None and len(self.answers) >= self.listening
 
 
-async def close_subscription(pubsub: Any, what: str) -> None:
-    """Close the subscription; a failure here must not replace the outcome already reached.
-
-    ``aclose`` drops the connection, and the server ends its subscriptions with it. An ``unsubscribe`` before it
-    would be one more command, which can wait for a reconnect while Redis is away.
-    """
-    try:
-        await pubsub.aclose()
-    except Exception as exc:  # noqa: BLE001 - teardown must not mask the real outcome
-        logger.debug("%s: closing the subscription failed: %s", what, exc)
-
-
 async def _collect(
     pubsub: Any, expected: int, answers: list[Any], read: Callable[[dict], Any], timeout: float, what: str
 ) -> None:
@@ -67,7 +56,7 @@ async def _collect(
     answered = set()
     try:
         async with asyncio.timeout(timeout):
-            async for message in pubsub.listen():
+            async for message in subscription_messages(pubsub):
                 if message.get("type") != "message":
                     continue
                 answer = json.loads(decode_redis_value(message["data"]))
