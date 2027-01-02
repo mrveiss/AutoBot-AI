@@ -26,6 +26,7 @@ import uuid
 from typing import Any
 
 from agent_loop.belief_state import BeliefStateUpdater
+from agent_loop.parallel_dispatch import keyed_calls, result_key, run_read_only_batch
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
 from agent_loop.slack_hook import context_session_id, get_slack_hook, resolve_slack_approvers
 from agent_loop.think_tool import ThinkTool
@@ -621,7 +622,7 @@ class AgentLoop:
             if value is None:
                 to_run.append(tool)
                 continue
-            cached[name] = {"cached_assertion": value}
+            cached[result_key(tool)] = {"cached_assertion": value}
             payload = {"task_id": task_id, "tool_name": name, "iteration": self._iteration_count}
             await _publish_to_task(task_id, EVT_BELIEF_CACHE_HIT, payload)
             logger.info("AgentLoop: belief cache hit — skipping '%s' (iteration %d)", name, self._iteration_count)
@@ -656,7 +657,7 @@ class AgentLoop:
 
         # Phase 2: Select Tools
         self._current_phase = LoopPhase.SELECT_TOOLS
-        tools_to_execute = await self._select_tools(events_context)
+        tools_to_execute = keyed_calls(await self._select_tools(events_context))
 
         if not tools_to_execute:
             result.phase_completed = LoopPhase.SELECT_TOOLS
@@ -695,7 +696,7 @@ class AgentLoop:
             for tool_info in tools_to_run:
                 tool_name = tool_info.get("tool_name", "")
                 call_hash = self._compute_tool_call_hash(tool_info)
-                raw_result = live_results.get(tool_name) or live_results.get(tool_info.get("id", ""))
+                raw_result = live_results.get(result_key(tool_info)) or live_results.get(tool_info.get("id", ""))
                 if raw_result is not None:
                     self._belief_updater.update(
                         self._current_context,
@@ -893,7 +894,7 @@ class AgentLoop:
         """
         Phase 3: Execute selected tools.
 
-        Uses parallel executor if available and configured.
+        Reads run side by side when configured; everything else one at a time.
         """
         if not tools:
             return {}
@@ -917,8 +918,8 @@ class AgentLoop:
             halt_results: dict[str, Any] = {
                 _HALT_SENTINEL: True,
             }
-            for tool in tools:
-                t_name = tool.get("tool_name", "unknown")
+            for tool in keyed_calls(tools):
+                t_name = result_key(tool)
                 halt_results[t_name] = {"error": halt_msg}
             self._halted_on_repetition = True
             return halt_results
@@ -952,20 +953,16 @@ class AgentLoop:
         await self._think_before_tools(tools)
 
         if self.tool_executor and self.config.enable_parallel_tools:
-            # Use parallel executor
-            from tools.parallel import create_tool_calls
+            task_id = self._current_context.task_id if self._current_context else None
+            side_by_side = await run_read_only_batch(self.tool_executor, tools, task_id)
+            if side_by_side is not None:
+                return side_by_side
 
-            tool_calls = create_tool_calls(tools)
-            return await self.tool_executor.execute_batch(
-                tool_calls,
-                task_id=(self._current_context.task_id if self._current_context else None),
-            )
-
-        # Sequential execution (fallback)
+        # One at a time
         results = {}
-        for tool in tools:
+        for tool in keyed_calls(tools):
             tool_name = tool.get("tool_name", "unknown")
-            results[tool_name] = await dispatch_tool_result(self._dispatch_tool(tool), self.config, tool_name)
+            results[result_key(tool)] = await dispatch_tool_result(self._dispatch_tool(tool), self.config, tool_name)
 
         return results
 

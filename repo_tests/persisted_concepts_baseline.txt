@@ -601,8 +601,6 @@ redis autobot:workflow_share:*
 redis autobot:workflow_share_idx:*
 redis autobot:workspace:*:meta
 redis autobot:workspace:*:snapshots
-redis autoresearch:approval:pending:*:*
-redis autoresearch:approval:status:*:*
 redis autoresearch:archive:*
 redis autoresearch:prompt_opt:session:*
 redis autoresearch:prompt_review:*:*
@@ -726,9 +724,6 @@ redis manual_mcp:doc_index
 redis manual_mcp:man:*:*
 redis marketplace:catalog
 redis marketplace:installed:*
-redis mcp:token:by_secret:*
-redis mcp:token:id:*
-redis mcp:tokens:index
 redis mcp_approval_grant:spent:*
 redis mcp_bridge:enabled:*
 redis mcp_external_server:*

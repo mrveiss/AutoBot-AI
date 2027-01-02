@@ -15,6 +15,7 @@ const {
   optimizerStatus,
   variants,
   pendingApprovals,
+  decidingApprovals,
   insights,
   fetchExperiments,
   fetchStats,
@@ -56,12 +57,12 @@ async function handleScoreVariant(variantId: string, score: number, comment: str
   }
 }
 
-async function handleApprove(sessionId: string, experimentId: string) {
-  await approveExperiment(sessionId, experimentId)
+async function handleApprove(approvalId: string) {
+  await approveExperiment(approvalId)
 }
 
-async function handleReject(sessionId: string, experimentId: string) {
-  await rejectExperiment(sessionId, experimentId)
+async function handleReject(approvalId: string) {
+  await rejectExperiment(approvalId)
 }
 </script>
 
@@ -104,6 +105,7 @@ async function handleReject(sessionId: string, experimentId: string) {
         <ExperimentTimeline
           :experiments="experiments"
           :pending-approvals="pendingApprovals"
+          :deciding-ids="decidingApprovals"
           @approve="handleApprove"
           @reject="handleReject"
         />

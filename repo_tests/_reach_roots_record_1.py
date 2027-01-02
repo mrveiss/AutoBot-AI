@@ -333,6 +333,11 @@ REACH_ROOTS = {
         "tools",
         "verify_causal_extractor.py",
     ),
+    "repo_tests/service_start_targets_exist_24343_test.py": (
+        "autobot-infrastructure",
+        "autobot-slm-backend/ansible",
+        "scripts",
+    ),
     "repo_tests/service_version_literals_test.py": (
         "autobot-backend/a2a/",
         "autobot-backend/api/",
@@ -419,8 +424,4 @@ REACH_ROOTS = {
         "autobot-slm-backend/ansible",
         "install.sh",
     ),
-    "repo_tests/windows_install_constraints_resolve_19681_test.py": (
-        "autobot-npu-worker/resources/windows-npu-worker",
-    ),
-    "repo_tests/workflow_names_say_company_os_19546_test.py": (".github/workflows",),
 }
