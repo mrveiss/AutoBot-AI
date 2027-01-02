@@ -140,6 +140,17 @@ async def test_a_move_that_fails_in_the_middle_keeps_the_task_and_is_not_counted
     assert await redis.zcard(target) == 1
 
 
+async def test_a_task_without_its_stored_entry_is_not_queued_again():
+    manager = await _with_a_task(manager_of(_client(), WORKER_URL))
+    redis = manager.redis_client
+    await redis.hdel(f"{_QUEUE}:tasks", "t1")
+
+    assert await move_tasks_of_worker(redis, _TASKS, _QUEUE, WORKER_ID, 3) == 1
+
+    assert (await redis.zcard(f"{_QUEUE}:pending"), await redis.zcard(f"{_QUEUE}:failed")) == (0, 1)
+    assert await redis.hget(f"{_QUEUE}:tasks", "t1") is None
+
+
 @pytest.mark.parametrize(("enabled", "kept"), [(True, 2), (False, 0)], ids=["unchanged", "switched-off"])
 async def test_the_missed_checks_are_forgotten_when_the_worker_is_switched(enabled, kept):
     manager = await seen_online(manager_of(_client(), WORKER_URL))

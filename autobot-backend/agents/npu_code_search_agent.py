@@ -359,7 +359,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
                 if indexed % 100 == 0:
                     self.logger.info("Indexed %s files...", indexed)
             except Exception as e:
-                errors.append(f"{relative_path}: {str(e)}")
+                errors.append(f"{relative_path}: {type(e).__name__}")  # the log holds the text and the path
                 self.logger.error("Failed to index %s: %s", path, e)
         return indexed, skipped
 
@@ -419,12 +419,22 @@ class NPUCodeSearchAgent(StandardizedAgent):
     async def _index_tree(self, root_path: str, errors: list, source_id: str | None) -> tuple:
         """Walk ``root_path`` and index every file; return (indexed, skipped) counts."""
         indexed_files = skipped_files = 0
-        for root, dirs, files in os.walk(root_path):
-            dirs[:] = [d for d in dirs if not self._is_ignored_dir(d)]
-            indexed, skipped = await self._index_directory_files(root, files, root_path, errors, source_id)
-            indexed_files += indexed
-            skipped_files += skipped
+        try:
+            for root, dirs, files in os.walk(root_path):
+                dirs[:] = [d for d in dirs if not self._is_ignored_dir(d)]
+                indexed, skipped = await self._index_directory_files(root, files, root_path, errors, source_id)
+                indexed_files += indexed
+                skipped_files += skipped
+        finally:
+            await self._forget_searches(source_id)  # a run that stops part-way has changed entries too
         return indexed_files, skipped_files
+
+    async def _forget_searches(self, source_id: str | None) -> None:
+        """Drop the source's cached searches: they were answered from the index as it was."""
+        try:
+            await delete_matching(self, f"{self._source_cache_prefix(source_id)}*")
+        except Exception as e:
+            self.logger.warning("Code search cache not cleared: %s", type(e).__name__)
 
     async def _index_codebase_locked(
         self, root_path: str, force_reindex: bool, source_id: str | None, replacing: float | None = None
@@ -722,11 +732,15 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return await self._search_hybrid(query, language, max_results, source_id)
         return await self._search_semantic(query, language, max_results, source_id, principal)
 
-    async def _cached_results(self, cache_key: str | None, start_time: float) -> List[NpuCodeSearchResult] | None:
+    async def _cached_results(
+        self, cache_key: str | None, start_time: float, search_type: str, source_id: str | None
+    ) -> List[NpuCodeSearchResult] | None:
         """Results cached under ``cache_key``, recording the hit in stats; None on a miss or with no key."""
         cached = await read_cache(self.redis_client, cache_key) if cache_key else None
         if cached is None:
             return None
+        if search_type != "semantic":
+            await require_index(self, source_id)  # without an index the answer is a refusal, cached or not
         self.stats.redis_cache_hit = True
         results = [NpuCodeSearchResult(**r) for r in cached]
         self.stats.search_time_ms = (time.time() - start_time) * 1000
@@ -761,7 +775,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
             principal, reader = await cache_reader(search_type, principal)
             args = (query, search_type, language, source_id, reader)
             cache_key = None if reader is None else self._get_search_cache_key(*args)
-            cached = await self._cached_results(cache_key, start_time)
+            cached = await self._cached_results(cache_key, start_time, search_type, source_id)
             if cached is not None:
                 return cached[:max_results]
 

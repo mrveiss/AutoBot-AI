@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     import redis
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_claim import FactNotWritten, change_stored_metadata, fact_claim, fact_refusal
+from knowledge.fact_claim import FactNotWritten, change_stored_metadata, claimed_write, fact_claim, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import facts_page_by_id
 from knowledge.search_components.helpers import matches_category
@@ -72,7 +72,7 @@ class TagsMixin(TagStyleMixin):
             if not await asyncio.to_thread(self.redis_client.exists, f"fact:{fact_id}"):
                 return None
             await change_stored_metadata(self.redis_client, fact_id, apply, create=True)
-            await asyncio.gather(*[asyncio.to_thread(index_op, f"tag:{tag}", fact_id) for tag in tags])
+            await asyncio.gather(*[claimed_write(index_op, f"tag:{tag}", fact_id) for tag in tags])
         return after, differing
 
     async def add_tags_to_fact(self, fact_id: str, tags: List[str]) -> Dict[str, Any]:
@@ -296,18 +296,20 @@ class TagsMixin(TagStyleMixin):
 
         *target* replaces them only on an entry that still carries one of them; ``False`` means it carried none.
         """
+        holds = []  # non-empty: the entry belongs in *target*'s set, also when a repeat finds it already moved
 
         def move(metadata: dict) -> bool:
             tags = set(metadata.get("tags", []))
             metadata["tags"] = list(tags - set(sources) | ({target} if target else set()))
+            holds.extend([target] if target and tags & {target, *sources} else [])
             return not tags.isdisjoint(sources)  # False: nothing to write
 
         async with fact_claim(fact_id):
             moved = await change_stored_metadata(self.redis_client, fact_id, move)
-            if moved and target:
-                await asyncio.to_thread(self.redis_client.sadd, f"tag:{target}", fact_id)
+            if holds:
+                await claimed_write(self.redis_client.sadd, f"tag:{target}", fact_id)
             for source in sources:
-                await asyncio.to_thread(self.redis_client.srem, f"tag:{source}", fact_id)
+                await claimed_write(self.redis_client.srem, f"tag:{source}", fact_id)
         return moved
 
     def _tag_change_outcome(
