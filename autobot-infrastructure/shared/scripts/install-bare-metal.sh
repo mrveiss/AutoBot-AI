@@ -186,7 +186,7 @@ install_prerequisites() {
         curl wget git \
         build-essential \
         nginx \
-        jq ffmpeg libsndfile1 tesseract-ocr
+        jq ffmpeg flac libsndfile1 tesseract-ocr
 
     # Python 3.14 via deadsnakes PPA
     if ! command -v "${PYTHON_BIN}" &>/dev/null; then

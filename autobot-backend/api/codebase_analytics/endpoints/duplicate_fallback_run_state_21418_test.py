@@ -12,7 +12,7 @@ the code collection the fallback reads is replaced.
 """
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -20,6 +20,7 @@ from api.codebase_analytics import run_status
 from api.codebase_analytics.endpoints import duplicate_results as results_mod
 from api.codebase_analytics.endpoints import duplicates as dup_mod
 from api.codebase_analytics.run_state_read_paths_21003_test import _killed_after_a_completed_run, _RunStore
+from tests.fixtures.paged_collection import PagedCollection
 
 _STORED_DUPLICATE = {"file1": "a.py", "file2": "b.py", "similarity": 91.0, "lines": 6, "code_snippet": "x = 1"}
 
@@ -38,11 +39,9 @@ def run_store():
 @pytest.fixture
 def stored_duplicates():
     """The index holds one duplicate for the source; the live scan is the part that failed."""
-    with (
-        patch.object(results_mod, "get_code_collection", return_value=MagicMock()),
-        patch.object(results_mod, "get_all_paginated", return_value={"metadatas": [_STORED_DUPLICATE]}) as read,
-    ):
-        yield read
+    collection = PagedCollection([("d1", _STORED_DUPLICATE, "")], filter_where=False)
+    with patch.object(results_mod, "get_code_collection", return_value=collection):
+        yield collection
 
 
 async def _fallback_body(source="src") -> dict:
@@ -74,11 +73,15 @@ async def test_the_run_state_is_read_before_the_stored_findings(run_store, store
     await _killed_after_a_completed_run()
     reads_before = run_store.reads
     reads_when_findings_were_read = []
-    stored_duplicates.side_effect = lambda *a, **k: (
-        reads_when_findings_were_read.append(run_store.reads) or {"metadatas": [_STORED_DUPLICATE]}
-    )
+    read_page = stored_duplicates._get
+
+    def _noting_page(**query):
+        reads_when_findings_were_read.append(run_store.reads)
+        return read_page(**query)
+
+    stored_duplicates._get = _noting_page
     await _fallback_body()
-    assert reads_when_findings_were_read == [reads_before + 1]
+    assert set(reads_when_findings_were_read) == {reads_before + 1}
 
 
 @pytest.mark.asyncio
