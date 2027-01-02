@@ -345,6 +345,11 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Both GUIs' component, view and composable .ts/.vue, excluding tests, against all tracked frontend source.",
     ),
+    "frontend-hand-rolled-modal-overlay-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Both GUIs' .vue under src, excluding tests, against all tracked frontend source; the other types drift.",
+    ),
     "frontend-hand-rolled-file-save-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
