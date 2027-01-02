@@ -45,10 +45,6 @@
       "verdict": "homonym",
       "why": "LSP diagnostic schema vs canonical lint rule diagnostic"
     },
-    "FileDestination": {
-      "verdict": "homonym",
-      "why": "file-transfer destination enum vs file-based log destination class"
-    },
     "Finding": {
       "verdict": "homonym",
       "why": "five unrelated finding records: tracker audit, scanner advisory, key material line, scope-box drift, docs addressing line"
@@ -68,10 +64,6 @@
     "IssueType": {
       "verdict": "homonym",
       "why": "control-flow issue types vs frontend issue types"
-    },
-    "LogEntry": {
-      "verdict": "homonym",
-      "why": "forwarder log record vs SLM node-event model"
     },
     "LogLevel": {
       "verdict": "real",
@@ -224,10 +216,6 @@
     "get_local_ip": {
       "verdict": "variant",
       "why": "Windows NPU worker bootstrap copy; same packaging constraint as the documented exception (#5438, ARCHITECTURE_EXCEPTIONS). The backend one takes no argument and reports 'unknown'; the worker one resolves the route to a given backend host"
-    },
-    "get_npu_client": {
-      "verdict": "homonym",
-      "why": "backend sync NPUClient accessor vs worker-side async NPUWorkerClient accessor"
     },
     "get_redis_client": {
       "verdict": "variant",

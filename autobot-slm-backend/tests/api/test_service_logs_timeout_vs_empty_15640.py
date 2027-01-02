@@ -8,7 +8,7 @@
 boundaries untested. The bug it replaced was not a crash: the fetch returned
 ``(bool, str)``, and on timeout the error text travelled in the same slot the
 logs do, so the route answered 200 with something falsy and
-``FleetToolsTab.vue`` rendered ``logs || 'No logs available'`` — a node that had
+the log viewer rendered ``logs || 'No logs available'`` — a node that had
 been cut off mid-answer told the operator, in words, that it had nothing to say.
 
 Both boundaries are asserted here, and both are needed. A test that only pinned

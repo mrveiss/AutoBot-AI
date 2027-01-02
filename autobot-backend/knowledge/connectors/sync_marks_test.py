@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -132,12 +133,19 @@ async def test_a_source_stored_while_another_one_fails_is_not_read_again(store) 
 
 @pytest.mark.parametrize("a_now, read", [("2026-02-01", ["b"]), ("2026-02-02", ["a", "b"])], ids=["same", "changed"])
 async def test_after_a_run_that_stopped_before_its_end_the_changed_source_is_read(store, a_now, read) -> None:
-    store.fails = {"b": asyncio.CancelledError()}
     first = _Files({"a": "2026-02-01", "b": "2026-02-01"})
-    with pytest.raises(asyncio.CancelledError):
-        await first.sync()
+    fetch = first.fetch_content
 
-    store.fails = {}
+    async def _stopped_at_b(source_id: str) -> ContentResult:
+        if source_id.endswith(":b"):
+            asyncio.current_task().cancel()  # the run itself is stopped
+            await asyncio.sleep(0)
+        return await fetch(source_id)
+
+    first.fetch_content = _stopped_at_b
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(first.sync())
+
     second = _Files({"a": a_now, "b": "2026-02-01"})
     result = await second.sync()
     assert (result.status, second.read) == ("success", read)
@@ -181,12 +189,14 @@ def _notion(connector_id: str = "c1") -> NotionConnector:
 def _gitlab() -> GitLabConnector:
     made = GitLabConnector(_config(project_ids=["7"], sync_merge_requests=False))
     made._paginate = AsyncMock(return_value=[{"iid": 1, "updated_at": "v1"}])
+    made._gl_get = AsyncMock(return_value={"status_code": 200, "body": {"id": 7}})  # the project's record
     return made
 
 
 def _gitea() -> GiteaConnector:
     made = GiteaConnector(_config(gitea_url="https://git.example.com", repos=["o/r"], sync_merge_requests=False))
     made._paginate = AsyncMock(return_value=[{"number": 1, "updated_at": "v1"}])
+    made._gitea_get = AsyncMock(return_value={"status_code": 200, "body": {"id": 7}})  # the repository's record
     return made
 
 
@@ -221,8 +231,9 @@ async def test_a_changed_file_has_a_new_version(tmp_path) -> None:
 
 async def test_an_edited_message_is_listed_with_a_new_version() -> None:
     connector = SlackConnector(_config(channel_ids=["C1"]))
-    connector._history = AsyncMock(return_value=[{"ts": "1", "edited": {"ts": "2"}}])
-    assert [c.version for c in await connector.detect_changes(SINCE)] == ["2"]
+    edited = "%d" % (SINCE.timestamp() + 60)
+    connector._history = AsyncMock(return_value=[{"ts": "1", "edited": {"ts": edited}}])
+    assert [c.version for c in await connector.detect_changes(SINCE)] == [edited]
 
 
 def test_a_message_has_a_new_version_when_it_is_edited_or_answered() -> None:
@@ -241,12 +252,12 @@ def _answers(connector: AbstractConnector, name: str, body: dict) -> AsyncMock:
 
 async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_is() -> None:
     connector = _notion()
-    page = {"status_code": 200, "body": {"last_edited_time": "v1"}}
-    connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 429}])
+    page = {"status_code": 200, "body": {"last_edited_time": "v1", "properties": {}}}
+    connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 403}])  # 429 would be tried again
     assert await connector.fetch_content("p1") is None
     assert len(await connector.detect_changes(SINCE)) == 1
 
-    _answers(connector, "_notion_request", {"last_edited_time": "v1", "results": []})
+    _answers(connector, "_notion_request", {"last_edited_time": "v1", "properties": {}, "results": []})
     assert await connector.fetch_content("p1") is not None
     assert await connector.detect_changes(SINCE) == []
 
@@ -255,7 +266,7 @@ async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_
 async def test_an_issue_that_was_read_is_not_found_again(make, request_name) -> None:
     connector = make()
     found = await connector.detect_changes(SINCE)
-    _answers(connector, request_name, {"title": "t", "updated_at": "v1"})
+    _answers(connector, request_name, {"title": "t", "updated_at": "v1", "description": None, "body": ""})
     assert await connector.fetch_content(found[0].source_id) is not None
     assert await connector.detect_changes(SINCE) == []
 
@@ -269,12 +280,14 @@ async def test_a_message_whose_replies_cannot_be_read_is_not_read() -> None:
 
 
 async def test_a_web_address_counts_as_read_only_when_its_pages_are_stored() -> None:
-    urls = ["https://a.example.com", "https://b.example.com"]
+    urls = ["https://a.example.com", "https://b.example.com", "https://c.example.com"]
 
-    async def _pages(seed, *_) -> list[FetchResult]:
-        return [FetchResult(url=seed, success=True, markdown=seed)]
+    def _crawler(broken: str, cut_off: str = "") -> tuple[WebCrawlerConnector, AsyncMock]:
+        async def _pages(seed, *_) -> list[FetchResult]:
+            if seed == cut_off:
+                raise asyncio.CancelledError()
+            return [FetchResult(url=seed, success=True, markdown=seed)]
 
-    def _crawler(broken: str) -> tuple[WebCrawlerConnector, AsyncMock]:
         async def _keep(content: ContentResult) -> str:
             if content.content == broken:
                 raise RuntimeError("store down")
@@ -285,11 +298,12 @@ async def test_a_web_address_counts_as_read_only_when_its_pages_are_stored() -> 
         made._crawl_seed = AsyncMock(side_effect=_pages)
         return made, made._crawl_seed
 
-    first, _ = _crawler(broken=urls[0])
-    assert (await first.sync()).status == "partial"
+    first, _ = _crawler(broken=urls[0], cut_off=urls[2])  # only a cut-off run is resumed (#24392)
+    with pytest.raises(asyncio.CancelledError):
+        await first.sync()
     second, crawled = _crawler(broken="")
     assert (await second.sync()).status == "success"
-    assert [call.args[0] for call in crawled.call_args_list] == [urls[0]]
+    assert [call.args[0] for call in crawled.call_args_list] == [urls[0], urls[2]]
 
 
 @pytest.mark.parametrize(
@@ -306,8 +320,9 @@ async def test_only_a_failure_that_can_pass_holds_a_web_address_back(url: str, f
     seed = "https://a.example.com"
     connector = WebCrawlerConnector(_config(urls=[seed], respect_robots=False))
     connector._crawl_seed = AsyncMock(return_value=[FetchResult(url=url, success=False, **failure)])
+    connector._write_checkpoint = AsyncMock(wraps=connector._write_checkpoint)
     assert (await connector.sync()).status == "partial"
-    assert bool(await connector._read_checkpoint()) is read
+    assert connector._write_checkpoint.await_count == int(read)  # what a cut-off run would leave (#24392)
 
 
 async def test_a_page_that_two_connectors_share_is_read_by_both() -> None:
@@ -344,3 +359,86 @@ async def test_a_nextcloud_file_is_read_again_only_when_it_changed(monkeypatch) 
     assert await connector.detect_changes(SINCE) == []
     _listed("Mon, 02 Feb 2026 10:00:00 GMT")
     assert [c.change_type for c in await connector.detect_changes(SINCE)] == ["modified"]
+
+
+# ===== #24392: a start address that changed after a run was cut off is not skipped on an old mark =====
+
+
+_A, _B = "https://a.example.com", "https://b.example.com"
+
+
+def _resuming_crawler(site: dict, stored: list, cut_off: str = "", broken: str = "") -> WebCrawlerConnector:
+    """A crawler over *site* (address to text) that notes in *stored* every text it stores."""
+
+    async def _pages(seed, *_) -> list[FetchResult]:
+        if seed == cut_off:
+            raise asyncio.CancelledError()
+        return [FetchResult(url=seed, success=True, markdown=site[seed])]
+
+    async def _keep(content: ContentResult) -> str:
+        if content.content == broken:
+            raise RuntimeError("store down")
+        stored.append(content.content)
+        return "success"
+
+    config = ConnectorConfig(
+        connector_id="wc", connector_type="web_crawler", name="wc", config={"urls": [_A, _B], "respect_robots": False}
+    )
+    connector = WebCrawlerConnector(config)
+    connector._crawl_seed = AsyncMock(side_effect=_pages)
+    connector._ingest_content = _keep
+    return connector
+
+
+async def _cut_off_after_first(site: dict) -> None:
+    with pytest.raises(asyncio.CancelledError):
+        await _resuming_crawler(site, [], cut_off=_B).sync()
+
+
+def _seconds_later(monkeypatch, seconds: int) -> None:
+    now = time.time() + seconds
+    monkeypatch.setattr("time.time", lambda: now)
+
+
+async def test_a_changed_start_address_is_read_again_when_the_mark_is_old(monkeypatch) -> None:
+    site, stored = {_A: "first", _B: "other"}, []
+    await _cut_off_after_first(site)
+    site[_A] = "changed"
+    _seconds_later(
+        monkeypatch, 3 * 3600
+    )  # past the two hours a mark without a version counts, inside the checkpoint's day
+
+    assert (await _resuming_crawler(site, stored).sync()).status == "success"
+
+    assert stored == ["changed", "other"]
+
+
+async def test_a_run_that_resumes_soon_does_not_start_from_zero(monkeypatch) -> None:
+    site, stored = {_A: "first", _B: "other"}, []
+    await _cut_off_after_first(site)
+    _seconds_later(monkeypatch, 60)
+
+    result = await _resuming_crawler(site, stored).sync()
+
+    assert (result.status, result.resumed_from_checkpoint, stored) == ("success", True, ["other"])
+
+
+async def test_a_run_that_ended_with_an_error_is_not_resumed() -> None:
+    site, stored = {_A: "first", _B: "other"}, []
+    assert (await _resuming_crawler(site, [], broken="other").sync()).status == "partial"
+    site[_A] = "changed"
+
+    assert (await _resuming_crawler(site, stored).sync()).status == "success"
+
+    assert stored == ["changed", "other"]
+
+
+async def test_a_mark_without_a_time_does_not_count() -> None:
+    """As written before #24392: how old it is cannot be told."""
+    connector = _resuming_crawler({}, [])
+    await connector._write_checkpoint("versioned", "v1")
+    from autobot_shared.redis_client import get_async_redis_client
+
+    await (await get_async_redis_client()).hset(connector._checkpoint_key(), "undated", "")
+
+    assert await connector._read_checkpoint() == {"versioned": "v1"}

@@ -23,14 +23,19 @@ from autobot_shared import (  # noqa: F401
     env_registry_analytics,
     env_registry_approvals,
     env_registry_audit_chain,
+    env_registry_autoresearch,
     env_registry_batch,
     env_registry_chat_attachments,
     env_registry_chat_history,
     env_registry_chat_lease,
     env_registry_code_execution,
+    env_registry_config_overrides,
+    env_registry_connectors,
+    env_registry_credentials,
     env_registry_deployment,
     env_registry_embedding,
     env_registry_gateway,
+    env_registry_harness,
     env_registry_kb_graph,
     env_registry_ledger,
     env_registry_llc,
@@ -42,6 +47,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_mesh_reembed,
     env_registry_npu,
     env_registry_otel,
+    env_registry_paths,
     env_registry_postgres,
     env_registry_pricing,
     env_registry_rag,
@@ -88,17 +94,7 @@ def env(name: str, default: Any = None) -> Any:
     return value if within_range(name, value, spec.range) and within_choices(name, value, spec.choices) else fallback
 
 
-# --- backend: env_registry_backend.py (#22030: folded to make room for the slm_client import) --- chat ---
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHATS_DIRECTORY",
-        type=str,
-        default="",
-        description="Filesystem path where chat session files are stored.",
-        component="chat",
-    )
-)
-
+# --- backend: env_registry_backend.py (#22030); AUTOBOT_CHATS_DIRECTORY: env_registry_paths.py ---
 # --- ai ---------------------------------------------------------------------
 # Kept here rather than moved to env_registry_ai.py (#14856): these three
 # carry hardcoded-value baseline entries keyed to this file's path in
@@ -172,8 +168,6 @@ register_env_var(
         component="system",
     )
 )
-
-# --- auth: env_registry_security.py ---
 
 # --- kb (knowledge base) ----------------------------------------------------
 

@@ -681,10 +681,10 @@
     "reset": "Atiestatīt uz noklusējuma iestatījumiem",
     "appearanceDesc": "Pielāgojiet savas darbvietas izskatu un sajūtu",
     "voiceDesc": "Konfigurējiet teksta pārvēršanas runā balsi un balss profilus",
-    "languageDesc": "Izvēlieties vēlamo valodu saskarnei un AI atbildēm",
+    "languageDesc": "Izvēlieties vēlamo valodu saskarnei un balss sarunām",
     "languageTitle": "Valodas preferences",
     "languageSelect": "Interfeisa valoda",
-    "languageHint": "Izvēlieties vēlamo valodu. Ja būs pieejami tulkojumi, saskarne tiks nekavējoties pārslēgta. AI atbildēs arī tiks izmantota šī valoda.",
+    "languageHint": "Izvēlieties vēlamo valodu. Saskarne tiek pārslēgta uzreiz, un izvēle tiek saglabāta jūsu kontā. Balss sarunās, izņemot reāllaika režīmu, asistentam tiek lūgts atbildēt šajā valodā. Rakstiskajā tērzēšanā tiek izmantota asistenta personībā iestatītā valoda.",
     "languageChanged": "Valoda ir veiksmīgi atjaunināta",
     "languageChangeFailed": "Neizdevās atjaunināt valodu",
     "memoryPrivacy": {
@@ -821,6 +821,8 @@
     "confirmDeleteVoice": "Vai dzēst balsi \"{name}\"?",
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
+    "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
+    "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
       "url": "saite",
@@ -1105,7 +1107,12 @@
         "dryViolation": "DRY pārkāpums",
         "semanticPatternMatches": "Semantisko modeļu atbilstības",
         "aiDetected": "AI konstatēts",
-        "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana."
+        "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana.",
+        "scanFailed": "Starpvalodu analīze neizdevās.",
+        "scanLost": "Starpvalodu analīzes stāvoklis nav zināms: tās statusu neizdevās atrast vai nolasīt. Iespējams, tā vēl darbojas.",
+        "scanUnfinished": "Pēdējā starpvalodu analīze netika pabeigta. Tā tika apturēta vai pazaudēta.",
+        "incomplete": "Semantiskā salīdzināšana ir nepilnīga: {reasons}",
+        "sectionUnread": "Neizdevās nolasīt „{section}”."
       },
       "bugPrediction": {
         "title": "Kļūdu prognozēšanas analīze",
@@ -1368,12 +1375,20 @@
         "maintainability": "Uzturamība",
         "documentation": "Dokumentācija"
       }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot.",
+        "saveFailed": "Saglabāšana neizdevās: {error}"
+      }
     }
   },
   "knowledge": {
     "mcpResources": {
       "noContent": "Satura nav",
-      "readFailed": "Neizdevās ielādēt resursa saturu."
+      "readFailed": "Neizdevās ielādēt resursa saturu.",
+      "changed": "Šis resurss kopš atvēršanas, iespējams, ir mainījies.",
+      "reload": "Ielādēt vēlreiz"
     },
     "title": "Zināšanu bāze",
     "upload": {
@@ -1792,7 +1807,36 @@
       },
       "reasonUnknown": "iemesls nav norādīts"
     },
+    "projectionRepair": {
+      "title": "Atjaunot faktu ierakstus",
+      "description": "Pievieno no datubāzes saglabāto faktu trūkstošos meklēšanas ierakstus, sarakstus un vektorus un izlabo skaitītājus. Saglabātais teksts un metadati netiek mainīti, un nekas netiek dzēsts.",
+      "start": "Atjaunot",
+      "alreadyRunning": "Atjaunošana jau notiek.",
+      "requestFailed": "Atjaunošanu neizdevās veikt.",
+      "restored": "Apstrādātie fakti: {count}",
+      "failed": "Fakti, ko neizdevās atjaunot: {count}",
+      "counters": {
+        "consistent": "Skaitītāji jau bija pareizi.",
+        "corrected": "Skaitītāji ir izlaboti.",
+        "unchecked": "Skaitītājus neizdevās pārbaudīt."
+      },
+      "notRestored": "No datubāzes nevar atjaunot:",
+      "kinds": {
+        "category_membership": "Kurā kategorijā fakts bija ievietots",
+        "access_lists": "Īpašnieka, kopīgotos, organizācijas un grupu sarakstus"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Sinhronizācijas vēsture",
+        "running": "Notiek",
+        "sources": "Avoti: {done} / {total}",
+        "failedSources": "Neizdevās: {count}",
+        "errorCount": "Kļūdas: {count}",
+        "warningCount": "Brīdinājumi: {count}",
+        "errorsHeading": "Kļūdas",
+        "warningsHeading": "Brīdinājumi"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Avotu savienotāji",
       "addConnector": "Pievienot savienotāju",
@@ -2283,6 +2327,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Pārlūkot un meklēt vektoru kolekcijas"
+    },
+    "healthSummary": {
+      "qualityScore": "Kvalitātes vērtējums",
+      "warnings": "Brīdinājumi",
+      "unavailable": "Nav pieejams",
+      "notAssessed": "Nav novērtēts",
+      "warningsTip": "Fakti, kam jāpievērš uzmanība: netiek izsniegti, nav vektorizēti, novecojuši, avots zudis vai dublikāts. Katru skaita vienreiz.",
+      "quarantinedTip": "Karantīnā, skaitīti atsevišķi: {count}."
+    },
+    "qualityScore": {
+      "title": "Kvalitātes vērtējums: {score}%",
+      "notAssessed": "Nav novērtēts"
     }
   },
   "workflow": {
@@ -4494,6 +4550,9 @@
       "severity": "Nopietnība",
       "unavailable": "Atklājumu politika nav pieejama — skenēšanu nevar piedāvāt.",
       "forbidden": "Jums nav atļaujas skenēt šo projektu."
+    },
+    "repo": {
+      "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot."
     }
   },
   "admin": {
@@ -5139,6 +5198,15 @@
       "empty": "Ierakstu vēl nav.",
       "emptyHint": "Augšupielādējiet audio vai video failu, lai sāktu atšifrēšanu.",
       "viewTranscript": "Skatīt atšifrējumu",
+      "progress": {
+        "label": "Apstrādes gaita",
+        "stage": {
+          "reading": "Nolasa audio",
+          "separating": "Atdala runātājus",
+          "transcribing": "Atšifrē",
+          "saving": "Saglabā"
+        }
+      },
       "status": {
         "pending": "Gaida",
         "processing": "Apstrādā",
@@ -5455,6 +5523,13 @@
         "incomplete": "Darbība tika izpildīta, bet daļa no apstiprinātā netika izdarīta. Pārējais palika, kā bija.",
         "failed": "Darbība tika atteikta vai neizdevās. Iespējams, tā jāierosina no jauna."
       }
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Šī pieprasījuma termiņš ir beidzies vai par to jau ir izlemts. Saraksts ir atjaunināts.",
+      "decisionRefused": "Jums nav atļauts lemt par šo pieprasījumu.",
+      "decisionFailed": "Lēmumu neizdevās saglabāt."
     }
   }
 }

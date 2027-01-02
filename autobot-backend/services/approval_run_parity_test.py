@@ -172,11 +172,16 @@ async def test_transcriber_store(monkeypatch, tmp_path, staged, unused, code):
             action._plan_for(request)
 
 
+_ROWS = {"fact_rows": 2, "fact_rows_through": "2027-01-01T00:00:00+00:00"}
+
+
 @pytest.mark.parametrize(
     "plan, code",
     [
-        ({"databases": [], "chroma_collections": [{"name": "kb_a"}]}, None),
-        ({"databases": [], "chroma_collections": [{"name": "gone"}]}, "plan_invalid"),
+        ({**_ROWS, "databases": [], "chroma_collections": [{"name": "kb_a"}]}, None),
+        ({**_ROWS, "databases": [], "chroma_collections": [{"name": "gone"}]}, "plan_invalid"),
+        ({"databases": [], "chroma_collections": [{"name": "kb_a"}]}, "plan_invalid"),
+        ({**_ROWS, "fact_rows_through": "x", "databases": [], "chroma_collections": []}, "plan_invalid"),
         (None, "plan_invalid"),
     ],
 )
@@ -185,6 +190,7 @@ async def test_kb_wipe(monkeypatch, plan, code):
 
     monkeypatch.setattr(action, "kb_collection_names", lambda: ["kb_a"])
     monkeypatch.setattr(action, "refuse_where_the_kb_would_not_start", AsyncMock())
+    monkeypatch.setattr(action, "_refuse_during_a_model_switch", AsyncMock())
     request = _approval(plan=plan)
     assert await checks.kb_wipe(request, None) == code
     if code is None:
@@ -255,3 +261,32 @@ async def test_collection_delete(monkeypatch, state, code):
     else:
         with pytest.raises(ActionRefused):
             await run
+
+
+@pytest.mark.parametrize(
+    "status, same_pause, code",
+    [("paused", True, None), ("paused", False, "pause_ended"), ("idle", True, "pause_ended")],
+)
+async def test_agent_pause(monkeypatch, status, same_pause, code):
+    from api import heartbeat_resume_request as action
+    from services import heartbeat_scheduler
+    from services.approval_execution import ActionRefused, set_verified_decider
+
+    named = uuid.uuid4()
+    state = SimpleNamespace(status=status, control_id=named if same_pause else uuid.uuid4(), agent_id="a1")
+    find = AsyncMock(return_value=state)
+    monkeypatch.setattr(heartbeat_scheduler, "_find_state", find)
+    monkeypatch.setattr(action, "_find_state", find)
+    monkeypatch.setattr(action, "add_system_comment", AsyncMock())
+    resume = AsyncMock()
+    monkeypatch.setattr(action, "apply_resume", resume)
+    request = _approval(agent_id="a1", control_id=str(named))
+    request.status, request.requested_by_agent = "approved", "someone"
+    assert await checks.agent_pause(request, MagicMock()) == code
+    set_verified_decider(request, uuid.uuid4())
+    if code:
+        with pytest.raises(ActionRefused):
+            await action.resume_approved_agent(request, MagicMock(), MagicMock())
+    else:
+        await action.resume_approved_agent(request, MagicMock(), MagicMock())
+    assert resume.await_count == (0 if code else 1)

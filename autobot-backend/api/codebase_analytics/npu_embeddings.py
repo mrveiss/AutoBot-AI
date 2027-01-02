@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Tuple
 from autobot_shared.embedding_model import active_npu_worker_model
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.single_flight import SingleFlight
+from autobot_shared.singleton_factory import async_lazy_singleton
 
 logger = get_logger(__name__)
 
@@ -177,26 +178,27 @@ async def _probe_npu_client() -> Tuple[Any | None, bool]:
 # FALLBACK EMBEDDING (LOCAL SEMANTIC CHUNKER)
 # =============================================================================
 
-_semantic_chunker_cache: Any | None = None
-_semantic_chunker_lock = asyncio.Lock()
+
+async def _load_semantic_chunker():
+    """The chunker, only once its model is loaded (#24257)."""
+    from utils.semantic_chunker import get_semantic_chunker
+
+    chunker = get_semantic_chunker()
+    await chunker.load_embedding_model()
+    logger.info("Initialized semantic chunker for fallback embeddings")
+    return chunker
+
+
+_loaded_semantic_chunker = async_lazy_singleton(_load_semantic_chunker)
 
 
 async def _get_semantic_chunker():
-    """Get or initialize the semantic chunker singleton."""
-    global _semantic_chunker_cache
-
-    async with _semantic_chunker_lock:
-        if _semantic_chunker_cache is None:
-            try:
-                from utils.semantic_chunker import get_semantic_chunker
-
-                _semantic_chunker_cache = get_semantic_chunker()
-                await _semantic_chunker_cache.load_embedding_model()
-                logger.info("Initialized semantic chunker for fallback embeddings")
-            except Exception as e:
-                logger.warning("Failed to initialize semantic chunker: %s", e)
-                return None
-        return _semantic_chunker_cache
+    """The shared semantic chunker, or None while its model cannot be loaded."""
+    try:
+        return await _loaded_semantic_chunker()
+    except Exception as e:
+        logger.warning("Failed to initialize semantic chunker: %s", e)
+        return None
 
 
 async def _generate_fallback_embeddings(

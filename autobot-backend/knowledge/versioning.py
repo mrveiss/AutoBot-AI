@@ -22,7 +22,11 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
+from knowledge.fact_claim import FactNotWritten, fact_claim, fact_refusal, raise_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.fact_entries import file_under_tags, is_saved
+from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
+from knowledge.quarantine import STATE_MARK_FIELDS
 
 if TYPE_CHECKING:
     import redis
@@ -203,9 +207,6 @@ class VersioningMixin:
     async def _apply_version_to_fact(self, fact_id: str, target_version: Dict[str, Any]) -> bool:
         """Apply version content to fact (Issue #398: extracted)."""
         fact_key = f"fact:{fact_id}"
-        exists = await asyncio.to_thread(self.redis_client.exists, fact_key)
-        if not exists:
-            return False
         # #13708: a version recorded before this fix (or by any path that bypassed
         # sanitize_fact_content) can carry a raw credential -- reverting to it must
         # not push that back into the live Redis projection. Idempotent no-op on a
@@ -214,14 +215,26 @@ class VersioningMixin:
         # "content" again right after this returns, to record the revert itself
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
-        await asyncio.to_thread(
-            self.redis_client.hset,
-            fact_key,
-            mapping={
-                "content": target_version["content"],
-                "metadata": json.dumps(target_version.get("metadata", {})),
-            },
-        )
+        async with fact_claim(fact_id):
+            if not await asyncio.to_thread(self.redis_client.exists, fact_key):
+                return False  # asked inside the claim: a revert works on an entry that exists
+            stored = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
+            # A revert keeps the entry's current permissions and state marks (#24316): they are left out of what is
+            # written, and ``update_fact`` keeps what a change does not name.
+            current, reverted, kept = json.loads(stored or "{}"), dict(target_version.get("metadata") or {}), {}
+            for key in OWNERSHIP_KEYS + OWNER_KEYS + STATE_MARK_FIELDS:
+                reverted.pop(key, None)
+                if key in current:
+                    kept[key] = current[key]
+            # #24338: through update_fact, so the row holds the revert too, and search is embedded again.
+            result = await self.update_fact(fact_id, content=target_version["content"], metadata=reverted)
+            raise_refusal(result)
+            if not is_saved(result):
+                raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+            if "tags" in reverted:  # a version without tags leaves the entry's own
+                await file_under_tags(self.redis_client, fact_id, current.get("tags") or (), reverted["tags"] or ())
+        target_version["metadata"] = {**reverted, **kept}  # revert_to_version records this as the new version
+        target_version["search_stale"] = bool(result.get("search_stale"))
         return True
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:
@@ -248,13 +261,20 @@ class VersioningMixin:
             )
 
             logger.info("Reverted fact %s to version %d", fact_id, version)
+            stale = bool(target_version.get("search_stale"))
+            message = f"Successfully reverted to version {version}"
+            if stale:
+                message = f"Reverted to version {version} and saved; search has not been updated"
             return {
                 "status": "success",
                 "fact_id": fact_id,
                 "reverted_to": version,
-                "message": f"Successfully reverted to version {version}",
+                "search_stale": stale,
+                "message": message,
             }
 
+        except FactNotWritten as refused:
+            return {**fact_refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to revert %s to version %d: %s", fact_id, version, e)
             return {"status": "error", "message": "Versioning operation failed"}

@@ -32,7 +32,7 @@ import aiohttp
 
 # The docker SDK is an optional operator dependency, declared in no
 # requirements file (#14518). Every other call site in this repo guards it the
-# same way -- scripts/logging/log_forwarder.py, autobot-backend's
+# same way -- autobot-backend's services/log_forwarding,
 # secure_sandbox_executor.py, services/execution/docker_backend.py and
 # container_pool.py. A bare top-level import killed this aggregator before it
 # could collect any of its non-Docker log sources.
@@ -51,6 +51,7 @@ except ImportError:
 # `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
+from autobot_shared.http_client import close_http_client, get_http_client  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
 from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
 
@@ -185,6 +186,7 @@ class ComprehensiveLogAggregator:
         self.log_processes = {}
         self.running = False
         self.executor = ThreadPoolExecutor(max_workers=10)
+        self._loop: asyncio.AbstractEventLoop | None = None  # set by each stream_* before its thread starts
 
         # Initialize Docker client
         if not DOCKER_AVAILABLE:
@@ -228,17 +230,23 @@ class ComprehensiveLogAggregator:
                 "User-Agent": "AutoBot-LogAggregator/1.0",
             }
 
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
-                async with session.post(
-                    f"{self.seq_url}/api/events/raw",
-                    headers=headers,
-                    data=json.dumps(log_entry) + "\n",
-                ) as response:
-                    if response.status not in [200, 201]:
-                        logger.error("Seq error %s: %s", response.status, await response.text())
+            async with get_http_client().tracked_request(
+                "POST",
+                f"{self.seq_url}/api/events/raw",
+                headers=headers,
+                data=json.dumps(log_entry) + "\n",
+                timeout=aiohttp.ClientTimeout(total=5),
+                suppress_error_log=True,  # logged below
+            ) as response:
+                if response.status not in [200, 201]:
+                    logger.error("Seq error %s: %s", response.status, await response.text())
 
         except Exception as e:
             logger.error("Failed to send to Seq: %s", e)
+
+    def _send_from_thread(self, *args, **kwargs) -> None:
+        """Send one entry from a monitoring thread, on the loop that started it (#12979)."""
+        asyncio.run_coroutine_threadsafe(self.send_to_seq(*args, **kwargs), self._loop)
 
     async def get_docker_containers(self) -> List[dict]:
         """Get all AutoBot-related Docker containers."""
@@ -289,19 +297,11 @@ class ComprehensiveLogAggregator:
             # Stream logs in a separate thread to avoid blocking
             def stream_logs():
                 try:
-                    for log_line in container.logs(stream=True, follow=True, timestamps=True):
-                        # Use extracted helper function to process log line
-                        def send_callback(*args, **kwargs):
-                            """Forward log arguments to Seq sender in event loop."""
-                            asyncio.run_coroutine_threadsafe(
-                                self.send_to_seq(*args, **kwargs),
-                                asyncio.get_event_loop(),
-                            )
-
+                    for log_line in container.logs(stream=True, follow=True, timestamps=True, tail=0):
                         _process_docker_log_line(
                             log_line,
                             container,
-                            send_callback,
+                            self._send_from_thread,
                             lambda: self.running,
                         )
 
@@ -309,6 +309,7 @@ class ComprehensiveLogAggregator:
                     logger.error("Error streaming logs from %s: %s", container.name, e)
 
             # Start streaming in executor
+            self._loop = asyncio.get_running_loop()
             self.executor.submit(stream_logs)
 
         except Exception as e:
@@ -323,7 +324,7 @@ class ComprehensiveLogAggregator:
             """Monitor backend process logs via journalctl or log files."""
             try:
                 # Find the backend process
-                result = subprocess.run(["pgrep", "-", "python.*main.py"], capture_output=True, text=True)
+                result = subprocess.run(["pgrep", "-f", "python.*main.py"], capture_output=True, text=True)
 
                 if result.returncode != 0:
                     logger.warning("Backend process not found")
@@ -342,26 +343,20 @@ class ComprehensiveLogAggregator:
             except Exception as e:
                 logger.error("Error monitoring backend logs: %s", e)
 
+        self._loop = asyncio.get_running_loop()
         self.executor.submit(monitor_backend)
 
     def _monitor_journalctl(self, pid: str):
         """Monitor journalctl for backend process (Issue #315 - extracted)."""
         proc = subprocess.Popen(
-            ["journalctl", "-", "--no-pager", f"_PID={pid}"],
+            ["journalctl", "-f", "--no-pager", f"_PID={pid}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
 
-        def send_callback(*args, **kwargs):
-            """Send log message to Seq asynchronously via event loop."""
-            asyncio.run_coroutine_threadsafe(
-                self.send_to_seq(*args, **kwargs),
-                asyncio.get_event_loop(),
-            )
-
         for line in iter(proc.stdout.readline, ""):
-            if not _process_journalctl_line(line, pid, send_callback, lambda: self.running):
+            if not _process_journalctl_line(line, pid, self._send_from_thread, lambda: self.running):
                 proc.terminate()
                 break
 
@@ -375,15 +370,10 @@ class ComprehensiveLogAggregator:
                 text=True,
             )
 
-            def send_callback(*args, **kwargs):
-                """Send log message to Seq asynchronously via event loop."""
-                asyncio.run_coroutine_threadsafe(
-                    self.send_to_seq(*args, **kwargs),
-                    asyncio.get_event_loop(),
-                )
-
             for line in iter(proc.stdout.readline, ""):
-                if not _process_tail_log_line(line, source_name, file_path, send_callback, lambda: self.running):
+                if not _process_tail_log_line(
+                    line, source_name, file_path, self._send_from_thread, lambda: self.running
+                ):
                     proc.terminate()
                     break
 
@@ -417,19 +407,17 @@ class ComprehensiveLogAggregator:
                         break
 
                     if line.strip() and ("autobot" in line.lower() or "python" in line.lower()):
-                        asyncio.run_coroutine_threadsafe(
-                            self.send_to_seq(
-                                line.strip(),
-                                level="Information",
-                                source="System-Journal",
-                                properties={"LogType": "SystemLog"},
-                            ),
-                            asyncio.get_event_loop(),
+                        self._send_from_thread(
+                            line.strip(),
+                            level="Information",
+                            source="System-Journal",
+                            properties={"LogType": "SystemLog"},
                         )
 
             except Exception as e:
                 logger.error("Error monitoring system logs: %s", e)
 
+        self._loop = asyncio.get_running_loop()
         self.executor.submit(monitor_system)
 
     async def send_startup_event(self):
@@ -554,8 +542,16 @@ async def main():
         logger.info("Use --start-all to begin monitoring or --test-logs to test connectivity")
 
 
+async def _run() -> None:
+    """Run :func:`main`, then close the shared HTTP pool it used."""
+    try:
+        await main()
+    finally:
+        await close_http_client()
+
+
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        asyncio.run(_run())
     except KeyboardInterrupt:
         logger.info("Goodbye!")

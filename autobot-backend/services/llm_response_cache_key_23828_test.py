@@ -199,3 +199,51 @@ def test_a_metadata_option_a_provider_reads_changes_the_key(service, name):
 def test_the_provider_changes_the_key_and_spend_metadata_does_not(service):
     assert _key(service, "beta") != _key(service)
     assert _key(service, metadata={"spend_attribution": {"user_id": "u"}}) == _key(service)
+
+
+def _answers(provider, reason: str) -> None:
+    async def _reply(request: LLMRequest) -> LLMResponse:
+        provider.calls += 1
+        return LLMResponse(content="half", model="m", provider=provider.provider_name, finish_reason=reason)
+
+    provider.chat_completion = _reply
+
+
+@pytest.mark.asyncio
+async def test_a_cached_answer_carries_the_finish_reason_of_the_original(service):
+    """#24603: a cut answer came back from the cache as ``stop``."""
+    _answers(service._registry.providers["alpha"], "length")
+
+    await _ask(service)
+    again = await _ask(service)
+
+    assert (again.cached, again.finish_reason) == (True, "length")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_stopped_early_is_not_stored(service):
+    _answers(service._registry.providers["alpha"], "incomplete")
+
+    await _ask(service)
+    again = await _ask(service)
+
+    assert (again.cached, service._registry.providers["alpha"].calls) == (False, 2)
+
+
+def test_a_stored_entry_without_a_finish_reason_is_read_as_unrecorded():
+    cache = cache_mod.LLMResponseCache(memory_cache_max_size=1, redis_ttl=60)
+
+    entry = cache._parse_cached_data(b'{"content": "old", "model": "m"}')
+
+    assert (entry.content, entry.finish_reason) == ("old", None)
+
+
+@pytest.mark.asyncio
+async def test_a_hit_on_an_entry_without_a_finish_reason_says_unknown(service):
+    await _ask(service)
+    for entry in service._response_cache._memory_cache.values():
+        entry.finish_reason = None
+
+    again = await _ask(service)
+
+    assert (again.cached, again.finish_reason) == (True, "unknown")

@@ -58,6 +58,7 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import strip_trailing_comment
@@ -94,7 +95,7 @@ _DPKG_STATUS_TRUTH = {
 _KNOWLEDGE_IS_THE_RIGHT_QUESTION: dict[str, str] = {}
 
 
-#: Memoized by root (#17411). Widening to `.py` made these enumerations rglob
+#: Memoized by root (#17411). Widening to `.py` made these enumerations walk
 #: the whole repository, and they are called once per test and once per
 #: parametrised case -- the suite went to 137s against pre-push's 128s budget,
 #: and a guard slow enough to be noticed is one someone narrows. 35s memoized.
@@ -117,7 +118,7 @@ def _scanned_files(root: pathlib.Path) -> List[pathlib.Path]:
     for suffix in _SCANNED_SUFFIXES:
         out.extend(
             path
-            for path in root.rglob(f"*{suffix}")
+            for path in tracked_paths_under(root, f"*{suffix}")
             if not any(part in {"venv", ".venv", "node_modules", ".git"} for part in path.parts)
         )
     return sorted(out)

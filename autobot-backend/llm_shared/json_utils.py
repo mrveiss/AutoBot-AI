@@ -13,18 +13,37 @@ judges/__init__.py now imports from here instead of defining its own copy.
 import json
 import logging
 import re
-from typing import Any, Dict
+from typing import Any, Iterator
 
 logger = logging.getLogger(__name__)
 
 #: Short JSON escapes for the most common raw control characters (#11587).
 _CONTROL_ESCAPES = {"\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
+#: A code fence tagged ``json``; an unclosed one runs to the end of the reply.
+_JSON_FENCE_RE = re.compile(r"```[ \t]*json\b(.*?)(?:```|\Z)", re.DOTALL | re.IGNORECASE)
+
 #: Trailing comma immediately before a closing brace/bracket (#11688).
 _TRAILING_COMMA_RE = re.compile(r",\s*(?=[}\]])")
 
 #: Bare (unquoted) object key following '{' or ',' (#11688).
 _BARE_KEY_RE = re.compile(r"([{,]\s*)([A-Za-z_]\w*)(\s*:)")
+
+#: An escaped character outside strings, a double-quoted string, or a single-quoted one (group 1).
+_STRING_RE = re.compile(r"""\\.|"(?:[^"\\]|\\.)*"|'((?:[^'\\]|\\.)*)'""", re.DOTALL)
+
+#: What a single-quoted string's text needs changed to stand between double quotes.
+_REQUOTE_RE = re.compile(r'\\.|"', re.DOTALL)
+
+#: The start of a reply that is itself JSON; prose in brackets (``[Note: ...]``) is not.
+_STARTS_AS_JSON_RE = re.compile(r"""\s*(?:\{|\[\s*(?:["'{\[\d-]|(?:null|true|false)\s*[,\]]))""")
+
+#: A string where JSON may hold one (after a bracket, comma or colon; group 2 is its closing quote, if it has one),
+#: or a bracket outside such a string.
+_VALUE_TOKEN_RE = re.compile(r"""[{\[,:]\s*(["'])(?:(?!\1)[^\\]|\\.)*(\1|\\?\Z)|[{\[}\]]""", re.DOTALL)
+
+#: What a token's first character does to the nesting depth.
+_DEPTH_CHANGE = {"{": 1, "[": 1, "}": -1, "]": -1}
 
 
 def _escape_controls_in_strings(text: str) -> str:
@@ -35,6 +54,7 @@ def _escape_controls_in_strings(text: str) -> str:
     replaced with their JSON escape sequences; structural whitespace outside
     strings is left untouched. Already-escaped sequences are never
     double-escaped because the escape state consumes the following character.
+    ``\\'``, which JSON does not allow, becomes ``'`` (#17274).
     """
     out = []
     in_string = False
@@ -43,6 +63,8 @@ def _escape_controls_in_strings(text: str) -> str:
         if in_string and not escaped and ch < "\x20":
             out.append(_CONTROL_ESCAPES.get(ch, f"\\u{ord(ch):04x}"))
             continue
+        if escaped and ch == "'":
+            out.pop()
         out.append(ch)
         if escaped:
             escaped = False
@@ -67,7 +89,86 @@ def repair_json_syntax(text: str) -> str:
     return _BARE_KEY_RE.sub(r'\1"\2"\3', repaired)
 
 
-def extract_json_object(raw_text: str) -> Dict[str, Any]:
+def _single_to_double_quotes(text: str) -> str:
+    """Rewrite single-quoted strings as JSON strings; double-quoted ones, apostrophes included, stay (#17274)."""
+
+    def fix(match: re.Match[str]) -> str:
+        return {"\\'": "'", '"': '\\"'}.get(match.group(0), match.group(0))
+
+    def requote(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        return match.group(0) if inner is None else f'"{_REQUOTE_RE.sub(fix, inner)}"'
+
+    return _STRING_RE.sub(requote, text)
+
+
+def _repaired(text: str) -> Iterator[str]:
+    """Yield the text, then one repair after the other, safest first; each is made only when asked for.
+
+    The bare-key regex can touch colon-bearing string values, so it runs only
+    when the trailing-comma fix alone was not enough. Single-quoted strings
+    (python-repr text) are rewritten after that, and plain quotes swapped last;
+    either text is tried as it is before its commas and keys are repaired.
+    """
+    yield text
+    yield (escaped := _escape_controls_in_strings(text))
+    yield (without_commas := _TRAILING_COMMA_RE.sub("", escaped))
+    yield _BARE_KEY_RE.sub(r'\1"\2"\3', without_commas)
+    yield (converted := _escape_controls_in_strings(_single_to_double_quotes(text)))
+    yield repair_json_syntax(converted)
+    yield (swapped := escaped.replace("'", '"'))
+    yield repair_json_syntax(swapped)
+
+
+def _parse_with_repairs(text: str) -> Any:
+    """Parse one candidate; a repair is made only after the attempt before it has failed."""
+    for attempt in _repaired(text):
+        try:
+            return json.loads(attempt)
+        except json.JSONDecodeError as exc:
+            failure = exc
+    raise failure
+
+
+def _fenced_block(text: str) -> str:
+    """The content of the ``json``-tagged fence, else of the first fence (#17274)."""
+    tagged = _JSON_FENCE_RE.search(text)
+    if tagged:
+        return tagged.group(1).strip()
+    block = text.split("```", 2)[1].strip()
+    # The tag may stand on the line below the fence.
+    return block[4:].strip() if block.lower().startswith("json") else block
+
+
+def _first_value_has_open_string(text: str, end: int) -> bool:
+    """Whether a string of the first object or array in *text* is still open at *end*; text behind it is not read."""
+    depth = 0
+    for token in _VALUE_TOKEN_RE.finditer(text, 0, end):
+        if token[2] != token[1]:
+            return True
+        depth += _DEPTH_CHANGE.get(token[0][0], 0)
+        if depth == 0:
+            return False
+    return False
+
+
+def _candidates(text: str) -> list[str]:
+    """The texts to try, in order (#17274).
+
+    A reply that starts as an object or array is tried whole first. When its first
+    fence stands inside a string of that value, it is text and no block is taken from it.
+    """
+    fence = text.find("```")
+    if fence < 0:
+        return [text]
+    if not _STARTS_AS_JSON_RE.match(text):
+        return [_fenced_block(text)]
+    if _first_value_has_open_string(text, fence):
+        return [text]
+    return [text, _fenced_block(text)]
+
+
+def extract_json_object(raw_text: str) -> Any:
     """Parse a JSON object from an LLM response, tolerating markdown code fences (#10672).
 
     structured_output=True makes supporting providers emit valid JSON; providers
@@ -75,49 +176,30 @@ def extract_json_object(raw_text: str) -> Dict[str, Any]:
     before parsing. Repair tiers, each gated by a real parse attempt:
 
     1. Direct ``json.loads``.
-    2. Markdown fence strip (#10672).
+    2. Markdown fence strip (#10672); a ``json``-tagged fence wins over an earlier untagged one,
+       and in a reply that starts as JSON a fence inside a string value is not a wrapper (#17274).
     3. Raw control characters inside string literals escaped (#11587).
-    4. Common syntax repair — trailing commas, bare keys, then a last-resort
-       single→double quote swap for python-repr style objects (#11688).
+    4. Common syntax repair — trailing commas, bare keys, then, as a last resort,
+       single-quoted strings rewritten for python-repr style objects (#11688).
 
-    Raises json.JSONDecodeError on genuinely unparseable text.
+    A prompt that asks for a JSON array gets a list back through the same tiers (#17274).
 
     Args:
         raw_text: Raw LLM response content, possibly wrapped in markdown fences.
 
     Returns:
-        Parsed JSON as a Python dict.
+        Parsed JSON: a dict for an object, a list for an array.
 
     Raises:
         json.JSONDecodeError: If the text cannot be parsed as JSON.
     """
     try:
         return json.loads(raw_text)
-    except json.JSONDecodeError:
-        candidate = raw_text
-        if "```" in candidate:
-            block = candidate.split("```", 2)[1]
-            if block.lstrip().lower().startswith("json"):
-                block = block.lstrip()[4:]
-            candidate = block.strip()
-            try:
-                return json.loads(candidate)
-            except json.JSONDecodeError:
-                pass
-        candidate = _escape_controls_in_strings(candidate)
+    except json.JSONDecodeError as exc:
+        failure = exc
+    for candidate in _candidates(raw_text):
         try:
-            return json.loads(candidate)
-        except json.JSONDecodeError:
-            pass
-        # Progressive repairs, safest first: the bare-key regex can touch
-        # colon-bearing string values, so only apply it when the
-        # trailing-comma fix alone was not enough.
-        repaired = _TRAILING_COMMA_RE.sub("", candidate)
-        try:
-            return json.loads(repaired)
-        except json.JSONDecodeError:
-            pass
-        try:
-            return json.loads(_BARE_KEY_RE.sub(r'\1"\2"\3', repaired))
-        except json.JSONDecodeError:
-            return json.loads(repair_json_syntax(candidate.replace("'", '"')))
+            return _parse_with_repairs(candidate)
+        except json.JSONDecodeError as exc:
+            failure = exc
+    raise failure

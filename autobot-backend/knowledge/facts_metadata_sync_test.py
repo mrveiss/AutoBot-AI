@@ -25,6 +25,7 @@ import pytest
 
 from knowledge.facts import FactsMixin
 from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS, stale_access
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 
 @pytest.fixture(autouse=True)
@@ -163,4 +164,18 @@ async def test_an_access_change_with_new_content_is_reported_when_the_old_row_st
     plain = await kb.update_fact("fact-1", content="newer", metadata={"title": "t"})
 
     assert access["search_stale"] is True
-    assert plain == {"status": "error", "message": "Knowledge operation failed"}
+    assert plain["search_stale"] is True and plain["message"] == "Saved; search has not been updated yet."
+
+
+@pytest.mark.parametrize("vectors", ["written", "not written", "no store"])
+@pytest.mark.asyncio
+async def test_a_new_text_without_its_vector_is_a_success_that_says_search_is_behind(vectors):
+    kb = _KB({"title": "t"})
+    kb._revectorize_fact = AsyncMock(return_value=vectors == "written")
+    if vectors == "no store":
+        kb.vector_store = None
+
+    result = await kb.update_fact("fact-1", content="new")
+
+    behind = {} if vectors == "written" else {"search_stale": True}
+    assert result == {"status": "success", "fact_id": "fact-1", "action": "updated", **behind}

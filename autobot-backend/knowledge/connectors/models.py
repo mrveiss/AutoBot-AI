@@ -44,6 +44,8 @@ class ContentResult:
     content_type: str
     metadata: Dict[str, Any] = field(default_factory=dict)
     chunks: List[str] = field(default_factory=list)  # pre-chunked if applicable
+    #: Parts of the source that are closed to the connector: stored without them, and named as warnings (#24390).
+    unread: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -133,7 +135,8 @@ class SyncResult:
     added: int = 0
     updated: int = 0
     deleted: int = 0
-    errors: List[str] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)  # what was not read or not stored
+    warnings: List[str] = field(default_factory=list)  # the run's status ignores them (#24294, #24391)
     duplicates: int = 0  # #18122: pages a crawl found already stored; not counted in ``added``
     # Issue #8146: True when sync resumed from a Redis checkpoint instead of
     # starting from scratch (crash-recovery path).
@@ -149,3 +152,4 @@ class SyncResult:
         for name in ("added", "updated", "deleted", "duplicates", "sources_done", "sources_failed", "sources_left_out"):
             setattr(self, name, getattr(self, name) + getattr(part, name))
         self.errors.extend(part.errors)
+        self.warnings.extend(part.warnings)

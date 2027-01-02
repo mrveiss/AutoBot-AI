@@ -31,7 +31,7 @@ import pytest
 from repo_tests._hang_guard import run_guarded
 
 from autobot_shared.paths import project_root
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import tracked_paths, tracked_shell_scripts
 
 SHELL_SUITES = [
     ".claude/hooks/block-dangerous-commands_test.sh",
@@ -84,12 +84,8 @@ def test_every_project_root_source_path_resolves() -> None:
 
     broken: list[str] = []
     checked = 0
-    for script in root.rglob("*.sh"):
-        # Relative parts, not absolute: this checkout may itself live under a
-        # .worktrees/ directory, which would otherwise skip every file.
-        rel_parts = script.relative_to(root).parts
-        if ".worktrees" in rel_parts or "node_modules" in rel_parts:
-            continue
+    for tracked in tracked_shell_scripts(root):
+        script = root / tracked
         try:
             text = script.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):

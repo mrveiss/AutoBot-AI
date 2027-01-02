@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Request/response schemas for the ChromaDB explorer API (api/knowledge_chroma.py)."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -78,6 +78,55 @@ class ChromaSearchResponse(BaseModel):
     success: bool = True
     data: Optional[List[SearchResultItem]] = None
     query: Optional[str] = None
+    error: Optional[str] = None
+
+
+class CollectionProjectionRequest(BaseModel):
+    """Which way to flatten the vectors: ``pca`` keeps the broad shape, ``tsne`` keeps close rows together."""
+
+    method: Literal["pca", "tsne"] = "pca"
+
+
+class VectorRow(BaseModel):
+    """A row of a collection as the map and the neighbour list name it."""
+
+    id: str
+    preview: str = ""
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectionPoint(VectorRow):
+    """A row placed on the map."""
+
+    x: float
+    y: float
+
+
+class CollectionProjectionResponse(BaseModel):
+    """A map of a capped sample. ``sample_size`` counts the rows the caller may read in it (#17570)."""
+
+    success: bool = True
+    method: str
+    points: List[ProjectionPoint]
+    sample_size: int
+    sample_cap: int
+    total: int
+    min_points: int
+    error: Optional[str] = None
+
+
+class NeighbourRow(VectorRow):
+    """A near row; a smaller distance is nearer."""
+
+    distance: float
+
+
+class NeighbourListResponse(BaseModel):
+    """The nearest rows to one row, closest first (#17570)."""
+
+    success: bool = True
+    id: str
+    neighbours: List[NeighbourRow]
     error: Optional[str] = None
 
 

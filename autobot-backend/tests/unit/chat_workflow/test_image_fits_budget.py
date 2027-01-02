@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from chat_workflow.vision_capability import image_fits_budget
+from chat_workflow.prompt_window import image_fits_budget
 from context_window_manager import ContextWindowManager
 
 

@@ -28,9 +28,11 @@ from typing import Any, Dict, List  # noqa: F401  (List used in pub API)
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
 
+from .anti_pattern_instance import codebase_anti_pattern_detector
 from .chromadb_storage import make_problem_dict
 from .fork_findings import ForkPassOutcome, run_fork_pass
 from .index_fence import IndexLeaseLost
+from .write_tally import offered_rows, record_write
 
 logger = get_logger(__name__)
 
@@ -74,14 +76,16 @@ async def _persist_to_chromadb(
     """
     if not problems:
         return 0
+    before = offered_rows()
     try:
         from api.codebase_analytics.problem_storage import (
             _store_problems_batch_to_chromadb,
         )
         from api.codebase_analytics.storage import get_code_collection_async
 
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if collection is None:
+            record_write(len(problems), len(problems))  # #24432
             logger.warning("[#6747] Cross-file findings ready but ChromaDB unavailable; skipping persistence")
             return 0
 
@@ -99,6 +103,8 @@ async def _persist_to_chromadb(
     except IndexLeaseLost:
         raise
     except Exception as exc:
+        lost = len(problems) - (offered_rows() - before)  # #24432: what the writer never reached
+        record_write(lost, lost)
         logger.warning("[#6747] Failed to persist cross-file findings: %s", exc)
         return 0
 
@@ -123,12 +129,12 @@ class CrossFileOutcome:
 async def _detect_findings(root_path: str, exclude_patterns: List[str] | None) -> tuple[List[Any] | None, str | None]:
     """The AST-rule findings, or ``(None, reason)`` when the rules did not run."""
     try:
-        from code_analysis.src.anti_pattern_detector import AntiPatternDetector
+        from code_analysis.src.anti_pattern_detector import AntiPatternDetector  # noqa: F401 -- importability
     except Exception as exc:  # pragma: no cover — env-dependent import chain
         logger.warning("[#6747] AntiPatternDetector not importable: %s", exc)
         return None, f"AntiPatternDetector not importable: {exc}"
     try:
-        detector = AntiPatternDetector()
+        detector = codebase_anti_pattern_detector()
         return await detector.analyze_cross_file_only(root_path=root_path, exclude_patterns=exclude_patterns), None
     except Exception as exc:
         logger.warning("[#6747] Cross-file analysis failed: %s", exc)

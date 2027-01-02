@@ -17,7 +17,7 @@
           {{ loading ? $t('analytics.codeQuality.loading') : $t('analytics.codeQuality.refresh') }}
         </BaseButton>
         <div class="export-dropdown" v-click-outside="closeExportMenu">
-          <BaseButton variant="info" size="sm" @click="exportMenuOpen = !exportMenuOpen">
+          <BaseButton variant="secondary" size="sm" @click="exportMenuOpen = !exportMenuOpen">
             <span class="icon">↓</span>
             {{ $t('analytics.codeQuality.export') }}
           </BaseButton>
@@ -435,7 +435,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue';
 import { createDateFormatter, formatLocalTime } from '@/utils/formatHelpers'
 import TruncationNotice from './TruncationNotice.vue';
-import { useShowMore, BaseButton, saveTextFile } from '@autobot/ui'
+import { useShowMore, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import type { DirectiveBinding } from 'vue';
 import { BaseBadge, BaseModal, BaseTable, type BadgeVariant, type BaseTableColumn } from '@autobot/ui'
 import { useRoute } from 'vue-router';
@@ -446,6 +446,8 @@ import { useWebSocket } from '@/composables/useWebSocket';
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl';
 import { useCodeQualityData } from '@/composables/analytics/useCodeQualityData';
 import type { QualityDrillDown } from '@/composables/analytics/useCodeQualityData';
+import { readHealthScore, readLiveMetric } from '@/composables/analytics/qualityReaders';
+import type { QualityHealthScore, QualityMetric } from '@/composables/analytics/qualityReaders';
 import { useUnwiredTrackers } from '@/composables/analytics/useUnwiredTrackers';
 import UnwiredTrackerTile from '@/components/analytics/UnwiredTrackerTile.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -503,24 +505,6 @@ const chartColors = reactive({
 });
 
 // Types
-interface HealthScore {
-  overall: number;
-  grade: string;
-  trend: number;
-  breakdown: Record<string, number>;
-  components: Record<string, number>;
-  recommendations: string[];
-}
-
-interface Metric {
-  name: string;
-  category: string;
-  value: number;
-  grade: string;
-  trend: number;
-  weight: number;
-}
-
 interface Pattern {
   type: string;
   display_name: string;
@@ -562,18 +546,11 @@ const selectedPeriod = ref('30d');
 const drillDownCategory = ref<string | null>(null);
 const hoveredTrendPoint = ref<TrendPoint | null>(null);
 
-const healthScore = ref<HealthScore>({
-  overall: 0,
-  grade: 'C',
-  trend: 0,
-  breakdown: {},
-  components: {},
-  recommendations: [],
-});
+const healthScore = ref<QualityHealthScore>(readHealthScore({}));
 const RECOMMENDATIONS_PAGE = 3;
 const { visible, shown, showMore } = useShowMore(RECOMMENDATIONS_PAGE, () => healthScore.value.recommendations);
 
-const metrics = ref<Metric[]>([]);
+const metrics = ref<QualityMetric[]>([]);
 const patterns = ref<Pattern[]>([]);
 const complexity = ref<Complexity>({
   averages: { cyclomatic: 0, cognitive: 0 },
@@ -852,14 +829,15 @@ function handleWebSocketMessage(message: QualityWsMessage): void {
     case 'snapshot':
       // Update all data from snapshot
       if (message.data.health_score) {
-        healthScore.value = message.data.health_score as HealthScore;
+        // The live score is the short form: overall, grade and breakdown. The rest stays as it was read.
+        healthScore.value = readHealthScore(message.data.health_score as Record<string, unknown>, healthScore.value);
       }
       break;
     case 'metric_update':
       // Update specific metric
       const metricIndex = metrics.value.findIndex(m => m.category === message.data.category);
       if (metricIndex >= 0) {
-        metrics.value[metricIndex] = { ...metrics.value[metricIndex], ...message.data } as Metric;
+        metrics.value[metricIndex] = readLiveMetric(message.data, metrics.value[metricIndex]);
       }
       break;
     case 'pattern_update':
@@ -935,11 +913,11 @@ function getTrendClass(trend: number): string {
 }
 
 function getGradeDescription(grade: string): string {
-  return GRADE_DESCRIPTIONS[grade] || 'Unknown';
+  return ownValue(GRADE_DESCRIPTIONS, grade, 'Unknown');
 }
 
 function getMetricIcon(category: string): string {
-  return METRIC_ICONS[category] || '📊';
+  return ownValue(METRIC_ICONS, category, '📊');
 }
 
 // Localised label for a quality dimension. Falls back to the backend-provided
@@ -956,7 +934,7 @@ function getMetricDescription(category: string): string {
 }
 
 function getPatternIcon(severity: string): string {
-  return PATTERN_ICONS[severity] || '⚪';
+  return ownValue(PATTERN_ICONS, severity, '⚪');
 }
 
 function getComplexityClass(complexity: number): string {

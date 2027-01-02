@@ -110,8 +110,8 @@ async def execute_stamp(approval: "Approval", session: "AsyncSession") -> None:
 
 
 def register_stamp_action() -> None:
-    """Idempotent registration of the executor, with its declared proposer."""
-    register_post_approval_action(ACTION, execute_stamp, proposed_by=PROPOSED_BY)
+    """Idempotent registration. Server-only: the collection and the space are the proposer's to name (#17161)."""
+    register_post_approval_action(ACTION, execute_stamp, proposed_by=PROPOSED_BY, server_only=True)
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_stamp", "register_stamp_action"]

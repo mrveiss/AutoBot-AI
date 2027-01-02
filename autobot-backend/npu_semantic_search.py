@@ -1319,7 +1319,7 @@ class NPUSemanticSearch(ReaderScopedSearchMixin):
 
         try:
             collection = self.collections["code"]
-            count = collection.count()
+            count = await asyncio.to_thread(collection.count)
             return {
                 "available": True,
                 "collection_name": self.collection_names["code"],
@@ -1387,13 +1387,12 @@ class NPUSemanticSearch(ReaderScopedSearchMixin):
             return {}
         self._require_recorded_spaces(target_modalities or _DEFAULT_TARGET_MODALITIES)
 
+        query_embedding = await accelerated_embedding_generation(  # outside the try: a failure is not "no matches"
+            content=query,
+            modality=query_modality,
+            preferred_device=HardwareDevice.GPU,
+        )
         try:
-            query_embedding = await accelerated_embedding_generation(
-                content=query,
-                modality=query_modality,
-                preferred_device=HardwareDevice.GPU,
-            )
-
             if target_modalities is None:
                 target_modalities = _DEFAULT_TARGET_MODALITIES
 

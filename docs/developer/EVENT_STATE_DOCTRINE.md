@@ -71,6 +71,20 @@ This layer does **not** define:
 | Never make persistence a side effect of delivery | Zero clients connected must still record the event (#14814) |
 | Fail closed on channel authorization | An unknown or unowned resource is a denial, not an absence of restriction (#14819) |
 
+## Registered live event types
+
+A new type is listed here with its channel, its payload and who receives it.
+
+| Type | Channel | Payload | Who receives it |
+|---|---|---|---|
+| `knowledge_changed` (`knowledge/change_events.py`, #23560) | `knowledge:changes` | `{changes: [{kind: fact\|entity\|relation, id, change: added\|updated\|removed}], more: bool}`; ids only, never a text | Decided per socket as it is sent: a fact by `can_read_fact`, before or after the change; a relation between facts only where both are readable; a memory-graph entity or relation by administrators; a research-quarantined version of a fact by nobody. The reader's teams, and for an administrator's socket the account (it is read again), are looked up once per event; a reader who cannot be looked up is not sent that event |
+
+`knowledge_changed` is not recorded for replay and carries no `event_id`: the knowledge itself is the state, so a
+client that reconnects or gets `resync` reads it again. Control frames of the channel are not filtered. Writes within `AUTOBOT_KB_CHANGE_COALESCE_SECONDS` make one
+event; `more` means it does not list every id: past the listed or waiting bound, and after an approved wipe, which lists none. A write never fails because its event could not be published; app shutdown publishes what still waits.
+The facts are noted where their durable row is committed (`knowledge/fact_store.py`), relations where they are written (`knowledge/relations.py`,
+`autobot_memory_graph/`). A change held only in Redis, such as a category assignment, publishes nothing.
+
 ## See also
 
 - [`docs/research/agent-host-and-agent-client-protocols.md`](../research/agent-host-and-agent-client-protocols.md)

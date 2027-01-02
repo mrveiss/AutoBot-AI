@@ -313,7 +313,6 @@ PASSTHROUGH_ROUTES: frozenset[tuple[str, str, str]] = frozenset(
         ("autobot-backend/api/sandbox.py", "POST /execute", "SandboxExecutionResponse"),
         ("autobot-backend/api/sandbox.py", "POST /execute/batch", "SandboxExecutionResponse"),
         ("autobot-backend/api/sandbox.py", "POST /execute/script", "SandboxExecutionResponse"),
-        ("autobot-backend/api/sequential_thinking_mcp.py", "GET /mcp/tools", "SequentialThinkingMCPToolsResponse"),
         ("autobot-backend/api/services.py", "GET /services/health", "ServicesHealthAggregateResponse"),
         ("autobot-backend/api/skills.py", "GET /{name}", "SkillDetailResponse"),
         ("autobot-backend/api/skills.py", "GET /{name}/health", "SkillHealthResponse"),
@@ -328,14 +327,14 @@ PASSTHROUGH_ROUTES: frozenset[tuple[str, str, str]] = frozenset(
         ("autobot-backend/api/terminal.py", "GET /stats", "TerminalStatsResponse"),
         ("autobot-backend/api/usage.py", "GET /by-user/{user_id}", "UsageByUserSingleResponse"),
         ("autobot-backend/api/usage.py", "GET /me", "UsageMyUsageResponse"),
-        ("autobot-backend/api/voice.py", "POST /voices/create", "VoiceCreateResponse"),
+        ("autobot-backend/api/voice_synthesis.py", "POST /voices/create", "VoiceCreateResponse"),  # #24405 moved it
     }
 )
 
 #: Frozen count. It may only go DOWN. Raising it is never correct: a new
 #: pass-through route means the model should declare its fields, not that the
 #: guard should stop asking.
-PASSTHROUGH_FROZEN_AT = 174
+PASSTHROUGH_FROZEN_AT = 173
 
 #: Routes the sweep INDEXES, which is its reach. A floor, not a target: a
 #: detector that broke and found nothing would otherwise report an empty

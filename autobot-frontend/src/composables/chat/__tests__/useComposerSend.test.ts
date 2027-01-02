@@ -205,6 +205,16 @@ describe('sendMessage, normal route', () => {
 })
 
 describe('sendMessage, Overseer route (#690)', () => {
+  it('a slash command goes the normal way, where commands are run (#24482)', async () => {
+    const submit = vi.fn().mockResolvedValue(true)
+    const h1 = setup(true, submit)
+    h1.text.value = '/secrets list'
+    await h1.api.sendMessage()
+    expect(submit).not.toHaveBeenCalled()
+    expect(m.addMessage).not.toHaveBeenCalled() // the controller adds it, masked
+    expect(m.sendMessage).toHaveBeenCalledWith('/secrets list', expect.any(Object))
+  })
+
   it('shows the user message at once and submits to the overseer instead of sending', async () => {
     const submit = vi.fn().mockResolvedValue(true)
     const h1 = setup(true, submit)

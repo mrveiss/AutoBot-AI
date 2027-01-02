@@ -32,6 +32,7 @@ from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import default_ollama_url, get_config_manager
 from initialization.background_workers import start_background_workers
+from initialization.heartbeat_connections import connect_agent_controls, connect_budget_rules
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
 from initialization.speech_startup import register_speech_providers
@@ -39,6 +40,7 @@ from initialization.startup_error_file import persist_startup_error
 from initialization.system_knowledge_import import start_system_knowledge_import
 from knowledge_factory import get_or_create_knowledge_base
 from llm_shared.pricing.sync_cache_scheduler import start_pricing_cache_scheduler
+from prompt_reload import start_prompt_reload_listener
 from security_layer import SecurityLayer
 from services.slm_client import init_slm_client, shutdown_slm_client
 from type_defs.common import Metadata
@@ -428,12 +430,8 @@ async def _hydrate_llm_provider_keys() -> None:
     await asyncio.to_thread(get_provider_registry)  # #22417: the AWS credential lookup can wait on the network
 
 
-async def _init_telemetry_and_redis() -> None:
-    """Helper for initialize_critical_services. Ref: #1088.
-
-    Issue #881: Gateway skipped (testing event loop deadlock).
-    Issue #697: Instruments Redis and aiohttp with OpenTelemetry.
-    """
+async def _init_telemetry_and_redis(app: FastAPI) -> None:
+    """Phase 1 helper (#1088): Gateway skipped (#881); Redis and aiohttp instrumented (#697)."""
     # Issue #732: Initialize Gateway - CRITICAL
     # Issue #881: TEMP DISABLED - testing if Gateway blocks event loop
     logger.info("✅ [ 17%] Gateway: SKIPPED (testing event loop deadlock)")
@@ -456,6 +454,7 @@ async def _init_telemetry_and_redis() -> None:
 
     instrument_redis()
     instrument_aiohttp()
+    start_prompt_reload_listener(app)  # #24380: early, so a reload reaches a worker that is still starting
     logger.info("✅ [ 20%] Redis: Using centralized Redis client management (src.utils.redis_client)")
 
 
@@ -610,7 +609,7 @@ async def initialize_critical_services(app: FastAPI):
         await asyncio.gather(
             _init_security_layer(app),
             _init_database(),
-            _init_telemetry_and_redis(),
+            _init_telemetry_and_redis(app),
         )
 
         # --- Tier 1.5: LLM provider-key vault hydration (sequential, after DB) ---
@@ -808,31 +807,28 @@ async def _init_kb_folder_watcher():
         logger.warning("KB folder watcher failed: %s", watcher_error)
 
 
-async def _run_background_doc_indexing():
-    """Background task for documentation indexing (#1385, #1390).
+async def _after_doc_index_attempt(result) -> None:
+    """Log how the attempt ended and patch HNSW pickle metadata, so PersistentClient instances load it (#1390)."""
+    from services.knowledge.doc_index_lease import log_run_end
 
-    Runs as a fire-and-forget task so it doesn't block startup.
-    After indexing, patches HNSW pickle metadata so subsequent
-    PersistentClient instances can load the index correctly.
-    """
+    log_run_end(result)
     try:
-        from services.knowledge.doc_indexer import get_doc_indexer_service
-
-        indexer = get_doc_indexer_service()
-        result = await indexer.index_all(force=False)
-        logger.info(
-            "Doc Index: done — %d indexed, %d skipped in %.1fs",
-            result.success,
-            result.skipped,
-            result.elapsed_seconds,
-        )
-
-        # Fix HNSW pickle format after indexing (#1390)
         from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
         chroma_path = chromadb_data_dir()
         await asyncio.to_thread(repair_hnsw_pickles_locked, chroma_path)  # flock wait + fsync: off the loop
+    except Exception as e:
+        logger.warning("Doc Index: HNSW metadata not repaired (non-critical): %s", e)
+
+
+async def _run_background_doc_indexing():
+    """Background task for documentation indexing: one worker indexes, not all of them (#1385, #24613)."""
+    try:
+        from services.knowledge.doc_index_lease import index_until_finished
+        from services.knowledge.doc_indexer import get_doc_indexer_service
+
+        await index_until_finished(get_doc_indexer_service(), after_attempt=_after_doc_index_attempt)
     except Exception as e:
         logger.warning("Background doc indexing failed (non-critical): %s", e)
 
@@ -855,7 +851,7 @@ async def _auto_index_documentation():
             logger.warning("⚠️ [ 85%] Doc Index: Failed to initialize (non-critical)")
             return
 
-        if not indexer.needs_indexing():
+        if not await asyncio.to_thread(indexer.needs_indexing):  # it lists files and reads the store
             stats = await indexer.get_stats()
             logger.info(
                 "✅ [ 85%%] Doc Index: Collection has %d vectors, skipping",
@@ -863,9 +859,10 @@ async def _auto_index_documentation():
             )
             return
 
-        # Fire-and-forget: run indexing in background so startup continues
-        logger.info("✅ [ 85%] Doc Index: Collection empty, " "scheduling background indexing...")
-        asyncio.create_task(_run_background_doc_indexing())
+        logger.info("✅ [ 85%] Doc Index: Documentation missing, scheduling background indexing...")
+        from services.knowledge.doc_index_lease import start_index_run
+
+        start_index_run(_run_background_doc_indexing())  # the shutdown cancels it
 
     except Exception as index_error:
         logger.warning("Documentation auto-index failed (non-critical): %s", index_error)
@@ -873,36 +870,18 @@ async def _auto_index_documentation():
 
 async def _init_log_forwarding():
     """
-    Initialize log forwarding service if auto-start is enabled (NON-CRITICAL).
+    Start this worker's log forwarding supervisor (NON-CRITICAL).
 
-    Issue #553: Auto-starts log forwarding on backend startup if configured
-    via the GUI settings.
+    Issue #553: after a start of the service it forwards if auto-start is on
+    in the GUI settings; #24415: and it takes over from a worker that died.
     """
-    logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
+    logger.info("✅ [ 86%] Log Forwarding: Starting the supervisor...")
     try:
-        from api.log_forwarding import get_forwarder
+        from initialization.log_forwarding_autostart import start_configured_forwarder
 
-        forwarder = await get_forwarder()
-
-        if forwarder.auto_start and forwarder.destinations:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled, starting service...")
-            success = forwarder.start()
-            if success:
-                logger.info(
-                    "✅ [ 86%%] Log Forwarding: Started with %d destination(s)",
-                    len(forwarder.destinations),
-                )
-            else:
-                logger.warning("⚠️ [ 86%] Log Forwarding: Failed to start (non-critical)")
-        elif forwarder.auto_start:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled but no destinations configured")
-        else:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start disabled, skipping")
-
-    except ImportError as import_error:
-        logger.debug("Log forwarding not available: %s", import_error)
+        await start_configured_forwarder()
     except Exception as log_fwd_error:
-        logger.warning("Log forwarding initialization failed: %s", log_fwd_error)
+        logger.error("Log forwarding initialization failed: %s", log_fwd_error, exc_info=True)
 
 
 async def _init_llc_outbound_sync(app: FastAPI) -> None:
@@ -995,6 +974,7 @@ async def _init_heartbeat_scheduler(app: FastAPI) -> None:
     GH#8225: Prefers the LLC HeartbeatScheduler; falls back to legacy when
     the LLC package is unavailable, preventing duplicate sorted-set writes.
     """
+    connect_budget_rules()  # first, and for either scheduler (#24484)
     # GH#8225: Try LLC scheduler first; it owns llc:heartbeat:schedule.
     # Use get_heartbeat_scheduler() — same lazy_singleton instance used by API routes —
     # so cleanup_services.stop() drains tasks from both startup-fired and API-triggered runs.
@@ -1005,27 +985,24 @@ async def _init_heartbeat_scheduler(app: FastAPI) -> None:
         await llc_scheduler.start()
         app.state.heartbeat_scheduler = llc_scheduler
         logger.info("Heartbeat: LLC HeartbeatScheduler started")
-        return
     except Exception as llc_error:
         logger.warning("LLC heartbeat scheduler unavailable, falling back to legacy: %s", llc_error)
+    else:
+        connect_agent_controls(llc_scheduler)  # outside the try: its failure never starts the legacy one (#24484)
+        return
 
     logger.info("Heartbeat: Starting legacy heartbeat scheduler...")
     try:
         from api.heartbeat import configure_scheduler
+        from services.budget_policy import seed_default_policies
         from services.heartbeat_scheduler import HeartbeatScheduler
         from user_management.database import get_async_session_factory
 
-        session_factory = get_async_session_factory()
-        scheduler = HeartbeatScheduler(session_factory)
+        scheduler = HeartbeatScheduler(get_async_session_factory())
         await scheduler.start()
         app.state.heartbeat_scheduler = scheduler
         configure_scheduler(scheduler)
 
-        # Wire budget policy enforcement — must run after session factory is ready (GH#6470)
-        from services.budget_policy import configure_session_factory as _cfg_bp
-        from services.budget_policy import seed_default_policies
-
-        _cfg_bp(session_factory)
         try:
             await seed_default_policies()
         except Exception as bp_seed_err:
@@ -1531,8 +1508,8 @@ async def _wire_npu_task_queue() -> None:
 
         redis_client = await get_async_redis_client(database="main")
         worker_manager = await get_worker_manager(redis_client=redis_client)
-        task_queue = get_task_queue()
-        task_queue.npu_worker_manager = worker_manager
+        worker_manager.redis_client = worker_manager.redis_client or redis_client  # built while Redis was away
+        get_task_queue().npu_worker_manager = worker_manager
         logger.info("[ 98%%] NPU Task Queue: NPUWorkerManager wired — per-worker task tracking active")
     except Exception as e:
         logger.warning("NPU task queue wiring failed (per-worker tracking disabled): %s", e)
@@ -2119,7 +2096,7 @@ async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:
     await shutdown_steps.shutdown_agent_runtime(app, report)
     await shutdown_steps.dispose_skills_engine(report)
     await shutdown_steps.stop_log_forwarder(report)
-    await shutdown_steps.stop_redis_dependent_loops(report)
+    await shutdown_steps.stop_redis_dependent_loops(app, report)
 
 
 async def _release_shared_resources(app: FastAPI, report: _ShutdownReport) -> None:
@@ -2213,12 +2190,10 @@ def create_lifespan_manager():
         configure_logging()
         logger.info("🚀 AutoBot Backend starting up...")
 
-        # #13738: the interpreter floor and free-disk gate ran nowhere. The
-        # floor is load-bearing — autobot_shared/poll_loop_scheduler.py calls
-        # asyncio.Task.cancelling() with no fallback, so below it every LLC
-        # poll loop dies after one tick with an AttributeError nothing
-        # retrieves (#13727). This is the first thing after logging so the
-        # failure is legible: refusing to boot beats degrading silently.
+        # #13738: the interpreter floor and free-disk gate ran nowhere. The floor is load-bearing —
+        # autobot_shared/poll_loop_scheduler.py calls asyncio.Task.cancelling() with no fallback, so below it every
+        # LLC poll loop dies after one tick with an AttributeError nothing retrieves (#13727). This is the first
+        # thing after logging so the failure is legible: refusing to boot beats degrading silently.
         from startup_validator import enforce_system_requirements
 
         enforce_system_requirements()
@@ -2231,8 +2206,7 @@ def create_lifespan_manager():
 
         verify_integrity_at_startup()
 
-        # Create bounded thread pool executor to prevent thread explosion
-        # This replaces the default unbounded asyncio executor
+        # A bounded thread pool replaces asyncio's unbounded default, to prevent thread explosion
         _executor = ThreadPoolExecutor(max_workers=MAX_WORKER_THREADS, thread_name_prefix="autobot_worker")
         loop = asyncio.get_running_loop()
         loop.set_default_executor(_executor)
@@ -2242,6 +2216,9 @@ def create_lifespan_manager():
         from initialization.main_loop import register_main_loops
 
         register_main_loops(asyncio.get_running_loop())
+        from live_event_manager import get_live_event_manager
+
+        get_live_event_manager().relay.start()  # hear the other processes' live events (#24508); shutdown stops it
 
         # Phase 1: Critical initialization (BLOCKING)
         await initialize_critical_services(app)

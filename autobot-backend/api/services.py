@@ -25,6 +25,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.release_info import get_release_info
+from services.fleet_registry import registry_nodes
 
 # Import existing monitoring functionality
 # #7007: single-symbol import kept verbose (not migrated to optional_import)
@@ -244,48 +245,25 @@ async def get_services_health(admin_check: bool = Depends(check_admin_permission
         raise HTTPException(status_code=500, detail="Failed to get services health")
 
 
-def _build_vm_definitions() -> list:
-    """
-    Build VM definitions from NetworkConstants (Issue #665: extracted helper).
-
-    Returns list of (name, ip_attr, services) tuples.
-    """
-    from constants.network_constants import NetworkConstants
-
-    return [
-        (
-            "Frontend VM",
-            str(NetworkConstants.FRONTEND_HOST),
-            ["frontend", "web-interface"],
-        ),
-        (
-            "NPU Worker VM",
-            str(NetworkConstants.NPU_WORKER_HOST),
-            ["npu-worker", "hardware-acceleration"],
-        ),
-        ("Redis VM", str(NetworkConstants.REDIS_HOST), ["redis", "database", "cache"]),
-        (
-            "AI Stack VM",
-            str(NetworkConstants.AI_STACK_HOST),
-            ["ai-processing", "llm", "inference"],
-        ),
-        (
-            "Browser VM",
-            str(NetworkConstants.BROWSER_VM_IP),
-            ["browser-automation", "playwright"],
-        ),
-    ]
+def _vm_status(node: dict) -> VMStatus:
+    """One registry node as a VM row, with the state and last heartbeat the registry holds."""
+    return VMStatus(
+        name=node.get("ansible_name") or node.get("hostname") or "",
+        ip=node.get("ip_address") or "",
+        status=node.get("status") or "unknown",
+        services=node.get("detected_roles") or node.get("roles") or [],
+        last_check=node.get("last_heartbeat"),
+    )
 
 
-def _build_vm_status_list(vm_definitions: list) -> list:
-    """
-    Build VMStatus list from definitions (Issue #665: extracted helper).
-    """
-    now = datetime.now(tz=timezone.utc)
-    return [
-        VMStatus(name=name, ip=ip, status="online", services=services, last_check=now)
-        for name, ip, services in vm_definitions
-    ]
+async def _registry_vms() -> list[VMStatus]:
+    """Every node of the SLM registry; 503 when it cannot be read, never an empty fleet (#24221)."""
+    try:
+        nodes = await registry_nodes()
+    except Exception as e:
+        logger.error("Failed to read the SLM node registry: %s", e)
+        raise HTTPException(status_code=503, detail="SLM node registry unreadable")
+    return [_vm_status(node) for node in nodes]
 
 
 @router.get("/vms/status", response_model=ServicesVMsStatusResponse)
@@ -301,25 +279,19 @@ async def get_vms_status(admin_check: bool = Depends(check_admin_permission)):
     Issue #665: Refactored to use data-driven helper functions.
     Issue #744: Requires admin authentication.
     """
-    try:
-        vm_definitions = _build_vm_definitions()
-        vms = _build_vm_status_list(vm_definitions)
+    vms = await _registry_vms()
+    online_count = sum(1 for vm in vms if vm.status == "online")
+    total_count = len(vms)
+    overall = "healthy" if online_count == total_count else "degraded"
 
-        online_count = sum(1 for vm in vms if vm.status == "online")
-        total_count = len(vms)
-
-        return {
-            "vms": vms,
-            "total_count": total_count,
-            "online_count": online_count,
-            "offline_count": total_count - online_count,
-            "overall_status": "healthy" if online_count == total_count else "degraded",
-            "last_updated": datetime.now(tz=timezone.utc),
-        }
-
-    except Exception as e:
-        logger.error("Failed to get VM status: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to get VM status")
+    return {
+        "vms": vms,
+        "total_count": total_count,
+        "online_count": online_count,
+        "offline_count": total_count - online_count,
+        "overall_status": overall if vms else "unknown",
+        "last_updated": datetime.now(tz=timezone.utc),
+    }
 
 
 @router.get("/version", response_model=SystemInfo)

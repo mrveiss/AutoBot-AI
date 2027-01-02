@@ -966,12 +966,6 @@ class SystemValidationBenchmarkResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SequentialThinkingMCPToolsResponse(BaseModel):
-    """Response for GET /mcp/tools — list of MCP tools (each has name/description/input_schema)."""
-
-    model_config = {"extra": "allow"}
-
-
 class SequentialThinkingResponse(BaseModel):
     """Response for POST /mcp/sequential_thinking."""
 
@@ -2233,7 +2227,7 @@ class WorkflowRequest(BaseModel):
     goal: str
     strategy: str | None = None
     context: dict | None = None
-    max_parallel_tasks: int | None = 5
+    max_parallel_tasks: int | None = Field(default=None, ge=1)  # this run's own (#24510)
 
 
 class AgentRecommendationRequest(BaseModel):

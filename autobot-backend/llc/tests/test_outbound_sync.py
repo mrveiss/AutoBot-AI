@@ -4,11 +4,14 @@
 # Author: mrveiss
 """Unit tests for LLC outbound PM sync (GH#8257)."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.eventually import eventually
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from llc.sync.outbound_sync import (
     _DEFAULT_STATUS_MAP,
     LLCOutboundSyncService,
@@ -390,3 +393,65 @@ async def test_dispatch_jira_transitioned_uses_numeric_transition_id():
             "update_issue_status",
             {"issue_key": "PROJ-10", "transition_id": "21"},
         )
+
+
+@pytest.mark.asyncio
+async def test_the_subscriber_hands_on_published_messages_only():
+    """The subscription's confirmation is not a work item event."""
+    pubsub = QueuePubSub()
+    redis = MagicMock()
+    redis.pubsub = MagicMock(return_value=pubsub)
+    service = LLCOutboundSyncService()
+    service._handle_message = AsyncMock()
+
+    with patch("llc.sync.outbound_sync.get_async_redis_client", AsyncMock(return_value=redis)):
+        running = asyncio.create_task(service._run())
+        try:
+            await eventually(lambda: pubsub.channels, watch=running)
+            pubsub.put(b"{}", b"llc:work_item:created", kind="pmessage")
+            await eventually(lambda: service._handle_message.await_count == 1, watch=running)
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    assert service._handle_message.await_args.args[0]["type"] == "pmessage"
+
+
+@pytest.mark.asyncio
+async def test_a_lost_subscription_is_followed_by_a_new_one():
+    """The leader goes on holding its lease, so its subscriber must not end."""
+    lost, renewed = QueuePubSub(), QueuePubSub()
+    lost.fail(ConnectionError("connection lost"))
+    redis = MagicMock()
+    redis.pubsub = MagicMock(side_effect=[lost, renewed])
+    service = LLCOutboundSyncService()
+    service._handle_message = AsyncMock()
+
+    with (
+        patch("llc.sync.outbound_sync._LEADER_POLL_S", 0.01),
+        patch("llc.sync.outbound_sync.get_async_redis_client", AsyncMock(side_effect=[None, redis, redis])),
+    ):
+        running = asyncio.create_task(service._run())
+        try:
+            await eventually(lambda: renewed.channels, watch=running)
+            renewed.put(b"{}", b"llc:work_item:created", kind="pmessage")
+            await eventually(lambda: service._handle_message.await_count == 1, watch=running)
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    assert not lost.subscribed, "the lost subscription is closed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", [str, str.encode], ids=["text", "bytes"])
+async def test_the_event_is_read_from_the_channel_name(wire):
+    """The client gives text with ``decode_responses``, which is the default, and bytes without."""
+    service = LLCOutboundSyncService()
+    service._is_leader = True
+    service._sync = AsyncMock()
+    body = json.dumps({"company_id": "c1", "work_item_id": "w1"})
+
+    await service._handle_message({"type": "pmessage", "channel": wire("llc:work_item:created"), "data": wire(body)})
+
+    service._sync.assert_awaited_once_with("c1", "w1", "created", json.loads(body))

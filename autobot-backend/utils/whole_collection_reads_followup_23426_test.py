@@ -54,7 +54,7 @@ def _metas(n):
 
 def _count(col, monkeypatch):
     monkeypatch.setattr(analytics_code, "METADATA_PAGE_SIZE", PAGE)
-    monkeypatch.setattr("api.codebase_analytics.storage.get_code_collection", lambda: col)
+    monkeypatch.setattr("api.codebase_analytics.storage.get_code_collection", lambda *_: col)
     return analytics_code._security_issue_count("src")
 
 
@@ -84,7 +84,7 @@ async def test_problem_metadatas_multi_page_equals_unpaged_and_keeps_where(monke
     monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", PAGE)
     col = _Collection(_metas(10), is_async=True)
     assert await source_problem_metadatas(col, "src") == _metas(10)
-    want = problem_query.problem_where("src", None, None)
+    want = problem_query.problem_where("src")
     assert [c["where"] for c in col.calls] == [want] * 3
 
 

@@ -30,6 +30,7 @@ def data_dir(tmp_path, monkeypatch):
     (data / "reports" / "linked").symlink_to(data / "code-sources" / "source-a")
     monkeypatch.setattr(path_validator, "project_root", lambda: tmp_path)
     monkeypatch.setattr(data_storage, "DATA_DIR", data)
+    monkeypatch.setattr(data_storage, "legacy_conversation_transcripts_dir", lambda: data / "transcripts")
     return data
 
 
@@ -80,7 +81,22 @@ def test_the_checkout_folder_answers_like_a_missing_one(admin, data_dir):
     assert admin.get("/data-storage/category/no-such-folder").status_code == 404
 
 
-def test_listing_the_data_folder_itself_leaves_the_checkout_folder_out(data_dir):
-    names = [entry["name"] for entry in data_storage._category_entries(data_dir, 100)]
+def test_listing_the_data_folder_itself_leaves_the_checkout_folder_out(admin, data_dir):
+    response = admin.get("/data-storage/category/%2E")
 
-    assert names == ["reports"]
+    assert response.status_code == 200
+    assert [entry["name"] for entry in response.json()["files"]] == ["reports"]
+
+
+@pytest.mark.parametrize("route", [route for route in READS if "/category/" not in route])
+def test_admin_read_is_answered(admin, data_dir, route):
+    assert admin.get(route).status_code == 200
+
+
+def test_a_link_to_nothing_does_not_break_the_listing(admin, data_dir):
+    (data_dir / "reports" / "dangling").symlink_to(data_dir / "reports" / "gone")
+
+    response = admin.get("/data-storage/category/reports")
+
+    assert response.status_code == 200
+    assert [entry["name"] for entry in response.json()["files"]] == ["one.txt"]

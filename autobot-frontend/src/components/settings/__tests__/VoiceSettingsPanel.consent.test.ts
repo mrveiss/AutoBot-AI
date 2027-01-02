@@ -3,13 +3,16 @@
 /**
  * VoiceSettingsPanel, #23316: a voice is created only with the speaker's consent attested, the
  * attestation reaches `createVoice`, and a custom voice without a consent record says so.
+ * #24385: adding, deleting and the consent mark are shown to an administrator only.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { useUserStore, type UserProfile } from '@/stores/useUserStore'
 import type { VoiceProfile } from '@/composables/useVoiceProfiles'
 
 const createVoice = vi.fn(async () => true)
@@ -37,6 +40,15 @@ vi.mock('@/composables/micCapture', () => ({
   openMicStream: vi.fn(),
   setMicAudioProcessing: vi.fn(),
 }))
+
+function signIn(role: string) {
+  useUserStore().currentUser = { id: 'u1', username: 'u1', role } as UserProfile
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  signIn('admin')
+})
 
 async function mountPanel() {
   const { default: VoiceSettingsPanel } = await import('../VoiceSettingsPanel.vue')
@@ -73,6 +85,15 @@ describe('VoiceSettingsPanel consent (#23316)', () => {
     expect(submit(wrapper).attributes('disabled')).toBeDefined()
   })
 
+  it('hands the chosen recording and the attestation to "try this voice" (#23397)', async () => {
+    const wrapper = await openFilledDialog()
+    await wrapper.find('fieldset input[type="checkbox"]').setValue(true)
+
+    const tryOut = wrapper.findComponent({ name: 'VoiceCloneTryOut' })
+    expect(tryOut.props()).toMatchObject({ filename: 'sample.wav', consent: { self: true } })
+    expect(tryOut.props('audio')).toBeInstanceOf(File)
+  })
+
   it('sends a self attestation when the voice is the creator\'s own', async () => {
     const wrapper = await openFilledDialog()
     await wrapper.find('fieldset input[type="checkbox"]').setValue(true)
@@ -106,6 +127,28 @@ describe('VoiceSettingsPanel consent (#23316)', () => {
       .filter((item) => item.text().includes(en.voice.consent.notRecorded))
       .map((item) => item.find('.voice-name').text())
     expect(marked).toEqual(['Old clone'])
+  })
+})
+
+describe('VoiceSettingsPanel for each kind of user (#24385)', () => {
+  beforeEach(() => {
+    voices.value = [{ id: 'old', name: 'Old clone', builtin: false, consent: null }]
+  })
+
+  it.each(['admin', 'superadmin'])('offers an %s to add and delete voices', async (role) => {
+    signIn(role)
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.add-voice-btn').exists()).toBe(true)
+    expect(wrapper.find('.delete-btn').exists()).toBe(true)
+  })
+
+  it.each(['user', 'editor'])('offers an %s the voice to choose, and nothing to add or delete', async (role) => {
+    signIn(role)
+    const wrapper = await mountPanel()
+    expect(wrapper.text()).toContain('Old clone')
+    expect(wrapper.find('.add-voice-btn').exists()).toBe(false)
+    expect(wrapper.find('.delete-btn').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(en.voice.consent.notRecorded)
   })
 })
 

@@ -58,8 +58,7 @@
   "fc3fe9f3"
  ],
  "autobot-frontend/src/components/analytics/AddSourceModal.vue": [
-  "62faf5af",
-  "95750f7b"
+  "62faf5af"
  ],
  "autobot-frontend/src/components/analytics/AgentCostPanel.vue": [
   "95f264ee"
@@ -268,8 +267,7 @@
   "e99a4961"
  ],
  "autobot-frontend/src/components/chat/ChatInterface.vue": [
-  "0486524d",
-  "bc15f868"
+  "0486524d"
  ],
  "autobot-frontend/src/components/chat/DeleteConversationDialog.vue": [
   "040192b7",
@@ -459,14 +457,6 @@
   "c7997e24",
   "e15d156d",
   "ff48445e"
- ],
- "autobot-frontend/src/components/knowledge/connectors/ConnectorHistoryPanel.vue": [
-  "3b2fb91c",
-  "4dcc6993",
-  "61888893",
-  "6f7507e0",
-  "8fbdb817",
-  "ab9a13f3"
  ],
  "autobot-frontend/src/components/knowledge/web-research/CrawlTab.vue": [
   "dcd8b8ad"

@@ -64,8 +64,8 @@ async def execute_legacy_transcript_delete(approval: "Approval", session: "Async
 
 
 def register_disposal_action() -> None:
-    """Idempotent: re-registering replaces the same key with an equal handler."""
-    register_post_approval_action(ACTION, execute_legacy_transcript_delete, proposed_by=PROPOSED_BY)
+    """Idempotent. Server-only: the session is the proposer's to name, never a caller's (#17161)."""
+    register_post_approval_action(ACTION, execute_legacy_transcript_delete, proposed_by=PROPOSED_BY, server_only=True)
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_legacy_transcript_delete", "register_disposal_action"]

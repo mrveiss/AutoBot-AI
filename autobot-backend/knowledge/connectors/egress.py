@@ -20,6 +20,8 @@ from __future__ import annotations
 import logging
 from urllib.parse import unquote, urlparse
 
+from knowledge.connectors.listing import listing_cut_short
+
 
 def instance_host_egress() -> bool:
     """Egress policy for an **operator-configured instance host** (#13625, Rule 8).
@@ -91,7 +93,7 @@ def _link_is_under_base(link: str, base: str) -> bool:
     return link.startswith(base.rstrip("/") + "/") and got.path.startswith(want.path.rstrip("/") + "/")
 
 
-def next_link_on_base(link: object, base: str, logger: logging.Logger) -> str | None:
+def next_link_on_base(link: object, base: str, logger: logging.Logger, of: str = "the listing") -> str | None:
     """A server-supplied next-page URL, only if it stays under *base* (#17576).
 
     Such a link is requested with the connector's credentials, and the egress
@@ -110,5 +112,7 @@ def next_link_on_base(link: object, base: str, logger: logging.Logger) -> str | 
         host = urlparse(link).hostname if isinstance(link, str) else None
     except ValueError:
         host = None
-    logger.warning("Refusing a next-page link outside the configured API base (host: %s); paging stopped", host)
+    listing_cut_short(
+        logger, "%s: a next-page link outside the configured API base was refused (host: %s)" % (of, host)
+    )
     return None

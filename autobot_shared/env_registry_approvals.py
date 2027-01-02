@@ -235,3 +235,18 @@ register_env_var(
         component="approvals",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUTORESEARCH_APPROVAL_WAIT_SECONDS",
+        type=float,
+        default=60.0,
+        range=(1, None),
+        description=(
+            "Seconds an autoresearch run waits for an administrator to decide on a significant improvement "
+            "before it goes on without a yes. The request expires with the wait, so a later decision is refused "
+            "(services/autoresearch/approval_gate.py, #13421)."
+        ),
+        component="approvals",
+    )
+)

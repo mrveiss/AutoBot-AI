@@ -4,7 +4,10 @@
 # Author: mrveiss
 """next_cron_run runs on the engine the shared validator checks (#18449)."""
 
+import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -157,9 +160,32 @@ async def test_a_value_error_from_the_workflow_launch_is_not_a_schedule_error(mo
     async def _no_sleep(_delay):
         return None
 
-    monkeypatch.setattr(svc, "_load_trigger", _load)
+    monkeypatch.setattr(svc, "_read_trigger", _load)
     monkeypatch.setattr(svc, "_launch_workflow", _launch)
     monkeypatch.setattr(trigger_service.asyncio, "sleep", _no_sleep)
     await asyncio.wait_for(svc._cron_loop(tdef), timeout=5)
     assert calls["n"] == 2  # survived the ValueError and fired again
     assert svc.invalid_schedules() == {}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_of_the_trigger_does_not_end_its_cron_loop(monkeypatch):
+    svc = TriggerService()
+    tdef = _cron_def("read-fails", "*/5 * * * *")
+    reads = iter([ConnectionError("Redis is away"), json.dumps(tdef.to_dict())])
+
+    def _get(_key):
+        stored = next(reads)
+        if isinstance(stored, Exception):
+            raise stored
+        return stored
+
+    async def _no_sleep(_delay):
+        return None
+
+    launch = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(trigger_service, "get_redis_client", lambda database: SimpleNamespace(get=_get))
+    monkeypatch.setattr(svc, "_launch_workflow", launch)
+    monkeypatch.setattr(trigger_service.asyncio, "sleep", _no_sleep)
+    await asyncio.wait_for(svc._cron_loop(tdef), timeout=5)
+    assert launch.await_count == 1

@@ -227,6 +227,18 @@ async def test_apply_role_config_runs_the_playbook_and_counts_the_nodes(monkeypa
     )
 
 
+@pytest.mark.asyncio
+async def test_a_failed_apply_is_not_reported_as_complete(monkeypatch):
+    executor = SimpleNamespace(execute_playbook=AsyncMock(return_value={"success": False, "output": "fatal"}))
+    monkeypatch.setattr("services.playbook_executor.get_playbook_executor", lambda: executor)
+    monkeypatch.setattr(role_settings, "_resolve_limit", AsyncMock(return_value=(["n1"], 1)))
+
+    result = await role_settings.apply_role_config(object(), "playbooks/x.yml", ["t"], {}, ["n1"])
+
+    assert (result["success"], result["node_count"], result["output"]) == (False, 1, "fatal")
+    assert "complete" not in result["message"]
+
+
 def _node(node_id: str, roles=(), detected=()) -> SimpleNamespace:
     return SimpleNamespace(node_id=node_id, roles=list(roles), detected_roles=list(detected))
 
@@ -250,3 +262,14 @@ async def test_the_count_is_the_nodes_the_role_gate_selects_declared_or_detected
     assert await role_settings._resolve_limit(FakeAsyncSession(default_result=nodes), None) == (None, 3), "no gate"
     picked = FakeAsyncSession(default_result=nodes[1:])
     assert await role_settings._resolve_limit(picked, ["b", "c"], _TTS) == (["b", "c"], 1), "the limit stays whole"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("picked", [["c"], None])
+async def test_a_run_that_would_change_no_node_is_refused(picked):
+    db = FakeAsyncSession(default_result=[_node("c", ["llm"])])
+
+    with pytest.raises(role_settings.HTTPException) as caught:
+        await role_settings._resolve_limit(db, picked, _TTS)
+
+    assert caught.value.status_code == 404 and "nothing was applied" in caught.value.detail

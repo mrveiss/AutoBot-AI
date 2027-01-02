@@ -21,6 +21,8 @@ The Knowledge Graph feature provides relationship mapping between knowledge entr
 │  └──────┬───────┘    └──────┬───────┘    └──────┬───────┘       │
 │         │                   │                   │               │
 │  KnowledgeGraph.vue   memory.py           AutoBotMemoryGraph    │
+│                       knowledge_graph_     Extraction pipeline   │
+│                       routes.py                                  │
 │                       graph_rag.py        Redis (relationships)  │
 │                       entity_extraction   ChromaDB (vectors)     │
 │                                                                  │
@@ -125,19 +127,30 @@ Full REST API for memory graph operations:
 
 Interactive graph visualization with:
 
-- **SVG-Based Rendering**: Smooth, scalable graphics
+- **Rendering**: Cytoscape.js in 2D, with a 3D force-graph mode
 - **Layout Options**: Force-directed and grid layouts
 - **Interactive Features**: Click, hover, pan, zoom
 - **Entity Details**: View observations and metadata
 - **Create Entities**: Add new entities directly from UI
-- **Search & Filter**: Find entities by name or type
+- **Search & Filter**: Find entities by name, type or observation text; filter by type
 - **Relationship Edges**: Visualize connections with labels
+- **Live Updates**: The open graph follows knowledge changes
 
 **Access:** Navigate to `/knowledge/graph` in the frontend.
 
+The page draws facts, memory entities, and the entities and relationships the extraction pipeline stored
+(`/api/knowledge-graph/entities` and `/entities/{entity_id}/relationships`, at most 100 entities, said on the
+page when more exist). A node is selected on the canvas or from the **Select entity** list; its relationships
+are listed, and for an extracted entity the summaries of its source can be drilled into
+(`/documents/{document_id}/overview`, `/summaries/{summary_id}/drill-down`).
+
 ## Entity Types
 
-The system supports the following entity types:
+The graph page also draws `fact` and `category` nodes from the knowledge base, and the extraction
+pipeline's own types: `person`, `organization`, `concept`, `technology`, `location`, `event`,
+`document` and `user`.
+
+The memory graph supports the following entity types:
 
 | Type | Description |
 |------|-------------|
@@ -253,7 +266,7 @@ Potential future improvements:
 
 - [ ] Neo4j/ArangoDB integration for larger graphs
 - [ ] Graph query language (Cypher/AQL) support
-- [ ] Real-time graph updates via WebSocket
+- [x] Real-time graph updates via WebSocket
 - [ ] Export/import functionality
 - [ ] Graph analytics and metrics
 - [ ] Automated relationship suggestion
@@ -261,6 +274,9 @@ Potential future improvements:
 ## Troubleshooting
 
 ### Graph Not Loading
+
+The page reads three stores (knowledge base, memory entities, extracted entities) and names any it
+could not read.
 
 1. Check backend is running: `curl https://localhost:8443/api/memory/health`
 2. Verify Redis connection: `redis-cli -h <database-ip> ping`

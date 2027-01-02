@@ -9,6 +9,16 @@ new object, and a test module that bound the old class at import time then fails
 ``isinstance`` against the new one. Undoing the env var that drove the reload does not
 undo the reload, so a later test in the same worker sees whatever the reload produced.
 ``reloaded`` snapshots the module namespace and puts it back on exit.
+
+The caller must keep two orderings, or the reload survives teardown (#19928):
+
+1. Import the module BEFORE setting the environment override. The snapshot is what
+   gets restored, so a first import made under the override keeps the overridden
+   value for the rest of the worker.
+2. Undo patches on the reloaded module BEFORE the ``with`` block exits, for example
+   with a ``monkeypatch.context()`` opened inside it. A later undo writes the
+   reload's objects back over the restored originals. A fixture that requests
+   ``monkeypatch`` before the fixture holding ``reloaded`` undoes too late.
 """
 
 import importlib

@@ -367,6 +367,7 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("knowledge/backends/async_memory_adapter.py", "upsert"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "delete_collection"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "upsert"): _BACKEND_ADAPTER,
+    ("knowledge/code_generations.py", "upsert"): _NOT_RAG,  # RunRecords: how a code analysis run ended
     (
         "knowledge/fact_delete.py",
         "delete_fact_vector",
@@ -381,8 +382,8 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("services/knowledge/code_indexer.py", "_upsert_node"): _NOT_RAG,
     ("services/knowledge/code_indexer.py", "_write_provenance"): _NOT_RAG,
     ("services/knowledge/cognition_seeder.py", "_upsert_chunk"): _NOT_RAG,
+    ("services/knowledge/doc_index_batches.py", "_upsert_rows"): "doc_index_orphans.reindex_file (registered)",
     ("services/knowledge/doc_index_orphans.py", "drop_collection"): _ENTRY,
-    ("services/knowledge/doc_indexer.py", "_embed_and_upsert"): "doc_index_orphans.reindex_file (registered)",
     (
         "services/knowledge/doc_indexer.py",
         "_handle_dim_mismatch",

@@ -43,10 +43,12 @@ from autobot_shared.slm_credential_actions import (
     INTERNAL_KEY_REALIGN,
     SLM_SECRET_MIGRATE,
     SLM_SECRET_REMOTE_COPY_REMOVE,
+    SLM_SSO_CONFIG_RESEAL,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
     is_split_without_tls,
+    is_sso_reseal_subject,
 )
 from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalType
 from services.approval_gate_service import ApprovalGateService
@@ -69,6 +71,7 @@ from services.slm_internal_key_realign_action import register_internal_key_reali
 from services.slm_remote_copy_action import register_remote_copy_remove_action
 from services.slm_secret_migrate_action import register_secret_migrate_action
 from services.slm_ssh_password_action import register_ssh_password_action
+from services.slm_sso_reseal_action import register_sso_config_reseal_action
 
 logger = get_logger(__name__)
 
@@ -90,6 +93,7 @@ register_ssh_password_action()
 register_internal_key_realign_action()
 register_secret_migrate_action()
 register_remote_copy_remove_action()
+register_sso_config_reseal_action()
 
 
 async def _open_approval(service: ApprovalGateService, action: SlmApprovalAction, node_id: str) -> Approval | None:
@@ -184,6 +188,8 @@ async def propose_credential_change(
     action = ACTIONS[body.action]
     if action is SSH_PASSWORD_DELETE and is_split_without_tls():
         raise HTTPException(status.HTTP_409_CONFLICT, SPLIT_DEPLOYMENT_MESSAGE)
+    if action is SLM_SSO_CONFIG_RESEAL and not is_sso_reseal_subject(body.node_id):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "a re-seal proposal names the SSO provider subject")
     service = ApprovalGateService(session)
     if existing := await _open_approval(service, action, body.node_id):
         return CredentialProposalResponse(approval_id=str(existing.id), status=existing.status, created=False)
@@ -193,7 +199,7 @@ async def propose_credential_change(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED)  # no row, so no proposal
     try:
         approval = await _create_proposal(service, action, body, approval_id, proposer)
-    except IntegrityError:  # uq_approvals_pending_{ssh_password_deletion,key_realign}: a concurrent request won
+    except IntegrityError:  # one pending per node or key set (models.approval): a concurrent request won
         await session.rollback()
         winner = await _open_approval(service, action, body.node_id)
         if winner is None:

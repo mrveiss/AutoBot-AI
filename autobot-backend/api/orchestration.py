@@ -2,15 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-Enhanced Orchestration API
+"""Enhanced Orchestration API: multi-agent orchestration endpoints with improved coordination and strategies."""
 
-Advanced multi-agent orchestration endpoints with improved coordination and strategies.
-"""
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from api.goal_permission import admit_goal
 from api.schemas_common import DataResponse
 from api.schemas_workflows import (
     AgentRecommendationRequest,
@@ -46,11 +43,7 @@ logger = get_logger(__name__)
 
 
 def _with_identity(context: dict | None, current_user: dict) -> dict:
-    """Return *context* with the caller's VERIFIED tenant/user identity (#11015, #16692).
-
-    Reuses the canonical ``extract_user_context_from_request`` for user/org resolution. The body's own
-    ``tenant_id`` / ``user_id`` are client claims: the verified value replaces them, and none is dropped.
-    """
+    """*context* with the caller's verified tenant and user ids replacing the body's own (#11015, #16692)."""
     from knowledge.search_filters import extract_user_context_from_request  # noqa: PLC0415
 
     ctx = dict(context or {})
@@ -122,6 +115,7 @@ def _build_single_task_response(result: dict) -> JSONResponse:
 )
 async def execute_workflow(
     request: WorkflowRequest,
+    http_request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -136,6 +130,8 @@ async def execute_workflow(
     Issue #744: Requires authenticated user.
     Issue #620: Refactored to extract _build_multi_task_response and _build_single_task_response.
     """
+    if denied := admit_goal(http_request.app, current_user, request):  # #24482
+        return denied
     if not _ORCHESTRATOR_AVAILABLE:
         raise HTTPException(
             status_code=503,
@@ -144,12 +140,11 @@ async def execute_workflow(
     try:
         logger.info("Executing workflow for goal: %s", request.goal)
 
-        # Update max parallel tasks if specified
-        if request.max_parallel_tasks:
-            orchestrator.config.max_parallel_tasks = request.max_parallel_tasks
-
-        # Create and execute workflow
-        result = await create_and_execute_workflow(request.goal, _with_identity(request.context, current_user))
+        # #24510: the request's limit is this run's own, never above the configured one
+        context, asked = _with_identity(request.context, current_user), request.max_parallel_tasks
+        result = await create_and_execute_workflow(request.goal, context, asked)
+        configured = orchestrator.config.max_parallel_tasks
+        result["max_parallel_tasks"] = min(asked or configured, configured)
 
         # Check if workflow has multiple tasks (Issue #620: uses helpers)
         has_multiple_tasks = len(result.get("results", {})) > 1
@@ -172,6 +167,7 @@ async def execute_workflow(
 )
 async def create_workflow_plan(
     request: WorkflowRequest,
+    http_request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -181,6 +177,8 @@ async def create_workflow_plan(
 
     Issue #744: Requires authenticated user.
     """
+    if denied := admit_goal(http_request.app, current_user, request):  # #24482
+        return denied
     if not _ORCHESTRATOR_AVAILABLE:
         raise HTTPException(status_code=503, detail="Orchestrator module not available")
     try:

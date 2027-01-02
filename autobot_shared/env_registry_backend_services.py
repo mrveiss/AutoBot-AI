@@ -405,6 +405,48 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description=(
+            "How long a prompt reload waits for the other backend workers to confirm they reloaded, "
+            "and how long a lost reload listener waits before it subscribes again (prompt_reload.py, "
+            "#24380). A worker that does not answer in time makes the reload answer as a failure. "
+            "Must be positive and finite."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NL_SEARCH_EXPLAIN_LIMIT",
+        type=int,
+        default=3,
+        description=(
+            "How many results of one plain-language code search are sent to the language model when the "
+            "request asks for explanations (api/nl_code_explainer.py, #24381). The others say they were "
+            "not explained."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NL_SEARCH_EXPLAIN_BUDGET_SECONDS",
+        type=float,
+        default=20.0,
+        description=(
+            "Time for all the explanations of one plain-language code search together; the results come "
+            "back when it is used up (api/nl_code_explainer.py, #24381). Must be positive and finite."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_UPLOAD_DIR",
         type=str,
         default="",
@@ -417,3 +459,113 @@ from autobot_shared import env_registry_chat_attachments  # noqa: E402,F401 -- r
 from autobot_shared import env_registry_rate_limit  # noqa: E402,F401 -- registers #18087 vars; see its docstring
 from autobot_shared import env_registry_sqlite  # noqa: E402,F401 -- registers #22328 SQLite vars
 from autobot_shared import env_registry_vnc  # noqa: E402,F401 -- registers #22144 VNC vars; see its docstring
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BACKUP_SCHEDULE_HOUR",
+        type=int,
+        default=2,
+        description="Hour of the day (0-23) of the daily backup.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_APPROVAL_GATE",
+        type=bool,
+        default=True,
+        description="Gate tool calls of a chat by the session role.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DESKTOP_EVENTS_CHANNEL",
+        type=str,
+        default="autobot:desktop:events",
+        description="Redis channel of desktop streaming events.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_CREATE_ALL",
+        type=bool,
+        default=False,
+        description="Create the database schema from the models at startup.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DATABASE_URL",
+        type=str,
+        default="",
+        description="Database URL of this component. Blank: built from the parts.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FLEET_REGISTRY_TTL",
+        type=int,
+        default=60,
+        description="Seconds the fleet registry lookup is cached.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TAKEOVER_PENDING_TTL_SECONDS",
+        type=int,
+        default=1800,
+        description="Seconds a pending takeover request is kept.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VENV_RECONCILE_ALLOW_UNVERIFIED_REMOVAL",
+        type=bool,
+        default=False,
+        description="Let the venv reconcile remove a package whose origin cannot be verified.",
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHECK_RUNS_RETRY_DELAY",
+        type=float,
+        default=2.0,
+        description="Seconds before a short check-run listing is read again.",
+        component="tooling",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_API_TOKEN",
+        type=str,
+        default="",
+        description="Token the Python SDK client sends.",
+        component="sdk",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BASE_URL",
+        type=str,
+        default="",
+        description="Backend URL of the Python SDK client. Blank: built from the host and port settings.",
+        component="sdk",
+    )
+)

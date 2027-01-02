@@ -48,6 +48,8 @@ class NPUCapabilities(BaseModel):
     device_type: str = Field(default="unknown", alias="deviceType")
     npu_available: bool | None = Field(default=None, alias="npuAvailable")
     utilization: float | None = None
+    # Empty: the worker takes no task. None: it sends no list, so this is not known (#24465).
+    task_types: List[str] | None = Field(default=None, alias="taskTypes")
 
     model_config = {"populate_by_name": True}
 

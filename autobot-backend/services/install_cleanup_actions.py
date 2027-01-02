@@ -246,9 +246,14 @@ def other_installation(approval: "Approval") -> bool:
     return (approval.context or {}).get("node") != node_identity()
 
 
+async def _review_env_copies(approval: "Approval", session: "AsyncSession") -> bool:
+    """The four-eyes check, run before the decision commits (so a refusal leaves it pending) and again at execution."""
+    return await is_self_approval(approval, session, what="the .env.*~ cleanup")
+
+
 async def execute_env_copies_cleanup(approval: "Approval", session: "AsyncSession") -> None:
     """Remove all but the newest ``.env.*~`` copy once a human approved it: four eyes, re-plan, audit first."""
-    own = await is_self_approval(approval, session, what="the .env.*~ cleanup")
+    own = await _review_env_copies(approval, session)
     if other_installation(approval):
         await _stop_without_removal(approval, session, "the approval was raised for another installation", own)
     root = install_root()
@@ -266,9 +271,14 @@ async def execute_env_copies_cleanup(approval: "Approval", session: "AsyncSessio
 
 
 def register_install_cleanup_actions() -> None:
-    """Idempotent: re-registering replaces the same key with an equal handler."""
+    """Idempotent. Admin-only: the copies hold stored credentials (#20046). The four-eyes rule applies too."""
     register_post_approval_action(
-        ENV_COPIES_ACTION, execute_env_copies_cleanup, proposed_by=PROPOSED_BY, server_only=True
+        ENV_COPIES_ACTION,
+        execute_env_copies_cleanup,
+        proposed_by=PROPOSED_BY,
+        server_only=True,
+        admin_only=True,
+        review=_review_env_copies,
     )
 
 

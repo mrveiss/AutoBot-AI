@@ -48,22 +48,11 @@
           tags: [tts, packages, deps]
       tags: ['tts', 'packages', 'deps']
 
-    # #19930: the manifest lists torch bare, and a bare name takes whatever the index holds newest. The version is
-    # therefore read from constraints/shared.txt, on the controller by the same anchor manifest_requirements.yml uses;
-    # torch only, not the torchvision it is paired with there: the worker imports no torchvision.
-    - name: "TTS Worker | Read the pinned torch from constraints/shared.txt (#19930)"
-      ansible.builtin.set_fact:
-        _tts_torch_pin: >-
-          {{ lookup('file', role_path ~ '/../../../../constraints/shared.txt')
-             | regex_search('^torch==[0-9][0-9.]*', multiline=True) | default('', true) }}
-      tags: ['tts', 'packages', 'deps']
-
-    - name: "TTS Worker | The torch version must be pinned (#19930)"
-      ansible.builtin.assert:
-        that: _tts_torch_pin.startswith('torch==')
-        fail_msg: >-
-          constraints/shared.txt holds no `torch==<version>` line, so the worker's torch would be
-          whatever the index holds newest.
+    - name: "TTS Worker | Read the pinned torch, and the one the venv holds (#19930, #24399)"
+      ansible.builtin.include_tasks:
+        file: torch_versions.yml
+        apply:
+          tags: [tts, packages, deps]
       tags: ['tts', 'packages', 'deps']
 
     # #13766: a node with a usable NVIDIA card gets the CUDA build, every other node the CPU build. The detection and
@@ -85,19 +74,6 @@
 
     # #19930: a build that already fits is left alone, so a run that changes nothing downloads nothing. On a card it
     # fits when it carries the CUDA label of the index (any, for an index that names none).
-    - name: "TTS Worker | Read the torch build the venv holds before installing (#19930)"
-      ansible.builtin.command:
-        argv:
-          - "{{ tts_install_dir }}/venv/bin/python"
-          - -c
-          - import importlib.metadata as m; print(m.version('torch'))
-      register: _tts_torch_before
-      changed_when: false
-      failed_when: false
-      become_user: "{{ tts_user }}"
-      when: not ansible_check_mode
-      tags: ['tts', 'packages', 'deps']
-
     - name: "TTS Worker | Decide whether the installed torch already fits (#19930)"
       ansible.builtin.set_fact:
         _tts_torch_fits: >-

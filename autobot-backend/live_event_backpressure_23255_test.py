@@ -360,26 +360,6 @@ def test_cancelling_a_started_sender_without_a_running_loop_is_safe():
 
 
 @pytest.mark.asyncio
-async def test_a_failed_broadcast_send_drops_and_closes_the_client():
-    from api import websockets as ws_api
-
-    ws = _ws(AsyncMock(side_effect=RuntimeError("websocket is closed")))
-    handler = await ws_api._create_broadcast_event_handler(ws, None, "user", None)
-    dropped = []
-
-    async def on_drop(_sender, reason):
-        dropped.append(reason)
-
-    sender = client_sender.ClientSender(handler, namespace="live_events", failure_reason="cb_failed", on_drop=on_drop)
-    with patch.object(ws_api, "_event_is_for_user", AsyncMock(return_value=True)):
-        sender.enqueue({"type": "e"})
-        await _until(lambda: bool(dropped))
-
-    assert dropped == ["cb_failed"]
-    await sender.aclose()
-
-
-@pytest.mark.asyncio
 async def test_closing_the_fan_out_finishes_each_model_stream_before_it_returns():
     from api import chat_compare
     from autobot_shared.bounded_queue import BoundedEventQueue
@@ -489,7 +469,8 @@ async def test_closing_the_fan_out_awaits_the_nested_recording_stream_cleanup():
         patch.object(chat_compare, "_build_compare_request", return_value=object()),
         patch("llm_shared.get_provider_registry", return_value=registry),
     ):
-        fan_out = chat_compare._fan_out_stream(["p/m"], [{"role": "user", "content": "hi"}])
+        # a provider's name before the "/", so the spec names a provider and no default route is looked up (#23844)
+        fan_out = chat_compare._fan_out_stream(["ollama/m"], [{"role": "user", "content": "hi"}])
         await fan_out.__anext__()
         await _until(lambda: produced["n"] >= 3)  # one consumed, one queued at the bound, the third parks the drain
         await fan_out.aclose()

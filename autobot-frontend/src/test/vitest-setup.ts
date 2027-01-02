@@ -38,6 +38,14 @@ await import('vue-i18n')
 // code stays cached, which is the cost being removed.
 vi.resetModules()
 
+// #24405: speech output asks the server for its text limit before it speaks. No spec has a server, and one that
+// counts requests must not count that one. A spec about the limit mocks or unmocks this itself.
+vi.mock('@/composables/voiceTextLimit', () => ({
+  speechTextLimit: async () => null,
+  forgetSpeechTextLimit: () => undefined,
+  textRefused: () => undefined,
+}))
+
 // #18254: a wall clock that steps backwards (WSL2 time correction, under load)
 // makes Vue's event invoker drop clicks; see utils/monotonicClock.ts.
 installMonotonicDateNow()

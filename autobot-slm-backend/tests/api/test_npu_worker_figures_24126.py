@@ -110,7 +110,26 @@ def test_a_detected_worker_is_stored_as_detected_with_what_it_said(fleet):
         "deviceType": "intel-npu",
         "npuAvailable": True,
         "utilization": 50.0,
+        "taskTypes": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("sent", "shown"),
+    [
+        ({"task_types": ["embedding_generation"]}, ["embedding_generation"]),
+        ({"task_types": []}, []),
+        ({}, None),
+    ],
+    ids=["takes tasks", "takes none", "sends no list"],
+)
+def test_the_kinds_of_task_a_worker_lists_are_kept_and_no_list_stays_unknown(fleet, sent, shown):
+    client = fleet([_node("sparse")], {"sparse": {**_SPARSE, "npu_present": True, **sent}})
+
+    client.post("/npu/nodes/sparse/detect")
+
+    capabilities = client.get("/npu/nodes/sparse/status").json()["capabilities"]
+    assert (capabilities["taskTypes"], capabilities["npuAvailable"]) == (shown, True)
 
 
 @pytest.mark.parametrize("found", [True, False, None])

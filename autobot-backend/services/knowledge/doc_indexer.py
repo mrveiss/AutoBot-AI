@@ -20,14 +20,16 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Tuple
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_flag
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.kb_doc_set import in_doc_set
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from services.knowledge.index_cache_paths import doc_index_hashes
 
 if TYPE_CHECKING:
@@ -36,11 +38,13 @@ if TYPE_CHECKING:
 from autobot_shared.ssot_config import get_ollama_url
 from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults
-from knowledge.chunk_identity import carry_store_id, stamp_chunk_id
-from knowledge.platform_docs import PLATFORM_DOCS_GRANT, PLATFORM_DOCS_GRANT_VERSION
+from knowledge.chunk_identity import carry_store_id
+from knowledge.platform_docs import PLATFORM_DOCS_GRANT_VERSION
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
+from knowledge.source_file import entry_name
+from services.knowledge import doc_index_batches
 from services.knowledge import doc_index_store_guard as store_guard
-from services.knowledge.doc_index_orphans import chunk_base_id, drop_collection, reindex_file, resolve_collection
+from services.knowledge.doc_index_orphans import drop_collection, reindex_file, resolve_collection
 from services.knowledge.doc_markdown_chunks import (
     _chunk_markdown,
     _extract_tags,
@@ -222,13 +226,16 @@ def _load_hash_cache() -> Dict[str, str]:
 
 
 def _save_hash_cache(hashes: Dict[str, str]) -> None:
-    """Save file hashes to disk."""
-    try:
-        doc_index_hashes(HASH_CACHE_FILE).parent.mkdir(parents=True, exist_ok=True)
-        with open(doc_index_hashes(HASH_CACHE_FILE), "w", encoding="utf-8") as f:
-            json.dump(hashes, f, indent=2)
-    except Exception as e:
-        logger.warning("Could not save hash cache: %s", e)
+    """Save file hashes to disk, replacing the file in one step; raises OSError when it cannot."""
+    doc_index_hashes(HASH_CACHE_FILE).parent.mkdir(parents=True, exist_ok=True)
+    write_atomically(doc_index_hashes(HASH_CACHE_FILE), json.dumps(hashes, indent=2))
+
+
+def _rewrite_hash_cache() -> None:
+    """Save the hash file's own text again. Blocking; raises OSError when it can be neither read nor written."""
+    path = doc_index_hashes(HASH_CACHE_FILE)
+    with exclusive_file_lock(path):
+        write_atomically(path, path.read_text(encoding="utf-8", errors="replace") if path.exists() else "{}")
 
 
 def _normalize_path(file_path: str, root_dir: Path) -> Tuple[str, str]:
@@ -358,8 +365,6 @@ class DocIndexerService:
             return True
 
         try:
-            import asyncio
-
             from llama_index.embeddings.ollama import OllamaEmbedding
 
             from autobot_shared.runtime_data_paths import chromadb_data_dir
@@ -388,7 +393,10 @@ class DocIndexerService:
             # Embed model is created first so the collection guard can probe the
             # model's true dimension when it is not in _KNOWN_DIMS (#10420).
             self._embed_model = OllamaEmbedding(
-                model_name=embed_model_name, base_url=ollama_url, client_kwargs={"headers": store_guard.caller_tag()}
+                model_name=embed_model_name,
+                base_url=ollama_url,
+                embed_batch_size=doc_index_batches.BATCH_SIZE,  # one request per batch (#24626)
+                client_kwargs={"headers": store_guard.caller_tag()},
             )
 
             embed_dim = await asyncio.to_thread(
@@ -481,6 +489,7 @@ class DocIndexerService:
             embed_dim,
             AUTO_REINDEX_ON_DIM_MISMATCH_ENV,
         )
+        _rewrite_hash_cache()  # a run that cannot write it embeds nothing: raise before the rows are gone (#24613)
         self._client.delete_collection(self.COLLECTION_NAME)
         self._needs_reindex = True
 
@@ -528,14 +537,18 @@ class DocIndexerService:
         return self._create_collection(self.COLLECTION_NAME, model_name, embed_dim)
 
     def needs_indexing(self) -> bool:
-        """Check if collection is empty and needs initial indexing."""
+        """Whether the collection is empty, lacks a documentation file, or one is marked "" (#24433, #24613)."""
         if not self._initialized or not self._collection:
             return True
-        # Issue #10420: a dim-mismatch recreate wiped the index — force re-embed.
-        # getattr guard keeps __new__-built fixtures (which skip __init__) safe.
+        # #10420: a dim-mismatch recreate wiped the index (getattr: __new__-built fixtures skip __init__).
         if getattr(self, "_needs_reindex", False):
             return True
-        return store_guard.read_count(self._collection) == 0
+        files = _select_files(self._root_dir)
+        indexable = (self._collection, files, [], self._root_dir)
+        if store_guard.read_count(self._collection) == 0 or store_guard.with_unindexed(*indexable):
+            return True
+        cache = _load_hash_cache()  # only what is discovered: a deleted file's "" is nothing to do
+        return any(cache.get(_normalize_path(path, self._root_dir)[1]) == "" for path, _ in files)
 
     def _full_reindex_reason(self) -> str | None:
         """Why this run must re-embed everything (None: it need not); refuses on an unknown or moved store (#20886)."""
@@ -577,175 +590,19 @@ class DocIndexerService:
 
         return result
 
-    @staticmethod
-    def _is_oversized_error(exc: Exception) -> bool:
-        """Return True if *exc* indicates the embedding model rejected an oversized input.
-
-        Covers error messages from Ollama, OpenAI, and similar providers that surface
-        token/context-length violations as plain-text exceptions.
-        """
-        msg = str(exc).lower()
-        _OVERSIZED_KEYWORDS = (
-            "too large",
-            "too long",
-            "token",
-            "sequence length",
-            "context length",
-            "input length",
-            "max_length",
-            "exceeds",
-            "truncat",
-            "overflow",
-        )
-        return any(kw in msg for kw in _OVERSIZED_KEYWORDS)
-
     _embed_progress = store_guard.EmbedProgress()  # reset per index_all run (#20886)
     _store = ""  # where initialize() opened the vector store; set per instance (#20886)
     embedding_model_name: str | None = None  # set by initialize(); class default keeps __new__-built fixtures safe
 
-    def _embed_and_upsert(self, content: str, chunk_id: str, metadata: Dict[str, Any]) -> None:
-        """Embed *content* and upsert into ChromaDB. Raises on failure."""
-        embedding = self._embed_model.get_text_embedding(content)
-        self._collection.upsert(
-            ids=[chunk_id],
-            embeddings=[embedding],
-            documents=[content],
-            metadatas=[stamp_chunk_id(metadata, chunk_id)],  # #18142: the Chroma id is also the stored chunk_id
-        )
-        self._embed_progress.tick()
-
-    def _split_and_embed(
-        self,
-        content: str,
-        chunk_id: str,
-        metadata: Dict[str, Any],
-        rel_path: str,
-        depth: int = 0,
-        max_depth: int = 4,
-    ) -> bool:
-        """Recursively split oversized content and embed each piece (#4702).
-
-        Attempts to embed *content* directly.  If the model rejects it as
-        oversized and *depth* < *max_depth*, the content is split in half and
-        each half is retried recursively (up to 1/16th of the original at
-        depth 4).  Returns True when at least one sub-chunk is stored.
-        """
-        if not content:
-            return False
-        try:
-            self._embed_and_upsert(content, chunk_id, metadata)
-            return True
-        except Exception as e:
-            if not self._is_oversized_error(e) or depth >= max_depth:
-                logger.warning(
-                    "Dropping chunk %s (depth=%d, chars=%d): %s",
-                    chunk_id,
-                    depth,
-                    len(content),
-                    e,
-                )
-                return False
-
-        logger.warning(
-            "Oversized chunk — splitting at depth %d " "(doc=%s, chunk_id=%s, chars=%d)",
-            depth,
-            rel_path,
-            chunk_id,
-            len(content),
-        )
-        mid = len(content) // 2
-        left = content[:mid].strip()
-        right = content[mid:].strip()
-        left_ok = self._split_and_embed(
-            left,
-            f"{chunk_id}_L{depth}",
-            {**metadata, "chunk_id_parent": chunk_id, "split_depth": depth},
-            rel_path,
-            depth + 1,
-            max_depth,
-        )
-        right_ok = self._split_and_embed(
-            right,
-            f"{chunk_id}_R{depth}",
-            {**metadata, "chunk_id_parent": chunk_id, "split_depth": depth},
-            rel_path,
-            depth + 1,
-            max_depth,
-        )
-        return left_ok or right_ok
-
-    def _index_chunk(
-        self,
-        chunk: Dict[str, Any],
-        chunk_index: int,
-        total_chunks: int,
-        rel_path: str,
-        file_tags: List[str],
-        tier: int,
-        index_run: str = "",
-    ) -> bool:
-        """Index a single chunk into ChromaDB.
-
-        If the embedding model rejects the chunk as oversized, the content is
-        split recursively up to max_depth=4 (at most 1/16th of original size).
-        A WARNING is logged when splitting occurs so the failure is always
-        visible (fixes #4665 — chunks were previously dropped silently with no
-        diagnostic; #4702 — single-level split could still drop large halves).
-
-        Returns True when at least one (sub-)chunk was stored successfully.
-        """
-        priority_map = {1: "critical", 2: "high", 3: "medium"}
-        chunk_id = chunk_base_id(rel_path, chunk["section"], chunk_index)
-
-        metadata: Dict[str, Any] = {
-            "source": "autobot_documentation",
-            **PLATFORM_DOCS_GRANT,  # #16664: stamped at write so reads need no special case
-            "doc_type": chunk["doc_type"],
-            "category": chunk["category"],
-            "priority": priority_map.get(tier, "low"),
-            "tier": str(tier),
-            "file_path": rel_path,
-            "section": chunk["section"],
-            "subsection": chunk.get("subsection") or "",
-            "title": chunk["title"],
-            "tags": ",".join(str(t) for t in file_tags),
-            "indexed_at": datetime.now(tz=timezone.utc).isoformat(),
-            "index_run": index_run,
-            "chunk_index": chunk_index,
-            "total_chunks": total_chunks,
-            # Issue #4681: evolutionary lineage fields.
-            # lineage_parent_id and lineage_source_run_id are populated by
-            # LineageService.stamp_upsert() after synthesis runs; seeded with
-            # defaults on initial index so callers can always read them.
-            "lineage_parent_id": "",
-            "lineage_version": 1,
-            "lineage_source_run_id": "",
-        }
-
-        return self._split_and_embed(chunk["content"], chunk_id, metadata, rel_path)
-
-    def _check_hash_and_update_cache(self, file_str: str, force: bool) -> bool:
-        """Check incremental hash cache; update cache entry if changed. Issue #2735.
-
-        Returns True if the file should be skipped (hash unchanged and not forced).
-        Extracted from index_file to keep parent under 65 lines.
-
-        Uses normalized (resolved) paths for consistent cache keys (#4382).
-        """
-        if force:
-            return False
-        _, rel_path = _normalize_path(file_str, self._root_dir)
-        cache = _load_hash_cache()
+    def _due_hash(self, file_str: str, force: bool) -> str | None:
+        """The hash to record once the file is stored, or None to skip it (unchanged, #2735)."""
         current_hash = _compute_file_hash(file_str)
-        if not current_hash:
-            # Unreadable file: preserve cached hash and skip to avoid false-changed.
-            return True
-        if cache.get(rel_path) == current_hash:
-            return True
-        cache[rel_path] = current_hash
-        _save_hash_cache(cache)
-        store_guard.save_recorded_store(self._store, HASH_CACHE_FILE)
-        return False
+        if force:
+            return current_hash
+        _, rel_path = _normalize_path(file_str, self._root_dir)
+        # Unreadable: keep the cached hash and skip, to avoid false-changed.
+        unchanged = not current_hash or _load_hash_cache().get(rel_path) == current_hash
+        return None if unchanged else current_hash
 
     async def _index_file_chunks(self, file_str: str, content: str, rel_path: str, tier: int) -> tuple[int, int]:
         """Chunk content and index all chunks; return (success_count, chunk_count). Issue #2735."""
@@ -759,7 +616,9 @@ class DocIndexerService:
         file_tags = _extract_tags(body, file_str)
         file_tags = list(dict.fromkeys(fm_tags + fm_aliases + file_tags))[:20]
         # Ids hash the section name: a renamed section leaves an orphan, dropped only once the new chunks are stored.
-        indexed = await reindex_file(self._collection, self._index_chunk, chunks, rel_path, file_tags, tier)
+        prepare = partial(doc_index_batches.pieces_for, chunks, rel_path, file_tags, tier)
+        store = partial(doc_index_batches.store_batch, self, rel_path)
+        indexed = await reindex_file(self._collection, prepare, store, rel_path)
         return indexed, len(chunks)
 
     async def index_file(self, file_path: Path, tier: int = 3, force: bool = False) -> IndexResult:
@@ -769,7 +628,8 @@ class DocIndexerService:
 
         file_str = str(file_path)
         if not file_path.exists():
-            return IndexResult(total_files=1, failed=1, errors=[f"File not found: {file_str}"])
+            missing = f"File not found: {entry_name(file_str, self._root_dir)}"
+            return IndexResult(total_files=1, failed=1, errors=[missing])
         try:
             # Unconditional, so force cannot bypass it; before the cache or store record is touched (#20886).
             reason = self._full_reindex_reason()
@@ -777,30 +637,39 @@ class DocIndexerService:
         except (store_guard.CollectionCountUnknown, store_guard.StoreLocationChanged) as e:
             logger.error("Doc indexer refusing to index %s: %s", file_str, e)
             return IndexResult(total_files=1, failed=1, errors=[str(e)])
-        if self._check_hash_and_update_cache(file_str, force):
+        file_hash = self._due_hash(file_str, force)
+        if file_hash is None:
             return IndexResult(total_files=1, skipped=1)
-        return await self._embed_one_file(file_path, tier)
+        rel_path = _normalize_path(file_str, self._root_dir)[1]
+        failure = await self._record_hashes({rel_path: ""})
+        if not failure:
+            result = await self._embed_one_file(file_path, tier)
+            if result.failed:
+                return result
+            failure = await self._record_hashes({rel_path: file_hash})
+        return IndexResult(total_files=1, failed=1, errors=[failure]) if failure else result
 
     async def _embed_one_file(self, file_path: Path, tier: int) -> IndexResult:
         """Read, chunk and embed one file; a failure is returned as a failed result."""
         file_str = str(file_path)
+        rel_path = entry_name(file_str, self._root_dir)
         try:
             # #7467: was sync `file_path.read_text` blocking the event loop.
             content = await asyncio.to_thread(file_path.read_text, encoding="utf-8")
             if not content.strip():
                 return IndexResult(total_files=1, skipped=1)
-            rel_path = os.path.relpath(file_str, self._root_dir)
             indexed, total_chunks = await self._index_file_chunks(file_str, content, rel_path, tier)
             if total_chunks == 0:
                 return IndexResult(total_files=1, skipped=1)
             return IndexResult(total_files=1, success=int(indexed > 0), failed=int(indexed == 0))
         except Exception as e:
-            logger.error("Error indexing %s: %s", file_str, e)
-            return IndexResult(total_files=1, failed=1, errors=[f"{file_str}: {e}"])
+            failure = describe_failure(e)  # the error's own text may hold what an entry must not keep
+            logger.error("Error indexing %s: %s", rel_path, failure)
+            return IndexResult(total_files=1, failed=1, errors=[f"{rel_path}: {failure}"])
 
     async def _index_single_file_content(self, file_path: str, tier: int, result: IndexResult) -> None:
         """Read, chunk, and index a single file. Helper for index_all (#1385)."""
-        rel_path = os.path.relpath(file_path, self._root_dir)
+        rel_path = entry_name(file_path, self._root_dir)
         try:
             # #7467: was sync `Path(file_path).read_text` blocking the event loop.
             content = await asyncio.to_thread(Path(file_path).read_text, encoding="utf-8")
@@ -819,9 +688,10 @@ class DocIndexerService:
                 result.failed += 1
 
         except Exception as e:
-            logger.error("Error indexing %s: %s", rel_path, e)
+            failure = describe_failure(e)
+            logger.error("Error indexing %s: %s", rel_path, failure)
             result.failed += 1
-            result.errors.append(f"{rel_path}: {e}")
+            result.errors.append(f"{rel_path}: {failure}")
 
     def _apply_incremental_filter(
         self,
@@ -835,7 +705,8 @@ class DocIndexerService:
         """
         hash_cache = _load_hash_cache()
         original_count = len(files)
-        files, new_hashes = _filter_changed_files(files, hash_cache, self._root_dir)
+        changed, new_hashes = _filter_changed_files(files, hash_cache, self._root_dir)
+        files = store_guard.with_unindexed(self._collection, files, changed, self._root_dir)
         skipped = original_count - len(files)
         total_result.skipped = skipped
         total_result.total_files = original_count
@@ -911,16 +782,25 @@ class DocIndexerService:
         force, refused = self._begin_run(force, len(files))
         if refused:
             return refused
-        planned = self._plan_run(force, files, total_result, start_time)
+        planned = await asyncio.to_thread(self._plan_run, force, files, total_result, start_time)  # disk and store
         if planned is None:
             return total_result
         files, new_hashes = planned
 
         logger.info("Indexing %d documentation files...", len(files))
-        indexed_paths = await self._index_listed_files(files, total_result, start_time)
+        # #24613: what is about to be embedded has no hash until it is stored, so a run cut short leaves it due
+        due = dict.fromkeys((_normalize_path(p, self._root_dir)[1] for p, _ in files), "")
+        if failure := await self._record_hashes(due):
+            return IndexResult(total_files=total_result.total_files, failed=len(files), errors=[failure])
+        return await self._index_planned(files, total_result, start_time, new_hashes)
+
+    async def _index_planned(
+        self, files: List[Tuple[str, int]], total_result: IndexResult, start_time: float, new_hashes: Dict[str, str]
+    ) -> IndexResult:
+        """Embed the planned files, start the synthesis and close the result."""
+        indexed_paths = await self._index_listed_files(files, total_result, start_time, new_hashes)
         if indexed_paths:  # Issue #4564: KBSynthesizer after ingest (best-effort)
             fire_and_forget(self._run_kb_synthesis(indexed_paths), name="doc-indexer-kb-synthesis")
-        self._record_run(new_hashes)
         total_result.elapsed_seconds = round(time.time() - start_time, 2)
         store_guard.log_run_summary(total_result, self._collection)
         return total_result
@@ -951,20 +831,54 @@ class DocIndexerService:
         return force or bool(reason)
 
     async def _index_listed_files(
-        self, files: List[Tuple[str, int]], total_result: IndexResult, start_time: float
+        self, files: List[Tuple[str, int]], total_result: IndexResult, start_time: float, new_hashes: Dict[str, str]
     ) -> List[str]:
         """Index each file in turn with per-file progress; return the paths that stored chunks."""
+        index_one = partial(self._index_and_record, new_hashes)
         return await store_guard.index_listed_files(
-            self._index_single_file_content, files, total_result, start_time, self._embed_progress, self._root_dir
+            index_one, files, total_result, start_time, self._embed_progress, self._root_dir
         )
 
-    def _record_run(self, new_hashes: Dict[str, str]) -> None:
-        """Persist the hash cache (a failed document gets no hash) and the store this run embedded into."""
-        if new_hashes:
-            failed = [_normalize_path(p, self._root_dir)[1] for p in self._embed_progress.failed]
-            recorded = store_guard.load_recorded_store(HASH_CACHE_FILE)
-            same_store = recorded in (None, self._store)
-            _save_hash_cache(store_guard.surviving_hashes(_load_hash_cache(), new_hashes, failed, same_store))
+    async def _index_and_record(
+        self, new_hashes: Dict[str, str], file_path: str, tier: int, result: IndexResult
+    ) -> bool:
+        """Index one file, then record its hash; a failed one gets "" (#24613).
+
+        False when the hash file cannot be written: no later file could be recorded as stored either."""
+        one = IndexResult()
+        await self._index_single_file_content(file_path, tier, one)
+        rel_path = _normalize_path(file_path, self._root_dir)[1]
+        failure = await self._record_hashes({rel_path: "" if one.failed else new_hashes.get(rel_path, "")})
+        if failure:  # what is not recorded as stored is not counted as stored
+            one = IndexResult(failed=1, errors=one.errors + [f"{rel_path}: {failure}"])
+        result.success += one.success
+        result.failed += one.failed
+        result.skipped += one.skipped
+        result.errors.extend(one.errors)
+        return failure is None
+
+    async def _record_hashes(self, changes: Dict[str, str]) -> str | None:
+        """Write *changes* to the hash file; the error line when it cannot be written, else None."""
+        return await self._hash_file_failure(partial(self._write_hashes, changes))
+
+    async def _hash_file_failure(self, write: Callable[[], None]) -> str | None:
+        """Run *write* in a thread; the error line when the hash file cannot be written, else None."""
+        try:
+            await asyncio.to_thread(write)
+        except OSError as e:
+            failure = f"hash file {doc_index_hashes(HASH_CACHE_FILE).name} not written: {describe_failure(e)}"
+            logger.error("Doc indexer: %s", failure)
+            return failure
+        return None
+
+    def _write_hashes(self, changes: Dict[str, str]) -> None:
+        """Apply {path: hash} to the cache and record the store. Blocking; raises OSError when unwritable.
+
+        "" stands for a file that is not stored as it is now (planned, cut short or failed): its key
+        stays, so its old rows are still served. The hashes of a run into another store are dropped."""
+        with exclusive_file_lock(doc_index_hashes(HASH_CACHE_FILE)):
+            same_store = store_guard.load_recorded_store(HASH_CACHE_FILE) in (None, self._store)
+            _save_hash_cache(store_guard.surviving_hashes(_load_hash_cache(), changes, same_store))
             store_guard.save_recorded_store(self._store, HASH_CACHE_FILE)
 
     async def open_store_for_adoption(self) -> tuple[str, Any]:
@@ -982,6 +896,8 @@ class DocIndexerService:
         if not self._initialized:
             if not await self.initialize():
                 return IndexResult(errors=["Failed to initialize"])
+        if failure := await self._hash_file_failure(_rewrite_hash_cache):  # before the rows are gone (#24613)
+            return IndexResult(failed=1, errors=[failure])
         await drop_collection(self._client, self.COLLECTION_NAME)
         self._initialized = False
         self._collection = None

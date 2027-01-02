@@ -24,6 +24,9 @@ UNSCOPED = frozenset(
         # #22192: every tracked .py file, since an undocumented _load_module copy could be written in any
         # component; the population is the whole tree by suffix, not a set of prefixes.
         "load-module-one-home-22192",
+        # #24221: every tracked .py file, since an undefined network name can be read in any component;
+        # the population is the whole tree by suffix, not a set of prefixes.
+        "network-constant-reads",
         # #22825: every tracked .py file, since an inline bytes decode could be copied into any component;
         # the population is the whole tree by suffix, not a set of prefixes.
         "decode-redis-value-one-home",
@@ -115,6 +118,8 @@ UNSCOPED = frozenset(
         # #21071: every tracked non-test .py, wherever a hand-rolled log-once flag could be written; no prefix
         # describes it.
         "log-once-hand-rolled-sweep-21071",
+        # #24624: every tracked non-test .py, wherever a subscriber could wait on its own; no prefix describes it.
+        "one-subscription-wait-sweep",
         "chromadb-bind-host-override-candidates",
         "chromadb-bind-launch-sites",
         "chromadb-compose-port-sites",
@@ -192,6 +197,9 @@ UNSCOPED = frozenset(
         # #23643: tracked files matching the full-suite globs, several of which match by name at any depth
         # (requirements, pyproject), so no path prefix describes them.
         "full-suite-trigger-paths-23643",
+        # #17450: every tracked product .py file, since a store can be written in any component; the population is
+        # the whole tree by suffix and test-file rule, so no prefix describes it.
+        "persisted-concepts-17450",
         # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
         "no-keyshaped-literals",
         # #14982: every tracked conftest.py and testkit file, since a stub module can be added beside any test

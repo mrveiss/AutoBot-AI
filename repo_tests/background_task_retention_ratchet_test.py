@@ -153,14 +153,13 @@ KNOWN_DISCARDED_LAUNCHES: dict[str, int] = {
     "autobot-backend/api/knowledge_population.py": 3,
     "autobot-backend/api/long_running_operations.py": 1,
     "autobot-backend/chat_workflow/tool_handler.py": 2,
-    "autobot-backend/initialization/lifespan.py": 1,
     "autobot-backend/middleware/audit_middleware.py": 1,
     "autobot-backend/orchestrator.py": 1,
     "autobot-backend/secure_sandbox_executor.py": 1,
     "autobot-backend/security/enterprise/threat_detection/engine.py": 3,
     "autobot-backend/services/tool_output_filter.py": 1,
     "autobot-backend/workflow_scheduler.py": 2,
-    "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py": 4,
+    "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py": 1,
     # audit_middleware surfaced only when `run_coroutine_threadsafe` joined
     # LAUNCHERS: it hands an audit write into the loop from another thread and
     # drops the future. Censused, not converted — the fix belongs with #15637,

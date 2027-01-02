@@ -127,6 +127,7 @@ celery_app.conf.update(
         "analytics.run_duplicate_analysis": {"queue": "analytics"},
         "analytics.run_dependency_analysis": {"queue": "analytics"},
         "analytics.run_pattern_analysis": {"queue": "analytics"},
+        "analytics.run_cross_language_analysis": {"queue": "analytics"},
         "analytics.run_bug_prediction_analysis": {"queue": "analytics"},
         "analytics.run_security_analysis": {"queue": "analytics"},
         "analytics.run_dashboard_analysis": {"queue": "analytics"},
@@ -158,6 +159,10 @@ celery_app.conf.update(
     result_expires=_result_expires,
     # Enable task events for monitoring
     worker_send_task_events=True,
+    # #17629: setup_logging() owns the root logger. Celery's own root handler wrote every record a
+    # second time, and its stdout redirect turned a logger's stdout line into a second, WARNING one.
+    worker_hijack_root_logger=False,
+    worker_redirect_stdouts=False,
     task_send_sent_event=True,
 )
 

@@ -4,6 +4,7 @@
 // Author: mrveiss
 
 import { ref, type Ref } from 'vue'
+import { isHttpError } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
@@ -12,6 +13,8 @@ import { getApiBase } from '@/config/ssot-config'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useLoadingState } from '@/composables/useLoadingState'
 import i18n from '@/i18n'
+import type { components } from '@/types/generated/api'
+import type { RiskTier } from '@/types/riskTier'
 
 const logger = createLogger('useAutoResearch')
 
@@ -74,12 +77,37 @@ export interface OptimizationSession {
   all_variants: PromptVariant[]
 }
 
+export interface ApprovalMetrics {
+  baseline_val_bpb?: number | null
+  result_val_bpb?: number | null
+  improvement?: number | null
+  improvement_pct?: number | null
+}
+
+/** A pending `autoresearch` row of the approval record, as the experiment views need it (#13421). */
 export interface ApprovalRequest {
+  id: string
   session_id: string
   experiment_id: string
-  details: Record<string, unknown>
-  requested_at: number
-  status: string
+  risk_tier?: RiskTier
+  metrics?: ApprovalMetrics
+}
+
+type ApprovalRow = components['schemas']['ApprovalGateResponse']
+
+function toApprovalRequest(row: ApprovalRow): ApprovalRequest {
+  const context = (row.context ?? {}) as {
+    session_id?: string
+    experiment_id?: string
+    details?: { metrics?: ApprovalMetrics }
+  }
+  return {
+    id: row.id,
+    session_id: context.session_id ?? '',
+    experiment_id: context.experiment_id ?? '',
+    risk_tier: row.risk_tier ?? undefined,
+    metrics: context.details?.metrics,
+  }
 }
 
 export interface ExperimentInsight {
@@ -104,10 +132,6 @@ interface VariantsResponse {
   variants?: PromptVariant[]
 }
 
-interface ApprovalsResponse {
-  approvals?: ApprovalRequest[]
-}
-
 interface InsightsResponse {
   insights?: ExperimentInsight[]
 }
@@ -126,6 +150,8 @@ export function useAutoResearch() {
   const variants: Ref<PromptVariant[]> = ref([])
 
   const pendingApprovals: Ref<ApprovalRequest[]> = ref([])
+
+  const decidingApprovals: Ref<ReadonlySet<string>> = ref(new Set<string>())
 
   const insights: Ref<ExperimentInsight[]> = ref([])
 
@@ -217,32 +243,51 @@ export function useAutoResearch() {
 
   // --- Approvals ---
 
+  let approvalReads = 0
+  let appliedApprovalRead = 0
+
+  /** An answer older than one already shown is dropped, so a slow poll cannot bring back a decided card. */
   async function fetchPendingApprovals(): Promise<void> {
-    const response = await api.get<ApprovalsResponse>(`${getApiBase()}/autoresearch/approvals/pending`)
-    pendingApprovals.value = response.approvals ?? []
+    const read = ++approvalReads
+    const rows = await api.call('get', '/api/approval-gates/pending', { query: { source: 'autoresearch' } })
+    if (read < appliedApprovalRead) return
+    appliedApprovalRead = read
+    pendingApprovals.value = rows.map(toApprovalRequest)
   }
 
-  async function approveExperiment(
-    sessionId: string,
-    experimentId: string,
-  ): Promise<void> {
-    await api.post<unknown>(
-      `${getApiBase()}/autoresearch/approvals/${sessionId}/${experimentId}`,
-      { decision: 'approved' },
-    )
-    await fetchPendingApprovals()
+  /** What a refused decision says: closed (expired or decided), not allowed, or not recorded. */
+  function refusalText(err: unknown): string {
+    const status = isHttpError(err) ? err.status : 0
+    if (status === 403) return i18n.global.t('autoResearch.errors.decisionRefused')
+    if (status === 400 || status === 404 || status === 409) return i18n.global.t('autoResearch.errors.decisionClosed')
+    return i18n.global.t('autoResearch.errors.decisionFailed')
   }
 
-  async function rejectExperiment(
-    sessionId: string,
-    experimentId: string,
-  ): Promise<void> {
-    await api.post<unknown>(
-      `${getApiBase()}/autoresearch/approvals/${sessionId}/${experimentId}`,
-      { decision: 'rejected' },
-    )
-    await fetchPendingApprovals()
+  /** The list is read again even when the decision is refused, and the card can be used again. */
+  async function decide(approvalId: string, verb: 'approve' | 'reject'): Promise<void> {
+    if (decidingApprovals.value.has(approvalId)) return
+    decidingApprovals.value = new Set(decidingApprovals.value).add(approvalId)
+    try {
+      const request = { path: { approval_id: approvalId }, body: {} }
+      if (verb === 'approve') await api.call('post', '/api/approval-gates/{approval_id}/approve', request)
+      else await api.call('post', '/api/approval-gates/{approval_id}/reject', request)
+    } catch (err) {
+      logger.error('Approval decision failed:', err)
+      showSubtleErrorNotification('AutoResearch', refusalText(err), 'warning')
+    }
+    try {
+      await fetchPendingApprovals()
+    } catch (err) {
+      logger.error('fetchPendingApprovals failed:', err)
+    } finally {
+      const next = new Set(decidingApprovals.value)
+      next.delete(approvalId)
+      decidingApprovals.value = next
+    }
   }
+
+  const approveExperiment = (approvalId: string): Promise<void> => decide(approvalId, 'approve')
+  const rejectExperiment = (approvalId: string): Promise<void> => decide(approvalId, 'reject')
 
   // --- Insights ---
 
@@ -300,6 +345,7 @@ export function useAutoResearch() {
     fetchVariants,
     scoreVariant,
     pendingApprovals,
+    decidingApprovals,
     fetchPendingApprovals,
     approveExperiment,
     rejectExperiment,

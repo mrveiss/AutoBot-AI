@@ -8,7 +8,7 @@ knowledge/connectors/content_extraction.py's already-redacted wrappers) and
 never went through the credential redactor at all.
 
 Drives the real ``upload_file_to_knowledge`` endpoint function end-to-end
-(only the KB store and auth are mocked -- ``_extract_file_content`` and
+(only the KB store and auth are mocked -- ``extract_file_content`` and
 ``redact_content`` both run for real), so this proves the redaction step is
 reachable through the actual endpoint, not just through the isolated
 extraction wrapper functions a prior review found the earlier tests were

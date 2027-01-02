@@ -27,7 +27,8 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.field_encryption import FieldDecryptionError
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import expire_if_value
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
+from autobot_shared.redis_utils import decode_redis_value, expire_if_value
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
 
@@ -390,35 +391,43 @@ class LLCOutboundSyncService:
             return False
 
     async def _run(self) -> None:
-        redis = await get_async_redis_client()
-        if redis is None:
-            logger.warning("LLCOutboundSyncService: Redis unavailable — not starting")
-            return
+        """Follow the work item events until stopped; after a loss, subscribe again later.
 
+        An event published while nothing was subscribed is not stored, so it is not synced.
+        """
+        while not self._stop_event.is_set():
+            try:
+                redis = await get_async_redis_client()
+                if redis is None:
+                    raise RuntimeError("Redis unavailable")
+                await self._follow_work_items(redis)
+            except Exception as exc:
+                logger.warning("LLCOutboundSyncService: subscription lost, subscribing again later: %s", exc)
+            await asyncio.sleep(_LEADER_POLL_S)  # stop() cancels this task, so the pause needs no event
+
+    async def _follow_work_items(self, redis: Any) -> None:
+        """Serve one subscription until it ends."""
         pubsub = redis.pubsub()
-        await pubsub.psubscribe(_LLC_WORK_ITEM_CHANNEL)
-        logger.info("Subscribed to %s", _LLC_WORK_ITEM_CHANNEL)
-
         try:
-            while not self._stop_event.is_set():
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                if message is None:
+            await pubsub.psubscribe(_LLC_WORK_ITEM_CHANNEL)
+            logger.info("Subscribed to %s", _LLC_WORK_ITEM_CHANNEL)
+            async for message in subscription_messages(pubsub, stopped=self._stop_event.is_set):
+                if message["type"] not in ("pmessage", "message"):
                     continue
                 fire_and_forget(self._handle_message(message), name="llc-outbound-sync-message")
         finally:
-            await pubsub.punsubscribe(_LLC_WORK_ITEM_CHANNEL)
-            await pubsub.close()
+            await close_subscription(pubsub, "outbound sync")
 
     async def _handle_message(self, message: Dict[str, Any]) -> None:
         if not self._is_leader:
             return  # non-leaders skip dispatch; leader handles for all workers
-        channel: str = (message.get("channel") or b"").decode("utf-8", errors="replace")
+        channel: str = decode_redis_value(message.get("channel") or "")
         # channel format: llc:work_item:<event>
         parts = channel.split(":")
         event = parts[2] if len(parts) >= 3 else "unknown"
 
         try:
-            data = json.loads(message.get("data") or b"{}")
+            data = json.loads(message.get("data") or "{}")
         except (json.JSONDecodeError, TypeError):
             logger.warning("LLCOutboundSyncService: malformed message on %s", channel)
             return

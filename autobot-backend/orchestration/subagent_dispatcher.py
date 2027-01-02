@@ -92,11 +92,14 @@ class SubagentDispatcher:
         self.max_parallel = max_parallel
         self.active_subagents: Dict[str, asyncio.Task] = {}
 
-    async def spawn_parallel_tasks(self, tasks: List[SubagentDispatchTask]) -> Dict[str, Any]:
+    async def spawn_parallel_tasks(
+        self, tasks: List[SubagentDispatchTask], max_parallel: int | None = None
+    ) -> Dict[str, Any]:
         """Spawn multiple subagents for parallel execution.
 
         Args:
             tasks: List of SubagentDispatchTask objects.
+            max_parallel: This batch's own limit; the dispatcher's when not given.
 
         Returns:
             Dictionary with results keyed by task_id.
@@ -117,7 +120,7 @@ class SubagentDispatcher:
 
         if pending:
             task_ids, coros = zip(*pending)
-            task_results = await bounded_gather(list(coros), self.max_parallel)
+            task_results = await bounded_gather(list(coros), max_parallel or self.max_parallel)
             for task_id, result in zip(task_ids, task_results):
                 results[task_id] = result
 

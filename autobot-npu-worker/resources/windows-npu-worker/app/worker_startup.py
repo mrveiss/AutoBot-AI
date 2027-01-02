@@ -23,6 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from device_kind import device_kind
 from model_manager import get_model_manager
 from worker_settings import DEFAULT_NPU_PRECISION, DEFAULT_PORT, config
 
@@ -199,12 +200,13 @@ class WorkerStartupMixin:
                 core = Core()
                 available_devices = core.available_devices
                 logger.info(f"OpenVINO available devices: {available_devices}")
-                self.npu_present = "NPU" in available_devices if available_devices else None
+                kinds = {device_kind(device) for device in available_devices}
+                self.npu_present = "NPU" in kinds if available_devices else None
 
-                if "NPU" in available_devices:
+                if "NPU" in kinds:
                     self.npu_available = True
                     logger.info("Intel NPU detected via OpenVINO - NPU acceleration enabled!")
-                elif "GPU" in available_devices:
+                elif "GPU" in kinds:
                     self.npu_available = True
                     logger.info("Intel GPU detected via OpenVINO - GPU acceleration enabled")
                 else:
@@ -244,13 +246,13 @@ class WorkerStartupMixin:
             available_providers = ort.get_available_providers()
             logger.info(f"Available ONNX Runtime providers: {available_providers}")
 
-            self._detect_npu_provider(available_providers)
+            await asyncio.to_thread(self._detect_npu_provider, available_providers)
 
             # Initialize model manager for real inference (Issue #640)
             if self._use_real_inference:
                 try:
                     self._model_manager = get_model_manager()
-                    device_info = self._model_manager.get_device_info()
+                    device_info = await asyncio.to_thread(self._model_manager.get_device_info)
                     logger.info(f"Model manager initialized: {device_info}")
 
                     if device_info.get("is_gpu") or device_info.get("is_npu"):
@@ -325,7 +327,7 @@ class WorkerStartupMixin:
                             "load_time": time.time() - start_time,
                             "device": device,
                             "size_mb": self.estimate_model_size(model_name),
-                            "optimized_for_npu": device == "NPU",
+                            "optimized_for_npu": device_kind(device) == "NPU",
                             "optimization_level": optimization_level,
                             "precision": self.npu_optimization.get("precision", DEFAULT_NPU_PRECISION),
                             "real_inference": True,

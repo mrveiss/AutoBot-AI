@@ -21,7 +21,8 @@ from knowledge.chunk_identity import (
     seed_chunk_id,
     stamp_chunk_id,
 )
-from services.knowledge.doc_indexer import DocIndexerService
+from services.knowledge.doc_index_batches import Piece, store_batch
+from services.knowledge.doc_index_store_guard import EmbedProgress
 from services.knowledge.test_doc_indexer import _make_service
 
 REL = "docs/x.md"
@@ -113,7 +114,9 @@ def test_new_chunk_joins_through_its_stored_id() -> None:
     svc = _make_service()
     svc._collection = _Collection()
     meta = {"source": DOC_SOURCE, "file_path": REL, "section": SECTION, "chunk_index": 2}
-    DocIndexerService._embed_and_upsert(svc, "body", doc_chunk_id(REL, SECTION, 2), meta)
+    chunk_id = doc_chunk_id(REL, SECTION, 2)
+    svc._embed_progress = EmbedProgress()
+    store_batch(svc, REL, [Piece(chunk_id, "body", meta, chunk_id)])
     (store_id,) = svc._collection.rows
     assert svc._collection.rows[store_id]["chunk_id"] == store_id
     graph_node_id = store_id  # the mesh node is keyed on the chunk's id
@@ -124,7 +127,8 @@ def test_oversize_split_pieces_each_store_their_own_id() -> None:
     svc = _make_service()
     svc._collection = _Collection()
     parent = doc_chunk_id(REL, SECTION, 0)
-    DocIndexerService._embed_and_upsert(svc, "left", f"{parent}_L0", {"chunk_id_parent": parent})
+    svc._embed_progress = EmbedProgress()
+    store_batch(svc, REL, [Piece(f"{parent}_L0", "left", {"chunk_id_parent": parent}, parent)])
     assert svc._collection.rows[f"{parent}_L0"]["chunk_id"] == f"{parent}_L0"
 
 

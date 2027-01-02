@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 from autobot_shared.env_utils import env_str
+from autobot_shared.llm_provider_names import current_provider_name
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import LLMProvider
 
@@ -81,7 +82,7 @@ class OrderedChain:
 
 def parse_order(raw: str) -> tuple[str, ...]:
     """Split a configured order into lowercase tokens, dropping blanks."""
-    return tuple(token.strip().lower() for token in raw.split(",") if token.strip())
+    return tuple(str(current_provider_name(token.strip().lower())) for token in raw.split(",") if token.strip())
 
 
 def configured_order() -> tuple[str, ...]:

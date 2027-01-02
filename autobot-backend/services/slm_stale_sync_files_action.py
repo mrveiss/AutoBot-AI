@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 
 from autobot_shared import node_proxy
-from autobot_shared.http_egress_guard import assert_egress_policy
+from autobot_shared.http_client import get_http_client
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import APPROVAL_QUERY, slm_direct_url
 from autobot_shared.slm_stale_file_actions import (
@@ -55,15 +56,20 @@ async def _remove_in_slm(node_id: str, approval_id: str) -> dict[str, Any]:
     if not node_proxy.internal_api_key():
         raise RuntimeError("the internal service key is not configured")
     url = f"{slm_direct_url()}{REMOVAL_PATH_TEMPLATE.format(node_id=node_id)}"
-    await assert_egress_policy(url)  # #17576
     timeout = aiohttp.ClientTimeout(total=max(node_proxy.node_timeout(), SSH_TIMEOUT_SECONDS * 2))
-    async with aiohttp.ClientSession(headers=node_proxy.internal_headers()) as http:
-        async with http.post(
-            url, params={APPROVAL_QUERY: approval_id}, timeout=timeout, allow_redirects=False
-        ) as response:
-            if response.status != 200:
-                raise RuntimeError(f"the SLM answered HTTP {response.status}")
-            return dict(await response.json())
+    async with get_http_client().tracked_request(
+        "POST",
+        url,
+        params={APPROVAL_QUERY: approval_id},
+        headers=node_proxy.internal_headers(),  # this request only: the pooled session is shared
+        timeout=timeout,
+        allow_redirects=False,
+        guard_egress=EGRESS_POLICY,  # #17576
+        suppress_error_log=True,  # the caller audits the failure and raises
+    ) as response:
+        if response.status != 200:
+            raise RuntimeError(f"the SLM answered HTTP {response.status}")
+        return dict(await response.json())
 
 
 async def _audit(approval: "Approval", result: str, **details: object) -> bool:

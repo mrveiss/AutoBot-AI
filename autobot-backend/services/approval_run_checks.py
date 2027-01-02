@@ -18,10 +18,30 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from models.approval import Approval
+    from models.heartbeat import AgentRuntimeState
 
 
 def _context(approval: "Approval") -> dict:
     return approval.context or {}
+
+
+def under_named_pause(state: "AgentRuntimeState | None", context: dict) -> bool:
+    """Whether the agent is still under the one pause a resume request names; a later pause has another id (#8734)."""
+    from models.heartbeat import HeartbeatStatus
+
+    return (
+        state is not None
+        and state.status == HeartbeatStatus.PAUSED.value
+        and str(state.control_id) == context.get("control_id")
+    )
+
+
+async def agent_pause(approval: "Approval", session: "AsyncSession") -> str | None:
+    from services.heartbeat_scheduler import _find_state
+
+    context = _context(approval)
+    state = await _find_state(session, str(context.get("agent_id") or ""))
+    return None if under_named_pause(state, context) else "pause_ended"
 
 
 async def chat_company(approval: "Approval", session: "AsyncSession") -> str | None:

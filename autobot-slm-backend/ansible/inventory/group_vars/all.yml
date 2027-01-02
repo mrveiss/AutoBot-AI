@@ -553,13 +553,14 @@ systemd_unit_dir: /etc/systemd/system
 # "Unspecified" matches autobot_shared/ssot_reachable_host.py::is_unspecified_host (ipaddress.is_unspecified):
 # empty, 0.0.0.0, and every IPv6 spelling made only of zeros and colons (::, ::0, 0::0, 0:0::0, the full
 # eight groups, ::0.0.0.0), bracketed or not. No ipaddr filter: ansible.utils is not a repo dependency.
+# The pattern is tested with the brackets removed; monitoring_backend_host (roles/monitoring) reads it too.
+unspecified_host_pattern: '^(0[.]0[.]0[.]0|[0:]*:[0:]*|[0:]*:0[.]0[.]0[.]0)$'
 backend_advertised_host: >-
-  {%- set _unspec = '^(0[.]0[.]0[.]0|[0:]*:[0:]*|[0:]*:0[.]0[.]0[.]0)$' -%}
   {%- set _bind = backend_host | string | trim | lower | replace('[', '') | replace(']', '') -%}
   {%- set _inv = (infrastructure.hosts.backend if infrastructure is defined else slm_loopback_ipv4) | string | trim -%}
   {%- set _invn = _inv | lower | replace('[', '') | replace(']', '') -%}
-  {{ backend_host if (_bind != '' and (_bind | regex_search(_unspec)) is none)
-     else (_inv if (_invn != '' and (_invn | regex_search(_unspec)) is none) else slm_loopback_ipv4) }}
+  {{ backend_host if (_bind != '' and (_bind | regex_search(unspecified_host_pattern)) is none)
+     else (_inv if (_invn != '' and (_invn | regex_search(unspecified_host_pattern)) is none) else slm_loopback_ipv4) }}
 
 role_vnc_active: >-
   {{ ('vnc' in (node_roles_declared | default(node_roles | default([])))) or
@@ -653,6 +654,11 @@ slm_frontend_publish_lock_wait_seconds: 900
 # kill-after it must stay below slm_frontend_publish_lock_hold_seconds, or a build could outlive the lock that
 # excludes other publishes; build_publish_slm_frontend.yml asserts it before the lock is taken.
 slm_frontend_publish_build_timeout_seconds: 1800
+
+# #24151: where restore-transcriber-store.yml records a restore in progress on the node. Only root may
+# write it, it must survive a restart, and it lies outside the backup folders, which retention prunes.
+# So it is neither under autobot.base_dir nor the backend's data folder, which the service user can write.
+restore_record_dir: /var/lib/autobot-transcriber-restore
 
 # #20505: seconds the detached lock holder keeps the per-root publish lock before it expires on its own, so a
 # killed play cannot hold it forever. Read with a `default(3600)` equal to this value in

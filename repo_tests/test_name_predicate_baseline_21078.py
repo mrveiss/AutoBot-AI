@@ -68,7 +68,6 @@ BASELINE: dict[str, int] = {
     "autobot-backend/tests/test_startup_imports.py": 3,
     "autobot-slm-backend/services/node_ssh_password_20046_test.py": 1,
     "autobot-slm-backend/tests/api/test_require_permission.py": 1,
-    "autobot-slm-backend/tests/api/test_resolve_deletion_guard_13851.py": 1,
     "autobot-slm-backend/tests/services/one_deploy_path_19352_test.py": 1,
     "autobot-slm-backend/tests/services/test_enrollment_keeps_password_19483_test.py": 1,
     "autobot-slm-backend/tests/test_canonical_ssh_key.py": 1,

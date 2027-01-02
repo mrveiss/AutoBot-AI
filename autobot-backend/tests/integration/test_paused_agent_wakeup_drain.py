@@ -54,10 +54,11 @@ def _load_models_and_scheduler():
     _make_stub("user_management.models")
 
     # Real declarative base so models get __table__ / metadata.
-    from sqlalchemy.orm import DeclarativeBase  # noqa: PLC0415
+    from sqlalchemy import DateTime, func  # noqa: PLC0415
+    from sqlalchemy.orm import DeclarativeBase, mapped_column  # noqa: PLC0415
 
     class _Base(DeclarativeBase):
-        pass
+        created_at = mapped_column(DateTime, server_default=func.now())  # as the real Base; the runs are sorted by it
 
     _make_stub("user_management.models.base", Base=_Base)
 

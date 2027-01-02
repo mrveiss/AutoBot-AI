@@ -14,6 +14,7 @@ import { useChatController } from '@/models/controllers'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { usesCanonicalRoute } from '@/utils/conversationFileUpload'
+import { isChatCommand } from '@/utils/chatCommand'
 import { createLogger } from '@/utils/debugUtils'
 import { cancelDraftAdoption, expectDraftAdoption, useChatKnowledge } from './useChatKnowledge'
 
@@ -62,9 +63,9 @@ export function useComposerSend(deps: ComposerSendDeps) {
     }
   }
 
-  /** Issue #690: through the Overseer unless the turn carries files (#20195); fall back to the normal flow. */
+  /** #690: through the Overseer unless the turn carries files (#20195) or is a command (#24482); else the normal flow. */
   async function dispatch(message: string, options: Record<string, unknown>, attachmentIds: string[]): Promise<void> {
-    if (usesCanonicalRoute(overseerEnabled.value, attachmentIds)) {
+    if (usesCanonicalRoute(overseerEnabled.value, attachmentIds) || isChatCommand(message)) {
       await controller.sendMessage(message, options)
       return
     }

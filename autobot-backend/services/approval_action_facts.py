@@ -48,6 +48,7 @@ _NOTHING_LEFT = "With nothing left to act on it changes nothing and reports that
 _RECORDS_ONLY = "It records the decision only."
 _ALWAYS_POSSIBLE = "Nothing that can change while it waits stops it."
 _SETUP = "A missing key or setting can be put right while the request waits."
+_CHECKED_THEN = "It checks again when it runs, and removes nothing when it no longer fits."
 _COUNTED = "A refused removal is counted and proposed again; rejecting the request would end that."
 
 
@@ -56,6 +57,7 @@ def _has_survivor(context: dict) -> bool:
 
 
 ACTION_FACTS: dict[str, ActionFacts] = {
+    "agent_automatic_pause_resume": ActionFacts(False, check=checks.agent_pause, needs_session=True),
     "ai_line.set_line": ActionFacts(False, no_check=_ALWAYS_POSSIBLE),
     "category_stale_ids_drop": ActionFacts(True, no_check=_PER_ITEM),
     "chat_company_assignment": ActionFacts(False, check=checks.chat_company),
@@ -63,6 +65,7 @@ ACTION_FACTS: dict[str, ActionFacts] = {
     "chroma_empty_collection_delete": ActionFacts(True, check=checks.empty_collection),
     "claude_md_reindex": ActionFacts(True, check=checks.claude_md),
     "code_graph_unscoped_delete": ActionFacts(True, check=checks.code_graph),
+    "code_index_legacy_removal": ActionFacts(True, no_check=_CHECKED_THEN),
     "connector_credential_strip": ActionFacts(True, check=checks.credential_strip),
     "connector_key_material_removal": ActionFacts(True, no_check=_PER_ITEM),
     "connector_vault_import": ActionFacts(False, no_check=_SETUP),
@@ -81,6 +84,7 @@ ACTION_FACTS: dict[str, ActionFacts] = {
     "llc.code_source_removal_retry": ActionFacts(True, no_check=_NOTHING_LEFT),
     "llc.project_backfill": ActionFacts(False, no_check=_NOTHING_LEFT),
     "log_env_override_purge": ActionFacts(True, no_check=_NOTHING_LEFT),
+    "mcp_tokens_rekey": ActionFacts(False, no_check=_PER_ITEM),
     "oauth_bundle_strip_app_credentials": ActionFacts(True, check=checks.oauth_backup),
     "org_subscription_tier_drop": ActionFacts(True, no_check=_NOTHING_LEFT),
     "orphan_storage_delete": ActionFacts(True, check=checks.orphan_storage),
@@ -91,6 +95,7 @@ ACTION_FACTS: dict[str, ActionFacts] = {
     "slm_node_stale_sync_files_cleanup": ActionFacts(True, no_check=_SETUP),
     "slm_secret_remote_copy_remove": ActionFacts(False, no_check=_RECORDS_ONLY),
     "slm_secret_vault_migrate": ActionFacts(False, no_check=_RECORDS_ONLY),
+    "slm_sso_config_reseal": ActionFacts(False, no_check=_RECORDS_ONLY),
     "source_code_graph_cleanup": ActionFacts(True, check=checks.source_code_graph),
     "source_run_record_cleanup": ActionFacts(True, no_check=_NOTHING_LEFT),
     "stamp_collection_embedding_space": ActionFacts(False, check=checks.embedding_space),

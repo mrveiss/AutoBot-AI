@@ -15,6 +15,7 @@ import json
 import pathlib
 import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -140,6 +141,7 @@ async def test_the_lifespan_entry_point_wires_it(chat_module, monkeypatch):
 
     monkeypatch.setattr(bw, "start_doc_sync_queue_worker", _noop)
     monkeypatch.setattr(bw, "start_vector_reconciler", _noop)
+    monkeypatch.setattr(bw, "copy_skill_approvals_into_record", AsyncMock())
     monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", lambda _app: None)
     monkeypatch.setattr("initialization.ivfpq_warmup.start_ivfpq_build", lambda _app: None)  # #23426
     app = SimpleNamespace(state=SimpleNamespace())
@@ -162,6 +164,7 @@ async def test_a_failing_llm_service_does_not_skip_the_other_workers(monkeypatch
     monkeypatch.setitem(sys.modules, "services.llm_service", SimpleNamespace(get_llm_service=_boom))
     monkeypatch.setattr(bw, "start_doc_sync_queue_worker", _record)
     monkeypatch.setattr(bw, "start_vector_reconciler", _record)
+    monkeypatch.setattr(bw, "copy_skill_approvals_into_record", AsyncMock())
     monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", lambda _app: None)
     monkeypatch.setattr("initialization.ivfpq_warmup.start_ivfpq_build", lambda _app: None)  # #23426
     app = SimpleNamespace(state=SimpleNamespace())
@@ -229,10 +232,14 @@ def test_construction_detector_sees_both_shapes():
     assert _llm_service_constructions(tree) == [1, 2]
 
 
-def test_chat_streaming_groups_use_the_deduplication_timestamp_parser():
+def test_chat_copy_rules_use_the_public_timestamp_parser():
     """Chat's private timestamp parser was a byte-identical copy (#18731 G076)."""
     tree = ast.parse((_BACKEND / "api/chat.py").read_text(encoding="utf-8"))
     defs = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     imports = {(n.module, a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
     assert "_parse_message_timestamp" not in defs
-    assert ("chat_history.deduplication", "parse_message_timestamp") in imports
+    assert ("chat_history.partial_copies", "without_partial_copies") in imports
+    rules = ast.parse((_BACKEND / "chat_history/partial_copies.py").read_text(encoding="utf-8"))
+    assert "parse_message_timestamp" in {
+        a.name for n in ast.walk(rules) if isinstance(n, ast.ImportFrom) for a in n.names
+    }

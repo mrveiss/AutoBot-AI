@@ -71,6 +71,7 @@ from api.source_scope import OptionalSourceIdQuery, SourceIdQuery, source_scoped
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.path_http import require_project_path
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from code_intelligence.anti_pattern_detection import AntiPatternSuiteAnalyzer, Thresholds
@@ -92,7 +93,14 @@ from code_intelligence.shared.scoring import get_grade_from_score
 from constants.ttl_constants import TTL_5_MINUTES
 from tasks.analytics_tasks import run_security_analysis
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
-from utils.celery_task_status import celery_result_to_status, get_latest_task_result, store_latest_task_id
+from utils.celery_task_status import (
+    answer_for_unfinished_task,
+    celery_result_to_status,
+    get_latest_task_result,
+    latest_result,
+    latest_task_status_or_503,
+    store_latest_task_id,
+)
 
 logger = get_logger(__name__)
 
@@ -783,28 +791,28 @@ async def quick_scan_file(
     Faster than full codebase analysis when you only need
     to check one file.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python (.py) files are supported")
 
     try:
         detector = AntiPatternDetector()
-        results = await asyncio.to_thread(detector.analyze_file, request.file_path)
+        results = await asyncio.to_thread(detector.analyze_file, file_path)
 
+        done = results["completed"]
         return JSONResponse(
             status_code=200,
             content={
-                "status": "success",
+                "status": "success" if done else ("analysis_error" if results["parsed"] else "parse_error"),
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
                 "file_path": request.file_path,
-                "patterns": [p.to_dict() for p in results["patterns"]],
+                "patterns": results["anti_patterns"],
                 "statistics": {
                     "class_count": results["class_count"],
                     "function_count": results["function_count"],
-                    "issues_found": len(results["patterns"]),
+                    # no count for a file that was not analysed to the end: unknown is not "no issues"
+                    "issues_found": len(results["anti_patterns"]) if done else None,
+                    "parsed": results["parsed"],
                 },
             },
         )
@@ -964,16 +972,13 @@ async def scan_redis_file(
     Faster than full codebase analysis when you only need
     to check one file's Redis usage.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python (.py) files are supported")
 
     try:
         optimizer = RedisOptimizer()
-        results = await asyncio.to_thread(optimizer.analyze_file, request.file_path)
+        results = await asyncio.to_thread(optimizer.analyze_file, file_path)
 
         return JSONResponse(
             status_code=200,
@@ -1192,16 +1197,13 @@ async def security_scan_file(
 
     Quick scan of a single Python file for security issues.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
     try:
         analyzer = SecurityAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, request.file_path)
+        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
 
         # Group by vulnerability type
         by_type = {}
@@ -1291,23 +1293,15 @@ async def get_security_score(
     """
     root = str(await resolve_scan_root(source_id))
     prefix = source_scoped_prefix(_REDIS_PREFIX, source_id)
+    latest = await latest_task_status_or_503(prefix)  # unread is not "no scan": nothing is queued (#23729)
 
     try:
-        # #12866: this used to run analyzer.analyze_directory() inline via
-        # asyncio.to_thread. That is not a substitute for a separate process
-        # here — the scan is pure-Python and GIL-bound, so the worker thread
-        # holds the GIL and starves the event loop for the whole scan. Every
-        # other request on this worker stalls with it, which is what pushed
-        # /service-monitor/vms/status past the GUI's probe budget and made a
-        # healthy backend report itself "Unreachable" (p90 12s, 27.5% of polls).
-        #
-        # The Celery path for exactly this work already exists
-        # (POST /security/score/analyze -> run_security_analysis). Serve the
-        # latest completed result and enqueue a refresh instead of scanning in
-        # the request. Same response shape either way, so callers are unchanged.
-        #
+        # #12866: never scan in the request. asyncio.to_thread is not enough: the
+        # scan is pure Python and GIL-bound, so it starved the event loop and a
+        # healthy backend reported itself "Unreachable". Serve the latest completed
+        # result; else the Celery task scans, and one scan only at a time (#23729).
         # A result stored before #23164 names no source and may be another checkout's: scan again.
-        cached = await get_latest_task_result(prefix)
+        cached = latest_result(latest)
         if cached and (cached.get("result") or {}).get("source_id") == source_id:
             return JSONResponse(
                 status_code=200,
@@ -1320,19 +1314,16 @@ async def get_security_score(
                 },
             )
 
-        queued = run_security_analysis.delay(root, source_id)
-        await store_latest_task_id(prefix, queued.id)  # #17758: same key as the read
-        logger.info("Security score not cached; queued analysis task %s for source %s", queued.id, source_id)
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "pending",
-                "task_id": queued.id,
-                "source_id": source_id,
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "message": "Security analysis queued; poll this endpoint for the completed score.",
-            },
-        )
+        answer = answer_for_unfinished_task(latest)
+        if answer is None:
+            queued = await asyncio.to_thread(run_security_analysis.delay, root, source_id)  # asks the broker
+            logger.info("Security score not cached; queued analysis task %s for source %s", queued.id, source_id)
+            message = "Security analysis queued; poll this endpoint for the completed score."
+            if not await store_latest_task_id(prefix, queued.id):  # #17758: same key as the read
+                message = "Security analysis queued, but its id could not be stored: this endpoint will not find it."
+            answer = {"status": "pending", "task_id": queued.id, "message": message}
+        now = datetime.now(tz=timezone.utc).isoformat()
+        return JSONResponse(status_code=200, content={**answer, "source_id": source_id, "timestamp": now})
 
     except Exception as e:
         logger.error("Security score calculation failed: %s", e)
@@ -1447,16 +1438,13 @@ async def performance_scan_file(
 
     Quick scan of a single Python file for performance bottlenecks.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
     try:
         analyzer = PerformanceAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, request.file_path)
+        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
 
         # Group by issue type
         by_type = {}

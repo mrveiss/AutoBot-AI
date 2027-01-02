@@ -58,7 +58,10 @@ def post(real_personality_service):
     def _post(app: FastAPI, route: str, tts, **form):
         resolver = create_autospec(real_personality_service.resolve_voice_id)
         resolver.return_value = "RESOLVED"
-        with patch("api.voice.resolve_tts_provider", return_value=tts), patch("api.voice.resolve_voice_id", resolver):
+        with (
+            patch("services.speech_output.resolve_tts_provider", return_value=tts),
+            patch("services.speech_output.resolve_voice_id", resolver),
+        ):
             response = TestClient(app).post(f"/api/voice/{route}", data={"text": "hello", **form})
         return response, resolver
 
@@ -218,7 +221,10 @@ def test_a_cloned_voice_wav_is_marked_too(fixture_wav) -> None:
     tts = create_autospec(TTSClient, instance=True, spec_set=True)
     tts.clone_voice.return_value = fixture_wav
     attested = AsyncMock(return_value=(b"ref", "self"))
-    with patch("api.voice.resolve_tts_provider", return_value=tts), patch("api.voice.attested_reference", attested):
+    with (
+        patch("services.speech_output.resolve_tts_provider", return_value=tts),
+        patch("api.voice.attested_reference", attested),
+    ):
         app = _app()
         app.dependency_overrides[get_current_user] = lambda: {"username": "u", "role": "admin"}
         response = TestClient(app).post(

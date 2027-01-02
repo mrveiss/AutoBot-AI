@@ -23,6 +23,7 @@ import type {
   ProviderFallbackPayload,
 } from '@/constants/providerFallbackEvents'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import { coalescedRead } from '@/utils/coalescedRead'
 
 const { fetchFallbackStatus, subscribeToFallbackEvents } = useProviderFallbackApi()
 
@@ -66,14 +67,15 @@ async function refresh(): Promise<void> {
 }
 
 let unsubscribe: (() => void) | null = null
+const reread = coalescedRead(refresh)
 
 onMounted(() => {
   refresh()
   unsubscribe = subscribeToFallbackEvents((payload) => {
     timeline.value = [payload, ...timeline.value].slice(0, MAX_TIMELINE)
     // A live event means state changed — refresh the reload-safe view too.
-    refresh()
-  })
+    reread()
+  }, reread) // resync: read again (#24556)
 })
 
 onUnmounted(() => {

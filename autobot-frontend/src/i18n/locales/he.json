@@ -248,6 +248,13 @@
         "noCallersTitle": "לא נמצאו קוראים",
         "noCallersBody": "דבר בגרף המאונדקס אינו קורא לצומת זה.",
         "skippedHeading": "הצג {count} קשתות שלא נפתרו"
+      },
+      "crossLanguage": {
+        "scanFailed": "הניתוח בין השפות נכשל.",
+        "scanLost": "מצב הניתוח בין השפות אינו ידוע: לא ניתן למצוא או לקרוא את מצבו. ייתכן שהוא עדיין רץ.",
+        "scanUnfinished": "הניתוח האחרון בין השפות לא הסתיים. הוא נעצר או אבד.",
+        "incomplete": "ההשוואה הסמנטית חלקית: {reasons}",
+        "sectionUnread": "לא ניתן היה לקרוא את „{section}”."
       }
     },
     "views": {
@@ -317,12 +324,20 @@
     },
     "truncation": {
       "showingOf": "מוצגים {shown} מתוך {total}"
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "לא ניתן להשתמש בפרטי הגישה שנבחרו עבור מקור זה.",
+        "saveFailed": "השמירה נכשלה: {error}"
+      }
     }
   },
   "knowledge": {
     "mcpResources": {
       "noContent": "אין תוכן זמין",
-      "readFailed": "לא ניתן היה לטעון את תוכן המשאב."
+      "readFailed": "לא ניתן היה לטעון את תוכן המשאב.",
+      "changed": "ייתכן שהמשאב הזה השתנה מאז שפתחת אותו.",
+      "reload": "טעינה מחדש"
     },
     "graph": {
       "switchTo3d": "עבור לתצוגה תלת-ממדית",
@@ -339,7 +354,38 @@
       },
       "reasonUnknown": "לא דווחה סיבה"
     },
+    "projectionRepair": {
+      "title": "בנייה מחדש של רשומות העובדות",
+      "description": "מוסיף ממסד הנתונים רשומות חיפוש, רשימות ווקטורים חסרים של עובדות שמורות ומתקן את המונים. הטקסט והמטא-נתונים השמורים אינם משתנים, ושום דבר לא נמחק.",
+      "start": "בנה מחדש",
+      "alreadyRunning": "בנייה מחדש כבר פועלת.",
+      "requestFailed": "לא ניתן היה להריץ את הבנייה מחדש.",
+      "restored": "עובדות שעובדו: {count}",
+      "failed": "עובדות שלא ניתן היה לשחזר: {count}",
+      "counters": {
+        "consistent": "המונים כבר היו נכונים.",
+        "corrected": "המונים תוקנו.",
+        "unchecked": "לא ניתן היה לבדוק את המונים."
+      },
+      "notRestored": "לא ניתן לשחזר ממסד הנתונים:",
+      "kinds": {
+        "category_membership": "הקטגוריה שאליה שויכה עובדה",
+        "access_lists": "רשימות הבעלים, השיתוף, הארגון והקבוצות"
+      }
+    },
     "connectors": {
+      "loadingHistory": "טוען היסטוריה...",
+      "noSyncHistory": "אין עדיין היסטוריית סנכרון.",
+      "history": {
+        "title": "היסטוריית סנכרון",
+        "running": "פועל",
+        "sources": "{done} / {total} מקורות",
+        "failedSources": "נכשלו: {count}",
+        "errorCount": "שגיאות: {count}",
+        "warningCount": "אזהרות: {count}",
+        "errorsHeading": "שגיאות",
+        "warningsHeading": "אזהרות"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
     },
     "entries": {
@@ -484,6 +530,18 @@
     },
     "chromaExplorer": {
       "subtitle": "עיון וחיפוש באוספי וקטורים"
+    },
+    "healthSummary": {
+      "qualityScore": "ציון איכות",
+      "warnings": "אזהרות",
+      "unavailable": "לא זמין",
+      "notAssessed": "לא הוערך",
+      "warningsTip": "עובדות שדורשות תשומת לב: לא מוגשות, ללא וקטורים, מיושנות, המקור נעלם, או כפולות. כל אחת נספרת פעם אחת.",
+      "quarantinedTip": "בהסגר, נספרות בנפרד: {count}."
+    },
+    "qualityScore": {
+      "title": "ציון איכות: {score}%",
+      "notAssessed": "לא הוערך"
     }
   },
   "workflow": {
@@ -1107,6 +1165,8 @@
   },
   "voice": {
     "confirmDeleteVoiceTitle": "מחיקת פרופיל קול",
+    "voiceNotOffered": "הקול הזה אינו זמין לך, לכן נעשה שימוש בקול ברירת המחדל.",
+    "speechNotPermitted": "לחשבון שלך אין הרשאה להשתמש בדיבור.",
     "tapToEnableAudio": "הקש בכל מקום כדי להפעיל את השמעת האודיו",
     "speech": {
       "url": "קישור",
@@ -1779,6 +1839,9 @@
       "severity": "חומרה",
       "unavailable": "מדיניות הממצאים אינה זמינה — לא ניתן להציע סריקה.",
       "forbidden": "אין לך הרשאה לסרוק פרויקט זה."
+    },
+    "repo": {
+      "credentialRefused": "לא ניתן להשתמש בפרטי הגישה שנבחרו עבור מקור זה."
     }
   },
   "admin": {
@@ -2304,6 +2367,15 @@
       "empty": "אין עדיין הקלטות.",
       "emptyHint": "העלו קובץ שמע או וידאו כדי להתחיל בתמלול.",
       "viewTranscript": "הצגת התמלול",
+      "progress": {
+        "label": "התקדמות העיבוד",
+        "stage": {
+          "reading": "קריאת השמע",
+          "separating": "הפרדת הדוברים",
+          "transcribing": "תמלול",
+          "saving": "שמירה"
+        }
+      },
       "status": {
         "pending": "ממתין",
         "processing": "בעיבוד",
@@ -2620,6 +2692,13 @@
         "incomplete": "הפעולה בוצעה, אך חלק ממה שאישרת לא נעשה. השאר נותר כפי שהיה.",
         "failed": "הפעולה סורבה או נכשלה. ייתכן שיש להציע אותה שוב."
       }
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "תוקף הבקשה פג או שכבר התקבלה לגביה החלטה. הרשימה עודכנה.",
+      "decisionRefused": "אין לך הרשאה להחליט לגבי בקשה זו.",
+      "decisionFailed": "לא ניתן היה לרשום את ההחלטה."
     }
   }
 }

@@ -46,6 +46,7 @@ from transcriber.handover_run import remove_audio
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
 from transcriber.routes.transcripts import present_recording, present_row
+from transcriber.run_progress import read_progress
 from transcriber.upload_security import MAX_FILE_SIZE
 from transcriber.upload_store import store_upload
 from transcriber.video_probe import with_video_probed
@@ -147,17 +148,17 @@ async def get_recording(recording_id: int, request: Request, db: Database = Depe
     return RecordingOut(**await with_video_probed(db, rec))
 
 
-def _progress_event(status: str) -> dict:
-    """Map a recording lifecycle state to the SSE payload the UI consumes."""
+def _progress_event(status: str, run: dict) -> dict:
+    """Map a recording lifecycle state, and what is known of its run, to the SSE payload the UI consumes."""
     if status == RecordingStatus.COMPLETE.value:
         return {"percent": 100, "step": status}
     if status == RecordingStatus.ERROR.value:
         return {"error": True, "step": status}
-    return {"percent": 0, "step": status}
+    return {"step": status, **run}
 
 
 async def _progress_stream(recording_id: int, db: Database, request: Request) -> AsyncIterator[str]:
-    """Send an SSE event on each status change until the run ends, is abandoned, or the client leaves.
+    """Send an SSE event on each change of status or progress until the run ends, is abandoned, or the client leaves.
 
     No time passed is an error (#23731). A comment line on every quiet poll keeps proxies from cutting the stream.
     """
@@ -167,10 +168,13 @@ async def _progress_stream(recording_id: int, db: Database, request: Request) ->
         if not rec:
             yield f"data: {json.dumps({'error': True, 'step': 'missing'})}\n\n"
             return
-        status = rec["status"]
-        if status != last:
-            last = status
-            yield f"data: {json.dumps(_progress_event(status))}\n\n"
+        status, run = rec["status"], {}
+        if status == RecordingStatus.PROCESSING.value and run_is_live(rec, time.time()):
+            run = await read_progress(recording_id, rec["run_id"], _PROGRESS_POLL_S)
+        event = _progress_event(status, run)
+        if event != last:
+            last = event
+            yield f"data: {json.dumps(event)}\n\n"
         else:
             yield ": keepalive\n\n"
         if status in (RecordingStatus.COMPLETE.value, RecordingStatus.ERROR.value):

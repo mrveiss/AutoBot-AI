@@ -262,12 +262,14 @@ async def create_code_source(request: CodeSourceCreateRequest, http_request: Req
             name=request.name,
             repo=request.repo,
             credential_id=request.credential_id,
+            http_request=http_request,
             branch=request.branch,
             access=request.access,
             owner_id=owner_id,
             auto_sync=True,
         )
     else:
+        await source_service.require_usable_source_credential(request.credential_id, http_request)
         source = CodeSource(
             name=request.name,
             source_type=request.source_type,
@@ -349,11 +351,13 @@ async def get_code_source(source_id: str):
     operation="update_source",
     error_code_prefix="CODEBASE",
 )
-async def update_code_source(source_id: str, request: CodeSourceUpdateRequest):
+async def update_code_source(source_id: str, request: CodeSourceUpdateRequest, http_request: Request):
     """Update an existing code source."""
     source = await get_source(source_id)
     if source is None:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
+    if request.credential_id not in (None, source.credential_id):  # an unchanged one stays editable (#24471)
+        await source_service.require_usable_source_credential(request.credential_id, http_request)
     if request.name is not None:
         source.name = request.name
     if request.branch is not None:
@@ -465,7 +469,7 @@ async def _get_last_indexed(source_id: str) -> str | None:
     try:
         from ..storage import get_code_collection_async
 
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if collection:
             stats_id = f"codebase_stats_{source_id}"
             results = await collection.get(

@@ -41,7 +41,7 @@ Environment variables:
 
 Issue #14280 (review): the Prometheus query used to open a raw
 ``aiohttp.ClientSession(...)`` per call. That was invisible to
-``tests/test_raw_client_session_ceiling_12992.py`` while this file lived
+the raw-session guard of the time while this file lived
 under ``plugins/core-plugins/`` (outside the walked tree) — moving it into
 ``autobot-backend/`` revealed the offense, it did not create it. Converted to
 the shared pooled client (``autobot_shared.http_client.get_http_client()``,
