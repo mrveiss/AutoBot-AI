@@ -534,6 +534,10 @@ async def test_shutdown_is_idempotent():
     assert process_offload._pool is None
 
 
+#: The highest niceness Linux grants; ``os.nice`` stops there, so a runner started niced cannot go past it.
+_NICE_CEILING = 19
+
+
 def _worker_nice() -> int:
     return os.nice(0)
 
@@ -545,5 +549,5 @@ async def test_pool_workers_run_at_a_lowered_priority_and_the_backend_does_not()
     assert pool is not None
     worker = await asyncio.get_running_loop().run_in_executor(pool, _worker_nice)
     await process_offload.shutdown_scan_pool()
-    assert worker == before + process_offload._WORKER_NICE
+    assert worker == min(before + process_offload._WORKER_NICE, _NICE_CEILING)
     assert os.nice(0) == before

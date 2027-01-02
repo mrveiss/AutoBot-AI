@@ -37,6 +37,7 @@ export interface SLMConfig {
     redis: number
     vnc: number
     ollama: number
+    npu: number
     elasticsearch: number
     tlsFrontend: number
     tlsBackend: number
@@ -111,6 +112,7 @@ const config: SLMConfig = {
     // DORMANT: VNC replaced by screenshot panel (#1130); see #5136
     vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORTS.vnc),
     ollama: getEnvPositiveInt(import.meta.env, 'VITE_OLLAMA_PORT', PORTS.ollama),
+    npu: getEnvPositiveInt(import.meta.env, 'VITE_NPU_WORKER_PORT', PORTS.npu),
     elasticsearch: getEnvPositiveInt(import.meta.env, 'VITE_ELASTICSEARCH_PORT', 9200),
     tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', TLS_PORTS.frontend_tls_port),
     tlsBackend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_BACKEND_PORT', TLS_PORTS.backend_tls_port),
