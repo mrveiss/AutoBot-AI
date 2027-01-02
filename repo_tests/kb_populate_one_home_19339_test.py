@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -45,7 +46,11 @@ def _sources(root: Path) -> list[Path]:
     base = root / _ROOTS[0]
     if not base.is_dir():
         return []
-    return [p for p in sorted(base.rglob("*.py")) if not p.name.endswith("_test.py") and not p.name.startswith("test_")]
+    return [
+        p
+        for p in tracked_paths_under(base, "*.py")
+        if not p.name.endswith("_test.py") and not p.name.startswith("test_")
+    ]
 
 
 REACH = declare(

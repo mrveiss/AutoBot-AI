@@ -1,0 +1,226 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Which shapes of a model reply hold items, and what a cognifier does with any other reply (#17274)."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+import pytest
+
+from knowledge.pipeline.base import PipelineContext
+from knowledge.pipeline.cognifiers import causal_relationship_extractor as causal_module
+from knowledge.pipeline.cognifiers import llm_utils
+from knowledge.pipeline.cognifiers.causal_relationship_extractor import CausalRelationshipExtractor
+from knowledge.pipeline.cognifiers.entity_extractor import EntityExtractor
+from knowledge.pipeline.cognifiers.event_extractor import EventExtractor
+from knowledge.pipeline.cognifiers.fact_extractor import FactExtractor
+from knowledge.pipeline.cognifiers.llm_utils import reply_items
+from knowledge.pipeline.cognifiers.relationship_extractor import RelationshipExtractor
+from knowledge.pipeline.models.chunk import ProcessedChunk
+from knowledge.pipeline.models.entity import Entity
+from knowledge.pipeline.registry import TaskRegistry
+from knowledge.pipeline.runner import PipelineRunner
+from llm_shared.json_utils import extract_json_object
+
+
+def _llm(reply: str) -> SimpleNamespace:
+    response = SimpleNamespace(content=reply, error=None, metadata={})
+    return SimpleNamespace(chat=AsyncMock(return_value=response))
+
+
+def _chunk() -> ProcessedChunk:
+    return ProcessedChunk(content="Redis causes speed.", document_id=uuid4(), chunk_index=0)
+
+
+def _context(chunk: ProcessedChunk) -> PipelineContext:
+    context = PipelineContext()
+    context.document_id = chunk.document_id
+    return context
+
+
+def _entity(name: str) -> Entity:
+    return Entity(
+        name=name,
+        canonical_name=name.lower(),
+        entity_type="CONCEPT",
+        source_document_id=uuid4(),
+        source_chunk_ids=[uuid4()],
+    )
+
+
+@pytest.mark.parametrize("reply", ["", "[{", "```json\nnot json\n```"])
+def test_a_reply_that_does_not_parse_raises(reply):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_object(reply)
+
+
+@pytest.mark.parametrize(
+    "parsed, items",
+    [
+        ([{"name": "a"}], [{"name": "a"}]),
+        ([], []),
+        ({}, []),
+        ({"name": "a"}, [{"name": "a"}]),
+        ({"name": [{"name": "a"}]}, [{"name": "a"}]),
+        ({"facts": [{"name": "a"}]}, [{"name": "a"}]),
+        ({"entities": [], "note": "none"}, []),
+        ({"entities": [], "error": None}, []),
+        ({"name": "result", "entities": [{"name": "a"}]}, [{"name": "a"}]),
+        ({"name": "a", "aliases": ["b"]}, [{"name": "a", "aliases": ["b"]}]),
+    ],
+)
+def test_reply_items_reads_every_readable_shape(parsed, items):
+    assert reply_items(parsed, "name") == items
+
+
+@pytest.mark.parametrize(
+    "parsed",
+    [
+        {"error": "no"},
+        {"error": "cannot process", "details": []},
+        {"name": ""},
+        {"a": [], "b": []},
+        {"facts": {"x": []}},
+        ["Redis"],
+        "text",
+        3,
+        None,
+    ],
+)
+def test_reply_items_rejects_any_other_shape(parsed):
+    with pytest.raises(json.JSONDecodeError):
+        reply_items(parsed, "name")
+
+
+@pytest.mark.parametrize(
+    "item_field, item",
+    [
+        ("name", {"name": "AutoBot", "type": "TECHNOLOGY", "attributes": [{"name": "x"}]}),
+        ("name", {"name": "Redis", "description": "Cache", "aliases": [{"value": "Redis DB"}]}),
+        ("name", {"name": "Release", "event_type": "occurrence", "participants": [{"name": "x"}]}),
+        ("source", {"source": "Redis", "target": "Speed", "evidence": [{"source": "x"}]}),
+        ("source_name", {"source_name": "Redis", "target_name": "speed", "evidence": [{"source_name": "x"}]}),
+        ("subject", {"subject": "Redis", "predicate": "is", "object": "fast", "sources": [{"subject": "x"}]}),
+    ],
+)
+def test_an_item_with_a_list_of_objects_of_its_own_is_one_item(item_field, item):
+    assert reply_items(item, item_field) == [item]
+
+
+def test_reply_items_drops_entries_that_are_not_objects():
+    with patch.object(llm_utils, "logger") as log:
+        assert reply_items(["model text", {"name": "a"}, 3, None], "name") == [{"name": "a"}]
+    assert log.warning.call_args.args[1:] == (3,)
+
+
+def test_batched_reply_leaves_out_null_and_scalar_chunks():
+    reply = json.dumps({"0": None, "1": "none", "2": {"error": "no"}, "3": []})
+    assert llm_utils.parse_indexed_batch_response(reply, 4, "name") == {3: []}
+
+
+_UNREADABLE = json.dumps({"error": "Redis"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extractor_class, extra_args",
+    [(EntityExtractor, ()), (RelationshipExtractor, ([], {})), (EventExtractor, ({},))],
+)
+async def test_extractor_raises_on_a_reply_without_a_list(extractor_class, extra_args):
+    chunk = _chunk()
+    extractor = extractor_class()
+    extractor.llm = _llm(_UNREADABLE)
+    last = () if extractor_class is RelationshipExtractor else (_context(chunk),)
+    with pytest.raises(json.JSONDecodeError):
+        await extractor._extract_from_chunk(chunk, *extra_args, *last)
+
+
+@pytest.mark.asyncio
+async def test_fact_extractor_raises_on_a_reply_without_a_list():
+    chunk = _chunk()
+    extractor = FactExtractor(mode="llm")
+    extractor.llm = _llm(_UNREADABLE)
+    with pytest.raises(json.JSONDecodeError):
+        await extractor._extract_from_chunk(chunk, _context(chunk))
+
+
+@pytest.mark.asyncio
+async def test_causal_extractor_skips_the_chunk_on_a_reply_without_a_list():
+    chunk = _chunk()
+    extractor = CausalRelationshipExtractor(mode="llm")
+    extractor.llm = _llm(_UNREADABLE)
+    with patch.object(causal_module, "logger") as log:
+        assert await extractor._extract_from_chunk(chunk, _context(chunk)) == []
+    log.error.assert_called_once()
+    assert "Redis" not in str(log.error.call_args)
+
+
+_BARE_ITEMS = [
+    (EntityExtractor, {"name": "Redis"}),
+    (RelationshipExtractor, {"source": "Redis", "target": "Speed"}),
+    (EventExtractor, {"name": "Release"}),
+    (FactExtractor, {"subject": "Redis", "predicate": "is", "object": "fast"}),
+    (CausalRelationshipExtractor, {"source_name": "Redis", "target_name": "speed", "confidence": 0.9}),
+]
+
+
+def _batch_arguments(extractor_class, chunks: list) -> tuple:
+    if extractor_class is RelationshipExtractor:
+        entities = [_entity("Redis"), _entity("Speed")]
+        return chunks, entities, {e.canonical_name: e for e in entities}
+    if extractor_class is EventExtractor:
+        return chunks, {}, _context(chunks[0])
+    return chunks, _context(chunks[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extractor_class, item", _BARE_ITEMS)
+async def test_batched_run_reads_a_bare_item_without_a_second_call(monkeypatch, extractor_class, item):
+    monkeypatch.setattr(llm_utils.config, "cognifier_multichunk_batching", True)
+    extractor = extractor_class()
+    extractor.llm = _llm(json.dumps({"0": item, "1": []}))
+    found = await extractor._process_batch(*_batch_arguments(extractor_class, [_chunk(), _chunk()]))
+    assert len(found) == 1
+    assert extractor.llm.chat.await_count == 1
+
+
+class _TwoChunks:
+    async def process(self, input_data, context):
+        for index in range(2):
+            yield ProcessedChunk(content="Redis.", document_id=context.document_id, chunk_index=index)
+
+
+class _RecordingLoader:
+    def __init__(self) -> None:
+        self.loaded: list = []
+
+    async def load(self, context: PipelineContext) -> None:
+        self.loaded.append(context)
+
+
+@pytest.mark.asyncio
+async def test_one_unreadable_chunk_fails_the_run_and_nothing_is_stored(monkeypatch):
+    """Today's rule: the run records the error and the load stage does not run."""
+    monkeypatch.setattr(llm_utils.config, "cognifier_multichunk_batching", False)
+    extractor = EntityExtractor(mode="llm")
+    good = SimpleNamespace(content='[{"name": "Redis"}]', error=None, metadata={})
+    bad = SimpleNamespace(content=_UNREADABLE, error=None, metadata={})
+    extractor.llm = SimpleNamespace(chat=AsyncMock(side_effect=[good, bad]))
+    loader = _RecordingLoader()
+    tasks = {"extract": _TwoChunks, "cognify": lambda: extractor, "load": lambda: loader}
+    monkeypatch.setattr(TaskRegistry, "get_task", lambda stage, name: tasks[stage])
+    context = PipelineContext()
+    context.document_id = uuid4()
+
+    runner = PipelineRunner({stage: [{"task": stage}] for stage in tasks})
+    result = await runner.run(None, context)
+
+    assert len(result.errors) == 1
+    assert loader.loaded == []
+    assert extractor.llm.chat.await_count == 2

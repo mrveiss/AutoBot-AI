@@ -13,7 +13,8 @@
 # `git commit`) no longer reaches this at all. The chained script itself
 # further gates on the merge actually landing origin/main's own tip.
 
-GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# git runs a hook from the top of the working tree (githooks(5)); no git call a GIT_DIR could redirect.
+GIT_ROOT="$PWD"
 
 DOC_SYNC="$GIT_ROOT/autobot-infrastructure/shared/scripts/hooks/post-merge-doc-sync"
 if [ -x "$DOC_SYNC" ]; then
