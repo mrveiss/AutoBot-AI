@@ -274,6 +274,13 @@ def install(monkeypatch, *consumers) -> Double:
     return double
 
 
+def load_sso_secrets():
+    """The real ``sso_secrets`` module, loaded by path (vault imports bound to the installed double)."""
+    path = _PACKAGE_DIRS["user_management.services"] / "sso_secrets.py"
+    with import_seams():  # the installed vault stays; the package-attribute imports resolve
+        return load_module_from_path("_sso_secrets_under_test", path, register=False)
+
+
 async def mark_rotation_unmoved(vault, new_root: str) -> None:
     """Put a rotation marker that records no move (the key it names, no ``moved`` flag) into the vault's rows.
 

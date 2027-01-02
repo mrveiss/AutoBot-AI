@@ -212,22 +212,37 @@ class SSOSecretsManager:
         # before a refusal (503 upstream, provider kept) could not be restored, so a refusal must precede every
         # external delete. The earlier copies then go before the SLM entries: a refusal there must leave the current
         # SLM entries in place, else the next read would serve the superseded copy.
-        async with slm_vault.transaction() as vault_db:
-            await slm_vault.ensure_writable(vault_db)
-            copies, legacy = await self._delete_backend_copies(provider_id), await self._delete_legacy(provider_id)
-            in_vault = await self._delete_slm_entries(vault_db, provider_id, actor)
-        for field in sorted((copies | legacy) - in_vault):
-            session = self._session if field in legacy else None  # only a main-backend copy: already gone
+        copies: set[str] = set()
+        try:
+            async with slm_vault.transaction() as vault_db:
+                await slm_vault.ensure_writable(vault_db)
+                await self._delete_backend_copies(provider_id, copies)
+                legacy = await self._delete_legacy(provider_id)
+                in_vault = await self._delete_slm_entries(vault_db, provider_id, actor)
+        except Exception:
+            await self._record_gone_copies(provider_id, copies, actor)
+            raise
+        await self._record_gone_copies(provider_id, copies - in_vault, actor)
+        for field in sorted(legacy - in_vault - copies):
             await slm_vault.record_legacy_delete(
-                _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=session
+                _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=self._session
             )
 
-    async def _delete_backend_copies(self, provider_id: uuid.UUID) -> set[str]:
-        """Remove the main backend's copies, when it is provisioned (else only legacy rows exist); the fields hit."""
+    async def _record_gone_copies(self, provider_id: uuid.UUID, fields: set[str], actor: str | None) -> None:
+        """Audit main-backend copies that are gone already, whatever became of the rest of the delete."""
+        for field in sorted(fields):
+            await slm_vault.record_legacy_delete(
+                _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=None, store="main-backend"
+            )
 
-        removed: set[str] = set()
+    async def _delete_backend_copies(self, provider_id: uuid.UUID, removed: set[str]) -> None:
+        """Remove the main backend's copies, when it is provisioned (else only legacy rows exist).
+
+        Each field goes into *removed* once its copy is gone, so the caller knows them also when a later one fails.
+        """
+
         if not vault_client.is_configured():
-            return removed
+            return
         for field in SENSITIVE_FIELDS:
             vault_id = await self._resolve_vault_id(provider_id, field)
             if vault_id is None:  # strict: a listing that failed must refuse the delete, not read as "no copy"
@@ -235,7 +250,6 @@ class SSOSecretsManager:
             if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
                 removed.add(field)
                 logger.info("unified-vault: deleted SSO secret field=%s provider=%s", field, provider_id)
-        return removed
 
     async def has_plaintext_secrets(self, config: dict) -> bool:
         """Return True when config contains un-migrated plaintext secrets."""
