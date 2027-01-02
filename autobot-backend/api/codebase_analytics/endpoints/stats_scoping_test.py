@@ -25,7 +25,7 @@ class TestProblemsUseTheSourceRoot:
         source_root = tmp_path / "proj"
         captured: dict = {}
 
-        def fake_filter(problems, root):
+        def fake_filter(problems, root, _verdicts=None):
             captured["root"] = root
             return problems
 
