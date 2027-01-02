@@ -67,6 +67,25 @@ def test_the_written_records_are_what_the_report_reads_biggest_grower_first(tmp_
     assert "highest worker peak" in text and "shard 3" in text
 
 
+def test_a_modules_intervals_on_one_worker_are_summed_before_ranking(tmp_path: Path) -> None:
+    mib = [(n * 1024, n * 1024) for n in (0, 6, 6, 16, 16, 22)]
+    tracker = _tracker(*mib, directory=tmp_path)
+    for node in ("a.py::Class1::t", "b.py::t", "a.py::Class2::t"):
+        tracker.test_started(node)
+    tracker.finish()
+    text = report.render(report.load_growth_records(tmp_path), top=2, label="x")
+    assert "| 1 | a.py | gw0 | 12 | 22 | 2 |" in text and "| 2 | b.py | gw0 | 10 |" in text
+
+
+def test_the_same_module_on_two_workers_is_not_summed(tmp_path: Path) -> None:
+    for worker, module, grown in (("gw0", "a.py", 6), ("gw1", "a.py", 6), ("gw2", "b.py", 10)):
+        tracker = _tracker((0, 0), (grown * 1024, grown * 1024), worker=worker, directory=tmp_path)
+        tracker.test_started(f"{module}::t")
+        tracker.finish()
+    text = report.render(report.load_growth_records(tmp_path), top=1, label="x")
+    assert "| 1 | b.py | gw2 | 10 |" in text
+
+
 def test_a_closed_module_is_on_disk_before_the_session_ends(tmp_path: Path) -> None:
     tracker = _tracker((0, 0), (100, 100), (100, 100), directory=tmp_path)
     tracker.test_started("a_test.py::t")

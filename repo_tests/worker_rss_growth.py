@@ -10,8 +10,9 @@ with ``-p repo_tests.worker_rss_growth`` and armed by ``PYTEST_RSS_DIR``; unset,
 unaffected. Each worker appends to ``<dir>/rss-<worker>.jsonl`` one line per module as the module closes, with the
 worker's resident set before the module's first test and after its last, the delta and the worker's peak so far. A
 killed worker keeps the lines of the modules it finished; the one it was in is not recorded.
-``scripts/ci/rss_growth_report.py`` ranks them. The loadscope scheduler gives a worker whole modules, one after the
-other, so a module's delta is that worker's growth across the module.
+``scripts/ci/rss_growth_report.py`` sums and ranks them. The loadscope scheduler hands out test classes and a
+module's plain functions as separate scopes, so a worker can leave a module and come back: one line is the worker's
+growth across one uninterrupted interval of a module, not necessarily the whole module.
 
 Linux only (``/proc/self/status``). Where it cannot be read the records carry ``rss_kb: null`` and the report says
 so: an unreadable meter is named, never reported as zero growth.
