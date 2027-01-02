@@ -25,7 +25,7 @@ from api.analytics_quality_runtime import runtime_risk_for_source
 from api.analytics_shared import no_data_response
 from api.analytics_shared import resolve_source_root_or_404 as _resolve_source_root_or_404
 from api.codebase_analytics.endpoints.shared import authorize_source_access, require_source_access
-from api.codebase_analytics.problem_query import source_problem_metadatas
+from api.codebase_analytics.problem_query import current_source_problems
 from api.schemas_analytics import (
     AnalyticsQualityExportData,
     HealthScore,
@@ -49,6 +49,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from utils.io_executor import run_in_analytics_executor
 from utils.last_analysis_results import AnalysisSection, remember_result
 
 logger = get_logger(__name__)
@@ -204,9 +205,8 @@ async def _get_problems_from_chromadb(
 ) -> tuple[list[dict], dict[str, Any]]:
     """Fetch problems and stats from ChromaDB.
 
-    Issue #3441: When source_root is provided, only problems whose file_path
-    resolves to a path under source_root are included.  This scopes quality
-    metrics to the selected project's files only.
+    The problems are the ones the report lists (#24663): files the source holds
+    under source_root (#3441), one defect at one location once.
 
     Issue #6670: When source_id is provided, the codebase_stats document is
     read from the per-source key ``codebase_stats_{source_id}``, matching the
@@ -225,32 +225,16 @@ async def _get_problems_from_chromadb(
     stats = {}
 
     try:
-        from api.codebase_analytics.storage import get_code_collection_async
+        from api.codebase_analytics.storage import get_code_collection
 
-        collection = await get_code_collection_async(source_id)
+        collection = await asyncio.to_thread(get_code_collection, source_id)
         if not collection:
             return problems, stats
 
-        for metadata in await source_problem_metadatas(collection, source_id):
-            file_path = metadata.get("file_path", "")
-            # Issue #3441: filter to source_root when provided
-            if file_path:
-                candidate = (source_root / file_path).resolve()
-                try:
-                    candidate.relative_to(source_root.resolve())
-                except ValueError:
-                    continue
-            problems.append(
-                {
-                    "type": metadata.get("problem_type", "unknown"),
-                    "severity": metadata.get("severity", "low"),
-                    "file_path": file_path,
-                    "description": metadata.get("description", ""),
-                }
-            )
+        problems = await current_source_problems(collection, source_id, source_root)
 
         stats_id = f"codebase_stats_{source_id}"
-        stats_results = await collection.get(ids=[stats_id], include=["metadatas"])
+        stats_results = await asyncio.to_thread(collection.get, ids=[stats_id], include=["metadatas"])
         if stats_results and stats_results.get("metadatas"):
             stats = stats_results["metadatas"][0]
 
@@ -735,7 +719,12 @@ async def calculate_real_quality_metrics(
     runtime_risk_map = await runtime_risk_for_source(source_root)
 
     # Calculate metrics using helper (Issue #620, #11184)
-    metrics = _calculate_all_quality_scores(problems, stats, total_files, runtime_risk_map)
+    # #24663: these walk every finding, so they run off the event loop.
+    metrics = await run_in_analytics_executor(
+        _calculate_all_quality_scores, problems, stats, total_files, runtime_risk_map
+    )
+    patterns = await run_in_analytics_executor(_categorize_problems_for_patterns, problems)
+    complexity = await run_in_analytics_executor(_calculate_complexity_metrics, stats, problems)
     weighted_score = sum(metrics.get(c, 0) * w for c, w in _QUALITY_WEIGHTS.items())
 
     # Issue #11203: Persist real health snapshot + build real trend series.
@@ -744,8 +733,8 @@ async def calculate_real_quality_metrics(
 
     return {
         "metrics": {k: round(v, 1) for k, v in metrics.items()},
-        "patterns": _categorize_problems_for_patterns(problems),
-        "complexity": _calculate_complexity_metrics(stats, problems),
+        "patterns": patterns,
+        "complexity": complexity,
         "stats": {
             "file_count": total_files,
             "line_count": total_lines,
@@ -846,6 +835,12 @@ def _build_drill_down_file_results(file_issues: dict[str, list[dict]]) -> list[d
 
     result_files.sort(key=lambda x: x["issues"], reverse=True)
     return result_files
+
+
+def _drill_down_files(problems: list[dict], category: str, severity: str | None, file_filter: str | None) -> list[dict]:
+    """The files of one category's findings, most findings first (#665)."""
+    category_problems = _filter_problems_by_category(problems, category, severity)
+    return _build_drill_down_file_results(_group_problems_by_file(category_problems, file_filter))
 
 
 async def _read_remediation_deltas(limit: int) -> list[dict]:
@@ -1500,10 +1495,7 @@ async def drill_down_category(
             trends=[],
         )
 
-    # Issue #665: Use extracted helper functions
-    category_problems = _filter_problems_by_category(problems, category, severity)
-    file_issues = _group_problems_by_file(category_problems, file_filter)
-    result_files = _build_drill_down_file_results(file_issues)
+    result_files = await run_in_analytics_executor(_drill_down_files, problems, category, severity, file_filter)
 
     return {
         "status": "success",

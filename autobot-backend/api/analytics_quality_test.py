@@ -12,7 +12,9 @@ Tests the following functionality:
 - _resolve_source_root_or_404 guard logic (mocked via sys.modules)
 """
 
+import asyncio
 import sys
+import threading
 import types
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -193,6 +195,15 @@ class TestSourceIdGuardLogic:
             await _resolve_source_root_or_404("valid-id")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_run_record_store():
+    """The problems read looks at the source's run record first; no test opens the real store for it."""
+    from api.codebase_analytics import run_status
+
+    with patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=None)):
+        yield
+
+
 class TestProblemScanIsPaged:
     """#23426: the problems scan reads every page of the source's problem rows and keeps its ``where``."""
 
@@ -200,20 +211,17 @@ class TestProblemScanIsPaged:
     @pytest.mark.parametrize("total", [5, 4, 0])
     async def test_problems_span_pages(self, monkeypatch, total):
         from api import analytics_quality as aq
-        from api.codebase_analytics import problem_query
         from api.codebase_analytics.problem_query import problem_where
         from tests.fixtures.paged_collection import PagedCollection
+        from utils import chroma_paging
 
-        monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", 2)
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 2)
         metas = [
             {"type": "problem", "source_id": "abc123", "problem_type": f"t{i}", "file_path": ""} for i in range(total)
         ]
-        collection = PagedCollection([(f"p{i}", m, "") for i, m in enumerate(metas)], is_async=True)
+        collection = PagedCollection([(f"p{i}", m, "") for i, m in enumerate(metas)])
 
-        async def fake_get_collection(*_):
-            return collection
-
-        with patch("api.codebase_analytics.storage.get_code_collection_async", new=fake_get_collection):
+        with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
             problems, _ = await aq._get_problems_from_chromadb(source_root=Path("/tmp/p"), source_id="abc123")
 
         assert [p["type"] for p in problems] == [f"t{i}" for i in range(total)]
@@ -226,10 +234,10 @@ class TestPerSourceStatsLookup:
     """Issue #6670: _get_problems_from_chromadb must look up codebase_stats_{source_id} first."""
 
     def _fake_collection(self, problems_metadatas, stats_by_id):
-        """Build an AsyncMock ChromaDB collection that records the ids/where it was queried with."""
+        """Build a fake ChromaDB collection that records the ids/where it was queried with."""
         calls = []
 
-        async def get(**kwargs):
+        def get(**kwargs):
             calls.append(kwargs)
             if "ids" not in kwargs:  # the problems scan: paged contract, limit/offset on every read (#23426)
                 assert kwargs.get("limit") is not None and kwargs.get("offset") is not None, "unbounded read"
@@ -242,7 +250,7 @@ class TestPerSourceStatsLookup:
             return {"metadatas": []}
 
         collection = MagicMock()
-        collection.get = AsyncMock(side_effect=get)
+        collection.get = MagicMock(side_effect=get)
         return collection, calls
 
     @pytest.mark.asyncio
@@ -255,13 +263,7 @@ class TestPerSourceStatsLookup:
             stats_by_id={"codebase_stats_abc123": {"total_files": 42, "total_lines": 1234}},
         )
 
-        async def fake_get_collection(*_):
-            return collection
-
-        with patch(
-            "api.codebase_analytics.storage.get_code_collection_async",
-            new=fake_get_collection,
-        ):
+        with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
             problems, stats = await aq._get_problems_from_chromadb(source_root=Path("/tmp/p"), source_id="abc123")
 
         # Per-source key must be queried; global key must NOT be queried (returned data first)
@@ -280,13 +282,7 @@ class TestPerSourceStatsLookup:
             stats_by_id={"codebase_stats": {"total_files": 7, "total_lines": 200}},
         )
 
-        async def fake_get_collection(*_):
-            return collection
-
-        with patch(
-            "api.codebase_analytics.storage.get_code_collection_async",
-            new=fake_get_collection,
-        ):
+        with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
             problems, stats = await aq._get_problems_from_chromadb(source_root=Path("/tmp/p"), source_id="missing-id")
 
         id_queries = [c.get("ids") for c in calls if "ids" in c]
@@ -299,11 +295,125 @@ class TestPerSourceStatsLookup:
         """There is no global stats or problem query: an empty id raises before ChromaDB is touched (#20513)."""
         from api import analytics_quality as aq
 
-        with patch("api.codebase_analytics.storage.get_code_collection_async", new=AsyncMock()) as storage:
+        with patch("api.codebase_analytics.storage.get_code_collection") as storage:
             for empty in ("", None):
                 with pytest.raises(ValueError):
                     await aq._get_problems_from_chromadb(source_root=Path("/tmp/p"), source_id=empty)
         storage.assert_not_called()
+
+
+class _ProblemRows:
+    """The problem rows of one source; ``reads`` counts the scans, which wait while ``release`` is unset."""
+
+    def __init__(self, metas=(), *, held=False, fail=False):
+        self.metas, self.fail, self.reads = list(metas), fail, 0
+        self.release = threading.Event()
+        if not held:
+            self.release.set()
+
+    def get(self, ids=None, limit=None, offset=0, where=None, include=None):
+        if ids is not None:
+            return {"metadatas": [{"total_files": 3}]}
+        self.reads += 1
+        assert self.release.wait(10), "the test never released the read"
+        if self.fail:
+            raise ConnectionError("Server disconnected")
+        page = self.metas[offset : offset + limit]
+        return {"ids": [f"p{offset + i}" for i in range(len(page))], "metadatas": page}
+
+
+async def _quality_read(collection, root):
+    from api import analytics_quality as aq
+
+    with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
+        return await aq._get_problems_from_chromadb(source_root=root, source_id="src")
+
+
+def _finding(file_path, problem_type="debug_code", line=1):
+    return {"problem_type": problem_type, "file_path": file_path, "line_number": line, "severity": "low"}
+
+
+def _files(root, count):
+    for i in range(count):
+        (root / f"f{i}.py").write_text("x = 1\n", encoding="utf-8")
+    return [_finding(f"f{i}.py") for i in range(count)]
+
+
+class TestProblemsAreReadOnceAndOffTheLoop:
+    """#24663: one root resolve, one shared read, no filtering on the event loop."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("count", [2, 20])
+    async def test_the_source_root_is_resolved_once(self, count, tmp_path, monkeypatch):
+        collection = _ProblemRows(_files(tmp_path, count))
+        resolved, real = [], Path.resolve
+
+        def recording(path, *args, **kwargs):
+            resolved.append(path)
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", recording)
+        problems, _ = await _quality_read(collection, tmp_path)
+
+        assert len(problems) == count
+        assert resolved.count(tmp_path) == 1
+
+    @pytest.mark.asyncio
+    async def test_requests_that_arrive_during_a_read_share_it(self, tmp_path):
+        from utils import chroma_shared_read
+
+        async def _both_waiting():
+            while sum(audience.waiting for audience in chroma_shared_read._audiences.values()) < 2:
+                await asyncio.sleep(0)
+
+        collection = _ProblemRows(_files(tmp_path, 1), held=True)
+        callers = [asyncio.create_task(_quality_read(collection, tmp_path)) for _ in range(2)]
+        try:
+            await asyncio.wait_for(_both_waiting(), 10)
+        finally:
+            collection.release.set()
+        answers = await asyncio.gather(*callers)
+
+        assert collection.reads == 1
+        assert [len(problems) for problems, _ in answers] == [1, 1]
+
+    @pytest.mark.asyncio
+    async def test_filtering_does_not_run_on_the_event_loop_thread(self, tmp_path, monkeypatch):
+        from api.codebase_analytics import problem_query
+
+        threads, real = [], problem_query.filter_problems_by_file_existence
+
+        def recording(*args):
+            threads.append(threading.current_thread())
+            return real(*args)
+
+        monkeypatch.setattr(problem_query, "filter_problems_by_file_existence", recording)
+        await _quality_read(_ProblemRows(_files(tmp_path, 1)), tmp_path)
+
+        assert threads and threading.current_thread() not in threads
+
+    @pytest.mark.asyncio
+    async def test_the_counted_findings_are_the_listed_ones(self, tmp_path):
+        """A file the source no longer holds is not counted, and one defect counts once."""
+        _files(tmp_path, 1)
+        metas = [
+            _finding("f0.py", "long_function"),
+            _finding("f0.py", "code_smell_long_method"),
+            _finding("gone.py"),
+            _finding(""),
+        ]
+        problems, _ = await _quality_read(_ProblemRows(metas), tmp_path)
+
+        assert sorted((p["type"], p["file_path"]) for p in problems) == [("debug_code", ""), ("long_function", "f0.py")]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_read_gives_no_data_and_no_score(self, tmp_path):
+        from api import analytics_quality as aq
+
+        collection = _ProblemRows(fail=True)
+        assert await _quality_read(collection, tmp_path) == ([], {})
+        with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
+            assert await aq.calculate_real_quality_metrics(source_root=tmp_path, source_id="src") is None
 
 
 # ============================================================================
