@@ -47,7 +47,7 @@ from api.schemas_system import (
     SecretUpdateRequest,
 )
 from api.secrets_audit import audit_secret_op, remember_actor, secret_name_of
-from api.secrets_delete_outcome import checked_secret_name, error_for, record_delete_failure
+from api.secrets_delete_outcome import audited_legacy_delete, checked_secret_name, error_for
 from api.secrets_ownership import stamp_owner
 from api.secrets_system_vault import create_system_vault_secret as _create_system_vault_secret
 from api.secrets_system_vault import (
@@ -998,13 +998,8 @@ async def delete_secret(
 ):
     """Delete a secret (Issue #744: requires admin authentication)"""
     await check_rate_limit(http_request)
-    intent_recorded = False
-    try:
-        _user = get_auth_middleware().get_user_from_request(http_request)
-        owner_id = remember_actor(http_request, _user)
-        # #20557: the record comes first; a failed write stops the delete
-        await audit_secret_op("DELETE", secret_id, http_request, "attempted", required=True, phase="before_write")
-        intent_recorded = True
+
+    async def delete_from_stores(owner_id: str) -> None:
         success = await asyncio.to_thread(secrets_manager.delete_secret, secret_id, chat_id=chat_id)
         # #17099/#17731: a SYSTEM secret lives in the vault; delete it there too (409 while dependents exist).
         success = success or await delete_system_vault_secret(
@@ -1017,21 +1012,14 @@ async def delete_secret(
                 raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])
             await get_credential_store().revoke(secret_id, owner_id)
 
-        audit_record(
-            user_id=str((_user or {}).get("user_id", "unknown")),
-            action=AuditAction.API_KEY_REVOKE,
-            resource_type="secret",
-            resource_id=secret_id,
-            ip_address=http_request.client.host if http_request.client else "unknown",
-            session_id=None,
-            outcome="success",
-        )
-        await audit_secret_op("DELETE", secret_id, http_request, phase="completed")  # #20557: the outcome
-        return JSONResponse(status_code=200, content={"status": "success", "message": "Secret deleted successfully"})
-    except Exception as exc:  # #21204: every failure leaves an outcome after the intent (secrets_delete_outcome)
-        raise await record_delete_failure(
-            audit_secret_op, secret_id, http_request, exc, intent_recorded=intent_recorded
-        )
+    await audited_legacy_delete(
+        secret_id,
+        http_request,
+        delete_from_stores,
+        record=audit_record,
+        auth=get_auth_middleware,
+    )
+    return JSONResponse(status_code=200, content={"status": "success", "message": "Secret deleted successfully"})
 
 
 @router.post("/transfer", response_model=DataResponse[SecretTransferData])

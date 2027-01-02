@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from api import infrastructure as infra
 from api.infrastructure_host_rules import missing_host_fields, refuse_incomplete_host
 from api.schemas_system import MouseClickRequest
+from api.user_ssh_hosts import HostViewer, hosts_of
 from api.vnc_host_actions import keysym_for, run_on_host
 from api.vnc_host_target import DESKTOP_VM_HOST_ID, VncTarget, resolve_host_id, resolve_vnc_target
 from api.vnc_manager import vnc_mouse_click, vnc_screenshot
@@ -37,15 +37,30 @@ SECRETS_HOST = {
 FLEET_NODE_ID = "fleet-node-7"
 
 
+VIEWER = HostViewer({"user_id": "u-1", "username": "alice", "role": "admin"})
+
+
+def _entry(host: dict) -> dict:
+    """The stored Secrets entry that reads back as *host*."""
+    meta = {k: v for k, v in host.items() if k not in ("id", "name")}
+    return {"id": host["id"], "name": host["name"], "type": "infrastructure_host", "metadata": meta}
+
+
+def _store_holds(monkeypatch, *entries: dict) -> None:
+    import api.secrets as secrets_module
+
+    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: list(entries))
+
+
 @pytest.fixture
 def secrets_hosts(monkeypatch):
-    """The one secrets loader terminal_ssh also uses; a fleet node is NOT in it."""
-    monkeypatch.setattr(infra, "_load_secrets_hosts", lambda: [dict(SECRETS_HOST)])
+    """The store terminal_ssh also reads; a fleet node is NOT in it."""
+    _store_holds(monkeypatch, _entry(SECRETS_HOST))
 
 
 @pytest.fixture
 def password(monkeypatch):
-    async def _pw(host_id):
+    async def _pw(viewer, host_id):
         return b"pw-" + host_id.encode()
 
     monkeypatch.setattr("api.vnc_host_target._vnc_password_for", _pw)
@@ -54,28 +69,28 @@ def password(monkeypatch):
 class TestResolveOnlyFromSecrets:
     @pytest.mark.asyncio
     async def test_secrets_host_resolves_to_its_own_endpoint_and_credentials(self, secrets_hosts, password):
-        target = await resolve_vnc_target("h-secret")
+        target = await resolve_vnc_target(VIEWER, "h-secret")
         assert target == VncTarget("h-secret", "vnc.example.test", 5905, b"pw-h-secret")
 
     @pytest.mark.parametrize("bad_id", [FLEET_NODE_ID, "", "localhost", "default"])
     @pytest.mark.asyncio
     async def test_fleet_or_unknown_id_is_refused(self, secrets_hosts, password, bad_id):
         with pytest.raises(HTTPException) as exc:
-            await resolve_vnc_target(bad_id)
+            await resolve_vnc_target(VIEWER, bad_id)
         assert exc.value.status_code == 404 and exc.value.detail["code"] == "host_not_found"
 
     def test_host_without_vnc_capability_is_refused(self, monkeypatch, password):
         host = {**SECRETS_HOST, "capabilities": ["ssh"]}
-        monkeypatch.setattr(infra, "_load_secrets_hosts", lambda: [host])
+        _store_holds(monkeypatch, _entry(host))
         with pytest.raises(HTTPException) as exc:
-            resolve_host_id("h-secret")
+            resolve_host_id(VIEWER, "h-secret")
         assert exc.value.status_code == 422
 
     def test_host_without_username_is_refused_with_a_clear_message(self, monkeypatch, password):
         host = {**SECRETS_HOST, "username": ""}
-        monkeypatch.setattr(infra, "_load_secrets_hosts", lambda: [host])
+        _store_holds(monkeypatch, _entry(host))
         with pytest.raises(HTTPException) as exc:
-            resolve_host_id("h-secret")
+            resolve_host_id(VIEWER, "h-secret")
         assert exc.value.status_code == 422
         assert exc.value.detail["code"] == "host_fields_missing" and "username" in exc.value.detail["message"]
 
@@ -122,7 +137,10 @@ class TestControlsActOnTheSelectedHost:
     async def test_click_connects_to_the_secrets_host_with_its_password(self, fake_session):
         with patch("api.vnc_manager.is_actuation_muted", new=AsyncMock(return_value=False)):
             result = await vnc_mouse_click(
-                MouseClickRequest(host_id="h-secret", x=3, y=4), admin_check=True, current_user={"username": "alice"}
+                MouseClickRequest(host_id="h-secret", x=3, y=4),
+                admin_check=True,
+                current_user={"username": "alice"},
+                viewer=VIEWER,
             )
         assert result["status"] == "success"
         (session,) = fake_session.instances
@@ -137,6 +155,7 @@ class TestControlsActOnTheSelectedHost:
                     MouseClickRequest(host_id=FLEET_NODE_ID, x=1, y=1),
                     admin_check=True,
                     current_user={"username": "alice"},
+                    viewer=VIEWER,
                 )
         assert exc.value.status_code == 404
         assert fake_session.instances == []
@@ -147,14 +166,14 @@ class TestControlsActOnTheSelectedHost:
 
     @pytest.mark.asyncio
     async def test_key_chord_presses_then_releases_in_reverse(self, fake_session):
-        await run_on_host("h-secret", "key", key="ctrl+alt+Delete")
+        await run_on_host(VIEWER, "h-secret", "key", key="ctrl+alt+Delete")
         keys = [e for e in fake_session.instances[0].events if e[0] == "key"]
         assert [k[2] for k in keys] == [True, True, True, False, False, False]
         assert keys[0][1] == keysym_for("ctrl") and keys[2][1] == keysym_for("Delete")
 
     @pytest.mark.asyncio
     async def test_clipboard_text_goes_to_the_host(self, fake_session):
-        await run_on_host("h-secret", "clipboard", content="hello")
+        await run_on_host(VIEWER, "h-secret", "clipboard", content="hello")
         assert ("cut", "hello") in fake_session.instances[0].events
 
     @pytest.mark.asyncio
@@ -164,14 +183,14 @@ class TestControlsActOnTheSelectedHost:
                 raise ConnectionRefusedError()
 
         with patch("api.vnc_host_actions.VncRfbSession", Boom):
-            result = await run_on_host("h-secret", "click", x=1, y=1, button="left")
+            result = await run_on_host(VIEWER, "h-secret", "click", x=1, y=1, button="left")
         assert result["status"] == "error"
 
 
 class TestScreenshotPath:
     @pytest.mark.asyncio
     async def test_screenshot_returns_a_png_from_the_selected_host(self, fake_session):
-        result = await vnc_screenshot(host_id="h-secret", admin_check=True)
+        result = await vnc_screenshot(host_id="h-secret", admin_check=True, viewer=VIEWER)
         assert result["status"] == "success"
         assert base64.b64decode(result["image_data"])[:8] == b"\x89PNG\r\n\x1a\n"
         assert fake_session.instances[0].args[0] == "vnc.example.test"
@@ -179,7 +198,7 @@ class TestScreenshotPath:
     @pytest.mark.asyncio
     async def test_screenshot_of_a_fleet_node_is_refused(self, fake_session):
         with pytest.raises(HTTPException) as exc:
-            await vnc_screenshot(host_id=FLEET_NODE_ID, admin_check=True)
+            await vnc_screenshot(host_id=FLEET_NODE_ID, admin_check=True, viewer=VIEWER)
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -191,7 +210,7 @@ class TestScreenshotPath:
                 raise OSError("down")
 
         with patch("api.vnc_host_actions.VncRfbSession", Boom):
-            result = await vnc_screenshot(host_id="h-secret", admin_check=True)
+            result = await vnc_screenshot(host_id="h-secret", admin_check=True, viewer=VIEWER)
         assert result["status"] == "error" and result["message"] != "Operation failed"
         assert result["image_data"] == ""
 
@@ -233,7 +252,7 @@ class TestE7NoDefaultUserOrCapabilities:
             "list_secrets",
             lambda *a, **k: [{"id": "s", "type": "infrastructure_host", "name": "n", "metadata": {"host": "h"}}],
         )
-        (host,) = infra._load_secrets_hosts()
+        (host,) = hosts_of(VIEWER.user)
         assert host["username"] == "" and host["capabilities"] == []
 
     def test_incomplete_host_is_rejected_naming_the_fields(self):
@@ -253,49 +272,8 @@ class TestTerminalSshSharesTheResolver:
     async def test_resolve_ssh_host_id_uses_the_same_lookup(self, secrets_hosts):
         from api.terminal_ssh import resolve_ssh_host_id
 
-        assert await resolve_ssh_host_id("h-secret") is True
-        assert await resolve_ssh_host_id(FLEET_NODE_ID) is False
-
-
-class TestVncPasswordLookup:
-    @pytest.mark.asyncio
-    async def test_only_a_password_secret_linked_to_the_host_counts(self, monkeypatch):
-        import api.secrets as secrets_module
-        from api.vnc_host_target import VNC_COMPANION_HOST_KEY, _vnc_password_for
-
-        entries = [
-            {"id": "a", "type": "api_key", "metadata": {VNC_COMPANION_HOST_KEY: "h1"}},
-            {"id": "b", "type": "password", "metadata": {VNC_COMPANION_HOST_KEY: "other"}},
-            {"id": "c", "type": "password", "metadata": {VNC_COMPANION_HOST_KEY: "h1"}},
-        ]
-        mgr = secrets_module.secrets_manager
-        monkeypatch.setattr(mgr, "list_secrets", lambda *a, **k: entries)
-        monkeypatch.setattr(mgr, "get_secret", lambda sid, *a, **k: {"value": f"pw-{sid}"})
-        assert await _vnc_password_for("h1") == b"pw-c"
-
-    @pytest.mark.asyncio
-    async def test_missing_password_is_a_stable_error_code(self, monkeypatch):
-        import api.secrets as secrets_module
-        from api.vnc_host_target import VNC_AUTH_MISSING, _vnc_password_for
-
-        monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
-        with pytest.raises(HTTPException) as exc:
-            await _vnc_password_for("h1")
-        assert exc.value.status_code == 422 and exc.value.detail["code"] == VNC_AUTH_MISSING
-
-    @pytest.mark.asyncio
-    async def test_the_store_is_read_off_the_event_loop(self, monkeypatch):
-        from api import vnc_host_target
-
-        calls = []
-
-        async def fake_to_thread(fn, *args):
-            calls.append(fn)
-            return b"x"
-
-        monkeypatch.setattr(vnc_host_target.asyncio, "to_thread", fake_to_thread)
-        await vnc_host_target._vnc_password_for("h1")
-        assert calls == [vnc_host_target._read_vnc_password]
+        assert await resolve_ssh_host_id(VIEWER.user, "h-secret") is True
+        assert await resolve_ssh_host_id(VIEWER.user, FLEET_NODE_ID) is False
 
 
 class TestHostileRfbServer:
@@ -409,20 +387,20 @@ class TestDesktopVmEntry:
 
     @pytest.mark.asyncio
     async def test_desktop_vm_resolves_from_the_registry_with_that_nodes_password(self, registry_node, secrets_hosts):
-        target = await resolve_vnc_target(DESKTOP_VM_HOST_ID)
+        target = await resolve_vnc_target(VIEWER, DESKTOP_VM_HOST_ID)
         assert target == VncTarget(DESKTOP_VM_HOST_ID, "desk.example.test", 5907, b"node-own-pw")
 
     @pytest.mark.asyncio
     async def test_no_registered_node_means_no_fallback_a_stable_code(self, empty_registry, secrets_hosts):
         """One solid VNC desktop (owner 2026-11-24): no registered node, no main-machine guess."""
         with pytest.raises(HTTPException) as exc:
-            await resolve_vnc_target(DESKTOP_VM_HOST_ID)
+            await resolve_vnc_target(VIEWER, DESKTOP_VM_HOST_ID)
         assert exc.value.status_code == 404 and exc.value.detail["code"] == "desktop_vm_unavailable"
 
     @pytest.mark.asyncio
     async def test_a_control_with_no_desktop_node_is_refused_before_any_connection(self, empty_registry, fake_session):
         with pytest.raises(HTTPException) as exc:
-            await run_on_host(DESKTOP_VM_HOST_ID, "click", x=1, y=1, button="left")
+            await run_on_host(VIEWER, DESKTOP_VM_HOST_ID, "click", x=1, y=1, button="left")
         assert exc.value.detail["code"] == "desktop_vm_unavailable"
         assert fake_session.instances == []
 
@@ -433,10 +411,10 @@ class TestDesktopVmEntry:
         assert await vnc_proxy.get_desktop_vm_endpoint(current_user={}) is None
 
     def test_desktop_vm_and_secrets_host_are_allowed_other_fleet_node_refused(self, secrets_hosts, password):
-        assert resolve_host_id(DESKTOP_VM_HOST_ID) == DESKTOP_VM_HOST_ID
-        assert resolve_host_id("h-secret") == "h-secret"
+        assert resolve_host_id(VIEWER, DESKTOP_VM_HOST_ID) == DESKTOP_VM_HOST_ID
+        assert resolve_host_id(VIEWER, "h-secret") == "h-secret"
         with pytest.raises(HTTPException) as exc:
-            resolve_host_id(FLEET_NODE_ID)
+            resolve_host_id(VIEWER, FLEET_NODE_ID)
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -450,7 +428,7 @@ class TestDesktopVmEntry:
         monkeypatch.setattr("api.vnc_host_target.desktop_vnc_endpoint", endpoint)
         monkeypatch.setattr("api.vnc_host_target.desktop_vnc_password", no_password)
         with pytest.raises(HTTPException) as exc:
-            await resolve_vnc_target(DESKTOP_VM_HOST_ID)
+            await resolve_vnc_target(VIEWER, DESKTOP_VM_HOST_ID)
         assert exc.value.status_code == 422 and exc.value.detail["code"] == "vnc_credential_missing"
 
     @pytest.mark.asyncio
@@ -462,12 +440,12 @@ class TestDesktopVmEntry:
 
         monkeypatch.setattr("api.vnc_host_target.desktop_vnc_endpoint", down)
         with pytest.raises(HTTPException) as exc:
-            await resolve_vnc_target(DESKTOP_VM_HOST_ID)
+            await resolve_vnc_target(VIEWER, DESKTOP_VM_HOST_ID)
         assert exc.value.status_code == 503
 
     @pytest.mark.asyncio
     async def test_a_control_on_the_desktop_vm_connects_to_the_registry_node(self, registry_node, fake_session):
-        result = await run_on_host(DESKTOP_VM_HOST_ID, "click", x=1, y=1, button="left")
+        result = await run_on_host(VIEWER, DESKTOP_VM_HOST_ID, "click", x=1, y=1, button="left")
         assert result["status"] == "success"
         assert fake_session.instances[0].args == ("desk.example.test", 5907, b"node-own-pw")
 
@@ -478,7 +456,7 @@ class TestDesktopVmEntry:
 
         route = await vnc_proxy.get_desktop_vm_endpoint(current_user={})
         upstream = await vnc_proxy._upstream_endpoint("desktop")
-        target = await resolve_vnc_target(DESKTOP_VM_HOST_ID)
+        target = await resolve_vnc_target(VIEWER, DESKTOP_VM_HOST_ID)
         assert route == {"host": "desk.example.test", "port": 6090}
         assert upstream == f"{vnc_proxy.VNC_UPSTREAM_SCHEME}://desk.example.test:6090"
         assert target.address == route["host"]

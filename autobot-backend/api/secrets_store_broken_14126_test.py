@@ -7,7 +7,7 @@
 The defect was uniform silence. Three surfaces each answered a store fault with
 a value that reads as "everything is fine, there is simply nothing here":
 
-* ``_load_secrets_hosts`` returned ``[]`` - identical to "no hosts configured"
+* the hosts loader returned ``[]`` - identical to "no hosts configured"
 * ``_resolve_token`` returned ``None`` - which sent the caller to
   ``_build_clone_url``, downgrading an authenticated clone to an anonymous one
 * the health surface said nothing at all, because no probe watched the store
@@ -60,14 +60,14 @@ def _exploding(*_args: Any, **_kwargs: Any) -> Any:
 
 def test_the_hosts_loader_raises_rather_than_returning_an_empty_list(monkeypatch) -> None:
     """`[]` and "the store is broken" must not be the same answer."""
-    import api.infrastructure as infra
     import api.secrets as secrets_module
+    from api.user_ssh_hosts import hosts_of
     from security.secrets_store_errors import SecretsStoreUnavailable
 
     monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", _exploding)
 
     with pytest.raises(SecretsStoreUnavailable) as excinfo:
-        infra._load_secrets_hosts()
+        hosts_of(None)
 
     # The original fault is preserved for the logs, not swallowed.
     assert isinstance(excinfo.value.__cause__, _BrokenStore)
@@ -80,19 +80,19 @@ def test_a_healthy_but_empty_store_still_returns_an_empty_list(monkeypatch) -> N
     A fresh install genuinely has no hosts. If this had been collapsed into the
     failure case, every new deployment would report a broken secrets store.
     """
-    import api.infrastructure as infra
     import api.secrets as secrets_module
+    from api.user_ssh_hosts import hosts_of
 
     monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
 
-    assert infra._load_secrets_hosts() == []
+    assert hosts_of(None) == []
 
 
 def test_only_infrastructure_host_secrets_become_hosts(monkeypatch) -> None:
     """Guard the guard: a loader that returned [] for everything would pass the
     empty-store test above while being just as broken as the original."""
-    import api.infrastructure as infra
     import api.secrets as secrets_module
+    from api.user_ssh_hosts import hosts_of
 
     monkeypatch.setattr(
         secrets_module.secrets_manager,
@@ -103,7 +103,7 @@ def test_only_infrastructure_host_secrets_become_hosts(monkeypatch) -> None:
         ],
     )
 
-    hosts = infra._load_secrets_hosts()
+    hosts = hosts_of(None)
 
     assert [h["id"] for h in hosts] == ["s2"]
 
@@ -293,16 +293,16 @@ def test_the_probe_reports_degraded_for_a_corrupted_store(tmp_path, monkeypatch)
     assert asyncio.run(_secrets_store_health_probe(None)).status == "degraded"
 
 
-def test_the_hosts_route_refuses_a_corrupted_store(tmp_path, monkeypatch) -> None:
-    import api.infrastructure as infra
+def test_the_hosts_lookup_refuses_a_corrupted_store(tmp_path, monkeypatch) -> None:
     import api.secrets as secrets_module
+    from api.user_ssh_hosts import hosts_of
     from security.secrets_store_errors import SecretsStoreUnavailable
 
     manager, _ = _manager_on(tmp_path, "not json at all")
     monkeypatch.setattr(secrets_module, "secrets_manager", manager)
 
     with pytest.raises(SecretsStoreUnavailable):
-        infra._load_secrets_hosts()
+        hosts_of(None)
 
 
 # ---------------------------------------------------------------------------
