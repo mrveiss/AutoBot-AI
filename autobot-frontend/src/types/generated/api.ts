@@ -69506,6 +69506,13 @@ export interface components {
          * @enum {string}
          */
         ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
+        /** ProjectionRepairRequest */
+        ProjectionRepairRequest: {
+            /** Confirm Restore */
+            confirm_restore?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ProjectionRepairResponse */
         ProjectionRepairResponse: {
             /**
@@ -69522,8 +69529,18 @@ export interface components {
              * @enum {string}
              */
             counters: "consistent" | "corrected" | "unchecked";
+            /**
+             * Vectors Checked
+             * @default true
+             */
+            vectors_checked: boolean;
             /** Not Rebuilt */
             not_rebuilt: ("category_membership" | "access_lists")[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
         } & {
             [key: string]: unknown;
         };
@@ -89936,7 +89953,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProjectionRepairRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -89944,6 +89965,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectionRepairResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -138711,7 +138740,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProjectionRepairRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -138719,6 +138752,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectionRepairResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

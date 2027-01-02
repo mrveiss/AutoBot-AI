@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#24338: a change to a stored fact reaches its row, not only its hash; and a delete overlap fills from the new row."""
+"""#24338: a change to a stored fact reaches its row, not only its hash; and a delete overlap fills from the new row.
+
+Also that overlap's counters, and (#24402) the mappings an update drops.
+"""
 
 from __future__ import annotations
 
 import json
+from collections import Counter
 from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
@@ -14,6 +18,11 @@ import fakeredis.aioredis
 import pytest
 
 import knowledge.fact_delete as delete_mod
+from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.ssot_config import config
+from knowledge import fact_store
+from knowledge.fact_content_hash import FactContentHashMixin
+from knowledge.fact_projection import FactProjectionMixin
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.tags import TagsMixin
@@ -156,3 +165,126 @@ async def test_a_revert_whose_vectors_failed_says_it_is_saved(row) -> None:
     assert (answer["status"], answer["search_stale"], row.content) == ("success", True, "an earlier text")
     assert "saved" in answer["message"]
     kb.create_version.assert_awaited_once()
+
+
+# -- #24402 on the update path: a mapping another fact took over stays with it ---------------------------------
+
+_OLD_TEXT = "content_hash:%s" % fact_dedup_key("old")
+_OLD_KEY = "unique_key:man_page:k"
+_HELD_BY = pytest.mark.parametrize("held_by", ["f2", "f1"], ids=["taken-over", "contrast-own"])
+
+
+class _MappingKB(FactProjectionMixin, FactContentHashMixin):
+    def __init__(self, held_by: str) -> None:
+        self.redis_client = fakeredis.FakeRedis()
+        self.redis_client.set(_OLD_TEXT, held_by)
+        self.redis_client.set(_OLD_KEY, held_by)
+        self._delete_fact_from_vector_store = AsyncMock()
+
+
+def _left(held_by: str) -> bytes | None:
+    return b"f2" if held_by == "f2" else None
+
+
+@_HELD_BY
+async def test_replacing_a_fact_drops_only_its_own_mappings(held_by) -> None:
+    kb = _MappingKB(held_by)
+
+    await kb._withdraw_replaced("f1", ({"content": "old"}, {"unique_key": "k"}), {"unique_key": "new"})
+
+    assert [kb.redis_client.get(key) for key in (_OLD_TEXT, _OLD_KEY)] == [_left(held_by)] * 2
+
+
+@_HELD_BY
+async def test_a_content_update_drops_only_its_own_text_mapping(held_by) -> None:
+    kb = _MappingKB(held_by)
+
+    await kb._refresh_content_hash("f1", "old", "new")
+
+    assert kb.redis_client.get(_OLD_TEXT) == _left(held_by)
+    assert kb.redis_client.get("content_hash:%s" % fact_dedup_key("new")) == b"f1"
+
+
+# -- the counters after a fact is stored again while its old copy is deleted: real write and delete -------------
+
+
+class _CountKB(FactsMixin):
+    def __init__(self) -> None:
+        self.redis_client, self.vector_store, self.ownership_manager = fakeredis.FakeRedis(), None, None
+        self.stats: Counter = Counter()
+        self.ensure_initialized = self._schedule_bm25_refresh = MagicMock()
+        self._vectorize_fact_in_chromadb = self._delete_fact_from_vector_store = AsyncMock()
+
+    async def _increment_stat(self, field, amount=1):
+        self.stats[field] += amount
+
+    async def _decrement_stat(self, field, amount=1):
+        self.stats[field] -= amount
+
+    def redis(self):
+        return self.redis_client
+
+
+@pytest.fixture
+def session(monkeypatch) -> FakeAsyncSession:
+    def _remove(statement) -> FakeResult:
+        """The row delete by id: the fake session runs no SQL, so it is done here, with the count of rows."""
+        assert statement.is_delete
+        return FakeResult(rowcount=int(fake.rows.pop((KnowledgeFact, "f1"), None) is not None))
+
+    fake = FakeAsyncSession(default_result=_remove)
+    monkeypatch.setattr("knowledge.fact_store.get_async_session_factory", lambda: lambda: fake)
+    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", AsyncMock())
+    monkeypatch.setattr(delete_mod, "unindex_deleted_fact", AsyncMock())
+    monkeypatch.setattr(delete_mod, "invalidate_fact_rows", MagicMock())
+    return fake
+
+
+def _counts(kb: _CountKB) -> tuple:
+    return kb.stats["total_facts"], kb.stats["total_vectors"]
+
+
+@pytest.mark.parametrize("by", ["checked", "by-id"])
+@pytest.mark.parametrize("stored_again", [True, False], ids=["overlap", "contrast-plain-delete"])
+async def test_the_counters_match_the_rows_after_the_delete(session, monkeypatch, by, stored_again) -> None:
+    kb, written = _CountKB(), []
+    await kb._store_and_vectorize_fact("f1", "old", {})
+
+    async def _write_after_the_row_went(_fact_id: str) -> None:
+        if stored_again and not written:
+            written.append(True)
+            await kb._store_and_vectorize_fact("f1", "new", {})
+
+    checked = await fact_store.load_fact("f1")
+    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", _write_after_the_row_went)
+    delete = kb.delete_fact("f1") if by == "by-id" else kb.delete_fact_if_unchanged("f1", checked)
+
+    assert (await delete)["status"] == "success"
+    stored = len(session.rows)
+    assert stored == int(stored_again)
+    assert _counts(kb) == (stored, stored)
+
+
+async def test_a_text_that_replaces_one_is_not_counted_again(session) -> None:
+    kb = _CountKB()
+
+    await kb._store_and_vectorize_fact("f1", "old", {})
+    await kb._store_and_vectorize_fact("f1", "new", {})
+
+    assert _counts(kb) == (1, 1)
+
+
+# -- a tag read leaves out research-quarantined facts, as the default read does ---------------------------------
+
+
+async def test_a_tag_read_leaves_out_a_quarantined_fact() -> None:
+    kb = _KB()
+    held = {**_META, "collection": config.research_quarantine_collection}
+    kb.redis_client.hset("fact:f2", mapping={"content": "unvetted", "metadata": json.dumps(held)})
+    kb.redis_client.sadd("tag:old", "f1", "f2")
+
+    by_tag = await kb.get_facts_by_tag("old", include_content=True)
+    searched = await kb.search_facts_by_tags(["old"])
+
+    assert [fact["id"] for fact in by_tag["facts"]] == ["f1"]
+    assert [fact["id"] for fact in searched["facts"]] == ["f1"]

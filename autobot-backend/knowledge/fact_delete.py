@@ -17,11 +17,13 @@ dropped only when a store may have changed: a refused delete changed nothing, so
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any, Callable, Dict, List
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import (
     read_fact_hash_stamp,
     restore_category,
@@ -409,3 +411,46 @@ class FactDeleteMixin:
             await self._delete_single_fact_for_session(fact_id, session_id, important_ids, preserve_important, result)
 
         await self._cleanup_session_tracking(session_id, fact_ids)
+
+
+def _judged_in_both(
+    judged: Callable[[str, str], bool], fact_id: str, content: Any, raw: str, row: Dict[str, Any] | None
+) -> bool:
+    """Whether *judged* picks the fact both as its hash and as its row hold it; other text in the row keeps it."""
+    if not judged(fact_id, raw):
+        return False
+    if row is None:
+        return True
+    if content != row["content"]:
+        return False
+    try:
+        in_hash = json.loads(raw)
+    except ValueError:
+        in_hash = {}
+    return judged(fact_id, json.dumps({**in_hash, **(row["metadata"] or {})}))
+
+
+async def delete_facts_still_judged(kb: Any, fact_ids: List[str], judged: Callable[[str, str], bool]) -> int:
+    """Delete, by the one delete, each fact that *judged* still picks; how many rows or facts went.
+
+    *judged* takes the metadata and may read files, so it runs off the event loop. A write stores its row before its
+    hash, so both are judged, and the row is read first: a fact replaced after that is kept.
+    """
+    from knowledge import fact_store  # lazy, as in fact_projection.py
+
+    deleted = 0
+    try:
+        for fact_id in fact_ids:
+            checked = await fact_store.load_fact(fact_id)
+            held = await kb.redis().hmget(f"fact:{fact_id}", ["content", "metadata"])
+            content, raw = (decode_redis_value(value) for value in held)
+            if not raw or not await asyncio.to_thread(_judged_in_both, judged, fact_id, content, raw, checked):
+                continue
+            result = await kb.delete_fact_if_unchanged(fact_id, checked, _skip_bm25_refresh=True)
+            row_went = checked is not None and result.get("message") == _CLEANUP_FAILED_AFTER_ROW
+            deleted += result.get("status") == "success" or row_went
+    finally:  # an error half way leaves the facts before it deleted
+        if deleted:
+            logger.info("Deleted %d of %d judged facts", deleted, len(fact_ids))
+            kb._schedule_bm25_refresh()
+    return deleted

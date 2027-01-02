@@ -10,11 +10,17 @@ ordinary approval gate, ``approval_type=destructive_action``, and nothing is del
 approves it. Approval runs :func:`execute_kb_wipe_action` through the ``services.approval_execution``
 registry.
 
-Scope is fixed in code and frozen in the approved plan: the KB's own search index and key prefixes in the
-``knowledge`` Redis database (``services.kb_wipe_redis``) and the KB's own ChromaDB collections, where its
+Scope is fixed in code and frozen in the approved plan: the stored fact rows recorded when the plan was made
+(``knowledge.fact_store``), the KB's own search index and key prefixes in the ``knowledge`` Redis database
+(``services.kb_wipe_redis``) and the KB's own ChromaDB collections, where its
 embeddings live (``services.kb_wipe_chroma``). The executor deletes exactly the plan's lists, after checking each
 name against the code's scope, and never lists the server to decide what to delete. Settings, including the
-embedding-model override, survive.
+embedding-model override, survive. A plan made before the rows were part of it is refused with nothing deleted.
+
+The rows go first: they are what a rebuild restores facts from (#24338). A failure in the Redis step leaves Redis
+entries and vectors without rows: they are still served, and the next start records the entries as rows again. A
+failure in the vector step leaves only vectors: nothing records them again, and they are served until a new wipe is
+approved. A new proposal, approved, plans and removes what is left.
 
 Known partial wipe: the pipeline loader also writes PropertyGraph nodes (``knowledge/pipeline/loaders/
 redis_graph_loader.py``) that the memory graph shares. The wipe removes the loader's own ``entity:`` and
@@ -33,10 +39,12 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.logging_manager import get_logger
+from knowledge import fact_store
 from models.approval import Approval, ApprovalComment, ApprovalType
 from services.approval_execution import context_change_violation, register_post_approval_action, verified_decider
 from services.approval_four_eyes import REFRESHED_BY_KEY, is_self_approval, proposer_ids
@@ -81,8 +89,9 @@ PLATFORM_WIDE_NOTE = (
     "user and group, not one tenant's."
 )
 PROPOSAL_DESCRIPTION = (
-    f"{PLATFORM_WIDE_NOTE} Drops the knowledge base's own search index, removes the knowledge key prefixes and "
-    "empties the knowledge ChromaDB collections. Settings, boards, collections, categories and all other data "
+    f"{PLATFORM_WIDE_NOTE} Deletes the stored fact rows (the plan gives their number), drops the knowledge "
+    "base's own search index, removes the knowledge key prefixes and empties the knowledge ChromaDB collections. "
+    "Settings, boards, collections, categories and all other data "
     "are untouched."
 )
 _WHAT = "the knowledge wipe"
@@ -94,12 +103,15 @@ CHANNEL_OPERATOR = "operator"
 async def plan_kb_wipe(
     client_factory: ClientFactory = default_client, chroma_factory: ChromaFactory | None = None
 ) -> dict:
-    """Read only: what a wipe would delete (Redis KB indexes and prefixes, Chroma KB collections), with counts."""
+    """Read only: what a wipe would delete (fact rows, Redis KB indexes and prefixes, Chroma KB collections)."""
     stores = await asyncio.to_thread(plan_redis, client_factory)
     names = await asyncio.to_thread(kb_collection_names)
     await refuse_where_the_kb_would_not_start(names)
     collections = await plan_chroma(names, chroma_factory)
+    through = await fact_store.database_now()
     return {
+        "fact_rows": await fact_store.count_facts_through(through),
+        "fact_rows_through": through.isoformat(),
         "scope_note": PLATFORM_WIDE_NOTE,
         "databases": stores,
         "chroma_collections": collections,
@@ -129,13 +141,13 @@ def _proposal_context(requested_by: str, channel: str, plan: dict) -> dict:
 
 
 #: The scope totals a wipe plan reports, and the words the refresh comment uses for them.
-WIPE_COUNT_LABELS = {"total_keys": "keys", "total_vectors": "vectors"}
+WIPE_COUNT_LABELS = {"fact_rows": "stored facts", "total_keys": "keys", "total_vectors": "vectors"}
 
 
 def _count_changes(old: object, new: dict, fields: tuple[str, ...] = tuple(WIPE_COUNT_LABELS)) -> dict:
     """Old and new scope totals, as ``[before, after]`` pairs; no document content."""
     old = old if isinstance(old, dict) else {}
-    return {k: [old.get(k), new.get(k)] for k in fields}
+    return {k: [old.get(k), new.get(k)] for k in fields if k in old or k in new}
 
 
 def _reviewed_fields(context: dict) -> dict:
@@ -170,14 +182,15 @@ async def refresh_pending_plan(
     ):
         raise RuntimeError(f"the audit entry for refreshing approval {pending.id} could not be written; plan unchanged")
     pending.context = new
-    shown = ", ".join(f"{label} {counts[field]}" for field, label in count_labels.items())
+    shown = ", ".join(f"{count_labels[field]} {pair}" for field, pair in counts.items())
     body = f"Plan refreshed by {requested_by}: {shown} (before, after)."
     session.add(ApprovalComment(approval_id=pending.id, author="system", author_type="system", body=body))
     await session.commit()
 
 
 async def _refresh_pending(session: "AsyncSession", pending: "Approval", requested_by: str, plan: dict) -> None:
-    """Re-propose a pending wipe with its new plan."""
+    """Re-propose a pending wipe with its new plan, and with the text that says what it deletes now."""
+    pending.description = PROPOSAL_DESCRIPTION
     await refresh_pending_plan(
         session,
         pending,
@@ -259,6 +272,7 @@ def _outcome_details(
         step=record["step"],
         steps_started=steps,
         collections=record["collections"],
+        fact_rows=record["rows"],
         redis=record["redis"],
         chroma=record["chroma"],
         error=error,
@@ -275,27 +289,41 @@ async def _frozen_scope(approval: "Approval") -> dict:
     plan = (approval.context or {}).get("plan")
     if not isinstance(plan, dict):
         raise ValueError(f"approval {approval.id} carries no plan; the wipe is refused")
+    if not isinstance(plan.get("fact_rows"), int) or not isinstance(plan.get("fact_rows_through"), str):
+        raise ValueError(
+            f"approval {approval.id} was proposed before stored facts were part of a wipe, so nothing was deleted; "
+            "ask for a new proposal"
+        )
     allowed = await asyncio.to_thread(kb_collection_names)  # read now: the wipe changes what this reads
     await refuse_where_the_kb_would_not_start(allowed)
     try:
+        datetime.fromisoformat(plan["fact_rows_through"])  # refused here, before anything is deleted
         return {
+            "fact_rows": plan["fact_rows"],
+            "rows_through": plan["fact_rows_through"],
             "redis": frozen_redis_scope(plan["databases"]),
             "collections": frozen_collections(plan["chroma_collections"], allowed),
         }
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"approval {approval.id} carries a malformed plan; the wipe is refused") from exc
 
 
 def _new_record(scope: dict) -> dict:
-    return {"step": "redis", "collections": scope["collections"], "redis": [], "chroma": []}
+    return {"step": "rows", "rows": 0, "collections": scope["collections"], "redis": [], "chroma": []}
 
 
 async def _wipe(approval: "Approval", scope: dict, self_approval: bool, record: dict | None = None) -> dict:
-    """Redis, then Chroma, each exactly as frozen. An error propagates (the caller audits it, with this record);
-    a cancellation is audited here, because nothing above would run."""
+    """The fact rows, then Redis, then Chroma, each exactly as frozen.
+
+    An error propagates (the caller audits it, with this record); a cancellation is audited here, because nothing
+    above would run."""
     record = _new_record(scope) if record is None else record
     stop = threading.Event()  # set on cancellation; the worker thread checks it between batches
     try:
+        if "rows_through" in scope:  # first: a rebuild can bring back only what has a row (#24338)
+            ceiling = datetime.fromisoformat(scope["rows_through"])
+            record["rows"] = await fact_store.delete_facts_through(ceiling)
+        record["step"] = "redis"
         await asyncio.to_thread(execute_redis, record["redis"], scope["redis"], stop=stop)
         record["step"] = "chroma"
         await clear_chroma(scope["collections"], record["chroma"])
@@ -318,7 +346,8 @@ def _cancelled_details(approval: "Approval", record: dict, self_approval: bool, 
 
 
 def _summary(record: dict) -> str:
-    parts = [f"{s['kind']} {s['name']} ({s['count']})" for s in record["redis"]]
+    parts = [f"stored facts ({record['rows']})"]
+    parts += [f"{s['kind']} {s['name']} ({s['count']})" for s in record["redis"]]
     parts += [f"chroma {c['name']} ({c['vectors']} vectors)" for c in record["chroma"]]
     return "Knowledge wipe done: " + ", ".join(parts)
 

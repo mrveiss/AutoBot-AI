@@ -103,22 +103,29 @@ async def test_deleting_a_fact_removes_its_id_from_the_pending_set() -> None:
     mixin.redis_client.srem.assert_any_call(PENDING_SET_KEY, "f1")
 
 
-async def test_the_retention_cleanup_removes_the_id_of_a_fact_it_deletes() -> None:
+async def test_the_retention_cleanup_deletes_by_the_one_delete(monkeypatch) -> None:
+    """Which also takes the id out of the pending set, as the test of the one delete's clean-up above shows."""
     kb = _kb([])
-    kb.redis().hgetall.return_value = {"metadata": '{"created_at": "2000-01-01T00:00:00+00:00"}'}
-    kb.ownership_manager.cleanup_ownership_indexes = AsyncMock()
+    kb.redis().hmget = AsyncMock(return_value=["text", '{"created_at": "2000-01-01T00:00:00+00:00"}'])
+    kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "success"})
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
 
     assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == 1
 
-    kb.redis().srem.assert_awaited_once_with(PENDING_SET_KEY, "f1")
+    kb.delete_fact_if_unchanged.assert_awaited_once_with("f1", None, _skip_bm25_refresh=True)
 
 
-async def test_the_orphan_cleanup_removes_the_ids_of_the_facts_it_deletes(monkeypatch) -> None:
+async def test_the_orphan_cleanup_keeps_a_fact_that_changed_since_it_was_judged(monkeypatch, tmp_path) -> None:
     kb = MagicMock()
+    raw = '{"file_path": "%s"}' % (tmp_path / "gone.md").as_posix()
+    kb.redis.return_value.hmget = AsyncMock(return_value=["text", raw])
+    kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "changed"})
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
     orphans = {"orphaned_facts": [{"fact_key": "fact:f1"}, {"fact_key": "fact:ext:feed:2"}]}
     monkeypatch.setattr(knowledge_maintenance, "find_orphaned_facts", AsyncMock(return_value=orphans))
     monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
 
-    await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)
+    answer = await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)
 
-    kb.redis_client.srem.assert_called_once_with(PENDING_SET_KEY, "f1", "ext:feed:2")
+    assert answer["deleted_count"] == 0
+    assert [c.args[0] for c in kb.delete_fact_if_unchanged.await_args_list] == ["f1", "ext:feed:2"]

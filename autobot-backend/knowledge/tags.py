@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_entries import save_fact_change, with_search_note
+from knowledge.quarantine import not_quarantined
 from knowledge.tag_style import TagStyleMixin
 
 logger = get_logger(__name__)
@@ -558,7 +559,7 @@ class TagsMixin(TagStyleMixin):
                     if content:
                         content = decode_redis_value(content)
                         fact_info["content"] = content
-                facts.append(fact_info)
+                facts += [fact_info] if not_quarantined(fact_info) else []  # the default read (#19163)
         return facts
 
     async def get_facts_by_tag(
