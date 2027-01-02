@@ -423,3 +423,36 @@ register_env_var(
         component="backend",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ANALYTICS_SLOW_ANSWER_SECONDS",
+        type=float,
+        default=5.0,
+        description="A problems or declarations request this slow logs its parts at INFO, else DEBUG (#24627).",
+        component="backend",
+        range=(0.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SHARED_ROWS_KEEP_SECONDS",
+        type=float,
+        default=300.0,
+        description="How long each worker keeps the rows of a completed run after reading them (#24627).",
+        component="backend",
+        range=(1.0, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SHARED_ROWS_KEEP_SLOTS",
+        type=int,
+        default=2,
+        description="For how many sources each worker keeps the rows of a completed run (#24627).",
+        component="backend",
+        range=(1, 16),
+    )
+)

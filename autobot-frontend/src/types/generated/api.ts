@@ -109364,6 +109364,8 @@ export interface operations {
             query: {
                 source_id: string;
                 declaration_type?: string | null;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -112872,8 +112874,8 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
-                limit?: number;
+                include_pattern?: string | null;
+                limit?: number | null;
                 refresh?: boolean;
             };
             header?: never;
@@ -112904,8 +112906,8 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
-                limit?: number;
+                include_pattern?: string | null;
+                limit?: number | null;
             };
             header?: never;
             path?: never;
@@ -112935,7 +112937,7 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -112964,7 +112966,7 @@ export interface operations {
     get_bug_prediction_status_api_analytics_bug_prediction_status__task_id__get: {
         parameters: {
             query?: {
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path: {
@@ -112996,7 +112998,7 @@ export interface operations {
         parameters: {
             query?: {
                 force?: boolean;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -113028,7 +113030,7 @@ export interface operations {
                 source_id: string;
                 threshold?: number;
                 limit?: number;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -113058,7 +113060,7 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path: {
@@ -113091,7 +113093,7 @@ export interface operations {
             query: {
                 source_id: string;
                 grouping?: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -113123,7 +113125,7 @@ export interface operations {
             query: {
                 source_id: string;
                 period?: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -113153,8 +113155,8 @@ export interface operations {
         parameters: {
             query: {
                 source_id: string;
-                include_pattern?: string;
-                limit?: number;
+                include_pattern?: string | null;
+                limit?: number | null;
             };
             header?: never;
             path?: never;
@@ -113183,7 +113185,7 @@ export interface operations {
     get_risk_factors_api_analytics_bug_prediction_factors_get: {
         parameters: {
             query?: {
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;
@@ -113216,7 +113218,7 @@ export interface operations {
                 file_path?: string;
                 description?: string;
                 severity?: string;
-                include_pattern?: string;
+                include_pattern?: string | null;
             };
             header?: never;
             path?: never;

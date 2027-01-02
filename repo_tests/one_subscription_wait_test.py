@@ -65,7 +65,7 @@ def _production(root: Path) -> list[str]:
 REACH = declare(
     "one-subscription-wait-sweep",
     discover=_production,
-    floor=5150,  # pinned until main has this guard; it found 5324 files
+    floor=5150,  # mid-window: population 5324, window (5024, 5324); pins until it lands (#19676)
     growth=300,
     what="tracked non-test Python files, swept for a second way to wait on a subscription",
 )
