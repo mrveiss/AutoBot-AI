@@ -85,7 +85,7 @@ show_deployment_plan() {
     log "INFO" "  • Node.js runtime for Playwright"
     log "INFO" "  • Browser service (port ${AUTOBOT_BROWSER_SERVICE_PORT})"
     log "INFO" "  • VNC server for desktop access (port 5900)"
-    log "INFO" "  • SystemD services: autobot-browser, autobot-vnc"
+    log "INFO" "  • SystemD services: autobot-browser-display, autobot-browser, autobot-vnc"
     log "INFO" ""
 }
 
@@ -248,7 +248,7 @@ show_summary() {
     log "INFO" "  VM2 (${AUTOBOT_NPU_WORKER_HOST}): autobot-npu-worker"
     log "INFO" "  VM3 (${AUTOBOT_REDIS_HOST}): redis-stack-server"
     log "INFO" "  VM4 (${AUTOBOT_AI_STACK_HOST}): ollama"
-    log "INFO" "  VM5 (${AUTOBOT_BROWSER_SERVICE_HOST}): autobot-browser, autobot-vnc"
+    log "INFO" "  VM5 (${AUTOBOT_BROWSER_SERVICE_HOST}): autobot-browser-display, autobot-browser, autobot-vnc"
     log "INFO" ""
     log "INFO" "🚀 Next Steps:"
     log "INFO" "  1. Update backend environment: export AUTOBOT_ENV_FILE=${PROJECT_ROOT}/.env.native"

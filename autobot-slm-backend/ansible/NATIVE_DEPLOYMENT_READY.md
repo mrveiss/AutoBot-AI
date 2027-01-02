@@ -25,7 +25,7 @@ using Hyper-V VMs, one per role, plus a control/backend machine:
 | **NPU Worker** | `<npu-ip>` | autobot-npu | NPU Worker + OpenVINO | autobot-npu-worker |
 | **Database** | `<database-ip>` | autobot-database | Redis Stack + RedisInsight | redis-stack-server |
 | **AI Stack** | `<aiml-ip>` | autobot-aistack | Ollama (AI Stack service: `setup-ai-stack.yml`, beside the backend) | ollama |
-| **Browser** | `<browser-ip>` | autobot-browser | Playwright + VNC | autobot-browser, autobot-vnc |
+| **Browser** | `<browser-ip>` | autobot-browser | Playwright + VNC | autobot-browser-display, autobot-browser, autobot-vnc |
 
 ---
 
