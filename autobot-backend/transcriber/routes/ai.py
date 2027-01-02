@@ -33,6 +33,7 @@ from transcriber.ai.context import (
     fingerprint,
     main_language,
     split_into_parts,
+    whole_answer,
 )
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.database import Database
@@ -71,8 +72,9 @@ def _asker(attribution: dict, provider: str):
 
     def ask(system_prompt: str, context: str):
         messages = _ask_messages(system_prompt, context)
-        return get_llm_service().stream(
-            messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
+        stream = get_llm_service().stream
+        return whole_answer(
+            stream, messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
         )
 
     return ask

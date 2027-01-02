@@ -152,8 +152,7 @@ REACH = declare(
     what="non-test python source",
     roots=_SCAN_ROOTS,
     growth=300,
-    # mid-window: population 4192, window (3892, 4192). The base counts the narrower scan it had, which leaves no
-    # usable floor for this one, so the pin stays until the wider scan is on the base (#19676).
+    # mid-window: population 4192, window (3892, 4192). The pin stays until the computed floor reaches it (#19676).
     floor=4042,
 )
 

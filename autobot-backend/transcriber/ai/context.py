@@ -12,9 +12,11 @@ from typing import AsyncIterator, Callable
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from llm_shared.models import INCOMPLETE_FINISH_REASON
 from services.chat_budget_gate import ChatBudgetExceeded
 from services.llm_fallback_chain import ProviderNotAllowed
 from transcriber.util import format_timestamp as _fmt_ts
+from utils.async_stream_processor import LIMIT_REACHED, PARTIAL_ANSWER_ERROR
 
 _LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]+)?")
 
@@ -104,6 +106,15 @@ _MERGE_NOTE = (
     "Combine them into one result for the whole. Keep every decision and action item with its speaker and time. "
     "Do not add anything that is not in them."
 )
+
+
+async def whole_answer(stream: Callable[..., AsyncIterator[str]], messages: list[dict], **kwargs) -> AsyncIterator[str]:
+    """``stream``'s chunks; an answer our size limit cut raises after them, as any broken answer does (#24603)."""
+    sink: dict = {}
+    async for chunk in stream(messages, usage_sink=sink, **kwargs):
+        yield chunk
+    if sink.get("done_reason") == INCOMPLETE_FINISH_REASON:
+        raise RuntimeError(f"{PARTIAL_ANSWER_ERROR}: {LIMIT_REACHED}")
 
 
 async def _collect(ask: Ask, system_prompt: str, text: str) -> str | None:

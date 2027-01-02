@@ -54,6 +54,7 @@ from transcriber.ai.context import (
     main_language,
     split_into_parts,
     time_ranges,
+    whole_answer,
 )
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.deps import can_access_transcriber_row, resolve_user_id
@@ -146,8 +147,9 @@ def _llm_ask(user_id: str | None, recording_id: int | None):
     provider = chosen_llm_provider()
 
     def ask(messages):
-        return get_llm_service().stream(
-            messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
+        stream = get_llm_service().stream
+        return whole_answer(
+            stream, messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
         )
 
     return provider, ask

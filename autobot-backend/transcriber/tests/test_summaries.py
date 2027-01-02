@@ -95,6 +95,35 @@ async def test_every_part_of_a_long_transcript_reaches_the_model(db, monkeypatch
     assert "decision: pump" in (await db.list_analyses(rid))[0]["content"]
 
 
+def _cut_by_our_limit(monkeypatch, module) -> None:
+    async def stream(_messages, *, usage_sink, **_kwargs):
+        yield "half a summ"
+        usage_sink["done_reason"] = "incomplete"
+
+    monkeypatch.setattr(module, "get_llm_service", lambda: MagicMock(stream=stream))
+
+
+@pytest.mark.asyncio
+async def test_an_answer_cut_by_the_size_limit_is_an_error_and_is_not_stored(db, monkeypatch):
+    _cut_by_our_limit(monkeypatch, ai)
+    rid = await _recording(db, lines=2)
+
+    events = await _ask(db, rid)
+
+    assert events[-1] == {"error": "AI analysis failed"}
+    assert await db.list_analyses(rid) == []
+
+
+@pytest.mark.asyncio
+async def test_the_analyze_socket_says_so_when_the_size_limit_cut_the_answer(monkeypatch):
+    _cut_by_our_limit(monkeypatch, transcripts)
+    request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE)
+
+    sent = [token async for token in transcripts._stream_analysis("A: hi", request, user_id="u1")]
+
+    assert sent == ["half a summ", "\n\n[ERROR: Analysis failed. Please try again later.]"]
+
+
 @pytest.mark.asyncio
 async def test_a_failed_part_names_the_missing_time_range(db, monkeypatch):
     _model(monkeypatch, fail_on="point 0 ")
