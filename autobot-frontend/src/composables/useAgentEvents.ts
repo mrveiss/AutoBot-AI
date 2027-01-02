@@ -43,6 +43,8 @@ export interface UseAgentEventsReturn {
  * @returns Methods for subscribing to agent events
  */
 export function useAgentEvents(options: UseAgentEventsOptions = {}): UseAgentEventsReturn {
+  // No resync listener on `task:` or `global` (#24556): an abstention is announced once and is not kept
+  // anywhere this composable can read it from, so there is nothing to read again.
   const unsubscribers: Array<() => void> = []
 
   /**

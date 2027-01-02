@@ -67,6 +67,8 @@
       </template>
     </BaseAlert>
 
+    <BaseAlert v-if="openFailed" variant="error" :message="t('llc.board.itemLoadFailed')" data-testid="item-open-failed" />
+
     <!-- Table -->
     <div class="backlog-table-wrapper">
       <table class="backlog-table">
@@ -162,6 +164,7 @@
 
     <WorkItemDetail
       v-if="detailItem"
+      :key="detailItem.id"
       :item="detailItem"
       :company-id="companyId"
       @close="detailItem = null"
@@ -177,6 +180,8 @@ import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { useAssignableProjects } from '@/composables/llc/useAssignableProjects'
 import { useBacklogItems } from '@/composables/llc/useBacklogItems'
+import { useQueryTarget } from '@/composables/useQueryTarget'
+import { TASK_QUERY_KEY, taskIdFromQuery } from '@/composables/workflow/workflowDeepLink'
 import { createLogger } from '@/utils/debugUtils'
 import WorkItemDetail from './WorkItemDetail.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
@@ -247,9 +252,28 @@ function toggleSelectAll() {
   }
 }
 
-function openDetail(item: WorkItem) {
-  detailItem.value = item
+// A list row carries no acceptance criteria or linked PRs (`backlog.py`), so the panel always gets the item
+// fetched by id, as the boards do (#14044). A row click and a `?task=<id>` chat link (#14007) share this; newest wins.
+const openFailed = ref(false)
+let openSeq = 0
+async function openById(id: string): Promise<void> {
+  const mine = ++openSeq
+  openFailed.value = false
+  detailItem.value = null
+  try {
+    const item = await api.get<WorkItem>(`/api/llc/work-items/${encodeURIComponent(id)}`)
+    if (mine === openSeq) detailItem.value = item
+  } catch (err) {
+    logger.error('Failed to open the work item', err)
+    if (mine === openSeq) openFailed.value = true
+  }
 }
+
+function openDetail(row: WorkItem) {
+  void openById(row.id)
+}
+
+useQueryTarget(TASK_QUERY_KEY, taskIdFromQuery, openById)
 
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
@@ -332,6 +356,9 @@ watch(companyId, () => {
   selectedIds.value = new Set()
   projectFilterId.value = ''
   createdRefreshFailed.value = false
+  openSeq++ // an item still loading belongs to the previous company
+  openFailed.value = false
+  detailItem.value = null
   if (!refetchedByFilter) fetchBacklog()
 })
 

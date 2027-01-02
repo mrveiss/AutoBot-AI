@@ -1382,7 +1382,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Brak treści",
-      "readFailed": "Nie udało się wczytać zawartości zasobu."
+      "readFailed": "Nie udało się wczytać zawartości zasobu.",
+      "changed": "Ten zasób mógł się zmienić od czasu otwarcia.",
+      "reload": "Wczytaj ponownie"
     },
     "title": "Baza wiedzy",
     "upload": {
@@ -1913,7 +1915,36 @@
       },
       "reasonUnknown": "nie podano przyczyny"
     },
+    "projectionRepair": {
+      "title": "Odbuduj wpisy faktów",
+      "description": "Dodaje z bazy danych brakujące wpisy wyszukiwania, listy i wektory zapisanych faktów oraz poprawia liczniki. Zapisany tekst i metadane nie są zmieniane i nic nie jest usuwane.",
+      "start": "Odbuduj",
+      "alreadyRunning": "Odbudowa już trwa.",
+      "requestFailed": "Nie udało się przeprowadzić odbudowy.",
+      "restored": "Przetworzone fakty: {count}",
+      "failed": "Fakty, których nie udało się przywrócić: {count}",
+      "counters": {
+        "consistent": "Liczniki były już poprawne.",
+        "corrected": "Liczniki zostały poprawione.",
+        "unchecked": "Nie udało się sprawdzić liczników."
+      },
+      "notRestored": "Nie da się przywrócić z bazy danych:",
+      "kinds": {
+        "category_membership": "Kategoria, w której umieszczono fakt",
+        "access_lists": "Listy właściciela, udostępnionych, organizacji i grup"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historia synchronizacji",
+        "running": "W toku",
+        "sources": "Źródła: {done} / {total}",
+        "failedSources": "Nieudane: {count}",
+        "errorCount": "Błędy: {count}",
+        "warningCount": "Ostrzeżenia: {count}",
+        "errorsHeading": "Błędy",
+        "warningsHeading": "Ostrzeżenia"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Konektory źródeł",
       "addConnector": "Dodaj konektor",
@@ -2319,6 +2350,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów"
+    },
+    "healthSummary": {
+      "qualityScore": "Ocena jakości",
+      "warnings": "Ostrzeżenia",
+      "unavailable": "Niedostępne",
+      "notAssessed": "Nie oceniono",
+      "warningsTip": "Fakty wymagające uwagi: nieudostępniane, bez wektorów, nieaktualne, bez źródła lub zduplikowane. Każdy liczony jest raz.",
+      "quarantinedTip": "W kwarantannie, liczone osobno: {count}."
+    },
+    "qualityScore": {
+      "title": "Ocena jakości: {score}%",
+      "notAssessed": "Nie oceniono"
     }
   },
   "workflow": {
@@ -4381,7 +4424,22 @@
       "noPendingHint": "Gdy agent będzie potrzebować Twojej zgody przed chronionym działaniem, prośba pojawi się tutaj.",
       "seeActivity": "Zobacz ostatnią aktywność",
       "noMatch": "Żadne zatwierdzenia nie pasują do tych filtrów",
-      "loadFailed": "Nie udało się wczytać zatwierdzeń"
+      "loadFailed": "Nie udało się wczytać zatwierdzeń",
+      "deletedOnDisk": {
+        "count": "{count} usunięty plik ({size}) nadal jest na dysku. | Usunięte pliki, które nadal są na dysku: {count} ({size}).",
+        "hint": "Żaden nie zostanie usunięty z dysku bez zatwierdzenia. Propozycja pojawia się na tej stronie, gdy nadejdzie termin pliku. Odrzucona nie jest ponawiana.",
+        "stuckIncluded": "Zablokowane pliki też są tu liczone. Nie są ponownie proponowane, dopóki o to nie poprosisz.",
+        "none": "Na dysku nie ma już usuniętych plików."
+      },
+      "removals": {
+        "title": "Prośby oczekujące na Twoją decyzję: {count}.",
+        "hint": "Otwórz szczegóły prośby, aby zobaczyć, co spowoduje jej zatwierdzenie. Odrzucona prośba nie zostanie wykonana.",
+        "permanent": "Zatwierdzenie trwale usuwa dane.",
+        "approve": "Zatwierdź",
+        "reject": "Odrzuć",
+        "decideError": "Nie udało się zapisać decyzji.",
+        "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}), więc może tu brakować starszych próśb."
+      }
     },
     "goals": {
       "empty": "Nie ma jeszcze celów",
@@ -5392,11 +5450,62 @@
     "details": {
       "show": "Pokaż szczegóły",
       "hide": "Ukryj szczegóły",
-      "openToApprove": "Przed zatwierdzeniem otwórz szczegóły.",
+      "openToApprove": "Otwórz szczegóły, aby zatwierdzić",
       "label": "Szczegóły prośby"
     },
     "requester": {
       "named": "{id} (przedstawia się jako: {name})"
+    },
+    "inbox": {
+      "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}). Starszych tu nie ma.",
+      "loadFailed": "Nie udało się wczytać tego, co czeka na Twoją decyzję.",
+      "blocked": "Ta lista może być nieaktualna. Decyzje są zablokowane, dopóki nie uda się jej ponownie wczytać."
+    },
+    "blocked": {
+      "notice": "W obecnym stanie tego wniosku nie można wykonać. {reason} Jeśli przyczynę da się usunąć, usuń ją i odśwież stronę; w przeciwnym razie odrzuć wniosek, aby go zamknąć.",
+      "reasons": {
+        "pause_ended": "Agent nie jest już w pauzie wskazanej w tym wniosku.",
+        "chat_gone": "Czat już nie istnieje.",
+        "chat_has_company": "Czat ma już firmę.",
+        "company_gone": "Firma już nie istnieje.",
+        "account_not_active": "Proponowane konto nie jest aktywne.",
+        "account_changed": "Nazwa konta należy teraz do innego konta.",
+        "chat_has_owner": "Czat ma już właściciela.",
+        "collection_gone": "Kolekcja już nie istnieje.",
+        "collection_not_empty": "Kolekcja nie jest już pusta.",
+        "selector_changed": "Wybór we wniosku nie odpowiada już temu, co można usunąć.",
+        "more_than_approved": "Jest teraz więcej do usunięcia, niż zatwierdzono.",
+        "wrong_collection": "Wniosek wskazuje inną kolekcję niż używana.",
+        "record_gone": "Rekord już nie istnieje.",
+        "values_gone": "Wartości do usunięcia już nie ma.",
+        "no_longer_orphaned": "Element nie jest już nieużywany.",
+        "backup_unverifiable": "Kopia zapasowa wskazana we wniosku jest nie do przyjęcia.",
+        "other_installation": "Wniosek dotyczy innej instalacji.",
+        "collection_replaced": "Kolekcję utworzono ponownie po złożeniu wniosku.",
+        "facts_gone": "Fakty do usunięcia już nie istnieją.",
+        "plan_invalid": "Plan we wniosku nie pasuje już do tego, co można usunąć.",
+        "space_changed": "Przestrzeń osadzeń kolekcji uległa zmianie.",
+        "copies_changed": "Kopie zmieniły się od złożenia wniosku.",
+        "source_registered": "Źródło jest ponownie zarejestrowane.",
+        "notice_only": "Ten wniosek to tylko informacja i nie ma nic do wykonania.",
+        "location_set": "Lokalizacja magazynu jest teraz ustawiona jawnie.",
+        "no_old_store": "Nie ma starego magazynu do przeniesienia.",
+        "copy_already_staged": "Kopia czeka już na ponowne uruchomienie.",
+        "new_store_used": "Nowy magazyn jest już używany.",
+        "paths_changed": "Ścieżki magazynu zmieniły się od złożenia wniosku.",
+        "not_kb_collection": "Wskazana kolekcja nie jest kolekcją bazy wiedzy.",
+        "collection_shadowed": "Nazwa należy do własnej kolekcji bazy wiedzy w innym magazynie.",
+        "action_not_loaded": "Działanie wskazane w tym wniosku nie jest tu załadowane.",
+        "package_not_enabled": "Pakiet, do którego należy to działanie, nie jest włączony."
+      }
+    },
+    "outcomes": {
+      "title": "Zatwierdzone, ale nieukończone",
+      "hint": "Twoje zatwierdzenie zapisano, ale działanie nie zostało ukończone. Wybierz wniosek, aby zobaczyć, co się stało.",
+      "reasons": {
+        "incomplete": "Działanie wykonano, ale części tego, co zatwierdzono, nie zrobiono. Reszta pozostała bez zmian.",
+        "failed": "Działanie zostało odrzucone lub się nie powiodło. Być może trzeba je zaproponować ponownie."
+      }
     }
   },
   "autoResearch": {

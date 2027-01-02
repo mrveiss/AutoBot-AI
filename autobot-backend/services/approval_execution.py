@@ -33,11 +33,15 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Awaitable, Callable
 
+from fastapi import HTTPException
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_attribution import current_plugin, record_reversal
 from autobot_shared.plugin_sdk.hooks import is_package_running, refresh_plugin_activity
 from autobot_shared.security.safe_response import safe_error_reason
 from models.approval import ApprovalComment, ApprovalStatus
+from services.approval_action_facts import blocked_reason
+from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -70,6 +74,26 @@ class ActionRefused(ValueError):
 
     A ``ValueError`` so every existing ``except ValueError`` keeps working; the dispatcher reports it as ``refused``.
     """
+
+
+class ActionBlocked(HTTPException):
+    """Approval refused before it is stored: the action can no longer run (#24664). Carries a fixed code only."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(status_code=409, detail={"blocked_reason": code})
+
+
+#: How the comment on an approval whose action did not complete begins and reads; the outcome list selects on it.
+NOT_COMPLETED_COMMENT = "Post-approval action %did not complete%"
+#: Set by a handler that returns after doing less than was approved, instead of raising.
+_NOT_DONE_ATTR = "_action_not_done"
+#: The failure reason recorded for such a handler; the outcome list tells it from a failed one by it.
+NOT_DONE_REASON = "the action reported that it did not run to completion"
+
+
+def note_not_done(approval: "Approval") -> None:
+    """A handler's word that the approved action did not run to completion (#24664)."""
+    setattr(approval, _NOT_DONE_ATTR, True)
 
 
 class ActionUnavailable(ActionRefused):
@@ -186,20 +210,48 @@ async def add_system_comment(approval: "Approval", session: "AsyncSession", body
     await session.commit()
 
 
-async def unapprovable_reason(action: object) -> str | None:
-    """Why an approval naming *action* cannot be approved here, or None; one naming no action can (#23844).
+async def refuse_if_blocked(approval: "Approval", session: "AsyncSession", decider: "uuid.UUID | None") -> None:
+    """Refuse, and audit the refusal, where the action can no longer run.
 
-    Who may approve is known only from the loaded registration: without it, nobody does.
+    The audit entry is written by the audit logger, not in the caller's session, so the rollback that follows
+    the refusal leaves it in place.
+    """
+    code = await blocked_reason(approval, session)
+    if not code:
+        return
+    await audit_log(
+        AuditAction.APPROVAL_APPROVE,
+        result="denied",
+        durable=True,
+        user_id=str(decider) if decider else None,
+        resource=f"approval:{approval.id}",
+        details={"approval_id": str(approval.id), "reason": code},
+    )
+    raise ActionBlocked(code)
+
+
+async def unapprovable_code(action: object) -> str | None:
+    """The fixed code for why an approval naming *action* cannot be approved here, or None (#20487).
+
+    Who may approve is known only from the loaded registration: without it, nobody does (#23844).
     """
     if not isinstance(action, str) or not action:
         return None
     if action not in _REGISTRY:
-        return _NOT_APPROVABLE_NOT_LOADED
-    return _NOT_APPROVABLE_NOT_ENABLED if await _package_off("action", action) else None
+        return "action_not_loaded"
+    return "package_not_enabled" if await _package_off("action", action) else None
+
+
+async def unapprovable_reason(action: object) -> str | None:
+    """:func:`unapprovable_code` in the words a refusal carries; one naming no action can be approved."""
+    code = await unapprovable_code(action)
+    if code is None:
+        return None
+    return _NOT_APPROVABLE_NOT_LOADED if code == "action_not_loaded" else _NOT_APPROVABLE_NOT_ENABLED
 
 
 async def review_decision(approval: "Approval", session: "AsyncSession", decider: "uuid.UUID | None") -> bool:
-    """Run the action's decider check before the decision commits; True for a flagged self-approval.
+    """Check that the action can still run, then who decides it; True for a flagged self-approval.
 
     A refusal raises, and the caller rolls back so the approval stays pending for someone who may decide it.
     An approval naming no reviewed action passes unflagged; one naming an action that is not loaded or whose
@@ -209,6 +261,7 @@ async def review_decision(approval: "Approval", session: "AsyncSession", decider
     action = (approval.context or {}).get("action")
     if reason := await unapprovable_reason(action):
         raise ActionUnavailable(reason)
+    await refuse_if_blocked(approval, session, decider)
     review = _DECISION_REVIEWS.get(action) if isinstance(action, str) else None
     return await review(approval, session) if review is not None else False
 
@@ -221,6 +274,11 @@ def is_server_only_action(action: object) -> bool:
 def action_needs_elevated_approver(action: object) -> bool:
     """Whether approving *action* needs the admin role (#20046)."""
     return isinstance(action, str) and action in _ADMIN_ONLY
+
+
+def action_has_review(action: object) -> bool:
+    """Whether *action* has its own review of who decides it, so the role alone does not settle that."""
+    return isinstance(action, str) and action in _DECISION_REVIEWS
 
 
 def admin_only_actions() -> list[str]:
@@ -385,18 +443,29 @@ async def _dispatch_action(
         return OUTCOME_REFUSED, REASON_ACTION_NOT_ALLOWED
     handler = _REGISTRY.get(action)
     if handler is None:
-        logger.error("Approved action %r has no registered handler for approval %s", action, approval.id)
-        await _record_dispatch_failure(
-            approval,
-            session,
-            action=action,
-            reason=f"no handler registered for action {action!r} -- the module that registers it may not be loaded",
-        )
-        return OUTCOME_FAILED, REASON_NO_HANDLER
+        return await _no_handler(approval, session, action)
     if await _package_off("action", action):
         logger.error("Approved action %r belongs to a package that is not enabled (approval %s)", action, approval.id)
         await _record_dispatch_failure(approval, session, action=action, reason=_PACKAGE_NOT_ENABLED)
         return OUTCOME_FAILED, REASON_NO_HANDLER
+    return await _run_handler(handler, approval, session, action)
+
+
+async def _no_handler(approval: "Approval", session: "AsyncSession", action: str) -> tuple[str, str]:
+    logger.error("Approved action %r has no registered handler for approval %s", action, approval.id)
+    await _record_dispatch_failure(
+        approval,
+        session,
+        action=action,
+        reason=f"no handler registered for action {action!r} -- the module that registers it may not be loaded",
+    )
+    return OUTCOME_FAILED, REASON_NO_HANDLER
+
+
+async def _run_handler(
+    handler: PostApprovalAction, approval: "Approval", session: "AsyncSession", action: str
+) -> tuple[str, str | None]:
+    """A handler that raises, and one that says it did not finish (``note_not_done``), both leave the trail."""
     try:
         await handler(approval, session)
     except Exception as exc:
@@ -405,6 +474,9 @@ async def _dispatch_action(
         if isinstance(exc, ActionRefused):
             return OUTCOME_REFUSED, REASON_REFUSED
         return OUTCOME_FAILED, REASON_HANDLER_ERROR
+    if getattr(approval, _NOT_DONE_ATTR, None) is True:
+        await _record_dispatch_failure(approval, session, action=action, reason=NOT_DONE_REASON)
+        return OUTCOME_REFUSED, REASON_REFUSED
     return OUTCOME_DONE, None
 
 

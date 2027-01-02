@@ -221,7 +221,7 @@ async def _run(tmp_path, client, approval):
 
     session = MagicMock(commit=AsyncMock())
     with (
-        patch.object(act, "_open_collection", lambda name: client.get_collection(name)),
+        patch("knowledge.backends.get_default_client", return_value=client),  # the lookup itself runs
         patch.object(act, "audit_log", new=AsyncMock()) as audit,
     ):
         await act.execute_stamp(approval, session)
@@ -255,7 +255,7 @@ async def test_a_dimension_that_changed_since_the_proposal_is_refused_and_nothin
     session, audit = await _run(tmp_path, client, _approval(768))
 
     assert dict(client.get_collection("autobot_docs").metadata) == before
-    assert "REFUSED" in session.add.call_args.args[0].body
+    assert "its stored vectors are 384-d now, the proposal named 768-d" in session.add.call_args.args[0].body
     assert audit.call_args.kwargs["result"] == "refused"
 
 

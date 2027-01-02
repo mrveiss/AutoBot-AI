@@ -21,7 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from llc.services.authz import require_company_admin, require_four_eyes
 from llc.services.project_backfill import apply_project_backfill
 from models.approval import ApprovalComment, ApprovalStatus
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import note_not_done, register_post_approval_action, verified_decider
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -52,6 +52,8 @@ async def execute_project_backfill(approval: "Approval", session: "AsyncSession"
         raise ValueError("not an approved, company-scoped project backfill")
     self_approval = await _review_decider(approval, session)
     counts = await apply_project_backfill(session, approval.company_id)
+    if counts["conflicts"]:
+        note_not_done(approval)
     note = " (self-approved)" if self_approval else ""
     body = (
         f"Project backfill: {counts['missing']} item(s) without a project; {counts['from_ancestor']} took an "

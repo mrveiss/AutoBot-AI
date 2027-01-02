@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, List, Set
 
 from autobot_shared.async_compat import finish_through_cancel
 from models.approval import ApprovalComment, ApprovalStatus
-from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, note_not_done, register_post_approval_action, verified_decider
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.env_secret_copies import EnvSecretCopy, PartialRemoval, remove_copies
@@ -87,6 +87,8 @@ async def execute_env_secret_copy_removal(approval: "Approval", session: "AsyncS
     if attempt is None:
         raise RuntimeError("the attempt audit row could not be written; nothing was removed")
     removed = await _remove(attempt, approved, approval_id)
+    if approved - set(removed):
+        note_not_done(approval)
     await record_control_outcome(attempt, SUCCESS, None, _details(approval_id, removed))
     session.add(
         ApprovalComment(

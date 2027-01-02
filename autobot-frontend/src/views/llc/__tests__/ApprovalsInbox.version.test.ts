@@ -82,6 +82,22 @@ describe('ApprovalsInbox approval versions (#23882)', () => {
     wrapper.unmount()
   })
 
+  it('says beside the grey Approve why it waits, and one click there opens the details (#24661)', async () => {
+    get.mockResolvedValue([{ ...ROW, payload: { action: 'wipe' } }])
+    const { wrapper, button } = await show()
+    const approve = () => button(en.llc.approvals.approve)
+    const reason = wrapper.get('[data-testid="approval-open-first"]')
+    expect(reason.text()).toBe(en.approvals.details.openToApprove)
+    expect(approve().attributes('aria-describedby')).toBe(reason.attributes('id'))
+    expect(approve().element.nextElementSibling).toBe(reason.element)
+    await reason.trigger('click')
+    expect(wrapper.find('pre').exists()).toBe(true)
+    expect(approve().attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="approval-open-first"]').exists()).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('a note for one card never moves to another whose form was opened meanwhile', async () => {
     get.mockResolvedValue([ROW, { ...ROW, id: 'a2' }])
     let refuse!: (err: unknown) => void
@@ -151,6 +167,19 @@ describe('ApprovalsInbox approval versions (#23882)', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="approval-reload"]').text()).toContain(en.approvals.version.reload)
     expect(post).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
+
+describe('ApprovalsInbox on a refusal that says the request can no longer run (#24664)', () => {
+  it('shows the reason on the card and keeps Approve off', async () => {
+    post.mockRejectedValue(refusal({ blocked_reason: 'record_gone' }))
+    const { wrapper, button } = await show()
+    await button(en.llc.approvals.approve).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="approval-cannot-run"]').text()).toContain(en.approvals.blocked.reasons.record_gone)
+    expect(button(en.llc.approvals.approve).attributes('disabled')).toBeDefined()
+    expect(button(en.llc.approvals.reject).attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 })

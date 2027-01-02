@@ -1680,7 +1680,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Aucun contenu disponible",
-      "readFailed": "Impossible de charger le contenu de la ressource."
+      "readFailed": "Impossible de charger le contenu de la ressource.",
+      "changed": "Cette ressource a peut-être changé depuis que vous l'avez ouverte.",
+      "reload": "Recharger"
     },
     "title": "Base de connaissances",
     "upload": {
@@ -2195,7 +2197,36 @@
       },
       "reasonUnknown": "raison non communiquée"
     },
+    "projectionRepair": {
+      "title": "Reconstruire les entrées des faits",
+      "description": "Ajoute depuis la base de données les entrées de recherche, listes et vecteurs manquants des faits enregistrés et corrige les compteurs. Le texte et les métadonnées enregistrés ne sont pas modifiés et rien n'est supprimé.",
+      "start": "Reconstruire",
+      "alreadyRunning": "Une reconstruction est déjà en cours.",
+      "requestFailed": "La reconstruction n'a pas pu être exécutée.",
+      "restored": "Faits traités : {count}",
+      "failed": "Faits qui n'ont pas pu être restaurés : {count}",
+      "counters": {
+        "consistent": "Les compteurs étaient déjà justes.",
+        "corrected": "Les compteurs ont été corrigés.",
+        "unchecked": "Les compteurs n'ont pas pu être vérifiés."
+      },
+      "notRestored": "Impossible à restaurer depuis la base de données :",
+      "kinds": {
+        "category_membership": "La catégorie dans laquelle un fait avait été placé",
+        "access_lists": "Listes du propriétaire, des partages, de l'organisation et des groupes"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historique de synchronisation",
+        "running": "En cours",
+        "sources": "Sources : {done} / {total}",
+        "failedSources": "En échec : {count}",
+        "errorCount": "Erreurs : {count}",
+        "warningCount": "Avertissements : {count}",
+        "errorsHeading": "Erreurs",
+        "warningsHeading": "Avertissements"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Connecteurs source",
       "addConnector": "Ajouter un connecteur",
@@ -2669,6 +2700,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Parcourir et rechercher des collections de vecteurs"
+    },
+    "healthSummary": {
+      "qualityScore": "Score de qualité",
+      "warnings": "Avertissements",
+      "unavailable": "Indisponible",
+      "notAssessed": "Non évalué",
+      "warningsTip": "Faits qui demandent attention : non servis, non vectorisés, périmés, source disparue ou en double. Chacun compte une fois.",
+      "quarantinedTip": "En quarantaine, comptés à part : {count}."
+    },
+    "qualityScore": {
+      "title": "Score de qualité : {score}%",
+      "notAssessed": "Non évalué"
     }
   },
   "workflow": {
@@ -4349,7 +4392,22 @@
       "noPendingHint": "Lorsqu'un agent a besoin de votre accord avant une action protégée, la demande apparaît ici.",
       "seeActivity": "Voir l'activité récente",
       "noMatch": "Aucune approbation ne correspond à ces filtres",
-      "loadFailed": "Impossible de charger les approbations"
+      "loadFailed": "Impossible de charger les approbations",
+      "deletedOnDisk": {
+        "count": "{count} fichier supprimé ({size}) est encore sur le disque. | {count} fichiers supprimés ({size}) sont encore sur le disque.",
+        "hint": "Aucun n’est effacé sans approbation. Une proposition apparaît sur cette page quand un fichier arrive à échéance. Un fichier refusé n’est pas reproposé.",
+        "stuckIncluded": "Les fichiers bloqués sont aussi comptés ici. Ils ne sont pas reproposés tant que vous ne le demandez pas.",
+        "none": "Il ne reste aucun fichier supprimé sur le disque."
+      },
+      "removals": {
+        "title": "{count} demande(s) attendent votre décision.",
+        "hint": "Ouvrez les détails d’une demande pour voir ce que son approbation entraîne. Une demande rejetée n’est pas exécutée.",
+        "permanent": "L’approbation supprime définitivement des données.",
+        "approve": "Approuver",
+        "reject": "Rejeter",
+        "decideError": "Impossible d’enregistrer la décision.",
+        "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues : des demandes plus anciennes peuvent manquer ici."
+      }
     },
     "boards": {
       "title": "Tableaux",
@@ -6040,11 +6098,62 @@
     "details": {
       "show": "Afficher les détails",
       "hide": "Masquer les détails",
-      "openToApprove": "Ouvrez les détails avant d’approuver.",
+      "openToApprove": "Ouvrez les détails pour approuver",
       "label": "Détails de la demande"
     },
     "requester": {
       "named": "{id} (se présente comme : {name})"
+    },
+    "inbox": {
+      "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues. Les plus anciennes ne sont pas listées ici.",
+      "loadFailed": "Impossible de charger ce qui attend votre décision.",
+      "blocked": "Cette liste n’est peut-être plus à jour. Les décisions sont bloquées jusqu’à ce qu’elle puisse être relue."
+    },
+    "blocked": {
+      "notice": "Cette demande ne peut pas être exécutée en l'état. {reason} Si la cause peut être corrigée, corrigez-la puis rechargez la page ; sinon, rejetez la demande pour la clore.",
+      "reasons": {
+        "pause_ended": "L'agent n'est plus dans la pause désignée par cette demande.",
+        "chat_gone": "La conversation n'existe plus.",
+        "chat_has_company": "La conversation a déjà une entreprise.",
+        "company_gone": "L'entreprise n'existe plus.",
+        "account_not_active": "Le compte proposé n'est pas actif.",
+        "account_changed": "Le nom de compte appartient désormais à un autre compte.",
+        "chat_has_owner": "La conversation a déjà un propriétaire.",
+        "collection_gone": "La collection n'existe plus.",
+        "collection_not_empty": "La collection n'est plus vide.",
+        "selector_changed": "La sélection de la demande ne correspond plus à ce qui peut être supprimé.",
+        "more_than_approved": "Il y a désormais plus à supprimer que ce qui a été approuvé.",
+        "wrong_collection": "La demande désigne une autre collection que celle utilisée.",
+        "record_gone": "L'enregistrement n'existe plus.",
+        "values_gone": "Les valeurs à retirer ne sont plus présentes.",
+        "no_longer_orphaned": "L'élément n'est plus inutilisé.",
+        "backup_unverifiable": "La sauvegarde désignée dans la demande n'est pas acceptable.",
+        "other_installation": "La demande concerne une autre installation.",
+        "collection_replaced": "La collection a été recréée après la demande.",
+        "facts_gone": "Les faits à supprimer n'existent plus.",
+        "plan_invalid": "Le plan de la demande ne correspond plus à ce qui peut être supprimé.",
+        "space_changed": "L'espace de plongement de la collection a changé.",
+        "copies_changed": "Les copies ont changé depuis la demande.",
+        "source_registered": "La source est de nouveau enregistrée.",
+        "notice_only": "Cette demande est un simple avis : il n'y a rien à exécuter.",
+        "location_set": "L'emplacement de stockage est désormais défini explicitement.",
+        "no_old_store": "Il n'y a pas d'ancien stockage à déplacer.",
+        "copy_already_staged": "Une copie attend déjà un redémarrage.",
+        "new_store_used": "Le nouveau stockage est déjà utilisé.",
+        "paths_changed": "Les chemins de stockage ont changé depuis la demande.",
+        "not_kb_collection": "La collection désignée n'est pas une collection de la base de connaissances.",
+        "collection_shadowed": "Le nom appartient à la collection propre de la base de connaissances, dans un autre stockage.",
+        "action_not_loaded": "L'action désignée par cette demande n'est pas chargée ici.",
+        "package_not_enabled": "Le paquet auquel appartient cette action n'est pas activé."
+      }
+    },
+    "outcomes": {
+      "title": "Approuvées, mais non terminées",
+      "hint": "Votre approbation a été enregistrée, mais l'action n'est pas allée au bout. Sélectionnez une demande pour voir ce qui s'est passé.",
+      "reasons": {
+        "incomplete": "L'action a été exécutée, mais une partie de ce que vous avez approuvé n'a pas été faite. Le reste est resté tel quel.",
+        "failed": "L'action a été refusée ou a échoué. Il faudra peut-être la proposer à nouveau."
+      }
     }
   },
   "autoResearch": {

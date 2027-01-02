@@ -30,7 +30,7 @@ from api.heartbeat_controls import apply_resume
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from models.approval import Approval, ApprovalStatus, ApprovalType
-from models.heartbeat import AgentRuntimeState, HeartbeatStatus, new_control_id
+from models.heartbeat import AgentRuntimeState, new_control_id
 from services.approval_execution import (
     ActionRefused,
     add_system_comment,
@@ -38,6 +38,7 @@ from services.approval_execution import (
     verified_decider,
 )
 from services.approval_gate_service import ApprovalGateService
+from services.approval_run_checks import under_named_pause
 from services.heartbeat_scheduler import HeartbeatScheduler, _find_state
 
 if TYPE_CHECKING:
@@ -163,11 +164,7 @@ async def resume_approved_agent(approval: Approval, session: "AsyncSession", sch
     asked: Any = approval.context or {}
     agent_id = str(asked.get("agent_id") or "")
     state = await _find_state(session, agent_id, for_update=True)
-    if (
-        state is None
-        or state.status != HeartbeatStatus.PAUSED.value
-        or str(state.control_id) != asked.get("control_id")
-    ):
+    if state is None or not under_named_pause(state, asked):
         await _refuse_other_state(approval, session)
     details = {"approval_id": str(approval.id), "requested_by": approval.requested_by_agent}
     try:

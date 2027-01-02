@@ -69,13 +69,25 @@
       v-if="viewingResource"
       :model-value="!!viewingResource"
       :title="viewingResource.name"
-      @update:model-value="viewingResource = null"
-      @close="viewingResource = null"
+      @update:model-value="closeViewer"
+      @close="closeViewer"
       size="lg"
     >
       <template #header>
         <h3>{{ viewingResource.name }}</h3>
       </template>
+
+      <div
+        v-if="changed"
+        class="mb-4 flex items-center justify-between gap-4 rounded border border-autobot-border px-4 py-3"
+        role="status"
+        data-testid="resource-changed"
+      >
+        <span>{{ t('knowledge.mcpResources.changed') }}</span>
+        <BaseButton size="sm" variant="primary" data-testid="resource-reload" @click="reloadResource">
+          {{ t('knowledge.mcpResources.reload') }}
+        </BaseButton>
+      </div>
 
       <div v-if="resourceContent.loading" class="loading-content">
         <Icon name="spinner" spin />
@@ -96,7 +108,7 @@
       </div>
 
       <template #footer>
-        <BaseButton @click="viewingResource = null" variant="ghost">
+        <BaseButton @click="closeViewer" variant="ghost">
           Close
         </BaseButton>
       </template>
@@ -112,11 +124,13 @@ import { BaseModal, BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
 import { createLogger } from '@/utils/debugUtils'
+import { useMcpResourceWatch } from '@/composables/useMcpResourceWatch'
 import type { components } from '@/types/generated/api'
 const { t } = useI18n()
 
 const logger = createLogger('McpResourceBrowser')
 const api = useApiClient()
+const { changed, watchResource, unwatch } = useMcpResourceWatch()
 
 type McpResource = components['schemas']['MCPResource']
 /** The three bridges reply alike; only the filesystem route declares it. A refusal may be `success: false`. */
@@ -173,8 +187,27 @@ async function loadResources() {
   }
 }
 
-async function viewResource(resource: McpResource) {
+let readNumber = 0
+
+function viewResource(resource: McpResource) {
   viewingResource.value = resource
+  void watchResource(getBridgeFromUri(resource.uri), resource.uri)
+  return readContent(resource)
+}
+
+function closeViewer() {
+  viewingResource.value = null
+  unwatch()
+}
+
+function reloadResource() {
+  if (!viewingResource.value) return
+  changed.value = false
+  void readContent(viewingResource.value)
+}
+
+async function readContent(resource: McpResource) {
+  const mine = ++readNumber
   resourceContent.value = { loading: true, error: null, text: null }
 
   try {
@@ -184,6 +217,8 @@ async function viewResource(resource: McpResource) {
       { uri: resource.uri }
     )
 
+    if (mine !== readNumber) return // a newer read took the viewer (#24551)
+
     if (response.success === false) {
       logger.error('Resource read refused by bridge:', bridge)
       resourceContent.value.error = t('knowledge.mcpResources.readFailed')
@@ -192,9 +227,9 @@ async function viewResource(resource: McpResource) {
     resourceContent.value.text = response.content || t('knowledge.mcpResources.noContent')
   } catch (err) {
     logger.error('Failed to load resource content:', err)
-    resourceContent.value.error = t('knowledge.mcpResources.readFailed')
+    if (mine === readNumber) resourceContent.value.error = t('knowledge.mcpResources.readFailed')
   } finally {
-    resourceContent.value.loading = false
+    if (mine === readNumber) resourceContent.value.loading = false
   }
 }
 

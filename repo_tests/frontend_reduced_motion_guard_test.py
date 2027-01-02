@@ -100,7 +100,7 @@ FAILING_VERDICTS = frozenset({"unwired", "waiver has no reason"})
 #: Candidates per primitive on this commit, wired or not -- pinned AT the count
 #: (see the module docstring). Lower one only in the diff that deliberately
 #: removes a motion site; a drop nobody chose means the detector stopped reading.
-_MIN_CANDIDATES = {"animate-option": 6, "smooth-scroll": 6, "animate-call": 1, "apex-animations": 5}
+_MIN_CANDIDATES = {"animate-option": 7, "smooth-scroll": 6, "animate-call": 1, "apex-animations": 5}
 
 
 @dataclass(frozen=True)

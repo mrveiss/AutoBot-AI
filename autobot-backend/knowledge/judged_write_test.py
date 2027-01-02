@@ -61,10 +61,11 @@ async def test_a_row_that_is_not_the_judged_one_is_left_alone(stored, write, jud
     assert (stored.commits, stored.locked) == (0, [True])
 
 
-@pytest.mark.parametrize("write", ["update_fact", "persist_fact"])
-async def test_the_judged_row_is_written_under_its_lock(stored, write):
+@pytest.mark.parametrize("write, answer", [("update_fact", True), ("persist_fact", False)])
+async def test_the_judged_row_is_written_under_its_lock(stored, write, answer):
+    """``update_fact`` answers whether there was a row, ``persist_fact`` whether it added one."""
     with only_as_judged({"f": await fact_store.load_fact("f")}):
-        assert await getattr(fact_store, write)("f", "new", {}) is True
+        assert await getattr(fact_store, write)("f", "new", {}) is answer
 
     assert stored.rows[(KnowledgeFact, "f")].content == "new"
     assert stored.locked == [False, True]  # the read, then the write

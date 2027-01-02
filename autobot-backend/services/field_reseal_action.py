@@ -25,7 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secrets_envelope import load_previous_root_key
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.field_reseal_sites import FIELD_SITES, FieldSite, redis_sites
 from services.kb_cleanup_proposals import record_cleanup_outcome
 
@@ -225,12 +225,15 @@ async def execute_field_reseal(approval: "Approval", session: "AsyncSession") ->
     try:
         previous = load_previous_root_key()
     except RuntimeError:
+        note_not_done(approval)
         await _record(record_as, session, False, "AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS is not usable; nothing was changed")
         return
     outcomes = await _reseal_all(approval, session, previous)
     lines = [o.describe() for o in outcomes] + _not_here()
     reset_failed = any(_RESET_FAILED in o.failed for o in outcomes)
     done = not any(o.failed for o in outcomes)
+    if not done:
+        note_not_done(approval)  # the real approval: the recorder gets a snapshot and flags nothing
     await _record_then_reload(record_as, approval, session, done, "; ".join(lines), reset_failed)
 
 
@@ -270,6 +273,7 @@ async def _record(approval: Any, session: "AsyncSession", done: bool, reason: st
         resource=RESOURCE,
         summary="Field-seal re-key",
         reason=reason,
+        mark=False,
     )
 
 

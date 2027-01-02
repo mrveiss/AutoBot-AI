@@ -241,6 +241,11 @@ async def _finish_removal(
         raise ValueError("the completion audit entry could not be written, though the copies were removed")
 
 
+def other_installation(approval: "Approval") -> bool:
+    """Whether the request was raised for an installation other than this one."""
+    return (approval.context or {}).get("node") != node_identity()
+
+
 async def _review_env_copies(approval: "Approval", session: "AsyncSession") -> bool:
     """The four-eyes check, run before the decision commits (so a refusal leaves it pending) and again at execution."""
     return await is_self_approval(approval, session, what="the .env.*~ cleanup")
@@ -249,7 +254,7 @@ async def _review_env_copies(approval: "Approval", session: "AsyncSession") -> b
 async def execute_env_copies_cleanup(approval: "Approval", session: "AsyncSession") -> None:
     """Remove all but the newest ``.env.*~`` copy once a human approved it: four eyes, re-plan, audit first."""
     own = await _review_env_copies(approval, session)
-    if (approval.context or {}).get("node") != node_identity():
+    if other_installation(approval):
         await _stop_without_removal(approval, session, "the approval was raised for another installation", own)
     root = install_root()
     plan = await asyncio.to_thread(plan_env_copies, root)

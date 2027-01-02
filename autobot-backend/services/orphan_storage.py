@@ -95,6 +95,8 @@ class OrphanDetector:
     provider: str
     list_candidates: Callable[[], Awaitable[list[OrphanCandidate]]]
     delete: Callable[[str], Awaitable[DeleteResult]]
+    #: Whether one id is still a candidate, without listing or sizing the others; None where it cannot say.
+    is_candidate: Callable[[str], Awaitable[bool]] | None = None
 
 
 _REGISTRY: dict[str, OrphanDetector] = {}
@@ -106,6 +108,14 @@ def register_detector(detector: OrphanDetector) -> None:
 
 def registered_providers() -> list[str]:
     return sorted(_REGISTRY)
+
+
+async def is_candidate(provider: str, candidate_id: str) -> bool | None:
+    """Whether *candidate_id* may still be deleted; None where the detector cannot say. Raises what it raises."""
+    detector = _REGISTRY.get(provider)
+    if detector is None or detector.is_candidate is None:
+        return None
+    return await detector.is_candidate(candidate_id)
 
 
 async def list_all_candidates() -> OrphanListing:

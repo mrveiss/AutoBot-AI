@@ -38,7 +38,12 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from models.secret import Secret
-from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
+from services.approval_execution import (
+    add_system_comment,
+    note_not_done,
+    register_post_approval_action,
+    verified_decider,
+)
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.secret_unique_constraint import ensure_after_duplicate_removal
@@ -85,12 +90,22 @@ async def _group_rows(session: "AsyncSession", ids: list[uuid.UUID]) -> list[Sec
     return list((await session.execute(select(Secret).where(Secret.id.in_(ids)))).scalars())
 
 
-def _unchanged_group(rows: list[Secret], review: _Review) -> bool:
+def _unchanged_group(rows: list[Secret], ids: list[uuid.UUID], versions: dict[str, int]) -> bool:
     """Every named id exists, all share one ``(owner_vault, name)``, and none was rotated since it was probed."""
-    ids = [review.survivor_id, *review.removals]
     if len(rows) != len(set(ids)) or len({(r.owner_vault, r.name) for r in rows}) != 1:
         return False
-    return all(str(r.id) in review.versions and r.version == review.versions[str(r.id)] for r in rows)
+    return all(str(r.id) in versions and r.version == versions[str(r.id)] for r in rows)
+
+
+def _versions(context: dict) -> dict[str, int]:
+    return {str(k): int(v) for k, v in (context.get("versions") or {}).items()}
+
+
+async def copies_unchanged(session: "AsyncSession", context: dict) -> bool:
+    """Whether the copies the request names are still as they were probed; reads only (#24664)."""
+    removals = _ids(context, "removal_ids")
+    ids = [uuid.UUID(context["survivor_id"]), *removals]
+    return bool(removals) and _unchanged_group(await _group_rows(session, ids), ids, _versions(context))
 
 
 async def _survivor_still_works(session: "AsyncSession", survivor: Secret, actor: MaintenanceActor) -> bool:
@@ -178,7 +193,7 @@ async def _review_of(approval: "Approval", session: "AsyncSession") -> _Review:
     """Parse and re-check the approved context against the database; raises (recorded durably) if it cannot stand."""
     context = approval.context or {}
     survivor_id, removals = uuid.UUID(context["survivor_id"]), _ids(context, "removal_ids")
-    versions = {str(k): int(v) for k, v in (context.get("versions") or {}).items()}
+    versions = _versions(context)
     rows = await _group_rows(session, [survivor_id, *removals])
     review = _Review(
         str(approval.id),
@@ -189,7 +204,7 @@ async def _review_of(approval: "Approval", session: "AsyncSession") -> _Review:
         versions,
         _actor_of(approval),
     )
-    if not removals or not _unchanged_group(rows, review):
+    if not removals or not _unchanged_group(rows, [survivor_id, *removals], versions):
         raise ValueError(f"approval {approval.id}: the named copies changed since they were probed; propose again")
     survivor = next(r for r in rows if r.id == survivor_id)
     if not await _survivor_still_works(session, survivor, review.actor):
@@ -204,6 +219,8 @@ async def execute_secret_duplicate_cleanup(approval: "Approval", session: "Async
         return
     review = await _review_of(approval, session)
     outcomes = [f"{sid}: {await _remove_one(approval, session, sid, review)}" for sid in review.removals]
+    if any(not outcome.endswith(": removed") for outcome in outcomes):
+        note_not_done(approval)
     await ensure_after_duplicate_removal(session)  # the last group gone: the app creates the constraint (#17850)
     await session.refresh(approval)  # a failed ensure rolled back and expired it; the comment reads its id
     await add_system_comment(

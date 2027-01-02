@@ -137,6 +137,8 @@ def _dump(obj):
     data = dict(vars(obj))
     data.pop("timestamp", None)
     data.pop("version", None)  # newer than the recording (#24183); sync_marks_test.py holds it
+    # Newer than the recording (#24390). These routes have no closed part, so it is empty wherever it is held.
+    assert not data.pop("unread", None)
     return json.loads(json.dumps(data, default=str, sort_keys=True))
 
 

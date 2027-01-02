@@ -3972,6 +3972,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge-maintenance/rebuild-projections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_projection_repair_api_knowledge_maintenance_rebuild_projections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-maintenance/deduplicate": {
         parameters: {
             query?: never;
@@ -4542,6 +4558,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["search_collection_api_knowledge_chroma_collections__name__search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/chroma/collections/{name}/projection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["project_chroma_collection_api_knowledge_chroma_collections__name__projection_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/chroma/collections/{name}/documents/{doc_id}/neighbours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_chroma_neighbours_api_knowledge_chroma_collections__name__documents__doc_id__neighbours_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10748,6 +10796,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["agent_health_api_agent_health_detailed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-gates/failed-outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_failed_outcomes_api_approval_gates_failed_outcomes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-gates/{approval_id}/runnability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["approval_runnability_api_approval_gates__approval_id__runnability_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -40633,6 +40713,8 @@ export interface components {
             comments?: components["schemas"]["ApprovalCommentResponse"][];
             /** Task Links */
             task_links?: components["schemas"]["TaskApprovalLinkResponse"][];
+            /** Removes Data */
+            readonly removes_data: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -40725,6 +40807,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string;
+            /** Removes Data */
+            readonly removes_data: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -44741,29 +44825,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CleanupOrphanedFactsResponse */
-        CleanupOrphanedFactsResponse: {
-            /**
-             * Status
-             * @default success
-             */
-            status: string;
-            /** Dry Run */
-            dry_run?: boolean | null;
-            /** Message */
-            message?: string | null;
-            /** Orphaned Count */
-            orphaned_count?: number | null;
-            /**
-             * Deleted Count
-             * @default 0
-             */
-            deleted_count: number;
-            /** Orphaned Facts */
-            orphaned_facts?: unknown[] | null;
-        } & {
-            [key: string]: unknown;
-        };
         /** CleanupRequest */
         CleanupRequest: {
             /**
@@ -45918,6 +45979,41 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CollectionProjectionRequest */
+        CollectionProjectionRequest: {
+            /**
+             * Method
+             * @default pca
+             * @enum {string}
+             */
+            method: "pca" | "tsne";
+        } & {
+            [key: string]: unknown;
+        };
+        /** CollectionProjectionResponse */
+        CollectionProjectionResponse: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            /** Method */
+            method: string;
+            /** Points */
+            points: components["schemas"]["ProjectionPoint"][];
+            /** Sample Size */
+            sample_size: number;
+            /** Sample Cap */
+            sample_cap: number;
+            /** Total */
+            total: number;
+            /** Min Points */
+            min_points: number;
+            /** Error */
+            error?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** CommProviderInfo */
         CommProviderInfo: {
             /** Name */
@@ -46899,6 +46995,8 @@ export interface components {
             deleted?: number | null;
             /** Errors */
             errors?: string[] | number | null;
+            /** Warnings */
+            warnings?: string[] | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
             /** Sources Total */
@@ -52319,51 +52417,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** DeduplicateFactsResponse */
-        DeduplicateFactsResponse: {
-            /**
-             * Status
-             * @default success
-             */
-            status: string;
-            /**
-             * Dry Run
-             * @default true
-             */
-            dry_run: boolean;
-            /**
-             * Total Facts Scanned
-             * @default 0
-             */
-            total_facts_scanned: number;
-            /**
-             * Unique Combinations
-             * @default 0
-             */
-            unique_combinations: number;
-            /**
-             * Duplicate Groups Found
-             * @default 0
-             */
-            duplicate_groups_found: number;
-            /**
-             * Total Duplicates
-             * @default 0
-             */
-            total_duplicates: number;
-            /**
-             * Deleted Count
-             * @default 0
-             */
-            deleted_count: number;
-            /**
-             * Duplicates
-             * @default []
-             */
-            duplicates: unknown[];
-        } & {
-            [key: string]: unknown;
-        };
         /** DeduplicationRequest */
         DeduplicationRequest: {
             /**
@@ -53751,6 +53804,68 @@ export interface components {
             stats: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** DuplicateCleanupResponse */
+        DuplicateCleanupResponse: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /**
+             * Total Facts Scanned
+             * @default 0
+             */
+            total_facts_scanned: number;
+            /**
+             * Unique Combinations
+             * @default 0
+             */
+            unique_combinations: number;
+            /**
+             * Duplicate Groups Found
+             * @default 0
+             */
+            duplicate_groups_found: number;
+            /**
+             * Total Duplicates
+             * @default 0
+             */
+            total_duplicates: number;
+            /**
+             * Deleted Count
+             * @default 0
+             */
+            deleted_count: number;
+            /**
+             * Duplicates
+             * @default []
+             */
+            duplicates: unknown[];
+            /**
+             * Not Deleted
+             * @default []
+             */
+            not_deleted: string[];
+            /**
+             * Incomplete
+             * @default []
+             */
+            incomplete: string[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
+            /** Awaiting Digest */
+            awaiting_digest?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -55184,6 +55299,23 @@ export interface components {
             }[];
             /** Total Failed */
             total_failed: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** FailedOutcomeResponse */
+        FailedOutcomeResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Title */
+            title: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /**
+             * Outcome
+             * @default failed
+             * @enum {string}
+             */
+            outcome: "incomplete" | "failed";
         } & {
             [key: string]: unknown;
         };
@@ -56968,6 +57100,8 @@ export interface components {
             offset: number;
             /** Cursor */
             cursor?: string | null;
+            /** Fact Ids */
+            fact_ids?: string[] | null;
             /**
              * Include Buckets
              * @default true
@@ -59905,21 +60039,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** KnowledgeOrganizationCleanupResponse */
-        KnowledgeOrganizationCleanupResponse: {
-            /** Success */
-            success: boolean;
-            /** Organization Id */
-            organization_id: string;
-            /** Retention Days */
-            retention_days: number;
-            /** Deleted Count */
-            deleted_count: number;
-            /** Cutoff Date */
-            cutoff_date: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** KnowledgeOrganizationPolicyResponse */
         KnowledgeOrganizationPolicyResponse: {
             /** Default Visibility */
@@ -60227,6 +60346,17 @@ export interface components {
         };
         /** KnowledgeStatsResponse */
         KnowledgeStatsResponse: {
+            /**
+             * Quality Status
+             * @default unavailable
+             */
+            quality_status: string;
+            /** Quality Score */
+            quality_score?: number | null;
+            /** Warnings Count */
+            warnings_count?: number | null;
+            /** Quarantined Count */
+            quarantined_count?: number | null;
             /**
              * Status
              * @default unknown
@@ -64947,6 +65077,40 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** NeighbourListResponse */
+        NeighbourListResponse: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            /** Id */
+            id: string;
+            /** Neighbours */
+            neighbours: components["schemas"]["NeighbourRow"][];
+            /** Error */
+            error?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NeighbourRow */
+        NeighbourRow: {
+            /** Id */
+            id: string;
+            /**
+             * Preview
+             * @default
+             */
+            preview: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Distance */
+            distance: number;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * NodeKind
          * @enum {string}
@@ -65703,6 +65867,48 @@ export interface components {
             } | null;
             /** Max Users */
             max_users?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** OrphanCleanupResponse */
+        OrphanCleanupResponse: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /** Dry Run */
+            dry_run?: boolean | null;
+            /** Message */
+            message?: string | null;
+            /** Orphaned Count */
+            orphaned_count?: number | null;
+            /**
+             * Deleted Count
+             * @default 0
+             */
+            deleted_count: number;
+            /** Orphaned Facts */
+            orphaned_facts?: unknown[] | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Not Deleted
+             * @default []
+             */
+            not_deleted: string[];
+            /**
+             * Incomplete
+             * @default []
+             */
+            incomplete: string[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
+            /** Awaiting Digest */
+            awaiting_digest?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -68405,6 +68611,68 @@ export interface components {
          * @enum {string}
          */
         ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
+        /** ProjectionPoint */
+        ProjectionPoint: {
+            /** Id */
+            id: string;
+            /**
+             * Preview
+             * @default
+             */
+            preview: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectionRepairRequest */
+        ProjectionRepairRequest: {
+            /** Confirm Restore */
+            confirm_restore?: number | null;
+            /** Confirm Digest */
+            confirm_digest?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectionRepairResponse */
+        ProjectionRepairResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "success" | "incomplete";
+            /** Rebuilt */
+            rebuilt: number;
+            /** Failed */
+            failed: number;
+            /**
+             * Counters
+             * @enum {string}
+             */
+            counters: "consistent" | "corrected" | "unchecked";
+            /**
+             * Vectors Checked
+             * @default true
+             */
+            vectors_checked: boolean;
+            /** Not Rebuilt */
+            not_rebuilt: ("category_membership" | "access_lists")[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
+            /** Awaiting Digest */
+            awaiting_digest?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** PrometheusMCPExecuteResponse */
         PrometheusMCPExecuteResponse: {
             [key: string]: unknown;
@@ -70155,6 +70423,38 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** RetentionCleanupResponse */
+        RetentionCleanupResponse: {
+            /** Success */
+            success: boolean;
+            /** Organization Id */
+            organization_id: string;
+            /** Retention Days */
+            retention_days: number;
+            /** Deleted Count */
+            deleted_count: number;
+            /** Cutoff Date */
+            cutoff_date: string;
+            /**
+             * Incomplete
+             * @default []
+             */
+            incomplete: string[];
+            /**
+             * Not Deleted
+             * @default []
+             */
+            not_deleted: string[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
+            /** Awaiting Digest */
+            awaiting_digest?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** RetentionPolicyCreate */
         RetentionPolicyCreate: {
             /**
@@ -70990,6 +71290,13 @@ export interface components {
             token: string;
             /** Expires In */
             expires_in: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RunnabilityResponse */
+        RunnabilityResponse: {
+            /** Blocked Reason */
+            blocked_reason?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -80898,11 +81205,8 @@ export interface components {
             context?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Max Parallel Tasks
-             * @default 5
-             */
-            max_parallel_tasks: number | null;
+            /** Max Parallel Tasks */
+            max_parallel_tasks?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -89361,10 +89665,43 @@ export interface operations {
             };
         };
     };
+    start_projection_repair_api_knowledge_maintenance_rebuild_projections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProjectionRepairRequest"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectionRepairResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deduplicate_facts_api_knowledge_maintenance_deduplicate_post: {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -89377,7 +89714,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeduplicateFactsResponse"];
+                    "application/json": components["schemas"]["DuplicateCleanupResponse"];
                 };
             };
             422: {
@@ -89513,6 +89850,8 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -89525,7 +89864,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CleanupOrphanedFactsResponse"];
+                    "application/json": components["schemas"]["OrphanCleanupResponse"];
                 };
             };
             422: {
@@ -90446,6 +90785,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChromaSearchResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_chroma_collection_api_knowledge_chroma_collections__name__projection_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionProjectionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionProjectionResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chroma_neighbours_api_knowledge_chroma_collections__name__documents__doc_id__neighbours_get: {
+        parameters: {
+            query?: {
+                k?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeighbourListResponse"];
                 };
             };
             422: {
@@ -93764,6 +94168,8 @@ export interface operations {
         parameters: {
             query?: {
                 retention_days?: number;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -93776,7 +94182,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["KnowledgeOrganizationCleanupResponse"];
+                    "application/json": components["schemas"]["RetentionCleanupResponse"];
                 };
             };
             422: {
@@ -102645,6 +103051,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentHealthResponse"];
+                };
+            };
+        };
+    };
+    list_failed_outcomes_api_approval_gates_failed_outcomes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedOutcomeResponse"][];
+                };
+            };
+        };
+    };
+    approval_runnability_api_approval_gates__approval_id__runnability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnabilityResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -51,6 +51,7 @@ async def execute_legacy_transcript_delete(approval: "Approval", session: "Async
     body = f"Legacy transcript cleanup {outcome} the transcript of session {session_id}"
     if result["error"]:
         body += " (refused or failed; the backend log has the reason)"
+        note_not_done(approval)
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
     await audit_log(
@@ -64,7 +65,9 @@ async def execute_legacy_transcript_delete(approval: "Approval", session: "Async
 
 def register_disposal_action() -> None:
     """Idempotent. Server-only: the session is the proposer's to name, never a caller's (#17161)."""
-    register_post_approval_action(ACTION, execute_legacy_transcript_delete, proposed_by=PROPOSED_BY, server_only=True)
+    register_post_approval_action(
+        ACTION, execute_legacy_transcript_delete, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_legacy_transcript_delete", "register_disposal_action"]

@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.audit_logger import audit_log
 from services.orphan_storage import delete_candidate
 
@@ -57,6 +57,8 @@ async def execute_orphan_storage_delete(approval: "Approval", session: "AsyncSes
         raise ValueError(f"approval {approval.id} is missing provider/candidate_id in its action context")
 
     result = await delete_candidate(provider, candidate_id)
+    if not result.deleted:
+        note_not_done(approval)
 
     body = f"Orphan-storage cleanup {'deleted' if result.deleted else 'did NOT delete'} {provider}:{candidate_id}"
     if result.reason:

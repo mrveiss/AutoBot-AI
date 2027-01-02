@@ -21,7 +21,7 @@
           <Icon name="file-alt" />
           {{ overview.title || $t('knowledge.summaries.overview.title') }}
         </h4>
-        <div class="header-stats">
+        <div v-if="overview.entity_count !== undefined" class="header-stats">
           <span class="header-stat">
             <Icon name="circle" />
             {{ $t('knowledge.summaries.overview.entitiesCount', { count: overview.entity_count }) }}

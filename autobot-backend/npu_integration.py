@@ -21,10 +21,20 @@ from autobot_shared.npu import (
     NPUWorkerPool,
 )
 from autobot_shared.npu import process_with_npu_queue_fallback as _shared_process_with_npu_fallback  # noqa: F401
+from autobot_shared.npu.worker_requests import register_worker_signer
 from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_constants import CircuitState  # noqa: F401  (#12656: re-exported for callers)
 
 logger = get_logger(__name__)
+
+
+async def _signed_headers(path: str, body: bytes, instance: str) -> dict[str, str]:
+    from services.npu_worker_pairing import pairing_headers  # reads the key store: loaded when first used
+
+    return await pairing_headers(path, body, instance)
+
+
+register_worker_signer(_signed_headers)
 
 
 async def _init_npu_client() -> NPUWorkerClient:

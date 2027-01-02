@@ -8,12 +8,13 @@ Split out of ``schemas_workflows.py``, which is over the file-size ceiling and m
 """
 
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from autobot_shared.risk_tier import RiskTier
 from models.approval import ApprovalSource, ApprovalType
+from services.approval_action_facts import removes_data as approving_removes_data
 
 
 class AuthorTypeEnum(str, Enum):
@@ -109,3 +110,25 @@ class ApprovalGateResponse(BaseModel):
     resume_ref: str | None = None
     comments: List[ApprovalCommentResponse] = Field(default_factory=list)
     task_links: List[TaskApprovalLinkResponse] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def removes_data(self) -> bool | None:
+        """Whether approving removes data (#24661). ``None``: not classified, so the screen claims neither."""
+        return approving_removes_data(self.context)
+
+
+class RunnabilityResponse(BaseModel):
+    """``blocked_reason`` is set only when the request can no longer be carried out."""
+
+    blocked_reason: str | None = None
+
+
+class FailedOutcomeResponse(BaseModel):
+    """An approved request whose action did not complete, as its approver is told (#24664)."""
+
+    approval_id: str
+    title: str
+    decided_at: str | None = None
+    #: ``incomplete``: the action ran and left part of what was approved undone. ``failed``: refused or failed.
+    outcome: Literal["incomplete", "failed"] = "failed"

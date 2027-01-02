@@ -44,6 +44,8 @@ class ContentResult:
     content_type: str
     metadata: Dict[str, Any] = field(default_factory=dict)
     chunks: List[str] = field(default_factory=list)  # pre-chunked if applicable
+    #: Parts of the source that are closed to the connector: stored without them, and named as warnings (#24390).
+    unread: List[str] = field(default_factory=list)
 
 
 @dataclass

@@ -25,7 +25,7 @@ from services.approval_execution import is_registered_resume_source
 from services.approval_source_policy import is_restricted_source
 
 #: Identifiers a reader looks the row up by. The server sets them, and they are stored as they are.
-IDENTIFIER_KEYS = ("skill_id", "session_id", "experiment_id")
+IDENTIFIER_KEYS = ("skill_id", "session_id", "experiment_id", "action_key", "scope_id")
 
 
 def payload_hash_of(payload: Any) -> str:

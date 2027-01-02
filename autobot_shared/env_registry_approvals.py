@@ -210,6 +210,34 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_APPROVAL_RUN_CHECK_TIMEOUT_S",
+        type=float,
+        default=10.0,
+        range=(0.1, 300.0),
+        description=(
+            "Seconds the check whether a waiting request can still run may take (services/approval_action_facts.py, "
+            "#24664). A check that runs out of time claims nothing and the decision goes on."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_APPROVAL_OUTCOME_LIST_DAYS",
+        type=int,
+        default=30,
+        range=(1, 3650),
+        description=(
+            "Days an approval whose action did not complete stays listed for the person who approved it "
+            "(api/approval_gates_outcomes.py, #24664). The approval and its comments are kept."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_AUTORESEARCH_APPROVAL_WAIT_SECONDS",
         type=float,
         default=60.0,

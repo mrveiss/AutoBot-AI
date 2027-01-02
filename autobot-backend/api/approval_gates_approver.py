@@ -14,11 +14,17 @@ from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
 
+def may_approve_action(approval, current_user: dict) -> bool:
+    """Whether this user's role may approve the request's action; writes nothing."""
+    action = (approval.context or {}).get("action")
+    return not action_needs_elevated_approver(action) or is_admin_role(current_user.get("role"))
+
+
 async def require_action_approver_role(approval, current_user: dict) -> None:
     """403 a non-admin approving an admin-only action (#20046), in addition to the human check; 409 with the reason
     a pending approval whose action cannot be approved here (#23844). Both are audited."""
     action = (approval.context or {}).get("action")
-    if action_needs_elevated_approver(action) and not is_admin_role(current_user.get("role")):
+    if not may_approve_action(approval, current_user):
         await _audit_denied(approval, current_user, "admin role required for this action", action)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="approving this action requires the admin role"

@@ -97,6 +97,8 @@ async def _drop_chunk(kb, fact_id: str) -> None:
         result = await kb.delete_fact_if_unchanged(fact_id, judged_row(fact_id))
     else:
         result = await kb.delete_fact(fact_id)
+    if result.get("unavailable") and await kb._read_fact_for_write(fact_id) is None:
+        return  # no entry is stored under this id, so there is no chunk to drop
     if result.get("status") in ("error", "changed") and result.get("message") != FACT_NOT_FOUND:
         raise RuntimeError(f"could not drop replaced chunk {fact_id}: {result.get('message')}")
 

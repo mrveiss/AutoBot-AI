@@ -20,6 +20,8 @@ export type DecisionFailure<T> =
   | { outcome: 'settled' }
   /** The decision named no version and needs one: the person has to reload the page. */
   | { outcome: 'reload' }
+  /** The request can no longer be carried out: `reason` is the server's fixed code (#24664). */
+  | { outcome: 'blocked'; reason: string }
   | { outcome: 'failed' }
 
 export type DecisionOutcome = 'done' | DecisionFailure<unknown>['outcome']
@@ -41,11 +43,13 @@ export function versionBody(version: string | null | undefined): { content_versi
   return version ? { content_version: version } : {}
 }
 
-/** Read a failed decision. Only the version refusals answer 409 with an object `detail`. */
+/** Read a failed decision. The refusals told apart here answer 409 with an object `detail`. */
 export function readDecisionFailure<T extends { status: string }>(err: unknown): DecisionFailure<T> {
   if (!isHttpError(err) || err.status !== 409) return { outcome: 'failed' }
-  const detail = err.details?.detail as { message?: unknown; approval?: T } | string | null | undefined
-  if (typeof detail !== 'object' || detail === null || typeof detail.message !== 'string') return { outcome: 'failed' }
+  const detail = err.details?.detail as { message?: unknown; approval?: T; blocked_reason?: unknown } | string | null | undefined
+  if (typeof detail !== 'object' || detail === null) return { outcome: 'failed' }
+  if (typeof detail.blocked_reason === 'string') return { outcome: 'blocked', reason: detail.blocked_reason }
+  if (typeof detail.message !== 'string') return { outcome: 'failed' }
   if (!detail.approval) return { outcome: 'reload' }
   return detail.approval.status === 'pending' ? { outcome: 'changed', current: detail.approval } : { outcome: 'settled' }
 }

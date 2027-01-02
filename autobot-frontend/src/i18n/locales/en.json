@@ -3146,7 +3146,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No content available",
-      "readFailed": "The resource content could not be loaded."
+      "readFailed": "The resource content could not be loaded.",
+      "changed": "This resource may have changed since you opened it.",
+      "reload": "Reload"
     },
     "title": "Knowledge Base",
     "emptyState": {
@@ -3455,7 +3457,11 @@
       "noOrphansFound": "No orphaned documents found!",
       "initialStateMessage": "Click \"Scan for Issues\" to check for duplicate and orphaned documents in your knowledge base.",
       "confirmRemoveDuplicates": "Are you sure you want to remove {count} duplicate documents?\n\nThis will keep the oldest version of each document and remove newer copies.",
-      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist."
+      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist.",
+      "orphanScanStopped": "The orphan check stopped: the documentation folder cannot be read. Nothing was judged or removed.",
+      "setChanged": "The entries changed since the scan, so nothing was removed. Check the new list and confirm again.",
+      "notDeleted": "Entries that were not removed: {count}",
+      "incomplete": "Entries removed whose clean-up did not finish: {count}"
     },
     "changeFeed": {
       "title": "Document Changes",
@@ -3931,16 +3937,63 @@
       "retry": "Retry",
       "sourcesUnreadable": "Knowledge Graph Could Not Be Read",
       "sourcesUnreadableHint": "Nothing is shown because the stores below did not answer — not because the graph is empty.",
+      "selectEntity": "Select entity",
+      "noSelection": "None selected",
+      "moreExtracted": "Only the first {count} extracted entities are shown. More exist.",
+      "panel": {
+        "loadingRelations": "Loading relationships...",
+        "relationsUnreadable": "The relationships could not be read.",
+        "noRelations": "No relationships are stored for this entity.",
+        "summaries": "Summaries",
+        "loadingSummaries": "Loading summaries...",
+        "summariesUnreadable": "The summaries could not be read.",
+        "noSummaries": "No summaries are stored for the source of this entity.",
+        "noChildren": "No finer summaries are stored under this one.",
+        "back": "Back"
+      },
       "sourceHeld": "{source}: {held} entities",
       "sourceFailed": "{source}: could not be read — {reason}",
       "partialGraph": "This graph is incomplete: {sources} could not be read.",
       "source": {
         "unified": "Knowledge base graph",
-        "memory": "Memory entities"
+        "memory": "Memory entities",
+        "extracted": "Extracted entities"
       },
       "reasonUnknown": "reason not reported"
     },
+    "projectionRepair": {
+      "title": "Rebuild fact entries",
+      "description": "Adds the missing lookup entries, lists and vectors of stored facts from the database and corrects the counters. Stored text and metadata are not changed, and nothing is deleted.",
+      "confirmRestore": "Redis holds nothing of {count} stored facts. Entries removed earlier from only one store can be among them. Restore them?",
+      "leftOut": "Stored facts left out until you confirm them: {count}",
+      "start": "Rebuild",
+      "alreadyRunning": "A rebuild is already running.",
+      "requestFailed": "The rebuild could not be run.",
+      "restored": "Facts processed: {count}",
+      "failed": "Facts that could not be restored: {count}",
+      "counters": {
+        "consistent": "The counters were already right.",
+        "corrected": "The counters were corrected.",
+        "unchecked": "The counters could not be checked."
+      },
+      "vectorsNotChecked": "The vector count was not checked: the vector store could not be asked.",
+      "notRestored": "Cannot be restored from the database:",
+      "kinds": {
+        "category_membership": "Which category a fact was put in",
+        "access_lists": "Owner, shared, organization and group lists"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Sync History",
+        "running": "Running",
+        "sources": "{done} / {total} sources",
+        "failedSources": "{count} failed",
+        "errorCount": "Errors: {count}",
+        "warningCount": "Warnings: {count}",
+        "errorsHeading": "Errors",
+        "warningsHeading": "Warnings"
+      },
       "syncNotStarted": "The sync of {name} didn't start. It may already be syncing; try again when it finishes.",
       "syncUnavailable": "The sync of {name} didn't start: whether it is already syncing couldn't be checked. Try again shortly.",
       "title": "Source Connectors",
@@ -4628,7 +4681,8 @@
       "scanError": "Scan failed"
     },
     "qualityScore": {
-      "title": "Title"
+      "title": "Quality score: {score}%",
+      "notAssessed": "Not assessed"
     },
     "research": {
       "accept": "Accept",
@@ -4952,7 +5006,35 @@
     "chromaExplorer": {
       "documentCount": "{count} documents",
       "includeEmpty": "Include empty collections ({count})",
-      "subtitle": "Browse and search vector collections"
+      "subtitle": "Browse and search vector collections",
+      "map": {
+        "title": "Map of this collection",
+        "method": "How to draw the map",
+        "pca": "Overall shape",
+        "tsne": "Close groups",
+        "pcaHelp": "Overall shape (PCA) shows the biggest differences in the collection. It is fast, and gives the same picture every time.",
+        "tsneHelp": "Close groups (t-SNE) puts similar documents together. It is slower, and the space between two groups says little about how different they are.",
+        "show": "Draw the map",
+        "computing": "Calculating the map…",
+        "drawing": "Loading the chart…",
+        "drawFailed": "The chart could not be loaded. The list of documents still works.",
+        "retry": "Try again",
+        "failed": "The map could not be calculated.",
+        "emptyCollection": "This collection is empty, so there is nothing to draw.",
+        "tooFew": "A map needs at least {min} documents. You can see {count} here.",
+        "sample": "Showing {shown} of {total} documents (a map holds at most {cap}).",
+        "colourBy": "Colour the points by",
+        "noColour": "One colour",
+        "noValue": "No value",
+        "other": "Other values",
+        "documents": "Documents on the map",
+        "nearest": "Most similar to {id}",
+        "searching": "Looking for similar documents…",
+        "nearFailed": "Similar documents could not be loaded for this one.",
+        "noNeighbours": "No similar documents found.",
+        "distanceHelp": "The number is the distance: the smaller it is, the more alike the two documents are.",
+        "showSimilar": "Show similar documents"
+      }
     },
     "manSection": {
       "format": "{name}, section {section}: {sectionName}",
@@ -4980,7 +5062,13 @@
       "ragAvailable": "RAG Available",
       "ragUnavailable": "RAG Unavailable",
       "ragTipOn": "Retrieval-augmented generation is on: chat answers can cite this knowledge",
-      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
+      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet",
+      "qualityScore": "Quality Score",
+      "warnings": "Warnings",
+      "unavailable": "Unavailable",
+      "notAssessed": "Not assessed",
+      "warningsTip": "Facts that need attention: not served, not vectorized, out of date, source gone, or a duplicate. Each counts once.",
+      "quarantinedTip": "Quarantined, counted apart: {count}."
     },
     "searchPanel": {
       "alsoIn": "Also in: {titles}",
@@ -5394,9 +5482,11 @@
       "started": "Workflow started",
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
+      "refreshFailed": "The workflow's status could not be refreshed",
+      "rerunNotStarted": "\"{name}\" was created but not started, because another run is being started. Start it from the runner.",
       "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
       "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
-      "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",
+      "startUnconfirmed": "The start was sent, but it could not be confirmed that the workflow runs. Refresh to check.",
       "paused": "Workflow paused",
       "resumed": "Workflow resumed",
       "cancelled": "Workflow cancelled",
@@ -7617,7 +7707,10 @@
     },
     "inbox": {
       "waitingForYou": "Waiting for you",
-      "skipStep": "Skip step"
+      "skipStep": "Skip step",
+      "truncated": "Only the newest {limit} pending approvals were read. Older ones are not listed here.",
+      "loadFailed": "Could not load what is waiting for you.",
+      "blocked": "This list may be out of date. Decisions are blocked until it can be read again."
     },
     "version": {
       "changed": "This request changed after you opened it. Read it again, then decide.",
@@ -7630,11 +7723,58 @@
     "details": {
       "show": "Show details",
       "hide": "Hide details",
-      "openToApprove": "Open the details before you approve.",
+      "comments": "Comments on this request",
+      "openToApprove": "Open the details to approve",
       "label": "Request details"
     },
     "requester": {
       "named": "{id} (calls itself: {name})"
+    },
+    "blocked": {
+      "notice": "This request cannot be carried out as things stand. {reason} If the cause can be repaired, repair it and reload the page; otherwise reject the request to close it.",
+      "reasons": {
+        "pause_ended": "The agent is no longer under the pause this request names.",
+        "chat_gone": "The chat no longer exists.",
+        "chat_has_company": "The chat already has a company.",
+        "company_gone": "The company no longer exists.",
+        "account_not_active": "The proposed account is not active.",
+        "account_changed": "The account name now belongs to a different account.",
+        "chat_has_owner": "The chat already has an owner.",
+        "collection_gone": "The collection no longer exists.",
+        "collection_not_empty": "The collection is no longer empty.",
+        "selector_changed": "The selection in the request no longer matches what may be deleted.",
+        "more_than_approved": "There is now more to delete than was approved.",
+        "wrong_collection": "The request names a different collection from the one in use.",
+        "record_gone": "The record no longer exists.",
+        "values_gone": "The values to remove are no longer there.",
+        "no_longer_orphaned": "The item is no longer unused.",
+        "backup_unverifiable": "The backup named in the request is not acceptable.",
+        "other_installation": "The request is for a different installation.",
+        "collection_replaced": "The collection was created again after the request was made.",
+        "facts_gone": "The facts to delete no longer exist.",
+        "plan_invalid": "The plan in the request no longer fits what may be deleted.",
+        "space_changed": "The collection's embedding space has changed.",
+        "copies_changed": "The copies have changed since the request was made.",
+        "source_registered": "The source is registered again.",
+        "notice_only": "This request is a notice only and has nothing to carry out.",
+        "location_set": "The storage location is now set explicitly.",
+        "no_old_store": "There is no old store to move.",
+        "copy_already_staged": "A copy is already waiting for a restart.",
+        "new_store_used": "The new store is already in use.",
+        "paths_changed": "The storage paths have changed since the request was made.",
+        "not_kb_collection": "The collection named is not a knowledge base collection.",
+        "collection_shadowed": "The name belongs to the knowledge base's own collection in another store.",
+        "action_not_loaded": "The action this request names is not loaded here.",
+        "package_not_enabled": "The package this action belongs to is not enabled."
+      }
+    },
+    "outcomes": {
+      "title": "Approved, but not completed",
+      "hint": "Your approval was recorded, but the action did not complete. Select a request to see what happened.",
+      "reasons": {
+        "incomplete": "The action ran, but part of what you approved was not done. What remains was left as it was.",
+        "failed": "The action was refused or failed. It may need to be proposed again."
+      }
     }
   },
   "research": {
@@ -9229,7 +9369,7 @@
     "llcUnassigned": "Unassigned",
     "llcAssign": "Assign",
     "llcHumans": "People",
-    "llcPeopleLoadFailed": "The company's agents and people could not be loaded, so nobody can be chosen right now.",
+    "llcPeopleLoadFailed": "The company's agents and people could not all be loaded, so the list may be incomplete.",
     "llcAgents": "Agents",
     "llcPortfolios": "Portfolios",
     "llcTimeline": "Timeline",
@@ -9646,11 +9786,13 @@
     "approvals": {
       "title": "Approvals Inbox",
       "removals": {
-        "title": "{count} removal proposal(s) await your decision.",
-        "hint": "Approving permanently removes the named data; rejecting keeps it and the proposal is not repeated.",
+        "title": "{count} request(s) await your decision.",
+        "hint": "Open a request's details to see what approving it does. A rejected request is not carried out.",
+        "permanent": "Approving permanently removes data.",
         "approve": "Approve",
         "reject": "Reject",
-        "decideError": "Could not record the decision."
+        "decideError": "Could not record the decision.",
+        "truncated": "Only the newest {limit} pending approvals were read, so older requests may be missing here."
       },
       "stuckCleanup": {
         "title": "{count} deleted file(s), {size}, are stuck: removal was refused repeatedly and they are no longer proposed.",
@@ -9683,7 +9825,13 @@
       "noPendingHint": "When an agent needs your OK before a gated action, the request shows up here.",
       "seeActivity": "See recent activity",
       "noMatch": "No approvals match these filters",
-      "loadFailed": "Could not load the approvals"
+      "loadFailed": "Could not load the approvals",
+      "deletedOnDisk": {
+        "count": "{count} deleted file ({size}) is still on disk. | {count} deleted files ({size}) are still on disk.",
+        "hint": "None is removed without approval. A proposal appears on this page when a file comes due. A rejected one is not proposed again.",
+        "stuckIncluded": "Stuck files are counted here too. They are not proposed again until you ask for it.",
+        "none": "No deleted files are left on disk."
+      }
     },
     "boards": {
       "title": "Boards",
@@ -10006,7 +10154,7 @@
       "canvasNoToolsDefined": "No tools are attached to any role in this company.",
       "deepLinkNodeNotFound": "This link points to a node that could not be found here. It may have been removed, or you may not have access to it.",
       "viewPlanner": "Workflow Planner",
-      "standingUnavailable": "Your role could not be loaded, so attach, detach and agent controls are hidden. Reload to try again.",
+      "standingUnavailable": "Your role could not be loaded, so attach, detach, contact delete and agent controls are hidden.",
       "processNodesUnavailable": "Process information is unavailable right now — this list may be incomplete.",
       "processNoneAttached": "No workflow is attached to any role in this company yet.",
       "processNothingAttachable": "This company has no workflows yet, so there is nothing to attach.",
@@ -11691,7 +11839,7 @@
       "change": "Change CEO",
       "pick": "Choose an agent or a person",
       "loadingPeople": "Loading agents and people",
-      "peopleFailed": "The company's agents and people could not be loaded, so nobody can be chosen right now. Reload the page to try again.",
+      "peopleFailed": "The company's agents and people could not all be loaded, so the list may be incomplete. Reload the page to try again.",
       "noCandidates": "This company has no agents or people to choose from.",
       "hint": "Only agents and people in this company can be CEO.",
       "set": "Make CEO",

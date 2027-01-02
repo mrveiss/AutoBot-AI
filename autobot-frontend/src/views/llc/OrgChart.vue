@@ -77,9 +77,9 @@ const router = useRouter()
 // below must tolerate that exactly the same way.
 const route = useRoute() as ReturnType<typeof useRoute> | undefined
 const { companyId, resolveCompanyId } = useLlcCompanyContext()
-// #20682/#21001: attach/detach, contact delete and agent pause/terminate 403 for anyone the server does not
-// let manage the company; the members response says who (`viewer_can_manage`), so they stay hidden until it loads.
-const { viewerCanManage: canManageCompany, errorMessage: standingError, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value ?? '')
+// #20682/#21143: hidden until the members response says who. Attach/detach follow `viewer_can_manage`; contact delete and
+// agent controls need an owner/admin membership (no platform-admin pass on the server), so they follow the role.
+const { viewerCanManage: canManageCompany, viewerIsCompanyAdmin: isCompanyAdmin, standingFailed, standingLoading, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value ?? '')
 
 const tree = ref<OrgNode[]>([])
 const isLoading = ref(false)
@@ -1039,7 +1039,7 @@ onMounted(() => {
       />
     </div>
 
-    <p v-if="standingError" class="mb-2 text-xs text-autobot-text-muted" data-testid="org-standing-unavailable">{{ t('llc.orgChart.standingUnavailable') }}</p>
+    <p v-if="standingFailed" role="status" class="mb-2 text-xs text-autobot-text-muted" data-testid="org-standing-unavailable">{{ t('llc.orgChart.standingUnavailable') }} <button type="button" class="ml-2 underline" data-testid="org-standing-retry" :disabled="standingLoading" @click="loadViewerStanding">{{ t('llc.orgChart.retry') }}</button></p>
     <div v-if="error && viewMode !== 'planner'" class="rounded-lg bg-autobot-error-bg border border-autobot-error p-4 text-autobot-error text-sm mb-4">
       {{ error }}
       <button class="ml-4 underline" @click="fetchTree">{{ t('llc.orgChart.retry') }}</button>
@@ -1097,7 +1097,7 @@ onMounted(() => {
         :contacts-failed="contactsFailed"
         :saving-contact-id="savingContactId"
         :contact-save-error="contactSaveError"
-        :can-delete-contacts="canManageCompany"
+        :can-delete-contacts="isCompanyAdmin"
         @select="onPersonSelected"
         @save-contact="onSaveContact"
         @create-contact="onCreateContact"
@@ -1352,7 +1352,7 @@ onMounted(() => {
         :node="selectedNode"
         :company-id="companyId ?? ''"
         :terminating="terminating"
-        :can-control="canManageCompany"
+        :can-control="isCompanyAdmin"
         @pause="toggleAgentPause"
         @terminate="terminateAgent"
         @heartbeat="(n: OrgNode, on: boolean) => { n.heartbeat_enabled = on }"

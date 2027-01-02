@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
-from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, note_not_done, register_post_approval_action, verified_decider
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 from services.provider_key_vault import (
     VAULT_RESOLVED_CREDENTIAL_NAMES,
@@ -124,6 +124,9 @@ async def execute_provider_key_migration(approval: "Approval", session: "AsyncSe
         raise ActionRefused(reason)
     outcome = await _migrate_all(session, approval, [n for n in names if n in VAULT_RESOLVED_CREDENTIAL_NAMES], actor)
     await _record(approval, session, not outcome["failed"], _describe(outcome))
+    # A skipped name with no value here, or one outside the allowed names, was not stored; a held one already is.
+    if set(outcome["skipped"]) - set(env_key_names()) or any(n not in VAULT_RESOLVED_CREDENTIAL_NAMES for n in names):
+        note_not_done(approval)
     if outcome["failed"]:
         raise RuntimeError(f"provider-key migration failed for: {', '.join(outcome['failed'])}")
 

@@ -77,19 +77,26 @@ _RETRY_MAX_SECONDS = 300.0
 _AUDIT_PAGE = 1000
 
 
+def _relocation_state() -> tuple[str | None, tuple[Path, Path] | None]:
+    """``(code, (old, new))``: the one reason no store can be relocated now, or the paths to copy."""
+    if store_location_overridden():
+        return "location_set", None
+    old = config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
+    new = transcriber_data_dir()
+    if old == new or not (old / TRANSCRIBER_DB_NAME).is_file():
+        return "no_old_store", None
+    if is_staged(new):
+        return "copy_already_staged", None
+    return (None, (old, new)) if destination_is_unused(new) else ("new_store_used", None)
+
+
 def pending_relocation() -> tuple[Path, Path] | None:
     """``(old, new)`` when a pre-#23511 store exists, the new location holds no used store and no copy is staged.
 
     ``None`` when an explicit setting pins the store's location (nothing moved under the default), or a
     verified copy already waits for the next backend start.
     """
-    if store_location_overridden():
-        return None
-    old = config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
-    new = transcriber_data_dir()
-    if old == new or not (old / TRANSCRIBER_DB_NAME).is_file() or is_staged(new):
-        return None
-    return (old, new) if destination_is_unused(new) else None
+    return _relocation_state()[1]
 
 
 def _context_matches(approval: "Approval", old: Path, new: Path) -> bool:
@@ -97,17 +104,31 @@ def _context_matches(approval: "Approval", old: Path, new: Path) -> bool:
     return ctx.get("old") == str(old) and ctx.get("new") == str(new)
 
 
+_REFUSALS = {
+    "notice_only": "this request only reported data in two places; approving it copies nothing",
+    "location_set": "a setting fixes where the transcriber store is, so nothing is relocated",
+    "no_old_store": "there is no old transcriber store to relocate",
+    "copy_already_staged": "a copy is already staged",
+    "new_store_used": "the new transcriber store is already used",
+    "paths_changed": "the approved paths no longer match the configured ones; propose again",
+}
+
+
+def relocation_block(approval: "Approval") -> tuple[str | None, tuple[Path, Path] | None]:
+    """``(code, plan)`` for this request, by the handler's own rules; reads only (#24664)."""
+    if (approval.context or {}).get("kind", KIND_COPY) != KIND_COPY:
+        return "notice_only", None
+    code, plan = _relocation_state()
+    if code is None and not _context_matches(approval, *plan):
+        return "paths_changed", None
+    return code, plan
+
+
 def _plan_for(approval: "Approval") -> tuple[Path, Path]:
     """The paths to copy: re-derived from configuration, and refused when the approval names different ones."""
-    if (approval.context or {}).get("kind", KIND_COPY) != KIND_COPY:
-        raise StoreRelocationRefused("this request only reported data in two places; approving it copies nothing")
-    plan = pending_relocation()
-    if plan is None:
-        raise StoreRelocationRefused(
-            "there is no old transcriber store to relocate, the new one is already used, or a copy is already staged"
-        )
-    if not _context_matches(approval, *plan):
-        raise StoreRelocationRefused("the approved paths no longer match the configured ones; propose again")
+    code, plan = relocation_block(approval)
+    if code:
+        raise StoreRelocationRefused(_REFUSALS[code])
     return plan
 
 

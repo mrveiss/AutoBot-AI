@@ -2177,7 +2177,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Kein Inhalt vorhanden",
-      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden."
+      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden.",
+      "changed": "Diese Ressource wurde möglicherweise geändert, seit Sie sie geöffnet haben.",
+      "reload": "Neu laden"
     },
     "title": "Wissensdatenbank",
     "upload": {
@@ -2699,7 +2701,36 @@
       },
       "reasonUnknown": "kein Grund gemeldet"
     },
+    "projectionRepair": {
+      "title": "Fakteneinträge neu aufbauen",
+      "description": "Ergänzt aus der Datenbank fehlende Sucheinträge, Listen und Vektoren gespeicherter Fakten und korrigiert die Zähler. Gespeicherter Text und Metadaten werden nicht geändert, und nichts wird gelöscht.",
+      "start": "Neu aufbauen",
+      "alreadyRunning": "Eine Wiederherstellung läuft bereits.",
+      "requestFailed": "Der Neuaufbau konnte nicht ausgeführt werden.",
+      "restored": "Verarbeitete Fakten: {count}",
+      "failed": "Nicht wiederherstellbare Fakten: {count}",
+      "counters": {
+        "consistent": "Die Zähler stimmten bereits.",
+        "corrected": "Die Zähler wurden korrigiert.",
+        "unchecked": "Die Zähler konnten nicht geprüft werden."
+      },
+      "notRestored": "Aus der Datenbank nicht wiederherstellbar:",
+      "kinds": {
+        "category_membership": "In welche Kategorie ein Fakt eingeordnet wurde",
+        "access_lists": "Listen für Eigentümer, Freigaben, Organisation und Gruppen"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Synchronisierungsverlauf",
+        "running": "Läuft",
+        "sources": "{done} / {total} Quellen",
+        "failedSources": "{count} fehlgeschlagen",
+        "errorCount": "Fehler: {count}",
+        "warningCount": "Warnungen: {count}",
+        "errorsHeading": "Fehler",
+        "warningsHeading": "Warnungen"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Quell-Konnektoren",
       "addConnector": "Konnektor hinzufügen",
@@ -3178,6 +3209,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Vektorsammlungen durchsuchen und erkunden"
+    },
+    "healthSummary": {
+      "qualityScore": "Qualitätswert",
+      "warnings": "Warnungen",
+      "unavailable": "Nicht verfügbar",
+      "notAssessed": "Nicht bewertet",
+      "warningsTip": "Fakten, die Aufmerksamkeit brauchen: nicht ausgeliefert, nicht vektorisiert, veraltet, Quelle weg oder doppelt. Jeder zählt einmal.",
+      "quarantinedTip": "In Quarantäne, getrennt gezählt: {count}."
+    },
+    "qualityScore": {
+      "title": "Qualitätswert: {score}%",
+      "notAssessed": "Nicht bewertet"
     }
   },
   "workflow": {
@@ -4862,7 +4905,22 @@
       "noPendingHint": "Wenn ein Agent vor einer geschützten Aktion Ihre Zustimmung braucht, erscheint die Anfrage hier.",
       "seeActivity": "Letzte Aktivitäten ansehen",
       "noMatch": "Keine Genehmigungen entsprechen diesen Filtern",
-      "loadFailed": "Die Genehmigungen konnten nicht geladen werden"
+      "loadFailed": "Die Genehmigungen konnten nicht geladen werden",
+      "deletedOnDisk": {
+        "count": "{count} gelöschte Datei ({size}) liegt noch auf dem Datenträger. | {count} gelöschte Dateien ({size}) liegen noch auf dem Datenträger.",
+        "hint": "Ohne Genehmigung wird keine entfernt. Ein Vorschlag erscheint auf dieser Seite, wenn eine Datei fällig wird. Eine abgelehnte wird nicht erneut vorgeschlagen.",
+        "stuckIncluded": "Hängengebliebene Dateien sind hier mitgezählt. Sie werden erst wieder vorgeschlagen, wenn Sie es veranlassen.",
+        "none": "Auf dem Datenträger liegen keine gelöschten Dateien mehr."
+      },
+      "removals": {
+        "title": "{count} Anfrage(n) warten auf Ihre Entscheidung.",
+        "hint": "Öffnen Sie die Details einer Anfrage, um zu sehen, was die Genehmigung bewirkt. Eine abgelehnte Anfrage wird nicht ausgeführt.",
+        "permanent": "Mit der Genehmigung werden Daten dauerhaft entfernt.",
+        "approve": "Genehmigen",
+        "reject": "Ablehnen",
+        "decideError": "Die Entscheidung konnte nicht gespeichert werden.",
+        "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen, daher können hier ältere Anfragen fehlen."
+      }
     },
     "boards": {
       "count": "{count} Board | {count} Boards",
@@ -6542,11 +6600,62 @@
     "details": {
       "show": "Details anzeigen",
       "hide": "Details ausblenden",
-      "openToApprove": "Öffne die Details, bevor du genehmigst.",
+      "openToApprove": "Zum Genehmigen die Details öffnen",
       "label": "Details der Anfrage"
     },
     "requester": {
       "named": "{id} (nennt sich: {name})"
+    },
+    "inbox": {
+      "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen. Ältere sind hier nicht aufgeführt.",
+      "loadFailed": "Was auf Sie wartet, konnte nicht geladen werden.",
+      "blocked": "Diese Liste ist möglicherweise veraltet. Entscheidungen sind gesperrt, bis sie wieder gelesen werden kann."
+    },
+    "blocked": {
+      "notice": "Diese Anfrage kann so nicht ausgeführt werden. {reason} Lässt sich die Ursache beheben, beheben Sie sie und laden Sie die Seite neu; andernfalls lehnen Sie die Anfrage ab, um sie zu schließen.",
+      "reasons": {
+        "pause_ended": "Der Agent befindet sich nicht mehr in der Pause, die diese Anfrage nennt.",
+        "chat_gone": "Der Chat existiert nicht mehr.",
+        "chat_has_company": "Der Chat hat bereits ein Unternehmen.",
+        "company_gone": "Das Unternehmen existiert nicht mehr.",
+        "account_not_active": "Das vorgeschlagene Konto ist nicht aktiv.",
+        "account_changed": "Der Kontoname gehört jetzt zu einem anderen Konto.",
+        "chat_has_owner": "Der Chat hat bereits einen Eigentümer.",
+        "collection_gone": "Die Sammlung existiert nicht mehr.",
+        "collection_not_empty": "Die Sammlung ist nicht mehr leer.",
+        "selector_changed": "Die Auswahl in der Anfrage passt nicht mehr zu dem, was gelöscht werden darf.",
+        "more_than_approved": "Es gibt jetzt mehr zu löschen, als genehmigt wurde.",
+        "wrong_collection": "Die Anfrage nennt eine andere Sammlung als die verwendete.",
+        "record_gone": "Der Datensatz existiert nicht mehr.",
+        "values_gone": "Die zu entfernenden Werte sind nicht mehr vorhanden.",
+        "no_longer_orphaned": "Das Element ist nicht mehr ungenutzt.",
+        "backup_unverifiable": "Die in der Anfrage genannte Sicherung ist nicht zulässig.",
+        "other_installation": "Die Anfrage gilt für eine andere Installation.",
+        "collection_replaced": "Die Sammlung wurde nach der Anfrage neu angelegt.",
+        "facts_gone": "Die zu löschenden Fakten existieren nicht mehr.",
+        "plan_invalid": "Der Plan in der Anfrage passt nicht mehr zu dem, was gelöscht werden darf.",
+        "space_changed": "Der Einbettungsraum der Sammlung hat sich geändert.",
+        "copies_changed": "Die Kopien haben sich seit der Anfrage geändert.",
+        "source_registered": "Die Quelle ist wieder registriert.",
+        "notice_only": "Diese Anfrage ist nur ein Hinweis; es gibt nichts auszuführen.",
+        "location_set": "Der Speicherort ist jetzt ausdrücklich festgelegt.",
+        "no_old_store": "Es gibt keinen alten Speicher zum Verschieben.",
+        "copy_already_staged": "Eine Kopie wartet bereits auf einen Neustart.",
+        "new_store_used": "Der neue Speicher wird bereits verwendet.",
+        "paths_changed": "Die Speicherpfade haben sich seit der Anfrage geändert.",
+        "not_kb_collection": "Die genannte Sammlung ist keine Sammlung der Wissensdatenbank.",
+        "collection_shadowed": "Der Name gehört zur eigenen Sammlung der Wissensdatenbank in einem anderen Speicher.",
+        "action_not_loaded": "Die in dieser Anfrage genannte Aktion ist hier nicht geladen.",
+        "package_not_enabled": "Das Paket, zu dem diese Aktion gehört, ist nicht aktiviert."
+      }
+    },
+    "outcomes": {
+      "title": "Genehmigt, aber nicht abgeschlossen",
+      "hint": "Ihre Genehmigung wurde gespeichert, aber die Aktion wurde nicht abgeschlossen. Wählen Sie eine Anfrage aus, um zu sehen, was geschehen ist.",
+      "reasons": {
+        "incomplete": "Die Aktion wurde ausgeführt, aber ein Teil des Genehmigten wurde nicht erledigt. Der Rest blieb unverändert.",
+        "failed": "Die Aktion wurde verweigert oder ist fehlgeschlagen. Sie muss möglicherweise erneut vorgeschlagen werden."
+      }
     }
   },
   "autoResearch": {

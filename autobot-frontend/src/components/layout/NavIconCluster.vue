@@ -39,7 +39,11 @@ watch(
   { immediate: true },
 )
 
-const badgeFor = (item: NavIconItem): number => (item.badgeSource === 'approvals' ? approvals.count : 0)
+// A list cut at the read bound holds at least this many, shown as "N+" (#20487).
+const badgeFor = (item: NavIconItem): number | string => {
+  if (item.badgeSource !== 'approvals') return 0
+  return approvals.truncated ? `${approvals.count}+` : approvals.count
+}
 
 const allowed = computed(() =>
   navIconItems.filter((item) => item.requires !== 'admin' || userStore.isAdmin),

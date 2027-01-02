@@ -136,3 +136,22 @@ class TestUserIdNone:
         with _patch_auth(real_auth_middleware, token_data):
             result = await real_auth_middleware.authenticate_websocket(_ws())
         assert result.get("user_id", "MISSING") == "MISSING"
+
+
+# ---------------------------------------------------------------------------
+# #24500 — a token's `sub` names the same person on the socket as over HTTP
+# ---------------------------------------------------------------------------
+
+
+class TestSubForwarded:
+    async def test_sub_in_the_token_is_kept(self, real_auth_middleware):
+        token_data = {"username": "ivy", "role": "user", "sub": "subject-ivy"}
+        with _patch_auth(real_auth_middleware, token_data):
+            result = await real_auth_middleware.authenticate_websocket(_ws())
+        assert result["sub"] == "subject-ivy"
+        assert real_auth_middleware.resolve_principal_id(result) == "subject-ivy"
+
+    async def test_no_sub_in_the_token_adds_none(self, real_auth_middleware):
+        with _patch_auth(real_auth_middleware, {"username": "jan", "role": "user"}):
+            result = await real_auth_middleware.authenticate_websocket(_ws())
+        assert "sub" not in result

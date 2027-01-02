@@ -77,14 +77,14 @@ describe('selectWorkflow', () => {
 
 describe('handleStartWorkflow', () => {
   it('toasts success when the refreshed workflow shows started', async () => {
-    startWorkflow.mockImplementation(async () => { currentWorkflow.value = wf('a', 'now'); return true })
+    startWorkflow.mockImplementation(async () => { currentWorkflow.value = wf('a', 'now'); return 'confirmed' })
     await setup().handleStartWorkflow('a')
     expect(showToast).toHaveBeenCalledWith('workflow.builder.started', 'success')
   })
 
   it('reports an unconfirmed start when the refresh left the workflow not started', async () => {
     currentWorkflow.value = wf('a')
-    startWorkflow.mockResolvedValue(true)
+    startWorkflow.mockResolvedValue('unconfirmed')
     await setup().handleStartWorkflow('a')
     expect(showToast.mock.calls).toEqual([['workflow.builder.startUnconfirmed', 'warning']])
   })
@@ -108,6 +108,122 @@ describe('handleStartWorkflow', () => {
     executingWorkflow.value = true
     await setup().handleStartWorkflow('a')
     expect(startWorkflow).not.toHaveBeenCalled()
+  })
+})
+
+/** A promise the test settles by hand. */
+function held<T>() {
+  let settle: (value: T) => void = () => {}
+  const promise = new Promise<T>((r) => { settle = r })
+  return { promise, settle }
+}
+
+describe('start and refresh edges (#21142)', () => {
+  it('blocks a second Start after an accepted one whose status was not read', async () => {
+    currentWorkflow.value = wf('a')
+    startWorkflow.mockResolvedValue('unconfirmed')
+    const sel = setup()
+    await sel.handleStartWorkflow('a')
+    await sel.handleStartWorkflow('a')
+    expect(startWorkflow).toHaveBeenCalledTimes(1)
+    expect(sel.acceptedStarts.has('a')).toBe(true)
+  })
+
+  it('lets a refused start be tried again', async () => {
+    startWorkflow.mockResolvedValue('failed')
+    const sel = setup()
+    await sel.handleStartWorkflow('a')
+    await sel.handleStartWorkflow('a')
+    expect(startWorkflow).toHaveBeenCalledTimes(2)
+    expect(sel.acceptedStarts.has('a')).toBe(false)
+  })
+
+  it('a superseded lookup does not restore the pre-start snapshot of a workflow started since', async () => {
+    activeWorkflows.value = [wf('b')]
+    const slow = held<ActiveWorkflow | null>()
+    getWorkflowStatus.mockImplementation((id: string) => (id === 'a' ? slow.promise : Promise.resolve(wf('b'))))
+    startWorkflow.mockImplementation(async () => { currentWorkflow.value = wf('b', 'now'); return 'confirmed' })
+    const sel = setup()
+    const first = sel.selectWorkflow('a')
+    await sel.selectWorkflow('b')
+    await sel.handleStartWorkflow('b')
+    slow.settle(wf('a'))
+    await first
+    expect(currentWorkflow.value?.started_at).toBe('now')
+  })
+
+  it("takes the toast from the started workflow's own result while another one is selected", async () => {
+    currentWorkflow.value = wf('a')
+    const answer = held<string>()
+    startWorkflow.mockReturnValue(answer.promise)
+    const run = setup().handleStartWorkflow('a')
+    currentWorkflow.value = wf('b', 'earlier')
+    answer.settle('unconfirmed')
+    await run
+    expect(showToast.mock.calls).toEqual([['workflow.builder.startUnconfirmed', 'warning']])
+  })
+
+  it('Refresh reloads the active list and re-reads the selected workflow', async () => {
+    currentWorkflow.value = wf('a')
+    getWorkflowStatus.mockImplementation(async () => { currentWorkflow.value = wf('a', 'now'); return currentWorkflow.value })
+    const reloadActive = vi.fn(async () => true)
+    await useRunnerSelection({
+      t: (k) => k, showToast, navigateToRunner: vi.fn(), activeWorkflows, currentWorkflow, executingWorkflow,
+      startWorkflow, getWorkflowStatus, reloadActive,
+    }).handleRefresh()
+    expect(reloadActive).toHaveBeenCalled()
+    expect(getWorkflowStatus).toHaveBeenCalledWith('a')
+    expect(currentWorkflow.value?.started_at).toBe('now')
+  })
+})
+
+describe('snapshots and superseded reads (#21142)', () => {
+  it.each(['before', 'after'] as const)('keeps A started when B answers first, started %s the later selects', async (when) => {
+    currentWorkflow.value = wf('a')
+    const slowB = held<ActiveWorkflow | null>()
+    const slowC = held<ActiveWorkflow | null>()
+    // As `readStatus` does: a reply is written while the display is as it was when the read started.
+    getWorkflowStatus.mockImplementation(async (id: string) => {
+      const reply = await (id === 'b' ? slowB.promise : slowC.promise)
+      if (reply) currentWorkflow.value = reply
+      return reply
+    })
+    startWorkflow.mockImplementation(async () => { currentWorkflow.value = wf('a', 'now'); return 'confirmed' })
+    const sel = setup()
+    const first = sel.selectWorkflow('b')
+    if (when === 'before') await sel.handleStartWorkflow('a')
+    const second = sel.selectWorkflow('c')
+    if (when === 'after') await sel.handleStartWorkflow('a')
+    slowB.settle(wf('b'))
+    await first
+    expect(currentWorkflow.value?.workflow_id).toBe('a')
+    expect(currentWorkflow.value?.started_at).toBe('now')
+    slowC.settle(null)
+    await second
+  })
+
+  const refreshing = () => useRunnerSelection({
+    t: (k) => k, showToast, navigateToRunner: vi.fn(), activeWorkflows, currentWorkflow, executingWorkflow,
+    startWorkflow, getWorkflowStatus,
+  })
+
+  it('a superseded status read on Refresh says nothing and keeps the newer snapshot', async () => {
+    currentWorkflow.value = wf('a')
+    const read = held<ActiveWorkflow | null>()
+    getWorkflowStatus.mockReturnValue(read.promise)
+    const run = refreshing().handleRefresh()
+    currentWorkflow.value = wf('a', 'now') // a newer read landed first
+    read.settle(null)
+    await run
+    expect(showToast).not.toHaveBeenCalled()
+    expect(currentWorkflow.value?.started_at).toBe('now')
+  })
+
+  it('a failed status read on Refresh is reported as a refresh, not as a failed open', async () => {
+    currentWorkflow.value = wf('a')
+    getWorkflowStatus.mockResolvedValue(null)
+    await refreshing().handleRefresh()
+    expect(showToast.mock.calls).toEqual([['workflow.builder.refreshFailed', 'warning']])
   })
 })
 

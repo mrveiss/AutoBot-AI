@@ -18,7 +18,8 @@ import { BaseSwitch } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 
-const props = defineProps<{ companyId: string; agentId: string; enabled: boolean }>()
+/** `readOnly`: the state only, for a viewer whose write the server would refuse. */
+const props = defineProps<{ companyId: string; agentId: string; enabled: boolean; readOnly?: boolean }>()
 const emit = defineEmits<{ changed: [enabled: boolean] }>()
 
 const { t } = useI18n()
@@ -58,6 +59,7 @@ async function onChange(next: boolean): Promise<void> {
       <p v-if="error" class="text-xs text-autobot-error" role="alert">{{ error }}</p>
     </div>
     <BaseSwitch
+      v-if="!readOnly"
       v-model="on"
       :label="t('llc.orgChart.heartbeat.label')"
       :disabled="saving"

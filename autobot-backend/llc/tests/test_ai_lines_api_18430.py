@@ -336,7 +336,7 @@ def _session_for(factory):
     return _session
 
 
-def _gates_client(factory, user: uuid.UUID, username: str | None = None) -> TestClient:
+def _gates_client(factory, user: uuid.UUID, username: str | None = None, role: str = "user") -> TestClient:
     """The generic approvals route, which decides UNSCOPED approvals (a personal change is one)."""
     import api.approval_gates as gates
     from api.user_management.dependencies import get_db_session
@@ -347,6 +347,7 @@ def _gates_client(factory, user: uuid.UUID, username: str | None = None) -> Test
     app.dependency_overrides[gates.get_current_user] = lambda: {
         "id": str(user),
         "username": username or str(user),
+        "role": role,
         **PERSON,
     }
     return TestClient(app)
@@ -393,6 +394,16 @@ async def test_the_person_can_approve_their_own_personal_change_and_it_is_flagge
 
 
 @pytest.mark.asyncio
+async def test_a_person_whose_id_looks_like_a_key_approves_their_own_change_and_asks_only_once(factory):
+    person = uuid.UUID("74e9871e-c21f-4185-bfc6-a9ad03325b05")
+    approval_id = _propose_mine(_me_client(factory, person)).json()["approval_id"]
+    assert _propose_mine(_me_client(factory, person)).json()["approval_id"] == approval_id
+    assert _approve(_gates_client(factory, person), approval_id).status_code == 200
+    [row] = await _rows(factory, LLCAiLine)
+    assert (row.scope_kind, row.company_id) == ("user", person)
+
+
+@pytest.mark.asyncio
 async def test_a_personal_self_approval_on_the_generic_route_passes_the_review_with_no_company(factory):
     """The decider review runs before the commit too, and a personal scope has no company or second admin to ask."""
     approval_id = _propose_mine(_me_client(factory, MEMBER)).json()["approval_id"]
@@ -407,9 +418,48 @@ async def test_a_personal_self_approval_on_the_generic_route_passes_the_review_w
 @pytest.mark.asyncio
 async def test_nobody_else_can_approve_a_personal_change(factory):
     approval_id = _propose_mine(_me_client(factory, MEMBER)).json()["approval_id"]
-    assert _approve(_gates_client(factory, OWNER), approval_id).status_code == 400
+    assert _approve(_gates_client(factory, OWNER), approval_id).status_code == 404
+    assert _approve(_gates_client(factory, OWNER, role="admin"), approval_id).status_code == 400
     assert await _rows(factory, LLCAiLine) == []
     assert [a.status for a in await _rows(factory, Approval)] == ["pending"]  # the person it belongs to still can
+
+
+@pytest.mark.asyncio
+async def test_a_personal_change_is_listed_and_decided_by_the_person_it_belongs_to(factory):
+    approval_id = _propose_mine(_me_client(factory, MEMBER)).json()["approval_id"]
+    [row] = await _rows(factory, Approval)
+    assert (row.owner_user, row.source, row.context["action_key"]) == (str(MEMBER), "agent_tool", "write_file")
+    other, mine = _gates_client(factory, OWNER), _gates_client(factory, MEMBER)
+    assert other.get("/api/approval-gates/pending").json() == []
+    for verb in ("reject", "request-revision"):
+        assert other.post(f"/api/approval-gates/{approval_id}/{verb}", json={}).status_code == 404
+    assert [r["id"] for r in mine.get("/api/approval-gates/pending").json()] == [approval_id]
+    assert mine.post(f"/api/approval-gates/{approval_id}/reject", json={}).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_personal_request_with_no_owner_is_listed_for_administrators_only(factory):
+    async with factory() as session:
+        context = {"action": "ai_line.set_line", "action_key": "write_file", "line": "autonomous"}
+        context.update(scope_kind="user", scope_id=str(MEMBER))
+        row = Approval(
+            title="x", approval_type="workflow_gate", status="pending",
+            requested_by_agent=f"ai-line-change:{MEMBER}", context=context,
+        )  # fmt: skip
+        session.add(row)
+        await session.commit()
+        ownerless = str(row.id)
+    assert _gates_client(factory, MEMBER).get("/api/approval-gates/pending").json() == []
+    admin = _gates_client(factory, OWNER, role="admin")
+    assert [r["id"] for r in admin.get("/api/approval-gates/pending").json()] == [ownerless]
+    # Proposing again files the person's own request instead of reusing the ownerless one.
+    assert _propose_mine(_me_client(factory, MEMBER)).json()["approval_id"] != ownerless
+
+
+@pytest.mark.asyncio
+async def test_a_personal_change_needs_a_user_name_to_be_filed_for(factory):
+    nameless = _me_client(factory, MEMBER, credential={**PERSON, "username": ""})
+    assert _propose_mine(nameless).status_code == 403 and await _rows(factory, Approval) == []
 
 
 @pytest.mark.asyncio
@@ -503,8 +553,9 @@ async def test_the_handler_refuses_without_a_verified_decider_or_requester(facto
 async def test_a_username_that_spells_another_users_id_does_not_decide_that_users_personal_lines(factory):
     """The collision: attacker's username is victim's undashed UUID; the comparison is of VERIFIED ids only."""
     victim = uuid.uuid4()
-    approval_id = _propose_mine(_me_client(factory, victim)).json()["approval_id"]
-    attacker = _gates_client(factory, AGENT_USER, username=victim.hex)
+    named = _me_client(factory, victim, credential={**PERSON, "username": "victim-name"})
+    approval_id = _propose_mine(named).json()["approval_id"]
+    attacker = _gates_client(factory, AGENT_USER, username=victim.hex, role="admin")
     assert _approve(attacker, approval_id).status_code == 400
     assert await _rows(factory, LLCAiLine) == []  # the victim's line does not move
     # Contrast: the victim themself, whatever their username, can decide it.

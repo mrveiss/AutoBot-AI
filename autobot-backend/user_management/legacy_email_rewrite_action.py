@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.legacy_email_scan import guarded_rewrite
 from models.approval import Approval, ApprovalComment
-from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, note_not_done, register_post_approval_action, verified_decider
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.kb_approved_delete import require_approved
@@ -134,6 +134,8 @@ async def _rewrite_slm(approval: "Approval", slm_ids: list[uuid.UUID]) -> tuple[
         return _slm_failed(approval, type(exc).__name__)
     if not isinstance(result, dict):
         return _slm_failed(approval, "InvalidSlmResponse")
+    if result.get("skipped"):
+        note_not_done(approval)
     note = f" The SLM rewrote {result.get('rewritten')} and skipped {result.get('skipped')}."
     return None, note, {"slm_rewritten": result.get("rewritten")}
 
@@ -179,6 +181,8 @@ async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSess
     attempt = await _record_attempt(approval, counts)
     rewritten = await _rewrite_backend(attempt, session, listed, counts)
     failure, slm_note = await _slm_phase(approval, attempt, counts, slm_ids)
+    if counts["skipped"]:
+        note_not_done(approval)
     body = f"Rewrote {rewritten} user email(s); skipped {counts['skipped']} that no longer qualified.{slm_note}"
     await _record_comment(approval, session, body)
     if failure:

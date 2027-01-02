@@ -116,12 +116,15 @@ async def propose_my_change(
     """Propose a change to a personal line. Only the same person can approve it (self-approval, audit-flagged)."""
     require_interactive_human(current_user, "AI line change request")
     user = _personal_scope(current_user)
+    if not (owner := current_user.get("username")):
+        raise HTTPException(status_code=403, detail="Personal lines need a signed-in user account")
     try:
         key = normalise_key(payload.action_key)
     except ValueError as exc:
         raise http_refusal(422, exc, scope="ai_lines.propose_my_change") from None
+    scope = LineScope(SCOPE_USER, user)
     approval = await propose_line_change(
-        scope=LineScope(SCOPE_USER, user), key=key, line=payload.line, requested_by=str(user), reason=payload.reason
+        scope=scope, key=key, line=payload.line, requested_by=str(user), reason=payload.reason, owner_user=owner
     )
     return ProposedLineChange(approval_id=str(approval.id), status=approval.status, action_key=key, line=payload.line)
 

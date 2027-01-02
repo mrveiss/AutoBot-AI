@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
 from models.approval import Approval, ApprovalComment, TaskApprovalLink
-from services import approval_execution, chat_company_assignment_action, chat_company_proposals
+from services import approval_action_facts, approval_execution, chat_company_assignment_action, chat_company_proposals
 from services.approval_gate_service import ApprovalGateService
 from services.kb_cleanup_proposals import bounded_title
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
@@ -182,7 +182,31 @@ async def test_rejection_is_a_no_op_and_stays_rejected_on_rerun(db, audit, chats
     assert again["proposed"] == []  # a denial is a person's decision and stays one
 
 
-async def test_a_chat_tagged_in_the_meantime_is_stale_and_unchanged(db, audit, chats):
+async def test_a_chat_tagged_in_the_meantime_cannot_be_approved(db, audit, chats):
+    await chat_company_proposals.propose_company_assignments(chats)
+    chats.docs["legacy-1"]["companyId"] = CO_B
+    rows = (await db.execute(select(Approval))).scalars().all()
+    target = next(str(r.id) for r in rows if r.context["session_id"] == "legacy-1")
+    with pytest.raises(approval_execution.ActionBlocked) as refusal:
+        await _approve(db, target)
+    assert refusal.value.detail == {"blocked_reason": "chat_has_company"}
+    assert chats.writes == [] and _rows(audit) == []
+
+
+async def test_a_chat_that_has_the_approved_company_by_then_counts_as_done(db, audit, chats):
+    await chat_company_proposals.propose_company_assignments(chats)
+    rows = (await db.execute(select(Approval))).scalars().all()
+    target = rows[0]
+    chats.docs[target.context["session_id"]]["companyId"] = target.context["company_id"]
+    approved = await _approve(db, str(target.id))
+    assert approved.status == "approved" and chats.writes == [] and _rows(audit) == []
+    said = await _comments(db, str(target.id))
+    assert any("nothing changed" in body for body in said) and not any("did not complete" in body for body in said)
+
+
+async def test_a_chat_tagged_after_the_check_is_stale_and_unchanged(db, audit, chats, monkeypatch):
+    unchecked = approval_action_facts.ActionFacts(False, check=AsyncMock(return_value=None))
+    monkeypatch.setitem(approval_action_facts.ACTION_FACTS, chat_company_assignment_action.ACTION, unchecked)
     created = (await chat_company_proposals.propose_company_assignments(chats))["proposed"]
     chats.docs["legacy-1"]["companyId"] = CO_B  # assigned by a person, e.g. through the Unassigned group
     rows = (await db.execute(select(Approval))).scalars().all()

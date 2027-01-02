@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalSource
 from services import approval_execution
@@ -181,6 +182,13 @@ class TestStoredMasked:
 
         assert [stored[key] for key in ("skill_id", "session_id", "experiment_id")] == [name] * 3
         assert name not in stored["reason"]
+
+    def test_the_id_of_the_person_a_request_is_for_stays_readable(self):
+        person = "74e9871e-c21f-4185-bfc6-a9ad03325b05"  # mixed enough to be read as a key in free text
+        context = {"action": "ai_line.set_line", "scope_kind": "user", "scope_id": person, "line": "autonomous"}
+
+        assert redact_content(person) != person
+        assert stored_form("agent_tool", None, context)[1] == context
 
     async def test_an_unsourced_approval_keeps_its_context_for_its_handler(self):
         context = {"session_id": "s1", "token": "x" * 12}

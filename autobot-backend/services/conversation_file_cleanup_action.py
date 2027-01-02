@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
 from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ PROPOSED_BY = "services.conversation_file_cleanup_proposals"
 
 async def execute_conversation_file_cleanup(approval: "Approval", session: "AsyncSession") -> None:
     """Remove the bytes an approved gate named, and record what happened."""
-    from conversation_file_cleanup import remove_approved_file
+    from conversation_file_cleanup import BYTES_ABSENT, remove_approved_file
     from conversation_file_manager import get_conversation_file_manager
 
     file_id = (approval.context or {}).get("file_id")
@@ -49,6 +49,8 @@ async def execute_conversation_file_cleanup(approval: "Approval", session: "Asyn
         raise ValueError(f"approval {approval.id} is missing file_id in its action context")
 
     result = await remove_approved_file(await get_conversation_file_manager(), file_id)
+    if not result["removed"] and result["reason"] != BYTES_ABSENT:
+        note_not_done(approval)
     outcome = "removed" if result["removed"] else "did NOT remove"
     body = f"Conversation file cleanup {outcome} the bytes of file {file_id} ({result['size']} bytes)"
     if result["reason"]:
@@ -72,7 +74,9 @@ async def execute_conversation_file_cleanup(approval: "Approval", session: "Asyn
 
 def register_conversation_file_cleanup_action() -> None:
     """Idempotent. Server-only: the file id is the proposer's to name, never a caller's."""
-    register_post_approval_action(ACTION, execute_conversation_file_cleanup, proposed_by=PROPOSED_BY, server_only=True)
+    register_post_approval_action(
+        ACTION, execute_conversation_file_cleanup, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_conversation_file_cleanup", "register_conversation_file_cleanup_action"]

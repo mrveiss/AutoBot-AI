@@ -44,7 +44,10 @@ def _fresh(completed_at: object) -> bool:
     """Whether *completed_at* (ISO text; naive means UTC) is within the accepted age."""
     if not isinstance(completed_at, str):
         return False
-    stamp = datetime.fromisoformat(completed_at)
+    try:
+        stamp = datetime.fromisoformat(completed_at)
+    except ValueError:
+        return False
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     age = (datetime.now(timezone.utc) - stamp).total_seconds()
@@ -66,24 +69,33 @@ async def _fetch(reference: str) -> object:
     url = rest_url(config.slm_url.rstrip("/"), STATUS_PATH.format(backup_id=quote(reference, safe="")))
     async with node_client() as client:
         response = await client.get(url, headers={INTERNAL_KEY_HEADER: internal_api_key()})
+    if response.status_code == 404:  # the SLM holds no such backup: a record that qualifies for nothing
+        logger.warning("Secrets backup %r not verified: the SLM has no such backup", reference)
+        return {}
     if response.status_code != 200:
         logger.warning("Secrets backup %r not verified: SLM answered %s", reference, response.status_code)
         return None
     return response.json()
 
 
-async def verify_backup(reference: str) -> bool:
-    """Whether *reference* names a real, complete, recent, intact backup of the secrets store."""
+async def backup_state(reference: str) -> bool | None:
+    """Whether the backup *reference* names is acceptable; None when that cannot be read (#24664)."""
     if not reference or not internal_api_key():
         logger.warning("Secrets backup not verified: no reference or no internal API key configured")
-        return False
+        return None
     try:
-        verified = _acceptable(await _fetch(reference))
+        record = await _fetch(reference)
+        return None if record is None else _acceptable(record)
     except Exception as exc:
         logger.warning("Secrets backup %r not verified: %s", reference, describe_failure(exc))
-        return False
-    if not verified:
+        return None
+
+
+async def verify_backup(reference: str) -> bool:
+    """Whether *reference* names a real, complete, recent, intact backup of the secrets store."""
+    verified = await backup_state(reference)
+    if verified is False:
         logger.warning(
             "Secrets backup %r refused: not completed, not a secrets backup, too old, or failed integrity", reference
         )
-    return verified
+    return verified is True

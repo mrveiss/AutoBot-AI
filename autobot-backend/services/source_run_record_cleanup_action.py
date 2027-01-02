@@ -78,7 +78,9 @@ async def _note_audit_failure(approval: "Approval", session: "AsyncSession", rec
 
 def register_source_run_record_cleanup_action() -> None:
     """Idempotent. Server-only: the source is the proposer's to name, never a caller's."""
-    register_post_approval_action(ACTION, execute_source_run_record_cleanup, proposed_by=PROPOSED_BY, server_only=True)
+    register_post_approval_action(
+        ACTION, execute_source_run_record_cleanup, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_source_run_record_cleanup", "register_source_run_record_cleanup_action"]

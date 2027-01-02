@@ -2198,7 +2198,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No hay contenido disponible",
-      "readFailed": "No se pudo cargar el contenido del recurso."
+      "readFailed": "No se pudo cargar el contenido del recurso.",
+      "changed": "Es posible que este recurso haya cambiado desde que lo abrió.",
+      "reload": "Volver a cargar"
     },
     "title": "Base de conocimientos",
     "upload": {
@@ -2731,7 +2733,36 @@
       },
       "reasonUnknown": "motivo no informado"
     },
+    "projectionRepair": {
+      "title": "Reconstruir las entradas de hechos",
+      "description": "Añade desde la base de datos las entradas de búsqueda, listas y vectores que falten de los hechos guardados y corrige los contadores. El texto y los metadatos guardados no cambian y no se elimina nada.",
+      "start": "Reconstruir",
+      "alreadyRunning": "Ya hay una reconstrucción en curso.",
+      "requestFailed": "No se pudo ejecutar la reconstrucción.",
+      "restored": "Hechos procesados: {count}",
+      "failed": "Hechos que no se pudieron restaurar: {count}",
+      "counters": {
+        "consistent": "Los contadores ya eran correctos.",
+        "corrected": "Los contadores se corrigieron.",
+        "unchecked": "No se pudieron comprobar los contadores."
+      },
+      "notRestored": "No se puede restaurar desde la base de datos:",
+      "kinds": {
+        "category_membership": "La categoría en la que se puso un hecho",
+        "access_lists": "Listas del propietario, compartidos, organización y grupos"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historial de sincronización",
+        "running": "En curso",
+        "sources": "{done} / {total} fuentes",
+        "failedSources": "Con fallo: {count}",
+        "errorCount": "Errores: {count}",
+        "warningCount": "Advertencias: {count}",
+        "errorsHeading": "Errores",
+        "warningsHeading": "Advertencias"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Conectores de fuentes",
       "addConnector": "Añadir conector",
@@ -3112,6 +3143,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Explorar y buscar colecciones de vectores"
+    },
+    "healthSummary": {
+      "qualityScore": "Puntuación de calidad",
+      "warnings": "Advertencias",
+      "unavailable": "No disponible",
+      "notAssessed": "Sin evaluar",
+      "warningsTip": "Hechos que requieren atención: no se sirven, sin vectorizar, desactualizados, sin su fuente o duplicados. Cada uno cuenta una vez.",
+      "quarantinedTip": "En cuarentena, contados aparte: {count}."
+    },
+    "qualityScore": {
+      "title": "Puntuación de calidad: {score}%",
+      "notAssessed": "Sin evaluar"
     }
   },
   "workflow": {
@@ -4821,7 +4864,22 @@
       "noPendingHint": "Cuando un agente necesite tu visto bueno antes de una acción restringida, la solicitud aparecerá aquí.",
       "seeActivity": "Ver actividad reciente",
       "noMatch": "Ninguna aprobación coincide con estos filtros",
-      "loadFailed": "No se pudieron cargar las aprobaciones"
+      "loadFailed": "No se pudieron cargar las aprobaciones",
+      "deletedOnDisk": {
+        "count": "{count} archivo eliminado ({size}) sigue en el disco. | {count} archivos eliminados ({size}) siguen en el disco.",
+        "hint": "Ninguno se borra sin aprobación. La propuesta aparece en esta página cuando a un archivo le llega su fecha. Si se rechaza, no se vuelve a proponer.",
+        "stuckIncluded": "Los archivos atascados también se cuentan aquí. No se vuelven a proponer hasta que usted lo pida.",
+        "none": "No quedan archivos eliminados en el disco."
+      },
+      "removals": {
+        "title": "{count} solicitud(es) esperan tu decisión.",
+        "hint": "Abre los detalles de una solicitud para ver qué ocurre al aprobarla. Una solicitud rechazada no se ejecuta.",
+        "permanent": "Al aprobar se eliminan datos de forma permanente.",
+        "approve": "Aprobar",
+        "reject": "Rechazar",
+        "decideError": "No se pudo registrar la decisión.",
+        "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes, así que aquí pueden faltar solicitudes más antiguas."
+      }
     },
     "boards": {
       "title": "Tableros",
@@ -6551,11 +6609,62 @@
     "details": {
       "show": "Mostrar detalles",
       "hide": "Ocultar detalles",
-      "openToApprove": "Abre los detalles antes de aprobar.",
+      "openToApprove": "Abre los detalles para aprobar",
       "label": "Detalles de la solicitud"
     },
     "requester": {
       "named": "{id} (se identifica como: {name})"
+    },
+    "inbox": {
+      "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes. Las anteriores no aparecen aquí.",
+      "loadFailed": "No se pudo cargar lo que espera su decisión.",
+      "blocked": "Puede que esta lista no esté al día. Las decisiones están bloqueadas hasta que pueda leerse de nuevo."
+    },
+    "blocked": {
+      "notice": "Esta solicitud no se puede ejecutar tal como están las cosas. {reason} Si la causa se puede reparar, repárala y vuelve a cargar la página; si no, rechaza la solicitud para cerrarla.",
+      "reasons": {
+        "pause_ended": "El agente ya no está en la pausa que indica esta solicitud.",
+        "chat_gone": "El chat ya no existe.",
+        "chat_has_company": "El chat ya tiene una empresa.",
+        "company_gone": "La empresa ya no existe.",
+        "account_not_active": "La cuenta propuesta no está activa.",
+        "account_changed": "El nombre de cuenta pertenece ahora a otra cuenta.",
+        "chat_has_owner": "El chat ya tiene un propietario.",
+        "collection_gone": "La colección ya no existe.",
+        "collection_not_empty": "La colección ya no está vacía.",
+        "selector_changed": "La selección de la solicitud ya no coincide con lo que se puede eliminar.",
+        "more_than_approved": "Ahora hay más que eliminar de lo que se aprobó.",
+        "wrong_collection": "La solicitud nombra una colección distinta de la que está en uso.",
+        "record_gone": "El registro ya no existe.",
+        "values_gone": "Los valores que se iban a quitar ya no están.",
+        "no_longer_orphaned": "El elemento ya no está sin uso.",
+        "backup_unverifiable": "La copia de seguridad indicada en la solicitud no es válida.",
+        "other_installation": "La solicitud es para otra instalación.",
+        "collection_replaced": "La colección se volvió a crear después de la solicitud.",
+        "facts_gone": "Los hechos que se iban a eliminar ya no existen.",
+        "plan_invalid": "El plan de la solicitud ya no se ajusta a lo que se puede eliminar.",
+        "space_changed": "El espacio de incrustación de la colección ha cambiado.",
+        "copies_changed": "Las copias han cambiado desde que se hizo la solicitud.",
+        "source_registered": "La fuente está registrada de nuevo.",
+        "notice_only": "Esta solicitud es solo un aviso y no hay nada que ejecutar.",
+        "location_set": "La ubicación de almacenamiento ahora está definida explícitamente.",
+        "no_old_store": "No hay un almacén antiguo que mover.",
+        "copy_already_staged": "Una copia ya está esperando un reinicio.",
+        "new_store_used": "El nuevo almacén ya está en uso.",
+        "paths_changed": "Las rutas de almacenamiento han cambiado desde que se hizo la solicitud.",
+        "not_kb_collection": "La colección indicada no es una colección de la base de conocimiento.",
+        "collection_shadowed": "El nombre pertenece a la colección propia de la base de conocimiento en otro almacén.",
+        "action_not_loaded": "La acción que indica esta solicitud no está cargada aquí.",
+        "package_not_enabled": "El paquete al que pertenece esta acción no está habilitado."
+      }
+    },
+    "outcomes": {
+      "title": "Aprobadas, pero sin completar",
+      "hint": "Tu aprobación quedó registrada, pero la acción no se completó. Selecciona una solicitud para ver qué ocurrió.",
+      "reasons": {
+        "incomplete": "La acción se ejecutó, pero parte de lo que aprobaste no se hizo. El resto quedó como estaba.",
+        "failed": "La acción fue rechazada o falló. Puede que haya que proponerla de nuevo."
+      }
     }
   },
   "autoResearch": {

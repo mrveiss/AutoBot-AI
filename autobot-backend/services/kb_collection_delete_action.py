@@ -49,6 +49,7 @@ from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, audit_log
 from services.kb_approved_delete import (
     Audit,
+    more_than_approved,
     pending_approval,
     refuse_more_than_approved,
     require_approved,
@@ -290,11 +291,38 @@ def _leased_collections(op: CollectionOp, kb, selector: dict) -> list[str]:
     return [kb.chromadb_collection] if op is DOCUMENTS_DELETE or _deletes_facts(op, selector) else []
 
 
+def _recreated(approval: "Approval", collection: dict) -> bool:
+    approved = ((approval.context or {}).get("plan") or {}).get("created_at")
+    return approved is None or approved != collection.get("created_at")
+
+
+async def delete_block(op: CollectionOp, approval: "Approval") -> str | None:
+    """Why the approved deletion can no longer run, by the handler's own rules, read only (#24664)."""
+    try:
+        selector = _check_scope(op, approval)
+    except ActionRefused:
+        return "selector_changed"
+    kb = await _kb()
+    if op is DOCUMENTS_DELETE:
+        found = await selected_facts_count(kb, selector["fact_ids"])
+        if found == 0:
+            return "facts_gone"
+    else:
+        state = await collection_state(kb, selector["collection_id"])
+        if state is None:
+            return "collection_gone"
+        if _recreated(approval, state[0]):
+            return "collection_replaced"
+        found = state[1]
+    counted = op is DOCUMENTS_DELETE or _deletes_facts(op, selector)
+    return "more_than_approved" if counted and more_than_approved(approval, found, "facts") else None
+
+
 async def _refuse_recreated(approval: "Approval", audit: Audit, collection: dict) -> None:
     """Delete nothing when the collection is not the one that was approved (deleted and re-created under its id)."""
-    approved = ((approval.context or {}).get("plan") or {}).get("created_at")
-    if approved is not None and approved == collection.get("created_at"):
+    if not _recreated(approval, collection):
         return
+    approved = ((approval.context or {}).get("plan") or {}).get("created_at")
     await audit(
         "failed",
         {"phase": "refused", "approved_created_at": approved, "found_created_at": collection.get("created_at")},

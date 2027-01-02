@@ -27,7 +27,7 @@ from conversation_file_quota_owner_existing import (
     plan_quota_owners,
 )
 from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.kb_approved_delete import no_proposal_while, require_approved, the_only_proposer
@@ -185,6 +185,7 @@ async def execute_quota_owner_assign(approval: "Approval", session: "AsyncSessio
         changed, conversations = await _charge_audited(approval, session, approved)
     body = f"{changed} files in {conversations} conversations are charged to the owners of the conversations now."
     if left := len(owners) - conversations:
+        note_not_done(approval)
         body += (
             f" {left} conversations stay as they are: their owner is not the approved one any more, "
             "or could not be checked."

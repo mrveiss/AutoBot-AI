@@ -13,7 +13,7 @@ const get = vi.fn()
 const post = vi.fn()
 
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
-vi.mock('@/services/LiveEventService', () => ({ default: { subscribe: () => vi.fn() } }))
+vi.mock('@/services/LiveEventService', () => ({ default: { subscribe: () => vi.fn(), onResync: () => vi.fn() } }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -82,6 +82,20 @@ describe('WaitingForYou approval versions (#23882)', () => {
     expect(approve().attributes('disabled')).toBeUndefined()
   })
 
+  it('says beside the grey Approve why it waits, and one click there opens the details (#24661)', async () => {
+    get.mockResolvedValue([{ ...ROW, context: { action: 'wipe' } }])
+    const { wrapper, approve } = await show()
+    const reason = wrapper.get('[data-testid="approval-open-first"]')
+    expect(reason.text()).toBe(en.approvals.details.openToApprove)
+    expect(approve().attributes('aria-describedby')).toBe(reason.attributes('id'))
+    expect(approve().element.previousElementSibling).toBe(reason.element)
+    await reason.trigger('click')
+    expect(wrapper.find('pre').exists()).toBe(true)
+    expect(approve().attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="approval-open-first"]').exists()).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('a change in context opens the details and names the field', async () => {
     get.mockResolvedValue([{ ...ROW, context: { target: 'one' } }])
     const { wrapper, store } = await show()
@@ -147,5 +161,80 @@ describe('WaitingForYou approval versions (#23882)', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="approval-reload"]').text()).toContain(en.approvals.version.reload)
     expect(post).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('WaitingForYou when the list cannot be read (#20487)', () => {
+  const down = () => get.mockRejectedValue(new HttpError(500, 'boom'))
+  const button = (wrapper: Awaited<ReturnType<typeof show>>['wrapper'], label: string) =>
+    wrapper.findAll('button').find((b) => b.text() === label)!
+
+  it('says so on a failed first read and offers to try again, instead of an empty page', async () => {
+    down()
+    const { wrapper } = await show()
+    const alert = wrapper.get('[data-testid="waiting-load-error"]')
+    expect(alert.text()).toContain(en.approvals.inbox.loadFailed)
+    expect(alert.text()).toContain(en.common.retry)
+    expect(wrapper.find('#waiting-blocked-reason').exists()).toBe(false)
+  })
+
+  it('keeps the rows readable after a failed re-read and blocks both decisions, naming why', async () => {
+    const { wrapper, store } = await show()
+    down()
+    await store.load()
+    await flushPromises()
+    expect(wrapper.text()).toContain('first text')
+    for (const label of [en.approvals.envelope.approve, en.approvals.envelope.reject]) {
+      expect(button(wrapper, label).attributes('disabled')).toBeDefined()
+      expect(button(wrapper, label).attributes('aria-describedby')).toBe('waiting-blocked-reason')
+    }
+    expect(wrapper.get('#waiting-blocked-reason').text()).toBe(en.approvals.inbox.blocked)
+  })
+
+  it('brings everything back once trying again succeeds', async () => {
+    const { wrapper, store } = await show()
+    down()
+    await store.load()
+    await flushPromises()
+    get.mockResolvedValue([ROW])
+    await button(wrapper, en.common.retry).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="waiting-load-error"]').exists()).toBe(false)
+    expect(wrapper.find('#waiting-blocked-reason').exists()).toBe(false)
+    expect(button(wrapper, en.approvals.envelope.approve).attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, en.approvals.envelope.reject).attributes('disabled')).toBeUndefined()
+  })
+})
+
+describe('WaitingForYou on a request that can no longer be carried out (#24664)', () => {
+  const ROWS = [{ ...ROW, context: { action: 'wipe' } }]
+
+  it('asks again when the list is read again, and a repaired cause lifts the block', async () => {
+    let reason: string | null = 'collection_gone'
+    get.mockImplementation((url: string) => Promise.resolve(url.includes('/runnability') ? { blocked_reason: reason } : ROWS))
+    const { wrapper, store, approve } = await show()
+    await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
+    await flushPromises()
+    expect(approve().attributes('disabled')).toBeDefined()
+    reason = null
+    await store.load()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="approval-cannot-run"]').exists()).toBe(false)
+    expect(approve().attributes('disabled')).toBeUndefined()
+  })
+
+  it('says so with the reason once opened, keeps Approve off and leaves Reject usable', async () => {
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.includes('/runnability') ? { blocked_reason: 'collection_gone' } : ROWS),
+    )
+    const { wrapper, approve } = await show()
+    await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
+    await flushPromises()
+    const cannot = wrapper.get('[data-testid="approval-cannot-run"]')
+    expect(cannot.text()).toContain(en.approvals.blocked.reasons.collection_gone)
+    expect(approve().attributes('disabled')).toBeDefined()
+    expect(approve().attributes('aria-describedby')).toBe('waiting-cannot-a1')
+    const reject = wrapper.findAll('button').find((b) => b.text() === en.approvals.envelope.reject)!
+    expect(reject.attributes('disabled')).toBeUndefined()
   })
 })

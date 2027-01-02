@@ -1386,7 +1386,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Satura nav",
-      "readFailed": "Neizdevās ielādēt resursa saturu."
+      "readFailed": "Neizdevās ielādēt resursa saturu.",
+      "changed": "Šis resurss kopš atvēršanas, iespējams, ir mainījies.",
+      "reload": "Ielādēt vēlreiz"
     },
     "title": "Zināšanu bāze",
     "upload": {
@@ -1805,7 +1807,36 @@
       },
       "reasonUnknown": "iemesls nav norādīts"
     },
+    "projectionRepair": {
+      "title": "Atjaunot faktu ierakstus",
+      "description": "Pievieno no datubāzes saglabāto faktu trūkstošos meklēšanas ierakstus, sarakstus un vektorus un izlabo skaitītājus. Saglabātais teksts un metadati netiek mainīti, un nekas netiek dzēsts.",
+      "start": "Atjaunot",
+      "alreadyRunning": "Atjaunošana jau notiek.",
+      "requestFailed": "Atjaunošanu neizdevās veikt.",
+      "restored": "Apstrādātie fakti: {count}",
+      "failed": "Fakti, ko neizdevās atjaunot: {count}",
+      "counters": {
+        "consistent": "Skaitītāji jau bija pareizi.",
+        "corrected": "Skaitītāji ir izlaboti.",
+        "unchecked": "Skaitītājus neizdevās pārbaudīt."
+      },
+      "notRestored": "No datubāzes nevar atjaunot:",
+      "kinds": {
+        "category_membership": "Kurā kategorijā fakts bija ievietots",
+        "access_lists": "Īpašnieka, kopīgotos, organizācijas un grupu sarakstus"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Sinhronizācijas vēsture",
+        "running": "Notiek",
+        "sources": "Avoti: {done} / {total}",
+        "failedSources": "Neizdevās: {count}",
+        "errorCount": "Kļūdas: {count}",
+        "warningCount": "Brīdinājumi: {count}",
+        "errorsHeading": "Kļūdas",
+        "warningsHeading": "Brīdinājumi"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Avotu savienotāji",
       "addConnector": "Pievienot savienotāju",
@@ -2296,6 +2327,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Pārlūkot un meklēt vektoru kolekcijas"
+    },
+    "healthSummary": {
+      "qualityScore": "Kvalitātes vērtējums",
+      "warnings": "Brīdinājumi",
+      "unavailable": "Nav pieejams",
+      "notAssessed": "Nav novērtēts",
+      "warningsTip": "Fakti, kam jāpievērš uzmanība: netiek izsniegti, nav vektorizēti, novecojuši, avots zudis vai dublikāts. Katru skaita vienreiz.",
+      "quarantinedTip": "Karantīnā, skaitīti atsevišķi: {count}."
+    },
+    "qualityScore": {
+      "title": "Kvalitātes vērtējums: {score}%",
+      "notAssessed": "Nav novērtēts"
     }
   },
   "workflow": {
@@ -4382,7 +4425,22 @@
       "noPendingHint": "Kad aģentam pirms ierobežotas darbības būs vajadzīga jūsu piekrišana, pieprasījums parādīsies šeit.",
       "seeActivity": "Skatīt nesenās darbības",
       "noMatch": "Neviens apstiprinājums neatbilst šiem filtriem",
-      "loadFailed": "Neizdevās ielādēt apstiprinājumus"
+      "loadFailed": "Neizdevās ielādēt apstiprinājumus",
+      "deletedOnDisk": {
+        "count": "{count} dzēsts fails ({size}) joprojām ir diskā. | Dzēsti faili, kas joprojām ir diskā: {count} ({size}).",
+        "hint": "Neviens netiek noņemts bez apstiprinājuma. Priekšlikums parādās šajā lapā, kad pienāk faila termiņš. Noraidīts priekšlikums netiek atkārtots.",
+        "stuckIncluded": "Arī iestrēgušie faili ir ieskaitīti. Tie netiek ierosināti atkārtoti, kamēr jūs to nepieprasāt.",
+        "none": "Diskā vairs nav dzēstu failu."
+      },
+      "removals": {
+        "title": "Jūsu lēmumu gaida pieprasījumi: {count}.",
+        "hint": "Atveriet pieprasījuma detaļas, lai redzētu, ko izdara tā apstiprināšana. Noraidīts pieprasījums netiek izpildīts.",
+        "permanent": "Apstiprinot dati tiek neatgriezeniski noņemti.",
+        "approve": "Apstiprināt",
+        "reject": "Noraidīt",
+        "decideError": "Neizdevās saglabāt lēmumu.",
+        "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}), tāpēc šeit var trūkt vecāku pieprasījumu."
+      }
     },
     "goals": {
       "empty": "Vēl nav neviena mērķa",
@@ -5412,11 +5470,62 @@
     "details": {
       "show": "Rādīt detaļas",
       "hide": "Paslēpt detaļas",
-      "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
+      "openToApprove": "Atveriet detaļas, lai apstiprinātu",
       "label": "Pieprasījuma detaļas"
     },
     "requester": {
       "named": "{id} (dēvē sevi: {name})"
+    },
+    "inbox": {
+      "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}). Vecāki šeit nav uzskaitīti.",
+      "loadFailed": "Neizdevās ielādēt to, kas gaida jūsu lēmumu.",
+      "blocked": "Šis saraksts var būt novecojis. Lēmumi ir bloķēti, līdz to izdodas nolasīt atkārtoti."
+    },
+    "blocked": {
+      "notice": "Pašreizējos apstākļos šo pieprasījumu nevar izpildīt. {reason} Ja cēloni var novērst, novērsiet to un pārlādējiet lapu; citādi noraidiet pieprasījumu, lai to aizvērtu.",
+      "reasons": {
+        "pause_ended": "Aģents vairs nav šajā pieprasījumā norādītajā pauzē.",
+        "chat_gone": "Tērzēšana vairs nepastāv.",
+        "chat_has_company": "Tērzēšanai jau ir uzņēmums.",
+        "company_gone": "Uzņēmums vairs nepastāv.",
+        "account_not_active": "Piedāvātais konts nav aktīvs.",
+        "account_changed": "Konta vārds tagad pieder citam kontam.",
+        "chat_has_owner": "Tērzēšanai jau ir īpašnieks.",
+        "collection_gone": "Kolekcija vairs nepastāv.",
+        "collection_not_empty": "Kolekcija vairs nav tukša.",
+        "selector_changed": "Pieprasījuma atlase vairs neatbilst tam, ko drīkst dzēst.",
+        "more_than_approved": "Tagad dzēšamā ir vairāk, nekā tika apstiprināts.",
+        "wrong_collection": "Pieprasījumā norādīta cita kolekcija nekā izmantotā.",
+        "record_gone": "Ieraksts vairs nepastāv.",
+        "values_gone": "Noņemamo vērtību vairs nav.",
+        "no_longer_orphaned": "Vienums vairs nav neizmantots.",
+        "backup_unverifiable": "Pieprasījumā norādītā rezerves kopija nav pieņemama.",
+        "other_installation": "Pieprasījums attiecas uz citu instalāciju.",
+        "collection_replaced": "Kolekcija pēc pieprasījuma ir izveidota no jauna.",
+        "facts_gone": "Dzēšamie fakti vairs nepastāv.",
+        "plan_invalid": "Pieprasījuma plāns vairs neatbilst tam, ko drīkst dzēst.",
+        "space_changed": "Kolekcijas iegulšanas telpa ir mainījusies.",
+        "copies_changed": "Kopijas kopš pieprasījuma ir mainījušās.",
+        "source_registered": "Avots atkal ir reģistrēts.",
+        "notice_only": "Šis pieprasījums ir tikai paziņojums, un nav nekā izpildāma.",
+        "location_set": "Krātuves vieta tagad ir norādīta tieši.",
+        "no_old_store": "Nav vecas krātuves, ko pārvietot.",
+        "copy_already_staged": "Kopija jau gaida restartēšanu.",
+        "new_store_used": "Jaunā krātuve jau tiek izmantota.",
+        "paths_changed": "Krātuves ceļi kopš pieprasījuma ir mainījušies.",
+        "not_kb_collection": "Norādītā kolekcija nav zināšanu bāzes kolekcija.",
+        "collection_shadowed": "Nosaukums pieder zināšanu bāzes pašas kolekcijai citā krātuvē.",
+        "action_not_loaded": "Šajā pieprasījumā norādītā darbība šeit nav ielādēta.",
+        "package_not_enabled": "Pakotne, kurai pieder šī darbība, nav iespējota."
+      }
+    },
+    "outcomes": {
+      "title": "Apstiprināti, bet nepabeigti",
+      "hint": "Jūsu apstiprinājums ir reģistrēts, bet darbība netika pabeigta. Izvēlieties pieprasījumu, lai redzētu, kas notika.",
+      "reasons": {
+        "incomplete": "Darbība tika izpildīta, bet daļa no apstiprinātā netika izdarīta. Pārējais palika, kā bija.",
+        "failed": "Darbība tika atteikta vai neizdevās. Iespējams, tā jāierosina no jauna."
+      }
     }
   },
   "autoResearch": {

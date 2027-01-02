@@ -155,14 +155,14 @@ async def execute_leftover_audio_removal(approval: "Approval", session: "AsyncSe
 async def _remove_and_record(approval: "Approval", session: "AsyncSession", names: list[str]) -> None:
     counts = await asyncio.to_thread(_remove_all, names)
     removed = counts.pop(None, 0)
-    failed = sum(n for why, n in counts.items() if why == "it could not be removed" or "database" in why)
     left = "; ".join(f"{count} left because {reason}" for reason, count in sorted(counts.items()))
+    stayed = sum(n for why, n in counts.items() if why != "it is gone")  # one already gone needs nothing
     await record_cleanup_outcome(
         approval,
         session,
         operation=AuditAction.TRANSCRIBER_LEFTOVER_AUDIO_REMOVE.value,
-        done=not failed,
-        partial=bool(failed and removed),
+        done=not stayed,
+        partial=bool(stayed and removed),
         resource="transcriber_uploads",
         summary=f"Removal of {len(names)} leftover audio files",
         reason=f"{removed} removed" + (f"; {left}" if left else ""),
