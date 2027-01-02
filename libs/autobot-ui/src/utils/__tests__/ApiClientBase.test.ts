@@ -324,7 +324,7 @@ describe('ApiClientBase typed call layer', () => {
   })
 
   it('leaves a run of unbalanced opening braces as it is, in linear time (#12363)', () => {
-    const hostile = '{'.repeat(5000)
+    const hostile = '{'.repeat(100_000)
     const started = performance.now()
     expect(fillPathParams(hostile, undefined)).toBe(hostile)
     expect(performance.now() - started).toBeLessThan(500)

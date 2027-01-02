@@ -438,8 +438,8 @@ const migrationResult = ref<{
 // =============================================================================
 
 // Use reactive Record so Vue tracks property additions
-const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>({})
-const loadingRolesForNode = reactive<Record<string, boolean>>({})
+const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>(Object.create(null)) // keyed by node id
+const loadingRolesForNode = reactive<Record<string, boolean>>(Object.create(null))
 const playbookMigrateResult = ref<PlaybookMigrateResult | null>(null)
 
 watch(assignNodeId, (nodeId) => {
@@ -452,7 +452,7 @@ watch(assignNodeId, (nodeId) => {
 // Post-sync action badges state (Issue #1243)
 // =============================================================================
 
-const nodeActionsCache = reactive<Record<string, PostSyncAction[]>>({})
+const nodeActionsCache = reactive<Record<string, PostSyncAction[]>>(Object.create(null))
 const executingAction = ref<{
   nodeId: string
   roleName: string

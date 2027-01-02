@@ -233,14 +233,14 @@ onMounted(refresh)
           <BaseButton
             v-if="row.has_secrets_store_copy"
             size="sm"
-            :loading="credentialProposing[String(row.connector_id)]"
+            :loading="ownValue(credentialProposing, String(row.connector_id), false)"
             @click="proposeStrip(String(row.connector_id))"
           >
             {{ $t('dataHygiene.knowledge.propose') }}
           </BaseButton>
           <span v-else class="text-xs text-autobot-warning">{{ $t('dataHygiene.knowledge.credentials.noStoreCopy') }}</span>
           <p
-            v-if="credentialResults[String(row.connector_id)]"
+            v-if="ownValue(credentialResults, String(row.connector_id), null)"
             class="text-xs mt-1"
             :class="credentialResults[String(row.connector_id)].ok ? 'text-autobot-success' : 'text-autobot-error'"
           >
