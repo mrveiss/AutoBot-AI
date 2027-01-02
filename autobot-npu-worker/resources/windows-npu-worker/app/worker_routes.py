@@ -22,12 +22,12 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
-from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerModelLoadRequest
+from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerLogLevel, WorkerModelLoadRequest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from inference_threads import STOPPING, WorkerStopping
 from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
-from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, config
+from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, TASK_TYPES, config
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,22 @@ class WorkerRoutesMixin:
         self._register_device_routes()
         self._register_inference_routes()
         self._register_model_routes()
+        self._register_log_level_routes()
+
+    def _register_log_level_routes(self):
+        """``GET`` and ``PUT /config/logging``: the level this worker logs at, until it restarts (#24450)."""
+
+        @self.app.get("/config/logging")
+        async def read_level():
+            return {"level": logging.getLevelName(logging.getLogger().getEffectiveLevel())}
+
+        @self.app.put("/config/logging", dependencies=MAIN_HOST_ONLY)
+        async def change_level(request: WorkerLogLevel):
+            logging.getLogger().setLevel(request.level)
+            for name in ("uvicorn.error", "uvicorn.access"):  # uvicorn gave each a level of its own
+                logging.getLogger(name).setLevel(request.level)
+            logger.warning("The main host set the log level to %s", request.level)
+            return {"level": request.level}
 
     def _register_lifecycle_events(self):
         """Register FastAPI startup and shutdown event handlers."""
@@ -89,6 +105,7 @@ class WorkerRoutesMixin:
                 "npu_available": self.npu_available,
                 "npu_present": self.npu_present,
                 "loaded_models": list(self.loaded_models.keys()),
+                "task_types": list(TASK_TYPES),  # the main host sends no other (#24440)
                 "device": self.device_in_use(),
                 "measured": await self.measured(),
                 "stats": stats,

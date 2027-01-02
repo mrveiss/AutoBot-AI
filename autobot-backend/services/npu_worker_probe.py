@@ -29,7 +29,8 @@ from typing import Any, Mapping, NamedTuple
 from uuid import uuid4
 
 from autobot_shared.embedding_model import is_embedding_model_id
-from autobot_shared.npu_worker_report import measured_figures, reported_loaded_models
+from autobot_shared.npu.worker_requests import EMBED, GENERATE, takes_in
+from autobot_shared.npu_worker_report import measured_figures, reported_loaded_models, reported_task_types
 
 #: How long the worker has to say which models are loaded.
 _HEALTH_TIMEOUT_S = 10
@@ -67,16 +68,21 @@ async def model_to_probe(client: Any) -> tuple[str | None, str | None]:
         health = {}
     if health.get("status") != "healthy":
         return None, "the worker could not be asked for its health"
+    if reported_task_types(health) == []:
+        return None, "the worker takes no tasks"
     if _getting_on(client, health):
         return None, "the worker is busy and getting on with its work"
     models = reported_loaded_models(health)
     if not models:
         return None, "the worker reports no loaded model"
-    if health.get("platform") == "windows":  # it makes vectors and generates no text, whatever it lists
-        models = [model for model in models if is_embedding_model_id(model)]
-        if not models:
-            return None, "the worker generates no text and has no embedding model loaded"
-    return random.choice(models), None  # nosec B311  # which model a health check asks, not security
+    if health.get("platform") == "windows" and "task_types" not in health:
+        health = {**health, "task_types": [EMBED]}  # an older installed worker: vectors, and no text
+    able = [model for model in models if takes_in(health, EMBED if is_embedding_model_id(model) else GENERATE)]
+    if not able:
+        if takes_in(health, GENERATE):
+            return None, f"the worker returns no vectors for {models[0]}"
+        return None, "the worker generates no text and has no embedding model loaded"
+    return random.choice(able), None  # nosec B311  # which model a health check asks, not security
 
 
 async def canary_failure(client: Any, model_id: str, canary: Mapping[str, Any], timeout_s: float) -> CanaryOutcome:
@@ -103,7 +109,8 @@ async def _embedding_canary(client: Any, model_id: str, prompt: str, timeout_s: 
     data = {"texts": [f"{prompt} {uuid4().hex}"], "model_id": model_id}
     result = await asyncio.wait_for(client.offload_heavy_processing("embedding_batch", data), timeout=timeout_s)
     if result.get("unsupported"):
-        return CanaryOutcome(not_probed=f"the worker returns no vectors for {model_id}", answered=True)
+        why = f"the worker returns no vectors for {model_id}"
+        return CanaryOutcome(not_probed=why, answered=not result.get("not_sent"))
     if result.get("mock"):  # before the error: such an answer is no success, and no fault either
         return CanaryOutcome(not_probed=f"the answers of {model_id} are not confirmed as real")
     if result.get("error"):

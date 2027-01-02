@@ -70,6 +70,9 @@ MODEL_SIZE_DEFAULT = 1000
 EMBEDDING_DIM_NOMIC = 768
 EMBEDDING_DIM_DEFAULT = 512
 
+#: The task types ``/inference`` takes, as ``/health`` lists them: vectors and searches, no text (#24440).
+TASK_TYPES = ("embedding_generation", "semantic_search")
+
 # Semantic search defaults. #15642: the /search/semantic route carried this as
 # a bare `10` in its signature, which the hardcoded-value guard rejects and
 # which no operator could tune. Named here with the other defaults.

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Canonical NPU worker pool, client, queue and fallback (#12656, part of #12645).
+"""Canonical NPU worker pool and client (#12656, part of #12645); the task queue is in ``npu/task_queue.py``.
 
-These seven symbols were forked between ``autobot-backend/npu_integration.py``
+The seven shared symbols were forked between ``autobot-backend/npu_integration.py``
 and ``autobot-npu-worker/core/npu_integration.py``. Six were byte-identical;
 only ``NPUWorkerClient`` had drifted, and that drift concealed a live defect
 (#12910 — the worker awaited a sync ``get_http_client``).
@@ -24,18 +24,19 @@ module has no hard dependency on ``autobot-backend``:
 import asyncio
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 import yaml
 
 if TYPE_CHECKING:  # backend-only type, annotation-only usage
     from utils.service_client import ServiceHTTPClient
 
+import autobot_shared.npu.worker_requests as wire
+from autobot_shared.egress_allowlist import register_internal_origin_source
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.npu.worker_requests import GENERATE, embed_texts, inference_body, prompt_for
 from autobot_shared.security.failure_description import describe_failure
-from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults, TimingConstants
+from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults
 
 logger = get_logger(__name__)
 
@@ -217,7 +218,7 @@ class NPUWorkerClient:
             http_client = await self._get_http_client()
             async with await http_client.get(f"{self.npu_endpoint}/health") as response:
                 if response.status == 200:
-                    health_data = await response.json()
+                    health_data = wire.remember_task_types(self.npu_endpoint, await response.json())
                     self.available = True
                     return health_data
                 else:
@@ -250,6 +251,7 @@ class NPUWorkerClient:
         model_id: str,
         device: str = "CPU",
         architecture_family: str | None = None,
+        model_settings: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Load a model on the NPU worker.
 
@@ -259,6 +261,7 @@ class NPUWorkerClient:
             architecture_family: Architecture family for dispatch (GH#7352).
                 One of "transformer", "state_space", "linear_attention", "hybrid".
                 Defaults to "transformer" on the worker side when omitted.
+            model_settings: The model's configuration, sent as ``model_config`` (#24440).
         """
         dispatch = _load_dispatch()
         if architecture_family is not None and dispatch is not None:
@@ -282,8 +285,9 @@ class NPUWorkerClient:
             payload: Dict[str, Any] = {"model_id": model_id, "device": device}
             if architecture_family is not None:
                 payload["architecture_family"] = architecture_family
-            async with await http_client.post(f"{self.npu_endpoint}/models/load", json=payload) as response:
-                return await response.json()
+            if model_settings:
+                payload["model_config"] = model_settings
+            return await wire.post_model_load(http_client, self.npu_endpoint, payload)
         except Exception as e:
             logger.error("Failed to load model %s: %s", model_id, e)
             return {"success": False, "error": "Model loading failed"}
@@ -295,12 +299,12 @@ class NPUWorkerClient:
         max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
         temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
         top_p: float = LLMDefaults.DEFAULT_TOP_P,
-        task_type: str = GENERATE,
+        task_type: str = wire.GENERATE,
     ) -> Dict[str, Any]:
         """Run inference on NPU worker"""
         try:
             http_client = await self._get_http_client()
-            payload = inference_body(model_id, input_text, max_tokens, temperature, top_p, task_type)
+            payload = wire.inference_body(model_id, input_text, max_tokens, temperature, top_p, task_type)
 
             async with await http_client.post(f"{self.npu_endpoint}/inference", json=payload) as response:
                 result = await response.json()
@@ -326,7 +330,7 @@ class NPUWorkerClient:
         """
         try:
             # Check if NPU worker is available
-            await self.check_health()
+            health = await self.check_health()
             if not self.available:
                 return {
                     "success": False,
@@ -334,11 +338,14 @@ class NPUWorkerClient:
                     "fallback": True,
                 }
 
+            if not wire.takes_in(health, task_type):  # it said what it takes (#24440)
+                return wire.not_taken(task_type)
+
             if task_type == "embedding_batch":
-                return await embed_texts(self.run_inference, data)
+                return await wire.embed_texts(self.run_inference, data)
 
             # For now, use standard inference endpoint with task-specific prompts
-            asked = prompt_for(task_type, data)
+            asked = wire.prompt_for(task_type, data)
             if asked is None:
                 return {"success": False, "error": f"Unsupported task type: {task_type}"}
             prompt, max_tokens = asked
@@ -382,6 +389,8 @@ class NPUWorkerPool:
 
         # Load initial configuration
         self._load_workers()
+        # The operator's own workers: a model load is egress-checked (#17576) and must reach them
+        register_internal_origin_source(lambda: [config["url"] for config in self._worker_configs.values()])
 
     def _load_workers(self) -> None:
         """Load workers from configuration file."""
@@ -640,7 +649,8 @@ class NPUWorkerPool:
         Run a single task attempt on one worker, updating circuit state. Ref: #1088.
 
         Helper for execute_task.
-        Returns the result dict on success, or None if the attempt should be retried.
+        Returns the result dict on success, or None if the attempt should be retried. A ``not_sent`` result says
+        the worker was sent nothing: it is excluded, and counts as no request.
         """
         worker.active_tasks += 1
         worker.total_requests += 1
@@ -653,6 +663,10 @@ class NPUWorkerPool:
         try:
             result = await worker.client.offload_heavy_processing(task_type, data)
             worker.active_tasks -= 1
+            if result.get("not_sent"):  # no fault of the worker: it takes no such task
+                excluded_workers.add(worker.worker_id)
+                worker.total_requests -= 1
+                return result
             if result.get("success") or not result.get("error"):
                 self._record_success(worker)
                 return result
@@ -682,37 +696,35 @@ class NPUWorkerPool:
         Returns:
             Task result dict with 'success' key
         """
-        excluded_workers: Set[str] = set()
-        last_error = None
+        excluded_workers: Set[str] = {
+            name
+            for name, state in self.workers.items()
+            if not wire.worker_takes(str(getattr(state.client, "npu_endpoint", "")), task_type)
+        }
+        if self.workers and len(excluded_workers) == len(self.workers):
+            return wire.not_taken(task_type)
+        return await self._try_workers(task_type, data, excluded_workers)
 
-        for attempt in range(self.MAX_RETRY_ATTEMPTS):
+    async def _try_workers(self, task_type: str, data: Dict[str, Any], excluded_workers: Set[str]) -> Dict[str, Any]:
+        """Up to ``MAX_RETRY_ATTEMPTS`` requests; a worker that was sent nothing uses up none of them (#24465)."""
+        last_error, attempt = None, 0
+        while attempt < self.MAX_RETRY_ATTEMPTS:
             worker = await self._select_worker(excluded_workers)
 
             if worker is None:
-                logger.warning(
-                    "No available workers for task (attempt %d/%d)",
-                    attempt + 1,
-                    self.MAX_RETRY_ATTEMPTS,
-                )
+                logger.warning("No available workers for task (attempt %d/%d)", attempt + 1, self.MAX_RETRY_ATTEMPTS)
                 break
-
             result = await self._execute_on_worker(worker, task_type, data, attempt, excluded_workers)
-            if result is not None:
+            if result is None:
+                attempt += 1
+                last_error = f"Worker {worker.worker_id} failed"
+            elif not result.get("not_sent"):
                 return result
 
-            # Capture last error from updated excluded set for final message
-            last_error = f"Worker {worker.worker_id} failed"
-
-        logger.error(
-            "Task failed after %d attempts: %s",
-            self.MAX_RETRY_ATTEMPTS,
-            last_error,
-        )
-        return {
-            "success": False,
-            "error": last_error or "All workers failed",
-            "fallback": True,
-        }
+        if not attempt and self.workers and len(excluded_workers) == len(self.workers):
+            return wire.not_taken(task_type)
+        logger.error("Task failed after %d attempts: %s", self.MAX_RETRY_ATTEMPTS, last_error)
+        return {"success": False, "error": last_error or "All workers failed", "fallback": True}
 
     async def get_pool_stats(self) -> Dict[str, Any]:
         """
@@ -727,7 +739,8 @@ class NPUWorkerPool:
             - success_rate: Task success rate (0.0-1.0)
         """
         total_workers = len(self.workers)
-        healthy_workers = sum(1 for w in self.workers.values() if w.healthy and self._is_circuit_available(w))
+        healthy = [w for w in self.workers.values() if w.healthy and self._is_circuit_available(w)]
+        healthy_workers = sum(1 for w in healthy if not wire.takes_nothing(w.client.npu_endpoint))  # (#24449)
         total_tasks = sum(w.total_requests for w in self.workers.values())
         active_tasks = sum(w.active_tasks for w in self.workers.values())
         total_failures = sum(w.failures for w in self.workers.values())
@@ -802,108 +815,3 @@ class NPUWorkerPool:
             "Pool configuration reloaded: %d workers active",
             len(self.workers),
         )
-
-
-class NPUTaskQueue:
-    """Queue for managing NPU processing tasks (Issue #376 - use named constants)."""
-
-    def __init__(
-        self,
-        npu_client: NPUWorkerClient,
-        max_concurrent: int = LLMDefaults.DEFAULT_CONCURRENT_WORKERS,
-    ):
-        """Initialize task queue with NPU client and worker pool."""
-        self.npu_client = npu_client
-        self.max_concurrent = max_concurrent
-        self.queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue()
-        self.workers: List["asyncio.Task[None]"] = []
-        self.running = False
-
-    async def start_workers(self):
-        """Start background worker tasks"""
-        self.running = True
-        for i in range(self.max_concurrent):
-            worker = asyncio.create_task(self._worker(f"npu_worker_{i}"))
-            self.workers.append(worker)
-        logger.info("Started %s NPU workers", self.max_concurrent)
-
-    async def stop_workers(self):
-        """Stop background worker tasks"""
-        self.running = False
-        for worker in self.workers:
-            worker.cancel()
-        await asyncio.gather(*self.workers, return_exceptions=True)
-        self.workers = []
-        logger.info("Stopped NPU workers")
-
-    async def _worker(self, worker_id: str):
-        """Background worker that processes NPU tasks"""
-        logger.info("NPU worker %s started", worker_id)
-        while self.running:
-            try:
-                # Wait for task with timeout to allow graceful shutdown
-                task_data = await asyncio.wait_for(self.queue.get(), timeout=TimingConstants.STANDARD_DELAY)
-
-                logger.debug(f"Worker {worker_id} processing task: {task_data['task_type']}")
-
-                # Process the task
-                result = await self.npu_client.offload_heavy_processing(task_data["task_type"], task_data["data"])
-
-                # Set result in the future
-                if not task_data["future"].done():
-                    task_data["future"].set_result(result)
-
-                # Mark task as done
-                self.queue.task_done()
-
-            except asyncio.TimeoutError:
-                continue  # No task available, continue loop
-            except Exception as e:
-                logger.error("NPU worker %s error: %s", worker_id, e)
-                if "future" in locals() and not task_data["future"].done():
-                    task_data["future"].set_exception(e)
-
-    async def submit_task(self, task_type: str, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Submit a task to the NPU queue"""
-        if not self.running:
-            await self.start_workers()
-
-        future: "asyncio.Future[Dict[str, Any]]" = asyncio.Future()
-        task_data = {"task_type": task_type, "data": data, "future": future}
-
-        await self.queue.put(task_data)
-
-        try:
-            # Wait for result with timeout (Issue #376 - use named constants)
-            result = await asyncio.wait_for(future, timeout=TimingConstants.SHORT_TIMEOUT)
-            return result
-        except asyncio.TimeoutError:
-            return {"success": False, "error": "NPU task timeout", "fallback": True}
-
-
-async def process_with_npu_queue_fallback(
-    task_type: str,
-    data: Dict[str, Any],
-    fallback_func: Callable[[], Awaitable[Dict[str, Any]]],
-    queue_getter: Callable[[], Awaitable["NPUTaskQueue"]],
-) -> Dict[str, Any]:
-    """Try the NPU worker, falling back to local processing if unavailable.
-
-    ``queue_getter`` is injected because the task queue is a per-process
-    singleton owned by whichever side is calling — the backend and the worker
-    each have their own. Sharing the logic without sharing the singleton keeps
-    this module free of a back-dependency on either caller (#12656).
-    """
-    try:
-        queue = await queue_getter()
-        result = await queue.submit_task(task_type, data)
-
-        if result.get("fallback") or not result.get("success"):
-            logger.info("NPU processing failed, using fallback for %s", task_type)
-            return await fallback_func()
-
-        return result
-    except Exception as e:
-        # Issue #699: NPU is optional, fallback is expected - log at DEBUG
-        logger.debug("NPU processing unavailable for %s, using fallback: %s", task_type, e)
-        return await fallback_func()

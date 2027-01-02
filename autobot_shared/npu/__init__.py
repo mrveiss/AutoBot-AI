@@ -7,14 +7,13 @@
 from autobot_shared.npu.integration import (
     USE_AUTHENTICATED_CLIENT,
     NPUInferenceRequest,
-    NPUTaskQueue,
     NPUWorkerClient,
     NPUWorkerPool,
     WorkerState,
     get_service_url,
     load_worker_config,
-    process_with_npu_queue_fallback,
 )
+from autobot_shared.npu.task_queue import NPUTaskQueue, process_with_npu_queue_fallback
 
 __all__ = [
     "NPUInferenceRequest",
