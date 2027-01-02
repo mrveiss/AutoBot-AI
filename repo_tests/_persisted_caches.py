@@ -41,6 +41,9 @@ TRUE_CACHES: dict[str, str] = {
     "process autobot_shared/llm_provider_names.py:_KNOWN_NAMES": (
         "provider names safe to repeat in a message; registering the providers at the next start adds them again"
     ),
+    "process autobot_shared/npu/worker_requests.py:_task_types": (
+        "the task types each worker listed in its last health answer; the next health check asks the worker again"
+    ),
     "redis ?autobot-backend/tools/description_compressor.py": (
         "compressed tool descriptions under a hash of the tool spec, with a TTL; a miss compresses it again. "
         "The entry covers every unreadable key of this module, so a new one here has to be a cache too"

@@ -40,9 +40,11 @@ export interface UseProviderFallbackApiReturn {
   /**
    * Subscribe to live PROVIDER_FALLBACK events on the global channel.
    * Returns an unsubscribe function.
+   * `onResync` runs when events may be missing: read the state again (#24556).
    */
   subscribeToFallbackEvents: (
     callback: (payload: ProviderFallbackPayload) => void,
+    onResync?: () => void,
   ) => () => void
 }
 
@@ -66,6 +68,7 @@ export function useProviderFallbackApi(): UseProviderFallbackApiReturn {
 
   function subscribeToFallbackEvents(
     callback: (payload: ProviderFallbackPayload) => void,
+    onResync?: () => void,
   ): () => void {
     const handler = (event: LiveEvent): void => {
       if (event.event_type !== PROVIDER_FALLBACK) return
@@ -76,7 +79,13 @@ export function useProviderFallbackApi(): UseProviderFallbackApiReturn {
       })
       callback(payload)
     }
-    return liveEventService.subscribe('global', handler)
+    const stopEvents = liveEventService.subscribe('global', handler)
+    if (!onResync) return stopEvents
+    const stopResync = liveEventService.onResync('global', onResync)
+    return () => {
+      stopEvents()
+      stopResync()
+    }
   }
 
   return { fetchFallbackStatus, subscribeToFallbackEvents }

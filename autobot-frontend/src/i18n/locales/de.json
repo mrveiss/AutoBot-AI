@@ -2177,7 +2177,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Kein Inhalt vorhanden",
-      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden."
+      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden.",
+      "changed": "Diese Ressource wurde möglicherweise geändert, seit Sie sie geöffnet haben.",
+      "reload": "Neu laden"
     },
     "title": "Wissensdatenbank",
     "upload": {

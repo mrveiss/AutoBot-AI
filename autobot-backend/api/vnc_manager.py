@@ -51,9 +51,11 @@ from api.schemas_system import (
     WaitForTextRequest,
     WaitForTextResponse,
 )
+from api.user_ssh_hosts import HostViewer, host_viewer
 from api.vnc_blocking_probes import is_vnc_running, probe_connection_quality
 from api.vnc_host_actions import run_on_host
 from api.vnc_host_target import resolve_host_id
+from api.vnc_image_tools import _build_match_result, _decode_images_for_matching, _ocr_png_file
 from api.vnc_start_checks import VNC_SERVER_PROGRAM, WEBSOCKIFY_PROGRAM, vnc_start_refusal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.async_compat import finish_through_cancel
@@ -318,9 +320,9 @@ def _caller_username(current_user: object) -> str | None:
     return None
 
 
-async def _muted_for_host(host_id: str, current_user: object) -> bool:
+async def _muted_for_host(viewer: HostViewer, host_id: str, current_user: object) -> bool:
     """True when another human holds this host's control lock; refuses a non-/secrets host first (#22145)."""
-    resolve_host_id(host_id)
+    resolve_host_id(viewer, host_id)
     return await is_actuation_muted(host_id, _caller_username(current_user))
 
 
@@ -330,6 +332,7 @@ async def vnc_mouse_click(
     request: MouseClickRequest,
     admin_check: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Click at the given coordinates on the selected /secrets host (#22145).
@@ -343,10 +346,10 @@ async def vnc_mouse_click(
     Returns:
         {"status": "success|error|muted", "message": "..."}
     """
-    if await _muted_for_host(request.host_id, current_user):
+    if await _muted_for_host(viewer, request.host_id, current_user):
         return _muted_result()
 
-    return await run_on_host(request.host_id, "click", x=request.x, y=request.y, button=request.button)
+    return await run_on_host(viewer, request.host_id, "click", x=request.x, y=request.y, button=request.button)
 
 
 @router.post("/type", response_model=VncStatusMessageResponse)
@@ -355,6 +358,7 @@ async def vnc_keyboard_type(
     request: KeyboardTypeRequest,
     admin_check: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Type text on the selected /secrets host (#22145).
@@ -368,10 +372,10 @@ async def vnc_keyboard_type(
     Returns:
         {"status": "success|error|muted", "message": "..."}
     """
-    if await _muted_for_host(request.host_id, current_user):
+    if await _muted_for_host(viewer, request.host_id, current_user):
         return _muted_result()
 
-    return await run_on_host(request.host_id, "type", text=request.text)
+    return await run_on_host(viewer, request.host_id, "type", text=request.text)
 
 
 @router.post("/key", response_model=VncStatusMessageResponse)
@@ -380,6 +384,7 @@ async def vnc_special_key(
     request: SpecialKeyRequest,
     admin_check: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Send special key or key combination.
@@ -393,10 +398,10 @@ async def vnc_special_key(
     Returns:
         {"status": "success|error|muted", "message": "..."}
     """
-    if await _muted_for_host(request.host_id, current_user):
+    if await _muted_for_host(viewer, request.host_id, current_user):
         return _muted_result()
 
-    return await run_on_host(request.host_id, "key", key=request.key)
+    return await run_on_host(viewer, request.host_id, "key", key=request.key)
 
 
 @router.post("/scroll", response_model=VncStatusMessageResponse)
@@ -405,6 +410,7 @@ async def vnc_mouse_scroll(
     request: MouseScrollRequest,
     admin_check: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Scroll mouse wheel.
@@ -418,10 +424,10 @@ async def vnc_mouse_scroll(
     Returns:
         {"status": "success|error|muted", "message": "..."}
     """
-    if await _muted_for_host(request.host_id, current_user):
+    if await _muted_for_host(viewer, request.host_id, current_user):
         return _muted_result()
 
-    return await run_on_host(request.host_id, "scroll", direction=request.direction, amount=request.amount)
+    return await run_on_host(viewer, request.host_id, "scroll", direction=request.direction, amount=request.amount)
 
 
 @router.post("/drag", response_model=VncStatusMessageResponse)
@@ -430,6 +436,7 @@ async def vnc_mouse_drag(
     request: MouseDragRequest,
     admin_check: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Drag along a curved path on the selected /secrets host (#22145).
@@ -443,10 +450,12 @@ async def vnc_mouse_drag(
     Returns:
         {"status": "success|error|muted", "message": "..."}
     """
-    if await _muted_for_host(request.host_id, current_user):
+    if await _muted_for_host(viewer, request.host_id, current_user):
         return _muted_result()
 
-    return await run_on_host(request.host_id, "drag", x1=request.x1, y1=request.y1, x2=request.x2, y2=request.y2)
+    return await run_on_host(
+        viewer, request.host_id, "drag", x1=request.x1, y1=request.y1, x2=request.x2, y2=request.y2
+    )
 
 
 @router.get("/screenshot", response_model=VncScreenshotResponse)
@@ -454,13 +463,14 @@ async def vnc_mouse_drag(
 async def vnc_screenshot(
     host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, str]:
     """Capture the selected /secrets host's desktop over its VNC endpoint (#22145).
 
     Returns {"status": "success|error", "image_data": "base64 PNG", "message": "..."}.
     A host that is not a /secrets infrastructure host is refused with 404.
     """
-    result = await run_on_host(host_id, "screenshot")
+    result = await run_on_host(viewer, host_id, "screenshot")
     return {"image_data": "", **result}
 
 
@@ -470,11 +480,12 @@ async def vnc_clipboard_sync(
     request: ClipboardSyncRequest,
     admin_check: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """Send clipboard text to the selected /secrets host's desktop (#22145); muted like the other controls."""
-    if await _muted_for_host(request.host_id, current_user):
+    if await _muted_for_host(viewer, request.host_id, current_user):
         return _muted_result()
-    return await run_on_host(request.host_id, "clipboard", content=request.content)
+    return await run_on_host(viewer, request.host_id, "clipboard", content=request.content)
 
 
 # Connection Settings Management (Issue #74 - Area 4)
@@ -553,14 +564,14 @@ async def get_connection_quality_metrics(
 # Desktop Context Info (Issue #74 - Area 3)
 
 
-async def _host_desktop_context(host_id: str) -> Dict[str, object]:
+async def _host_desktop_context(viewer: HostViewer, host_id: str) -> Dict[str, object]:
     """Desktop context of the selected /secrets host, read over its own VNC endpoint (#22145).
 
     Only the screen size is observable over VNC; the system and process
     sections stay empty rather than describing AutoBot's own machine.
     """
-    resolve_host_id(host_id)
-    result = await run_on_host(host_id, "context")
+    resolve_host_id(viewer, host_id)
+    result = await run_on_host(viewer, host_id, "context")
     if result.get("status") != "success":
         raise HTTPException(status_code=502, detail=str(result.get("message", "")))
     return {
@@ -576,6 +587,7 @@ async def _host_desktop_context(host_id: str) -> Dict[str, object]:
 async def get_desktop_context(
     host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Get desktop context information for context panel.
@@ -589,7 +601,7 @@ async def get_desktop_context(
             "timestamp": "..."
         }
     """
-    return await _host_desktop_context(host_id)
+    return await _host_desktop_context(viewer, host_id)
 
 
 # Area 5: Automation Features - Macro Recording/Playback
@@ -683,6 +695,7 @@ async def playback_macro(
     name: str,
     host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, str]:
     """
     Play back a recorded macro.
@@ -714,15 +727,15 @@ async def playback_macro(
         # Execute action based on type
         try:
             if action.action_type == "click":
-                await vnc_mouse_click(MouseClickRequest(**{**action.params, "host_id": host_id}))
+                await vnc_mouse_click(MouseClickRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
             elif action.action_type == "type":
-                await vnc_keyboard_type(KeyboardTypeRequest(**{**action.params, "host_id": host_id}))
+                await vnc_keyboard_type(KeyboardTypeRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
             elif action.action_type == "key":
-                await vnc_special_key(SpecialKeyRequest(**{**action.params, "host_id": host_id}))
+                await vnc_special_key(SpecialKeyRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
             elif action.action_type == "scroll":
-                await vnc_mouse_scroll(MouseScrollRequest(**{**action.params, "host_id": host_id}))
+                await vnc_mouse_scroll(MouseScrollRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
             elif action.action_type == "drag":
-                await vnc_mouse_drag(MouseDragRequest(**{**action.params, "host_id": host_id}))
+                await vnc_mouse_drag(MouseDragRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
         except Exception as e:
             logger.error("Error executing macro action %d: %s", i, e)
             return {
@@ -763,36 +776,12 @@ async def delete_macro(name: str, admin_check: bool = Depends(check_admin_permis
 # Area 5: Automation Features - OCR Text Recognition
 
 
-def _ocr_png_file(tmp_path: str, image_data: bytes, region) -> str:
-    """Write, decode and OCR a PNG. Blocking — call via asyncio.to_thread."""
-    import pytesseract
-    from PIL import Image
-
-    Path(tmp_path).write_bytes(image_data)
-    # Image.open takes no `encoding` kwarg — passing one raised TypeError and
-    # made every OCR call fail (found while fixing #13208).
-    image = Image.open(tmp_path)
-    image = _crop_to_region(image, region)
-    return pytesseract.image_to_string(image)
-
-
-def _crop_to_region(image, region):
-    """Crop *image* to *region* when a complete x/y/width/height box is given."""
-    if not region or not all(k in region for k in ("x", "y", "width", "height")):
-        return image
-    box = (
-        region["x"],
-        region["y"],
-        region["x"] + region["width"],
-        region["y"] + region["height"],
-    )
-    return image.crop(box)
-
-
 @router.post("/ocr", response_model=VncOcrResponse)
 @with_error_handling(error_code_prefix="VNC_OCR")
 async def vnc_ocr_text(
-    request: VNCOCRRequest, admin_check: bool = Depends(check_admin_permission)
+    request: VNCOCRRequest,
+    admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Perform OCR text recognition on desktop screenshot.
@@ -818,7 +807,7 @@ async def vnc_ocr_text(
 
     try:
         # Capture screenshot
-        screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True)
+        screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True, viewer=viewer)
         if screenshot_result["status"] != "success":
             return {"status": "error", "text": "", "message": "Screenshot failed"}
 
@@ -842,70 +831,12 @@ async def vnc_ocr_text(
 # Area 5: Automation Features - Image Template Matching
 
 
-def _decode_images_for_matching(screen_b64: str, template_b64: str) -> tuple:
-    """Helper for vnc_find_image. Ref: #1088.
-
-    Decode base64 image data and convert to cv2 arrays.
-
-    Args:
-        screen_b64: Base64-encoded screenshot PNG
-        template_b64: Base64-encoded template PNG
-
-    Returns:
-        Tuple of (screen_img, template_img). Either value is None on decode failure.
-    """
-    import cv2
-    import numpy as np
-
-    screen_data = base64.b64decode(screen_b64)
-    template_data = base64.b64decode(template_b64)
-
-    screen_array = np.frombuffer(screen_data, dtype=np.uint8)
-    template_array = np.frombuffer(template_data, dtype=np.uint8)
-
-    decoded = (cv2.imdecode(arr, cv2.IMREAD_COLOR) for arr in (screen_array, template_array))
-    # opencv 5.1 returns an empty array, not None, for a failed decode (#22721)
-    return tuple(None if img is None or img.size == 0 else img for img in decoded)
-
-
-def _build_match_result(max_val: float, max_loc: tuple, template_img, threshold: float) -> Dict[str, object]:
-    """Helper for vnc_find_image. Ref: #1088.
-
-    Build found/not-found response dict from template matching values.
-
-    Args:
-        max_val: Best match confidence value from minMaxLoc
-        max_loc: Top-left corner of best match location
-        template_img: cv2 image used as the template
-        threshold: Minimum confidence required to report a match
-
-    Returns:
-        Response dict with found, x, y, confidence, and message keys.
-    """
-    if max_val >= threshold:
-        template_h, template_w = template_img.shape[:2]
-        center_x = max_loc[0] + template_w // 2
-        center_y = max_loc[1] + template_h // 2
-        return {
-            "status": "success",
-            "found": True,
-            "x": center_x,
-            "y": center_y,
-            "confidence": float(max_val),
-            "message": "Template found",
-        }
-    return {
-        "status": "success",
-        "found": False,
-        "confidence": float(max_val),
-        "message": f"Template not found (best match: {max_val:.2f} < {threshold})",
-    }
-
-
 @router.post("/find-image", response_model=VncFindImageResponse)
 @with_error_handling(error_code_prefix="VNC_FIND_IMAGE")
 async def vnc_find_image(
-    request: FindImageRequest, admin_check: bool = Depends(check_admin_permission)
+    request: FindImageRequest,
+    admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Find template image on desktop screenshot.
@@ -934,7 +865,7 @@ async def vnc_find_image(
         }
 
     try:
-        screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True)
+        screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True, viewer=viewer)
         if screenshot_result["status"] != "success":
             return {"status": "error", "found": False, "message": "Screenshot failed"}
 
@@ -960,7 +891,9 @@ async def vnc_find_image(
 @router.post("/wait-for-text", response_model=WaitForTextResponse)
 @with_error_handling(error_code_prefix="VNC_WAIT_TEXT")
 async def vnc_wait_for_text(
-    request: WaitForTextRequest, admin_check: bool = Depends(check_admin_permission)
+    request: WaitForTextRequest,
+    admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Wait for text to appear on screen using OCR.
@@ -977,7 +910,7 @@ async def vnc_wait_for_text(
 
     while (datetime.now(tz=timezone.utc) - start_time).total_seconds() < request.timeout_seconds:
         # Perform OCR
-        ocr_result = await vnc_ocr_text(VNCOCRRequest(host_id=request.host_id, region=request.region))
+        ocr_result = await vnc_ocr_text(VNCOCRRequest(host_id=request.host_id, region=request.region), viewer=viewer)
 
         if ocr_result["status"] == "success":
             recognized_text = ocr_result["text"]
@@ -1002,7 +935,9 @@ async def vnc_wait_for_text(
 @router.post("/wait-for-image", response_model=WaitForImageResponse)
 @with_error_handling(error_code_prefix="VNC_WAIT_IMAGE")
 async def vnc_wait_for_image(
-    request: WaitForImageRequest, admin_check: bool = Depends(check_admin_permission)
+    request: WaitForImageRequest,
+    admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, object]:
     """
     Wait for image template to appear on screen.
@@ -1026,7 +961,8 @@ async def vnc_wait_for_image(
     while (datetime.now(tz=timezone.utc) - start_time).total_seconds() < request.timeout_seconds:
         # Find image
         find_result = await vnc_find_image(
-            FindImageRequest(host_id=request.host_id, template_data=request.template_data, threshold=request.threshold)
+            FindImageRequest(host_id=request.host_id, template_data=request.template_data, threshold=request.threshold),
+            viewer=viewer,
         )
 
         if find_result["status"] == "success" and find_result["found"]:
@@ -1063,6 +999,7 @@ async def save_session_desktop_state(
     session_id: str,
     host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, str]:
     """
     Save current desktop state to a chat session.
@@ -1076,7 +1013,7 @@ async def save_session_desktop_state(
     """
     # Read the host first, outside the lock: a slow host must not block other sessions, and a failed
     # read must not leave a session behind that restore would report as saved.
-    context = await _host_desktop_context(host_id)
+    context = await _host_desktop_context(viewer, host_id)
 
     async with _session_lock:
         state = _session_states.setdefault(session_id, DesktopSessionState(session_id=session_id))
@@ -1210,6 +1147,7 @@ async def save_session_screenshot(
     session_id: str,
     host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
+    viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, str]:
     """
     Capture and save screenshot to a chat session.
@@ -1228,7 +1166,7 @@ async def save_session_screenshot(
     if "/" in session_id or ".." in session_id:
         raise HTTPException(status_code=400, detail="Invalid session ID")
     # Capture screenshot
-    screenshot_result = await vnc_screenshot(host_id=host_id, admin_check=True)
+    screenshot_result = await vnc_screenshot(host_id=host_id, admin_check=True, viewer=viewer)
     if screenshot_result["status"] != "success":
         return {"status": "error", "message": "Screenshot capture failed"}
 

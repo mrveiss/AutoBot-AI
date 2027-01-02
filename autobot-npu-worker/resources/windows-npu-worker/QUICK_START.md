@@ -320,23 +320,18 @@ curl http://localhost:8082/health
 
 ### Generate Embeddings
 ```powershell
-curl -X POST http://localhost:8082/embedding/generate `
+curl -X POST "http://localhost:8082/embedding/generate?model_name=nomic-embed-text" `
   -H "Content-Type: application/json" `
-  -d '{
-    "texts": ["test text 1", "test text 2"],
-    "model_name": "nomic-embed-text"
-  }'
+  -d '["test text 1", "test text 2"]'
 ```
 
 ### Semantic Search
 ```powershell
-curl -X POST http://localhost:8082/search/semantic `
+curl -X POST "http://localhost:8082/search/semantic?query_text=find%20relevant%20documents&top_k=10" `
   -H "Content-Type: application/json" `
   -d '{
-    "query_text": "find relevant documents",
     "document_embeddings": [...],
-    "document_metadata": [...],
-    "top_k": 10
+    "document_metadata": [...]
   }'
 ```
 

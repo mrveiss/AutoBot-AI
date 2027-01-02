@@ -3146,7 +3146,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No content available",
-      "readFailed": "The resource content could not be loaded."
+      "readFailed": "The resource content could not be loaded.",
+      "changed": "This resource may have changed since you opened it.",
+      "reload": "Reload"
     },
     "title": "Knowledge Base",
     "emptyState": {

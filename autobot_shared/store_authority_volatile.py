@@ -342,6 +342,56 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
         "reversals undo registrations held in this process only. Per worker.",
     ),
+    "live_event_connections": Concept(
+        name="live_event_connections",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/live_event_manager.py",),
+        rebuilt_by="Clients subscribe again when they reconnect; each part of the application registers its shutdown "
+        "work again in the next process.",
+        note="Who is connected and subscribed in this process, their send queues, and the work to end at "
+        "shutdown (#24508). Sockets and callables live and die with the process. Per worker.",
+    ),
+    "live_event_relay_publish": Concept(
+        name="live_event_relay_publish",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/events/live_relay.py",),
+        rebuilt_by="Nothing to rebuild: a client that missed events is told to read its state again.",
+        note="What the relay's scripts write (#24508): the channel sequence autobot:events:seq:*, the replay "
+        "stream autobot:events:channel:*, its lost-write marker autobot:events:channel:*:broken-from and the "
+        "per-publish token autobot:events:channel:published:*. Prefixes are the defaults of "
+        "constants/event_stream_constants.py; every key has a lifetime.",
+    ),
+    "mcp_resource_followers": Concept(
+        name="mcp_resource_followers",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_resource_channels.py",),
+        rebuilt_by="A subscriber subscribes again; the file watch rule is registered again at start.",
+        note="autobot:mcp:resource:* holds who follows a resource and autobot:mcp:resource:watch:* which "
+        "process watches its file (#24551); both have a lifetime. The module also keeps the registered "
+        "file watch rule, a callable held per worker.",
+    ),
+    "mcp_resource_subscriptions": Concept(
+        name="mcp_resource_subscriptions",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_subscription_manager.py",),
+        rebuilt_by="Subscribers subscribe again; watchers and the set of recorded URIs fill again as they do.",
+        note="This process's subscriptions, file watchers and which URIs it has recorded for the others "
+        "(#24551). Per worker.",
+    ),
+    "workflow_run_owner": Concept(
+        name="workflow_run_owner",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/workflow_automation/owner_record.py",),
+        rebuilt_by="The process that holds the workflow writes the record again while it holds it.",
+        note="autobot:workflow:owner:* is the owner's principal id, with a lifetime, so that another process "
+        "can apply the rule of the workflow's channel (#24508). Without a record only administrators are "
+        "let in.",
+    ),
     "chat_latest_message": Concept(
         name="chat_latest_message",
         system_of_record=Store.REDIS,

@@ -64,6 +64,7 @@ export function useToolApproval(): UseToolApprovalReturn {
   const submittingApproval = ref(false)
   const { subscribe } = useEventBus()
 
+  // No resync listener (#24556): the server has no list of waiting tool prompts to read again.
   // Subscribe to the global channel for APPROVAL_REQUIRED events (#4952).
   // The agent loop publishes on the global channel with EventType.APPROVAL_REQUIRED
   // which serialises to the string "APPROVAL_REQUIRED" in the live_event payload.

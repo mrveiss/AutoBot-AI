@@ -13,7 +13,7 @@ stood in for, as ``workflow_ownership_test`` does.
 import asyncio
 import logging
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -237,6 +237,7 @@ async def test_creation_saves_the_definition_through_the_same_hook(monkeypatch):
 
     monkeypatch.setattr(WorkflowAutomationManager, "__init__", lambda self: setattr(self, "active_workflows", {}))
     manager = WorkflowAutomationManager()
+    manager.messenger = manager._owner_records = MagicMock()  # the links to the other processes
     workflow_id = await manager.create_automated_workflow("n", "d", [_step("step_1")], "s-1", owner_id="u-alice")
     version = _MemoryStore.records[workflow_id][1]
     assert version.notes == "initial version"

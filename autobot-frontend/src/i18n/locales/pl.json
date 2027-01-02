@@ -1382,7 +1382,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Brak treści",
-      "readFailed": "Nie udało się wczytać zawartości zasobu."
+      "readFailed": "Nie udało się wczytać zawartości zasobu.",
+      "changed": "Ten zasób mógł się zmienić od czasu otwarcia.",
+      "reload": "Wczytaj ponownie"
     },
     "title": "Baza wiedzy",
     "upload": {
