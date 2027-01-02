@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""
-Test the new simplified terminal WebSocket
+"""Simplified terminal WebSocket and sessions API against a live backend (#23563).
+
+Every check asserts on what the backend returns. A run without the internal API key or a working terminal fails
+here; it does not skip.
 """
 
 import asyncio
+import getpass
 import json
 import time
 
+import aiohttp
 import websockets
 
 from autobot_shared import node_proxy
 from tests.test_helpers import live_backend_url
+
+PROMPT_MESSAGES = 3
+PROMPT_TIMEOUT_SECONDS = 2.0
+READ_TIMEOUT_SECONDS = 1.0
+COMMAND_SECONDS = 5
+REQUEST_TIMEOUT_SECONDS = 5
 
 
 def _internal_api_key_headers() -> dict[str, str]:
@@ -29,231 +39,81 @@ def _internal_api_key_headers() -> dict[str, str]:
     return {"X-Internal-API-Key": key} if key else {}
 
 
-async def _create_session_via_rest() -> str | None:
+async def _create_session_via_rest() -> str:
     """Create a real, owned terminal session via the REST endpoint (#14989).
 
-    Issue #14961: an unknown session_id is now rejected outright, so a
-    fabricated id (this script previously used `test_{timestamp}`) can no
-    longer be connected to -- it must come from create_terminal_session,
-    the only thing that stamps ownership for this session.
+    Issue #14961: an unknown session_id is rejected outright, so the id must come from create_terminal_session.
     """
-    import aiohttp
-
-    headers = _internal_api_key_headers()
-    try:
-        async with aiohttp.ClientSession(headers=headers) as session:
-            async with session.post(
-                live_backend_url() + "/api/terminal/sessions",
-                json={"user_id": "e2e-test", "security_level": "standard"},
-            ) as response:
-                if response.status != 200:
-                    print(f"❌ Failed to create terminal session: {response.status}")  # noqa: print
-                    return None
-                data = await response.json()
-                return data.get("session_id")
-    except Exception as e:
-        print(f"❌ Error creating terminal session: {e}")  # noqa: print
-        return None
+    async with aiohttp.ClientSession(headers=_internal_api_key_headers()) as session:
+        async with session.post(
+            live_backend_url() + "/api/terminal/sessions",
+            json={"user_id": "e2e-test", "security_level": "standard"},
+        ) as response:
+            assert response.status == 200, f"creating a terminal session answered {response.status}"
+            data = await response.json()
+    assert data.get("session_id"), f"the new terminal session carries no id: {data}"
+    return data["session_id"]
 
 
 async def _delete_session_via_rest(session_id: str) -> None:
     """Tear the session down so its PTY and threads do not outlive the test (#16828)."""
-    import aiohttp
+    async with aiohttp.ClientSession(headers=_internal_api_key_headers()) as session:
+        async with session.delete(live_backend_url() + f"/api/terminal/sessions/{session_id}") as response:
+            assert response.status == 200, f"deleting terminal session {session_id} answered {response.status}"
 
-    try:
-        async with aiohttp.ClientSession(headers=_internal_api_key_headers()) as session:
-            async with session.delete(live_backend_url() + f"/api/terminal/sessions/{session_id}") as response:
-                if response.status != 200:
-                    print(f"⚠️ Terminal session {session_id} not deleted: {response.status}")  # noqa: print
-    except Exception as e:
-        print(f"⚠️ Terminal session {session_id} teardown failed: {e}")  # noqa: print
+
+async def _drain_until_prompt(websocket) -> None:
+    """Read the connection message and the initial prompt."""
+    for _ in range(PROMPT_MESSAGES):
+        data = json.loads(await asyncio.wait_for(websocket.recv(), timeout=PROMPT_TIMEOUT_SECONDS))
+        if data.get("type") == "output" and "$" in data.get("content", ""):
+            return
+    raise AssertionError("the terminal sent no prompt")
+
+
+async def _run_command(websocket, command: str) -> str:
+    """Send one command and return the output collected until the next prompt or the deadline."""
+    await websocket.send(json.dumps({"type": "input", "text": command}))
+    collected = ""
+    deadline = time.time() + COMMAND_SECONDS
+    while time.time() < deadline:
+        try:
+            data = json.loads(await asyncio.wait_for(websocket.recv(), timeout=READ_TIMEOUT_SECONDS))
+        except asyncio.TimeoutError:
+            break
+        assert data.get("type") != "error", f"the terminal reported an error for {command!r}: {data.get('message')}"
+        if data.get("type") == "output":
+            content = data.get("content", "")
+            collected += content
+            if "$" in content and not content.strip().endswith("$"):
+                break
+    return collected
 
 
 async def test_simple_terminal():
-    """Test the simple terminal WebSocket endpoint"""
-    # This is a live e2e smoke test, not a unit test -- it needs a real
-    # backend to connect to, which CI's python-suite does not start (no
-    # AUTOBOT_TEST_BACKEND_URL is set there). Skip loudly rather than either
-    # silently passing (the pre-existing behaviour this file's other checks
-    # still have) or failing every run with no backend configured (#14920).
-    live_backend_url()  # skips unless the run opted into live services (#19479)
-
-    print("🧪 Testing Simple Terminal WebSocket")  # noqa: print
-    print("=" * 40)  # noqa: print
-
-    # #14989/#14961: the session must be created via REST -- an unknown
-    # session_id is rejected outright, so a locally-fabricated one no
-    # longer connects.
+    """Commands sent over the terminal WebSocket execute and return their own output."""
     session_id = await _create_session_via_rest()
-    # #14920: a bare `return False` here is discarded by pytest -- this
-    # function is collected as test_simple_terminal, so a failure to create
-    # the session must fail the test, not silently report green.
-    assert session_id, "Could not create a terminal session -- aborting"
-    print(f"📝 Session ID: {session_id}")  # noqa: print
-
-    uri = (
-        live_backend_url().replace("https://", "wss://").replace("http://", "ws://") + f"/api/terminal/ws/{session_id}"
-    )
-    print(f"🔗 Connecting to: {uri}")  # noqa: print
-
+    base = live_backend_url().replace("https://", "wss://").replace("http://", "ws://")
     try:
-        async with websockets.connect(uri, additional_headers=_internal_api_key_headers()) as websocket:
-            print("✅ Connected to simple terminal")  # noqa: print
-
-            # Wait for connection message and initial prompt
-            for i in range(3):
-                try:
-                    response = await asyncio.wait_for(websocket.recv(), timeout=2.0)
-                    print(f"📥 Initial message {i+1}: {response}")  # noqa: print
-
-                    data = json.loads(response)
-                    if data.get("type") == "output" and "$" in data.get("content", ""):
-                        print("✅ Got initial prompt - ready to send commands!")  # noqa: print  # noqa: print
-                        break
-
-                except asyncio.TimeoutError:
-                    break
-
-            # Test commands
-            test_commands = [
-                "whoami",
-                "pwd",
-                "echo 'Simple terminal test'",
-                "ls -la",
-                "cd /tmp && pwd",
-            ]
-
-            for cmd in test_commands:
-                print(f"\n📤 Testing: {cmd}")  # noqa: print
-
-                # Send command
-                await websocket.send(json.dumps({"type": "input", "text": cmd}))
-
-                # Collect output
-                output_received = False
-                start_time = time.time()
-
-                while time.time() - start_time < 5:
-                    try:
-                        response = await asyncio.wait_for(websocket.recv(), timeout=1.0)
-                        data = json.loads(response)
-
-                        if data.get("type") == "output":
-                            content = data.get("content", "")
-                            print(f"📥 Output: {repr(content)}")  # noqa: print
-
-                            # Check if we got the expected output
-                            if cmd == "whoami" and "kali" in content:
-                                print("✅ whoami command worked!")  # noqa: print
-                                output_received = True
-                            elif cmd == "pwd" and "/" in content:
-                                print("✅ pwd command worked!")  # noqa: print
-                                output_received = True
-                            elif "Simple terminal test" in content:
-                                print("✅ echo command worked!")  # noqa: print
-                                output_received = True
-                            elif cmd.startswith("ls") and ("total" in content or "drwx" in content):
-                                print("✅ ls command worked!")  # noqa: print
-                                output_received = True
-                            elif (
-                                cmd.startswith("cd /tmp")
-                                and "/tmp" in content  # nosec B108  # test/controlled code uses tmpdir intentionally
-                            ):
-                                print("✅ cd command worked!")  # noqa: print
-                                output_received = True
-
-                            # Check for new prompt (command finished)
-                            if "$" in content and not content.strip().endswith("$"):
-                                break
-
-                        elif data.get("type") == "error":
-                            print(f"❌ Error: {data.get('message')}")  # noqa: print
-                            break
-
-                    except asyncio.TimeoutError:
-                        break
-
-                if not output_received and cmd in [
-                    "whoami",
-                    "echo 'Simple terminal test'",
-                ]:
-                    print(f"⚠️ No clear output received for: {cmd}")  # noqa: print
-
-            print("\n🎉 Simple terminal test completed!")  # noqa: print
-            return True
-
-    except Exception as e:
-        print(f"❌ Test failed: {e}")  # noqa: print
-        return False
+        async with websockets.connect(
+            f"{base}/api/terminal/ws/{session_id}", additional_headers=_internal_api_key_headers()
+        ) as websocket:
+            await _drain_until_prompt(websocket)
+            assert getpass.getuser() in await _run_command(websocket, "whoami")
+            assert "/" in await _run_command(websocket, "pwd")
+            assert "Simple terminal test" in await _run_command(websocket, "echo 'Simple terminal test'")
+            listing = await _run_command(websocket, "ls -la")
+            assert "total" in listing or "drwx" in listing
+            assert "/tmp" in await _run_command(websocket, "cd /tmp && pwd")  # nosec B108
     finally:
         await _delete_session_via_rest(session_id)
 
 
 async def test_sessions_api():
-    """Test the simple sessions API"""
-    print("\n🧪 Testing Simple Sessions API")  # noqa: print
-    print("=" * 40)  # noqa: print
-
-    import aiohttp
-
-    try:
-        timeout = aiohttp.ClientTimeout(total=5)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(live_backend_url() + "/api/terminal/sessions") as response:
-                if response.status == 200:
-                    sessions = await response.json()
-                    print(f"✅ Simple sessions API working: {json.dumps(sessions, indent=2)}")  # noqa: print
-                    return True
-                else:
-                    print(f"❌ Sessions API failed: {response.status}")  # noqa: print
-                    return False
-    except Exception as e:
-        print(f"❌ Sessions API error: {e}")  # noqa: print
-        return False
-
-
-async def main():
-    """Run simple terminal tests"""
-    print("🚀 Simple Terminal Testing")  # noqa: print
-    print("=" * 50)  # noqa: print
-
-    # Test the WebSocket terminal
-    terminal_success = await test_simple_terminal()
-
-    # Test the sessions API
-    api_success = await test_sessions_api()
-
-    print("\n📊 TEST RESULTS:")  # noqa: print
-    print("=" * 50)  # noqa: print
-
-    if terminal_success:
-        print("✅ SIMPLE TERMINAL: Working correctly!")  # noqa: print
-        print("   └─ Commands execute and return output")  # noqa: print
-    else:
-        print("❌ SIMPLE TERMINAL: Not working")  # noqa: print
-
-    if api_success:
-        print("✅ SESSIONS API: Working correctly!")  # noqa: print
-        print("   └─ Can list active simple sessions")  # noqa: print
-    else:
-        print("❌ SESSIONS API: Not working")  # noqa: print
-
-    if terminal_success and api_success:
-        print("\n🎉 SUCCESS: Simple terminal is a working replacement!")  # noqa: print
-        print("User can now use the simple terminal endpoint:")  # noqa: print
-        _base = live_backend_url()
-        print(  # noqa: print
-            f"  WebSocket: {_base.replace('https://', 'wss://').replace('http://', 'ws://')}/api/terminal/ws/{{session_id}}"
-        )  # noqa: print
-        print(f"  Sessions:  {_base}/api/terminal/sessions")  # noqa: print  # noqa: print
-    else:
-        print("\n💥 Some tests failed - simple terminal needs fixes")  # noqa: print
-
-
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("\n🛑 Tests interrupted")  # noqa: print
-    except Exception as e:
-        print(f"\n💥 Tests failed: {e}")  # noqa: print
+    """GET /api/terminal/sessions answers 200 with a JSON body."""
+    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
+    async with aiohttp.ClientSession(headers=_internal_api_key_headers(), timeout=timeout) as session:
+        async with session.get(live_backend_url() + "/api/terminal/sessions") as response:
+            assert response.status == 200, f"the sessions API answered {response.status}"
+            sessions = await response.json()
+    assert isinstance(sessions, (dict, list)), f"the sessions API returned {type(sessions).__name__}"
