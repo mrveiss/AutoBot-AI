@@ -13,6 +13,7 @@ This allows the backend (where agent runs) to observe and log VNC traffic,
 enabling the agent to see what users are viewing in real-time.
 """
 
+import asyncio
 import os
 import ssl
 import uuid
@@ -88,19 +89,30 @@ def _trust_in(ca_path: str, written_ns: int) -> ssl.SSLContext:
     return get_internal_tls_context(ca_path=ca_path)
 
 
-def _node_tls() -> ssl.SSLContext:
+@lru_cache(maxsize=1)
+def _trust_without_a_file() -> ssl.SSLContext:
+    """The context for a node when no CA file is there. The node's address is not passed on: the shared context
+    turns verification off for a loopback address when no CA is there."""
+    return get_internal_tls_context()
+
+
+def _node_tls_from_files() -> ssl.SSLContext:
     """How a node's certificate is checked: nodes have theirs from the fleet's own CA, in no system trust store.
 
-    An update can place or replace that CA while this process runs, so a context is kept only for the file it was
-    made from, and never one made without a file (#22144). The node's address is not passed on: the shared context
-    turns verification off for a loopback address when no CA is there.
+    An update can place or replace that CA while this process runs, so the files are looked at on every call and
+    a file's context is kept only for the file as it was read (#22144). The context without a file is built once.
     """
     for ca_path in filter(None, (config.misc.tls_ca_path, fleet_ca_path())):
         try:
             return _trust_in(ca_path, os.stat(ca_path).st_mtime_ns)
         except OSError:  # no such file, or not one this process may look at
             continue
-    return get_internal_tls_context()
+    return _trust_without_a_file()
+
+
+async def _node_tls() -> ssl.SSLContext:
+    """The context for a connection to the node; the files are read off the event loop."""
+    return await asyncio.to_thread(_node_tls_from_files)
 
 
 async def _proxy_password(vnc_type: str, vm: DesktopVm | None = None) -> bytes:
@@ -318,7 +330,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
     try:
         http_client = get_http_client()
         async with await http_client.get(
-            f"{endpoint}{VNC_CLIENT_PATH}", ssl=_node_tls(), guard_egress=EGRESS_POLICY
+            f"{endpoint}{VNC_CLIENT_PATH}", ssl=await _node_tls(), guard_egress=EGRESS_POLICY
         ) as response:
             if response.status == 200:
                 content = await response.read()
@@ -370,7 +382,7 @@ async def probe_vnc_status(vnc_type: str) -> Metadata:
         async with await http_client.get(
             f"{endpoint}{VNC_CLIENT_PATH}",
             timeout=aiohttp.ClientTimeout(total=VNC_STATUS_PROBE_TIMEOUT_S),
-            ssl=_node_tls(),
+            ssl=await _node_tls(),
             guard_egress=EGRESS_POLICY,
         ) as response:
             accessible = response.status == 200
@@ -412,7 +424,9 @@ async def proxy_vnc_assets(vnc_type: str, path: str, current_user: dict = Depend
 
     try:
         http_client = get_http_client()
-        async with await http_client.get(f"{endpoint}/{path}", ssl=_node_tls(), guard_egress=EGRESS_POLICY) as response:
+        async with await http_client.get(
+            f"{endpoint}/{path}", ssl=await _node_tls(), guard_egress=EGRESS_POLICY
+        ) as response:
             if response.status == 200:
                 content = await response.read()
 
@@ -506,7 +520,7 @@ async def websocket_proxy(websocket: WebSocket, vnc_type: str):
         # in-flight request for its full (potentially hours-long) lifetime, so a
         # concurrent pool resize defers recreation instead of closing it mid-stream.
         async with http_client.tracked_session() as session:
-            async with session.ws_connect(ws_url, ssl=_node_tls()) as vnc_ws:
+            async with session.ws_connect(ws_url, ssl=await _node_tls()) as vnc_ws:
                 await _authenticate_then_relay(websocket, vnc_ws, vnc_type, vm)
 
     except aiohttp.ClientError as e:

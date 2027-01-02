@@ -4215,7 +4215,8 @@
         "systemStatusTitle": "Takeover System Status",
         "noStatus": "Status unavailable",
         "yes": "Yes",
-        "no": "No"
+        "no": "No",
+        "unknown": "Unknown"
       },
       "agentsTool": {
         "active": "Active",

@@ -23,6 +23,10 @@ export interface VncHost {
 export interface VncClient extends EventTarget {
   scaleViewport: boolean
   disconnect(): void
+  sendCtrlAltDel(): void
+  /** Without `down`, a press and a release. */
+  sendKey(keysym: number, code: string | null, down?: boolean): void
+  clipboardPasteFrom(text: string): void
 }
 
 export type VncClientClass = new (target: Element, channel: WebSocket, options?: { shared?: boolean }) => VncClient

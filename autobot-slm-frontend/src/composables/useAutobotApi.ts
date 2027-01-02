@@ -236,7 +236,7 @@ export interface AuditLogEntry {
 
 export interface AdvancedControlCapabilities {
   vnc_available?: boolean
-  novnc_available?: boolean
+  novnc_available?: boolean | null
   max_sessions?: number
   supported_resolutions?: string[]
   supported_depths?: number[]

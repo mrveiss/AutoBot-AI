@@ -11,15 +11,16 @@ import { BaseAlert, createLogger } from '@autobot/ui'
  * GH#4985: Migrated to shared plugin components.
  */
 
-import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
+import { ref, shallowRef, computed, onBeforeUnmount, onMounted } from 'vue'
 import { VncScreen, VncViewer, VncToolbar } from '@autobot/vnc'
-import type { VncHost, VncScreenClosed } from '@autobot/vnc'
+import type { VncHost, VncScreenClosed, VncToolbarControls } from '@autobot/vnc'
 import { useI18n } from 'vue-i18n'
-import { getSlmApiBase } from '@/config/ssot-config'
 import { VNC_CONNECT_TIMEOUT_MS, closedTextKey, loadVncClient, openVncSocket } from '@/config/vnc-client'
 import { useSlmApi } from '@/composables/useSlmApi'
 
 const logger = createLogger('NoVNCTool')
+/** The drawn desktop's element, which the toolbar makes full screen. */
+const SCREEN_ID = 'slm-vnc-screen'
 const api = useSlmApi()
 const { t } = useI18n()
 
@@ -60,10 +61,13 @@ async function fetchDynamicEndpoints(): Promise<void> {
 }
 
 let giveUp: ReturnType<typeof setTimeout> | undefined
+/** The toolbar's controls, given by the desktop when it answers. */
+const desktop = shallowRef<VncToolbarControls | null>(null)
 
 /** Ends the session; VncScreen leaves the page and closes its socket. */
 function end(message: string | null): void {
   clearTimeout(giveUp)
+  desktop.value = null
   session.value = 'closed'
   error.value = message
 }
@@ -77,8 +81,9 @@ function connect(): void {
   giveUp = setTimeout(() => end(t('tools.admin.noVNCTool.connectFailed', { name: host.name })), VNC_CONNECT_TIMEOUT_MS)
 }
 
-function onConnected(): void {
+function onConnected(controls: VncToolbarControls): void {
   clearTimeout(giveUp)
+  desktop.value = controls
   session.value = 'connected'
 }
 
@@ -158,6 +163,7 @@ onBeforeUnmount(() => clearTimeout(giveUp))
         <VncViewer :model-value="session !== 'closed'" :host="currentHost" class="h-full">
           <template #screen>
             <VncScreen
+              :id="SCREEN_ID"
               :open-socket="() => openVncSocket(currentHost?.websocketUrl ?? '')" :load-client="loadVncClient"
               @connected="onConnected" @closed="onClosed"
             />
@@ -186,8 +192,8 @@ onBeforeUnmount(() => clearTimeout(giveUp))
       </div>
     </div>
 
-    <div class="mt-4">
-      <VncToolbar :connected="isConnected" :api-base-url="getSlmApiBase()" @error="onToolbarError" />
+    <div v-if="desktop" class="mt-4">
+      <VncToolbar :connected="isConnected" :controls="desktop" :frame-id="SCREEN_ID" @error="onToolbarError" />
     </div>
   </div>
 </template>

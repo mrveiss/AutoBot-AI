@@ -14,12 +14,14 @@ Pool sizes are coordinated via SSOT config (#2860).
 
 import asyncio
 import logging
+import socket
+import ssl
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
 from fastapi import HTTPException, status
 from sqlalchemy import MetaData
-from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
+from sqlalchemy.exc import DataError, IntegrityError, InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -37,7 +39,18 @@ from user_management.config import get_autobot_db_config, get_slm_db_config
 
 logger = get_logger(__name__)
 
-_DATABASE_NOT_USABLE = (OperationalError, InterfaceError, ProgrammingError, PoolTimeoutError, OSError)
+# The connection or the server's operation failed: not a request's fault, and not a fault of our code.
+_DATABASE_NOT_USABLE = (
+    OperationalError,
+    InterfaceError,
+    PoolTimeoutError,
+    ConnectionError,
+    TimeoutError,
+    socket.gaierror,
+    ssl.SSLError,
+)
+# State classes: connection (08), login (28), no such database (3D), resources (53), operator (57); 42501 is no right.
+_NOT_USABLE_STATES = ("08", "28", "3D", "42501", "53", "57")
 _AUTOBOT_USERS_NOT_USABLE = "AutoBot's user database refused the SLM or did not answer. The SLM's log names the cause."
 
 # Engine + session maker per database, each behind its own lazy double-checked
@@ -50,8 +63,23 @@ def _database_not_usable(exc: Exception) -> bool:
     """Whether the database cannot serve any request: closed, out of reach, or refusing the login or its rights.
 
     A failed connect raises the driver's own error, known by its ``sqlstate``; SQLAlchemy wraps the later ones.
+    A connect to several addresses that all fail raises a plain ``OSError``.
     """
-    return isinstance(exc, _DATABASE_NOT_USABLE) or isinstance(getattr(exc, "sqlstate", None), str)
+    if isinstance(exc, _DATABASE_NOT_USABLE) or type(exc) is OSError:
+        return True
+    state = getattr(getattr(exc, "orig", exc), "sqlstate", None)
+    return isinstance(state, str) and state.startswith(_NOT_USABLE_STATES)
+
+
+def reraise_database_fault(exc: Exception) -> None:
+    """For a route's catch-all: raise *exc* again unless it is the request's fault.
+
+    An unusable database then reaches ``get_autobot_db`` (503), and any other database error is a 500.
+    A value the database refuses (integrity, data) is the request's fault and stays with the route.
+    """
+    refused_value = isinstance(exc, (IntegrityError, DataError))
+    if _database_not_usable(exc) or (isinstance(exc, SQLAlchemyError) and not refused_value):
+        raise exc
 
 
 def _build_slm_engine() -> AsyncEngine:

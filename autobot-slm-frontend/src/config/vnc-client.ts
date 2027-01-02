@@ -14,8 +14,17 @@ import { getEnvPositiveInt } from '@autobot/ui'
 import type { VncClientClass } from '@autobot/vnc'
 import { readSlmToken } from '@/utils/authStorage'
 
-/** How long the tool waits for a desktop to appear (ms). */
-export const VNC_CONNECT_TIMEOUT_MS: number = getEnvPositiveInt(import.meta.env, 'VITE_VNC_CONNECT_TIMEOUT_MS', 8000)
+/** The relay's default wait for a node (`AUTOBOT_VNC_PROXY_CONNECT_TIMEOUT_S`), after which it says so (ms). */
+export const VNC_RELAY_CONNECT_TIMEOUT_MS = 10_000
+/** What the page waits on top of that, for the relay's answer and the desktop's handshake (ms). */
+const VNC_CONNECT_MARGIN_MS = 5_000
+
+/** How long the tool waits for a desktop to appear (ms): longer than the relay, whose answer it shows. */
+export const VNC_CONNECT_TIMEOUT_MS: number = getEnvPositiveInt(
+  import.meta.env,
+  'VITE_VNC_CONNECT_TIMEOUT_MS',
+  VNC_RELAY_CONNECT_TIMEOUT_MS + VNC_CONNECT_MARGIN_MS,
+)
 
 /** The full address of the relay path the SLM returned, on the origin this page came from. */
 export function vncSocketUrl(path: string): string {

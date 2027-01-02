@@ -26,7 +26,7 @@ from autobot_shared.user_management.revocation_outcome import (
 )
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
 from services.auth import require_permission
-from user_management.database import get_autobot_db
+from user_management.database import get_autobot_db, reraise_database_fault
 from user_management.schemas.user import (
     PasswordChange,
     UserCreate,
@@ -80,6 +80,7 @@ async def create_autobot_user(
         )
         return UserResponse.model_validate(user)
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to create AutoBot user: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
 
@@ -181,6 +182,7 @@ async def delete_autobot_user(
     except last_platform_admin.LastPlatformAdminError as exc:  # #21018: before the catch-all, which answers 404
         raise await last_platform_admin.refuse_last_platform_admin(db, exc) from exc
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to delete AutoBot user: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
 

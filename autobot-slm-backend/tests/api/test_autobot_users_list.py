@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The list of AutoBot's users: one damaged record hides no other, and a refusing database is a 503 that says so."""
+"""AutoBot's users and teams pages: a damaged record hides no other, and each failure keeps its own status."""
 
 import sys
 import uuid
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from autobot_shared.paths import project_root
@@ -86,6 +86,18 @@ async def test_a_page_of_sound_records_reports_none(monkeypatch):
     assert (len(page.users), page.unreadable) == (2, 0)
 
 
+class _DriverError(Exception):
+    """The driver's error under SQLAlchemy's, with its state code."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__("the driver's words")
+        self.sqlstate = sqlstate
+
+
+def _programming_error(sqlstate: str) -> Exception:
+    return users_db.ProgrammingError("SELECT 1", {}, _DriverError(sqlstate))
+
+
 def _answer_when_the_query_raises(monkeypatch, error: Exception):
     """One request through the real dependency, on a session whose query fails with *error*."""
 
@@ -112,12 +124,13 @@ class _RefusedLogin(Exception):
 @pytest.mark.parametrize(
     "error",
     (
-        users_db.ProgrammingError("SELECT 1", {}, Exception("permission denied for table users")),
+        _programming_error("42501"),
         users_db.OperationalError("SELECT 1", {}, Exception("the connection was closed")),
         ConnectionRefusedError("no listener"),
+        OSError("every address failed"),
         _RefusedLogin("no such login"),
     ),
-    ids=("no right", "closed", "no listener", "no login"),
+    ids=("no right", "closed", "no listener", "no address", "no login"),
 )
 def test_a_database_that_cannot_serve_is_a_503_without_its_own_words(monkeypatch, error):
     answer = _answer_when_the_query_raises(monkeypatch, error)
@@ -125,5 +138,35 @@ def test_a_database_that_cannot_serve_is_a_503_without_its_own_words(monkeypatch
     assert answer.json() == {"detail": users_db._AUTOBOT_USERS_NOT_USABLE}
 
 
-def test_a_fault_of_our_own_stays_a_500(monkeypatch):
-    assert _answer_when_the_query_raises(monkeypatch, ValueError("a bug")).status_code == 500
+@pytest.mark.parametrize(
+    "error",
+    (ValueError("a bug"), _programming_error("42703"), FileNotFoundError("a file of ours")),
+    ids=("code", "statement", "file"),
+)
+def test_a_fault_of_our_own_stays_a_500(monkeypatch, error):
+    assert _answer_when_the_query_raises(monkeypatch, error).status_code == 500
+
+
+async def _delete_when_the_service_raises(monkeypatch, error: Exception):
+    service = MagicMock(delete_user=AsyncMock(side_effect=error))
+    monkeypatch.setattr(autobot_users, "AutobotDatabaseUserService", MagicMock(return_value=service))
+    monkeypatch.setattr(autobot_users, "reraise_database_fault", users_db.reraise_database_fault)
+    await autobot_users.delete_autobot_user(uuid.uuid4(), current_user={}, db=MagicMock())
+
+
+async def test_a_catch_all_lets_a_database_error_through(monkeypatch):
+    error = users_db.OperationalError("SELECT 1", {}, Exception("the connection was closed"))
+    with pytest.raises(users_db.OperationalError):
+        await _delete_when_the_service_raises(monkeypatch, error)
+
+
+async def test_a_missing_row_stays_a_404(monkeypatch):
+    with pytest.raises(HTTPException) as refused:
+        await _delete_when_the_service_raises(monkeypatch, ValueError("no such user"))
+    assert refused.value.status_code == 404
+
+
+@pytest.mark.parametrize("refusal", ("IntegrityError", "DataError"))
+def test_a_value_the_database_refuses_stays_with_the_route(refusal):
+    error = getattr(users_db, refusal)("INSERT", {}, Exception("refused"))
+    assert users_db.reraise_database_fault(error) is None

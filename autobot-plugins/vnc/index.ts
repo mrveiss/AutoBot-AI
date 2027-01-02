@@ -10,6 +10,7 @@ import VncToolbar from './src/components/VncToolbar.vue'
 
 export { VncScreen, VncViewer, VncToolbar }
 export { useVncControls } from './src/composables/useVncControls'
+export { vncClientControls } from './src/composables/vncClientControls'
 // #12653: VncRequest/UseVncControlsOptions were added by #12931's transport
 // injection but never re-exported here, so consumers could not name the
 // injected transport's type — the package exported the seam without its shape.
@@ -20,6 +21,7 @@ export type {
   MouseScrollParams,
   VncRequest,
   UseVncControlsOptions,
+  VncToolbarControls,
 } from './src/composables/useVncControls'
 export type { VncClient, VncClientClass, VncHost, VncScreenClosed } from './src/types'
 

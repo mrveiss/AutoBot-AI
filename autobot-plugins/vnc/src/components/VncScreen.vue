@@ -18,6 +18,8 @@
  * The app passes the client (`loadClient`), so only an app that uses this component installs the library.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { vncClientControls } from '../composables/vncClientControls'
+import type { VncToolbarControls } from '../composables/useVncControls'
 import type { VncClient, VncClientClass, VncScreenClosed } from '../types'
 
 const props = defineProps<{
@@ -28,8 +30,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  /** The desktop is on the screen. */
-  connected: []
+  /** The desktop is on the screen; `controls` act on it (VncToolbar). */
+  connected: [controls: VncToolbarControls]
   /** The connection failed or ended, other than by this component going away. */
   closed: [why: VncScreenClosed]
 }>()
@@ -42,7 +44,7 @@ function connect(Client: VncClientClass): void {
   const socket = openSocketWithReason()
   client = new Client(target.value!, socket.channel, { shared: true })
   client.scaleViewport = true
-  client.addEventListener('connect', () => { if (!gone) emit('connected') })
+  client.addEventListener('connect', () => { if (!gone) emit('connected', vncClientControls(client!, target.value!)) })
   client.addEventListener('disconnect', () => { if (!gone) emit('closed', socket.why()) })
 }
 

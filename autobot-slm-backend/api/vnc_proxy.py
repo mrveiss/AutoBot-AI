@@ -21,6 +21,8 @@ browser never learns a node address or the VNC password.
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, WebSocket
 from websockets.exceptions import WebSocketException
 
@@ -101,9 +103,11 @@ async def _relay_to_node(websocket: WebSocket, target: VncProxyTarget, credentia
     """Connect to the node's websockify (egress-checked, TLS per the SLM's node policy) and relay."""
     url = websockify_url(target.base_url)
     await assert_egress_policy(url)
+    # Off the event loop: it reads the CA from disk. ws:// rejects an ssl argument.
+    tls = await asyncio.to_thread(upstream_ssl_context) if url.startswith("wss://") else None
     async with connect_no_redirect(
         url,
-        ssl=upstream_ssl_context() if url.startswith("wss://") else None,  # ws:// rejects an ssl argument
+        ssl=tls,
         open_timeout=VNC_PROXY_CONNECT_TIMEOUT_S,
         max_size=VNC_PROXY_MAX_MESSAGE_BYTES,
     ) as conn:

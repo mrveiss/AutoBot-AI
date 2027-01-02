@@ -10,7 +10,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import NoVNCTool from './NoVNCTool.vue'
 import en from '@/locales/en.json'
-import { VNC_CONNECT_TIMEOUT_MS, vncSocketUrl } from '@/config/vnc-client'
+import { VNC_CONNECT_TIMEOUT_MS, VNC_RELAY_CONNECT_TIMEOUT_MS, vncSocketUrl } from '@/config/vnc-client'
 
 const PATH = '/slm/api/ws/vnc/c1'
 const SIGN_IN = 'x'.repeat(12)
@@ -28,6 +28,9 @@ const { FakeClient } = vi.hoisted(() => {
     static made: FakeClient[] = []
     scaleViewport = false
     left = false
+    sendCtrlAltDel = vi.fn()
+    sendKey = vi.fn()
+    clipboardPasteFrom = vi.fn()
     constructor(public target: Element, public channel: unknown) {
       super()
       FakeClient.made.push(this)
@@ -150,6 +153,10 @@ describe('connecting', () => {
     expect(shown()).toBe(false)
   })
 
+  it('waits longer for a desktop than the relay waits for its node', () => {
+    expect(VNC_CONNECT_TIMEOUT_MS).toBeGreaterThan(VNC_RELAY_CONNECT_TIMEOUT_MS)
+  })
+
   it('a desktop that never answers is given up', async () => {
     await mountTool()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -166,6 +173,38 @@ describe('an open desktop', () => {
     await press(T.connect)
     client().dispatchEvent(new CustomEvent('connect'))
     await flushPromises()
+  })
+
+  it('types, sends Ctrl+Alt+Del and pastes through the client that holds the connection', async () => {
+    vi.stubGlobal('navigator', { clipboard: { readText: vi.fn().mockResolvedValue('from here') } })
+    await press('Ctrl+Alt+Del')
+    await press('📋 Paste')
+    await press('⌨ Type Text')
+    const field = document.body.querySelector('textarea, input[type="text"]') as HTMLTextAreaElement
+    field.value = 'aē\n'
+    field.dispatchEvent(new Event('input'))
+    await flushPromises()
+    const type = [...document.body.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Type')!
+    type.click()
+    await flushPromises()
+    expect(client().sendCtrlAltDel).toHaveBeenCalledTimes(1)
+    expect(client().clipboardPasteFrom).toHaveBeenCalledWith('from here')
+    expect(client().sendKey.mock.calls).toEqual([[0x61, null], [0x01000113, null], [0xff0d, null]])
+  })
+
+  it('takes its screenshot from the picture on the page', async () => {
+    const picture = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,eHl6')
+    await press('📷 Screenshot')
+    expect(document.body.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,eHl6')
+    picture.mockRestore()
+  })
+
+  it('makes the drawn desktop full screen', async () => {
+    const screen = wrapper.get('[data-testid="vnc-screen"]').element as HTMLElement
+    screen.requestFullscreen = vi.fn()
+    document.body.append(wrapper.element)
+    await press('⛶ Fullscreen')
+    expect(screen.requestFullscreen).toHaveBeenCalledTimes(1)
   })
 
   it('that ends by itself says so', async () => {
