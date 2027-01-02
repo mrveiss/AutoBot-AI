@@ -62,6 +62,13 @@ def context_outdated(previous: Dict[str, Any], current: Dict[str, Any]) -> bool:
     return bool(document_of(previous)) and group_key(previous) != group_key(current)
 
 
+def content_to_embed(
+    submitted: Optional[str], stored: str, previous: Dict[str, Any], current: Dict[str, Any]
+) -> Optional[str]:
+    """The text an update has to embed: *stored* for a new text or outdated context, else ``None``."""
+    return stored if submitted is not None or context_outdated(previous, current) else None
+
+
 async def carry_update_to_vectors(
     kb: Any, fact_id: str, content: Optional[str], metadata: Dict[str, Any], update: Optional[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
