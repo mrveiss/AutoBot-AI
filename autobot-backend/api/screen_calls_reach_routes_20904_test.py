@@ -26,6 +26,7 @@ from models.approval import Approval, ApprovalStatus
 from services import chunked_upload as uploads
 from services.approval_gate_service import ApprovalGateService
 from services.audit.taxonomy import AuditAction
+from testkit.fake_async_session import FakeAsyncSession
 
 _COMPOSABLES = Path(__file__).resolve().parents[2] / "autobot-frontend" / "src" / "composables"
 
@@ -44,30 +45,9 @@ def _registered_client(router_name: str) -> TestClient:
     return TestClient(app)
 
 
-class _ApprovalQueueSession:
-    """Holds the rows the real approval service adds; no pending proposal exists yet."""
-
-    def __init__(self) -> None:
-        self.rows: list = []
-        self.commit = AsyncMock()
-        self.refresh = AsyncMock()
-
-    def add(self, row) -> None:
-        self.rows.append(row)
-
-    async def flush(self) -> None:
-        for row in self.rows:
-            row.id = row.id or uuid.uuid4()
-
-    async def execute(self, query):
-        found = MagicMock()
-        found.scalars.return_value.first.return_value = None
-        return found
-
-
 def test_the_owner_screens_proposal_lands_in_the_approval_queue() -> None:
     path = _composable_call_path("useOwnerlessChatSessionsApi.ts", r"apiClient\.post\(\s*'([^']+)'")
-    client, queue = _registered_client("admin_ownerless_chat_sessions"), _ApprovalQueueSession()
+    client, queue = _registered_client("admin_ownerless_chat_sessions"), FakeAsyncSession(assign_ids=uuid.uuid4)
     client.app.dependency_overrides[owner_route.check_admin_permission] = lambda: True
     client.app.dependency_overrides[owner_route.get_current_user] = lambda: {"id": "admin-1"}
     client.app.dependency_overrides[owner_route.get_db_session] = lambda: queue
@@ -81,11 +61,11 @@ def test_the_owner_screens_proposal_lands_in_the_approval_queue() -> None:
         reply = client.post(path, json={"session_id": "s1", "owner": "alice"})
 
     assert reply.status_code == 201, reply.text
-    [approval] = [row for row in queue.rows if isinstance(row, Approval)]
+    [approval] = [row for row in queue.added if isinstance(row, Approval)]  # no pending proposal existed
     assert approval.status == ApprovalStatus.PENDING.value
     assert approval.context["session_id"] == "s1" and approval.context["owner_id"] == "user-1"
     assert reply.json()["approval_id"] == str(approval.id)
-    queue.commit.assert_awaited()
+    assert queue.committed
 
 
 def test_the_upload_screens_free_call_writes_the_audit_record(tmp_path, monkeypatch) -> None:
