@@ -234,7 +234,7 @@ async def _note_for_embedding_switch(fact_id: str) -> None:
 
 
 async def load_fact(fact_id: str) -> Dict[str, Any] | None:
-    """The fact as recorded, or ``None``. Never consults Redis."""
+    """The fact as recorded, with the time its row was created, or ``None``. Never consults Redis."""
     factory = get_async_session_factory()
     async with factory() as session:
         row = await session.get(KnowledgeFact, fact_id)
@@ -244,6 +244,7 @@ async def load_fact(fact_id: str) -> Dict[str, Any] | None:
             "content": row.content,
             "metadata": dict(row.metadata_json or {}),
             "content_hash": row.content_hash,
+            "created_at": row.created_at,
         }
 
 

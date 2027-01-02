@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import fakeredis
@@ -23,13 +25,14 @@ from auth_middleware import check_admin_permission
 from autobot_shared.content_digest import fact_dedup_key
 from background_vectorization import PENDING_SET_KEY
 from knowledge.bulk import BulkOperationsMixin
-from knowledge.fact_delete import _ProjectionCleanupFailed, delete_facts_still_judged, delete_listed_facts
+from knowledge.fact_delete import _ProjectionCleanupFailed, delete_facts_still_judged
 from knowledge.fact_repair import repair_fact_projections, set_digest
 from knowledge.fact_stream import retention_exemption_rules
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.stats import StatsMixin
 from services import kb_wipe_action
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _ROWS = {"f1": ("first", {"owner_id": "u1"}), "f2": ("second", {"owner_id": "u1"})}
 
@@ -130,6 +133,11 @@ async def test_what_could_not_be_restored_is_reported(rows) -> None:
 def _confirm(*ids: str) -> dict:
     """The two values that confirm restoring *ids*."""
     return {"confirm_restore": len(ids), "confirm_digest": set_digest(ids)}
+
+
+def _confirmation(*ids: str) -> dict:
+    """The two values that confirm deleting *ids*."""
+    return {"confirm_count": len(ids), "confirm_digest": set_digest(ids)}
 
 
 def _lease_redis(monkeypatch) -> fakeredis.FakeRedis:
@@ -273,7 +281,10 @@ def deletable(rows, monkeypatch) -> dict:
 
     async def _load(fact_id):
         held = rows.get(fact_id)
-        return None if held is None else {"content": held[0], "metadata": held[1], "content_hash": None}
+        if held is None:
+            return None
+        created = datetime(2000, 1, int(fact_id[1:]), tzinfo=timezone.utc)
+        return {"content": held[0], "metadata": held[1], "content_hash": None, "created_at": created}
 
     async def _delete_as_checked(fact_id, checked, before_delete):
         await before_delete()
@@ -307,16 +318,20 @@ async def _stays_deleted(kb: _KB, rows: dict) -> None:
 async def test_a_rebuild_does_not_bring_back_what_retention_deleted(deletable) -> None:
     kb = _held({"created_at": "2000-01-01T00:00:00+00:00"})
 
-    assert await _delete_expired_facts(kb, ["f1", "f2"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (1, [])
+    assert await _delete_expired_facts(kb, ["f1", "f2"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (1, [], [])
 
     await _stays_deleted(kb, deletable)
 
 
 async def test_a_rebuild_does_not_bring_back_a_deleted_orphan(deletable, monkeypatch, tmp_path) -> None:
-    kb = _held({"file_path": str(tmp_path / "gone.md")})
+    kb = _held({"source": "autobot_documentation", "file_path": "gone.md"})
+    await asyncio.to_thread((tmp_path / "kept.md").write_text, "x", encoding="utf-8")
+    monkeypatch.setattr(knowledge_maintenance, "PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
     monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
 
-    answer = await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)
+    answer = await knowledge_maintenance.cleanup_orphaned_facts(
+        admin_check=True, req=MagicMock(), dry_run=False, **_confirmation("f1")
+    )
 
     assert answer["deleted_count"] == 1
     await _stays_deleted(kb, deletable)
@@ -380,7 +395,7 @@ async def test_a_row_newer_than_its_stale_hash_is_not_deleted(deletable, newer) 
     else:
         deletable["f1"] = ("written since", {**metadata, **_OLD})
 
-    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (0, [])
+    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (0, [], [])
 
     assert "f1" in deletable and kb.redis_client.exists("fact:f1")
 
@@ -389,7 +404,7 @@ async def test_a_delete_whose_clean_up_failed_is_named_incomplete_and_refreshes_
     kb = _held(_OLD)
     kb._drop_left_projections = AsyncMock(side_effect=_ProjectionCleanupFailed("down"))
 
-    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (0, ["f1"])
+    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (0, ["f1"], [])
     kb._schedule_bm25_refresh.assert_called()
 
 
@@ -417,29 +432,18 @@ async def test_a_row_that_appears_after_the_check_is_not_restored(rows, monkeypa
 
 
 async def test_a_rebuild_does_not_bring_back_a_removed_duplicate(deletable, monkeypatch) -> None:
-    kb = _held({"category": "c", "title": "t"})
-    later = {**_ROWS["f2"][1], "category": "c", "title": "t"}
-    kb.redis_client.hset("fact:f1", "created_at", "2020-01-01")
-    kb.redis_client.hset("fact:f2", mapping={"metadata": json.dumps(later), "created_at": "2021-01-01"})
-
-    async def _delete_row(fact_id) -> bool:
-        return deletable.pop(fact_id, None) is not None
-
-    monkeypatch.setattr("knowledge.fact_store.delete_fact", _delete_row)
+    kb = _held({})
+    deletable["f2"] = deletable["f1"]
+    kb.redis_client.hset("fact:f2", mapping={"content": "first", "metadata": json.dumps(deletable["f1"][1])})
     monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
 
-    answer = await knowledge_maintenance.deduplicate_facts(admin_check=True, req=MagicMock(), dry_run=False)
+    answer = await knowledge_maintenance.deduplicate_facts(
+        admin_check=True, req=MagicMock(), dry_run=False, **_confirmation("f2")
+    )
 
     assert (answer["deleted_count"], answer["not_deleted"]) == (1, [])
     assert (await repair_fact_projections(kb, confirm_restore=0))["awaiting_confirmation"] == 0
     assert list(deletable) == ["f1"] and not kb.redis_client.exists("fact:f2")
-
-
-async def test_dedup_names_what_it_did_not_delete(deletable) -> None:
-    kb = _held({})
-    kb.delete_fact = AsyncMock(side_effect=[{"status": "success"}, {"status": "error"}])
-
-    assert await delete_listed_facts(kb, ["f1", "f2"]) == (1, ["f2"])
 
 
 @pytest.mark.parametrize("confirm, sent", [(False, 0), (True, 1)], ids=["unconfirmed", "confirmed"])

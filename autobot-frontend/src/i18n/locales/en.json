@@ -3414,7 +3414,11 @@
       "noOrphansFound": "No orphaned documents found!",
       "initialStateMessage": "Click \"Scan for Issues\" to check for duplicate and orphaned documents in your knowledge base.",
       "confirmRemoveDuplicates": "Are you sure you want to remove {count} duplicate documents?\n\nThis will keep the oldest version of each document and remove newer copies.",
-      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist."
+      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist.",
+      "orphanScanStopped": "The orphan check stopped: the documentation folder cannot be read. Nothing was judged or removed.",
+      "setChanged": "The entries changed since the scan, so nothing was removed. Check the new list and confirm again.",
+      "notDeleted": "Entries that were not removed: {count}",
+      "incomplete": "Entries removed whose clean-up did not finish: {count}"
     },
     "changeFeed": {
       "title": "Document Changes",
@@ -3902,7 +3906,7 @@
     "projectionRepair": {
       "title": "Rebuild fact entries",
       "description": "Adds the missing lookup entries, lists and vectors of stored facts from the database and corrects the counters. Stored text and metadata are not changed, and nothing is deleted.",
-      "confirmRestore": "Redis holds nothing of {count} stored facts. Restore them?",
+      "confirmRestore": "Redis holds nothing of {count} stored facts. Entries removed earlier from only one store can be among them. Restore them?",
       "leftOut": "Stored facts left out until you confirm them: {count}",
       "start": "Rebuild",
       "alreadyRunning": "A rebuild is already running.",

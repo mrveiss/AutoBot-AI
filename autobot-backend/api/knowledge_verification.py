@@ -227,6 +227,7 @@ async def reject_fact(
                 "deleted": True,
                 "message": "Fact rejected and deleted from knowledge base",
             }
+        raise_if_fact_refused(del_result)
         msg = del_result.get("message", "Delete failed")
         raise_fact_error(msg)
 

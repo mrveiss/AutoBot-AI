@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, NamedTuple
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
@@ -31,6 +31,7 @@ from knowledge.category_quarantine import (
     unindex_deleted_fact,
 )
 from knowledge.fact_aggregate import invalidate_fact_rows
+from knowledge.fact_claim import deleting_under_claim
 from knowledge.fact_content_hash import drop_fact_mapping
 from knowledge.fact_projection import project_again_if_stored
 from knowledge.quarantine import not_quarantined
@@ -69,6 +70,29 @@ async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
     if collection is not None:
         await asyncio.to_thread(collection.delete, ids=[fact_id])
     await asyncio.to_thread(vector_store.delete, fact_id)
+
+
+def is_held_back(fact_like: Any) -> bool:
+    """In quarantine, or waiting for a person to approve its removal: no clean-up takes it."""
+    return not (not_quarantined(fact_like) and not_superseded(fact_like))
+
+
+class CleanupTally(NamedTuple):
+    """What a clean-up deleted: how many went, which went incompletely, and which did not go."""
+
+    deleted: int
+    incomplete: List[str]
+    not_deleted: List[str]
+
+    def counting(self, fact_id: str, result: Dict[str, Any], row: Dict[str, Any] | None) -> "CleanupTally":
+        """This tally with one delete's *result*; *row* is the row that was named to it, if any."""
+        if result.get("status") == "success":
+            return self._replace(deleted=self.deleted + 1)
+        if row is not None and result.get("message") == _CLEANUP_FAILED_AFTER_ROW:
+            return self._replace(incomplete=[*self.incomplete, fact_id])
+        if result.get("message") == FACT_NOT_FOUND:
+            return self
+        return self._replace(not_deleted=[*self.not_deleted, fact_id])
 
 
 def _as_the_row_holds_it(fact: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
@@ -214,6 +238,7 @@ class FactDeleteMixin:
             raise _ProjectionCleanupFailed(str(exc)) from exc
         await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
 
+    @deleting_under_claim
     async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
         """Delete a fact: vector first, then row and mappings (#620, #21261).
 
@@ -236,6 +261,7 @@ class FactDeleteMixin:
             return {"status": "error", "message": "Knowledge operation failed"}
         return await self._finish_delete(fact_id, current, _skip_bm25_refresh, had_row=had_row)
 
+    @deleting_under_claim
     async def delete_fact_if_unchanged(
         self, fact_id: str, checked: Dict[str, Any] | None, *, _skip_bm25_refresh: bool = False
     ) -> dict:
@@ -342,7 +368,7 @@ class FactDeleteMixin:
                 else:
                     result = await self.delete_fact_if_unchanged(fact_id, checked, _skip_bm25_refresh=True)
                     pruned += result.get("status") == "success"
-                    kept += result.get("status") == "changed"
+                    kept += result.get("status") == "changed" or bool(result.get("busy"))
             except Exception as exc:
                 logger.warning("Clean-up: fact %s was not deleted: %s", fact_id, exc)
         return pruned, kept
@@ -416,32 +442,36 @@ class FactDeleteMixin:
 def _judged_in_both(
     judged: Callable[[str, str], bool], fact_id: str, content: Any, raw: str, row: Dict[str, Any] | None
 ) -> bool:
-    """Whether *judged* picks the fact both as its hash and as its row hold it; other text in the row keeps it."""
-    if not judged(fact_id, raw):
-        return False
-    if row is None:
-        return True
-    if content != row["content"]:
-        return False
+    """Whether *judged* picks the fact both as its hash and as its row hold it.
+
+    Other text in the row keeps it, and so does being held in either.
+    """
     try:
         in_hash = json.loads(raw)
     except ValueError:
         in_hash = {}
-    return judged(fact_id, json.dumps({**in_hash, **(row["metadata"] or {})}))
+    in_hash = in_hash if isinstance(in_hash, dict) else {}
+    if is_held_back({"metadata": in_hash}) or not judged(fact_id, raw):
+        return False
+    if row is None:
+        return True
+    merged = {**in_hash, **(row["metadata"] or {})}
+    if content != row["content"] or is_held_back({"metadata": merged}):
+        return False
+    return judged(fact_id, json.dumps(merged))
 
 
-async def delete_facts_still_judged(
-    kb: Any, fact_ids: List[str], judged: Callable[[str, str], bool]
-) -> tuple[int, List[str]]:
-    """Delete, by the one delete, each fact that *judged* still picks: how many went, and which are incomplete.
+async def delete_facts_still_judged(kb: Any, fact_ids: List[str], judged: Callable[[str, str], bool]) -> CleanupTally:
+    """Delete, by the one delete, each fact that *judged* still picks and that is not held.
 
-    An incomplete one lost its row while a later clean-up step failed. *judged* takes the metadata and may read
-    files, so it runs off the event loop. A write stores its row before its hash, so both are judged, and the row
-    is read first: a fact replaced after that is kept.
+    An incomplete one lost its row while a later clean-up step failed; one that did not go, because it changed, is
+    busy or a store failed, is named. *judged* takes the metadata and may read files, so it runs off the event loop.
+    A write stores its row before its hash, so both are judged, and the row is read first: a fact replaced after
+    that is kept.
     """
     from knowledge import fact_store  # lazy, as in fact_projection.py
 
-    deleted, incomplete = 0, []
+    removal = CleanupTally(0, [], [])
     try:
         for fact_id in fact_ids:
             checked = await fact_store.load_fact(fact_id)
@@ -450,30 +480,13 @@ async def delete_facts_still_judged(
             if not raw or not await asyncio.to_thread(_judged_in_both, judged, fact_id, content, raw, checked):
                 continue
             result = await kb.delete_fact_if_unchanged(fact_id, checked, _skip_bm25_refresh=True)
-            deleted += result.get("status") == "success"
-            if checked is not None and result.get("message") == _CLEANUP_FAILED_AFTER_ROW:
-                incomplete.append(fact_id)
+            removal = removal.counting(fact_id, result, checked)
     finally:  # an error half way leaves the facts before it deleted
-        _after_deleting(kb, deleted + len(incomplete), len(fact_ids))
-    return deleted, incomplete
+        after_deleting(kb, removal.deleted + len(removal.incomplete), len(fact_ids))
+    return removal
 
 
-async def delete_listed_facts(kb: Any, fact_ids: List[str]) -> tuple[int, List[str]]:
-    """Delete each fact by the one delete: how many went, and the ids of those that did not, or not completely."""
-    deleted, not_deleted = 0, []
-    try:
-        for fact_id in fact_ids:
-            result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
-            if result.get("status") == "success":
-                deleted += 1
-            else:
-                not_deleted.append(fact_id)
-    finally:
-        _after_deleting(kb, deleted, len(fact_ids))
-    return deleted, not_deleted
-
-
-def _after_deleting(kb: Any, deleted: int, asked: int) -> None:
+def after_deleting(kb: Any, deleted: int, asked: int) -> None:
     """Say how many of the *asked* facts went and refresh the keyword index, once."""
     if deleted:
         logger.info("Deleted %d of %d facts", deleted, asked)

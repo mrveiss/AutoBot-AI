@@ -1215,7 +1215,9 @@ class BulkOperationsMixin:
             if isinstance(metadata_raw, bytes):
                 metadata_raw = metadata_raw.decode("utf-8", errors="replace")
 
-            if remove_empty and not content_raw.strip():
+            from knowledge.cleanup_rules import empty_row  # lazy: pulls in the delete path
+
+            if remove_empty and await empty_row(fact_id, content_raw, metadata_raw) is not False:
                 empty_ids.append(fact_id)
 
             if fix_metadata and metadata_raw.strip():
@@ -1247,7 +1249,7 @@ class BulkOperationsMixin:
         metadata JSON.  When ``dry_run=True`` only counts issues without mutating data.
 
         Args:
-            remove_empty: Delete facts whose content is blank or whitespace-only.
+            remove_empty: Delete facts whose text is blank in Redis and in the stored row.
             remove_orphaned_tags: Delete tag index keys that reference no facts.
             fix_metadata: Reset malformed (non-JSON) metadata fields to ``{}``.
             dry_run: Report counts only — do not apply any fixes.
@@ -1280,11 +1282,9 @@ class BulkOperationsMixin:
                     "fixes_applied": None,
                 }
 
-            # Apply fixes using existing mixin methods
-            removed_empty = 0
-            if empty_ids:
-                bulk_result = await self.bulk_delete(empty_ids)
-                removed_empty = bulk_result.get("deleted", 0)
+            from knowledge.cleanup_rules import delete_empty_entries
+
+            removed_empty = (await delete_empty_entries(self, empty_ids)).deleted  # each judged again
 
             fixed_metadata = 0
             for fact_id in malformed_ids:

@@ -26,9 +26,9 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_delete import delete_facts_still_judged
+from knowledge.cleanup_rules import is_kept
+from knowledge.fact_delete import CleanupTally, delete_facts_still_judged
 from knowledge.fact_repair import set_digest
-from knowledge.fact_stream import is_retention_exempt
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import parse_fact_metadata
 from knowledge_factory import get_or_create_knowledge_base
@@ -270,13 +270,14 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
 
 
 def _expiry_rule(cutoff_date):
-    """Whether retention removes a fact: created before *cutoff_date* and not exempt (#17530)."""
+    """Whether retention removes a fact: created before *cutoff_date* and not kept (#17530)."""
     from autobot_shared.time_utils import parse_utc_iso
 
     def _expired(fact_id: str, raw_metadata: str) -> bool:
-        if is_retention_exempt(raw_metadata):
+        metadata = parse_fact_metadata(fact_id, raw_metadata)
+        if is_kept(metadata):
             return False
-        created_at = parse_fact_metadata(fact_id, raw_metadata).get("created_at")
+        created_at = metadata.get("created_at")
         try:
             return bool(created_at) and parse_utc_iso(created_at) < cutoff_date
         except (ValueError, TypeError):
@@ -295,8 +296,8 @@ async def _expired_ids(kb, fact_ids: list, cutoff_date) -> list:
     return found
 
 
-async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> tuple[int, list]:
-    """Delete the expired among *fact_ids*, row and vectors included: how many, and which are incomplete. #1088."""
+async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> CleanupTally:
+    """Delete the expired among *fact_ids*, row and vectors included, and say what did not go. #1088."""
     return await delete_facts_still_judged(kb, fact_ids, _expiry_rule(cutoff_date))
 
 
@@ -321,7 +322,7 @@ async def cleanup_organization_knowledge(
         retention_days: Delete knowledge older than this many days
         confirm_count: The number of facts to delete, as the call without it answered.
         confirm_digest: The digest that call answered with the number. Nothing is deleted until both name the facts
-            as they are now. Exempt entries (``is_retention_exempt``) are never counted or deleted.
+            as they are now. Kept entries (``cleanup_rules.is_kept``) are never counted or deleted.
 
     Returns:
         Cleanup summary
@@ -353,7 +354,8 @@ async def cleanup_organization_knowledge(
         expired = await _expired_ids(kb, fact_ids, cutoff_date)
         digest = set_digest(expired)
         confirmed = (confirm_count, confirm_digest) == (len(expired), digest)
-        deleted_count, incomplete = await _delete_expired_facts(kb, expired, cutoff_date) if confirmed else (0, [])
+        removal = await _delete_expired_facts(kb, expired, cutoff_date) if confirmed else CleanupTally(0, [], [])
+        deleted_count = removal.deleted
 
         logger.info(
             "Cleaned up %d facts older than %d days for org %s",
@@ -367,7 +369,8 @@ async def cleanup_organization_knowledge(
             "organization_id": org_id,
             "retention_days": retention_days,
             "deleted_count": deleted_count,
-            "incomplete": incomplete,
+            "incomplete": removal.incomplete,
+            "not_deleted": removal.not_deleted,
             "awaiting_confirmation": 0 if confirmed else len(expired),
             "awaiting_digest": digest if expired and not confirmed else None,
             "cutoff_date": cutoff_date.isoformat(),

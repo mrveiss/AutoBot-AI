@@ -14,6 +14,7 @@ from autobot_shared.coordination.collection_lease import CollectionLeaseUnavaila
 from knowledge.fact_delete import FactDeleteMixin, delete_fact_vector
 from services import kb_collection_delete_action as action
 from services import kb_collection_delete_action_21383_test as base
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from utils.leased_chroma import LeasedChromaCollection
 
 world = base.world

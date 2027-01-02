@@ -6,12 +6,11 @@
 
 The pattern redactors know the shapes of credentials; these values are known exactly. Masked are:
 
-* a value under a setting whose name says credential, by whole words, from 4 characters (``keywords``, ``author``,
-  ``project_key`` and ``max_tokens`` are not such names);
-* any other text in ``source_config``, which is what the connector process is given, from 8 characters, when it has
-  a letter and something that is not a letter (an address, a token). Words, numbers, dates and times, and fields that
-  hold no secret (``type``, ``token_uri``, ``project_key``, ``keywords``), are left as they are,
-  so that the text stays readable: a secret of that shape under a setting not named as one is not caught here.
+* a value under a setting whose name says credential, by whole words (``keywords``, ``author``, ``project_key`` and
+  ``max_tokens`` are not such names);
+* any other text in ``source_config``, which is what the connector process is given, that has the shape of a secret
+  (an address, a token). Words, numbers, dates and times, and fields that hold no secret (``type``, ``token_uri``,
+  ``project_key``, ``keywords``), are left as they are, so that the text stays readable.
 
 Each is also masked as URL, JSON and Python escapes write it, with the user and password of an address on their own,
 and line by line when it has several lines.

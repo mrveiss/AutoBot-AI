@@ -9,6 +9,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from api.schemas_knowledge import KnowledgeOrganizationCleanupResponse
+from knowledge.schemas import CleanupOrphanedFactsResponse, DeduplicateFactsResponse
 
 
 class ProjectionRepairRequest(BaseModel):
@@ -39,6 +40,27 @@ class RetentionCleanupResponse(KnowledgeOrganizationCleanupResponse):
     """``DELETE /cleanup``: also what waits for the confirmed number, and what was deleted incompletely."""
 
     incomplete: List[str] = []
+    not_deleted: List[str] = []
     awaiting_confirmation: int = 0
     #: The digest of the waiting ids, which the confirming request repeats.
+    awaiting_digest: Optional[str] = None
+
+
+class DuplicateCleanupResponse(DeduplicateFactsResponse):
+    """``POST /deduplicate``: also what waits for the confirmed set, and what did not go."""
+
+    not_deleted: List[str] = []
+    incomplete: List[str] = []
+    awaiting_confirmation: int = 0
+    #: The digest of the waiting ids, which the confirming request repeats.
+    awaiting_digest: Optional[str] = None
+
+
+class OrphanCleanupResponse(CleanupOrphanedFactsResponse):
+    """``DELETE /orphans``: as :class:`DuplicateCleanupResponse`; ``reason`` says why a run was ``stopped``."""
+
+    reason: Optional[str] = None
+    not_deleted: List[str] = []
+    incomplete: List[str] = []
+    awaiting_confirmation: int = 0
     awaiting_digest: Optional[str] = None

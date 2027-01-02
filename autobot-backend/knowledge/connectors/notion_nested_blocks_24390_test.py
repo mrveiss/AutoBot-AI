@@ -63,7 +63,10 @@ async def test_nested_blocks_are_read_in_the_order_of_the_page() -> None:
 async def test_blocks_below_the_depth_limit_are_left_out(monkeypatch, limit, text) -> None:
     monkeypatch.setattr("knowledge.connectors.notion.NOTION_BLOCK_DEPTH", limit)
 
-    assert (await _connector(_PAGE).fetch_content("p1")).content == text
+    content = await _connector(_PAGE).fetch_content("p1")
+
+    assert content.content == text
+    assert len(content.unread) == 1 and "depth limit" in content.unread[0]
 
 
 def _synced(monkeypatch, status: int | None) -> tuple[NotionConnector, AsyncMock]:

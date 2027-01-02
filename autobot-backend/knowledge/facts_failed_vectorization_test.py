@@ -23,6 +23,7 @@ from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
 from background_vectorization import PENDING_SET_KEY
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.facts import FactsMixin
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 # Bind the loaded module via sys.modules so patch.object targets the same dict the
 # FactsMixin methods resolve module-level globals in (conftest stub-trap safe).
@@ -294,8 +295,18 @@ class _ErrorKB:
 async def test_retention_counts_a_kept_fact_as_an_error_not_a_skip():
     from tasks.knowledge_retention import _delete_expired_fact
 
-    assert await _delete_expired_fact(_ErrorKB(delete_mod._VECTOR_FAILED), "f1", 40, 30) == "error"
-    assert await _delete_expired_fact(_ErrorKB(FACT_NOT_FOUND), "f1", 40, 30) == "skipped"
+    with patch("knowledge.fact_store.load_fact", new=AsyncMock(return_value=None)):
+        assert await _delete_expired_fact(_expired_kb(delete_mod._VECTOR_FAILED), "f1", 40, 30) == "error"
+        assert await _delete_expired_fact(_expired_kb(FACT_NOT_FOUND), "f1", 40, 30) == "skipped"
+
+
+def _expired_kb(message: str) -> MagicMock:
+    """A knowledge base holding one long expired fact, whose delete answers an error with *message*."""
+    kb = MagicMock()
+    kb.redis.return_value.hmget = AsyncMock(return_value=["c", "{}"])
+    kb.redis_client.hget.return_value = "2000-01-01T00:00:00+00:00"
+    kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "error", "message": message})
+    return kb
 
 
 @pytest.mark.asyncio
