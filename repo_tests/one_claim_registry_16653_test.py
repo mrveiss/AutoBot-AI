@@ -165,6 +165,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#14815 — a watermark, not a lock: SETNX keeps the LOWEST broken event id for a channel.",
     ),
+    "autobot-backend/events/live_relay.py": (
+        2,
+        "#24508 -- two scripts that number and publish a live event: each sets a lost-event marker or a publish "
+        "token with an expiry. No holder, no renewal, nothing to release; not a work claim.",
+    ),
     "autobot-backend/llm_shared/provider_degradation.py": (
         1,
         "#15022 -- a state replay, not a lock: an outage-time needs_reauth mark is written back with `nx` "
