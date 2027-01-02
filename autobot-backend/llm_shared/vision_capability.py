@@ -2,24 +2,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Vision-capability gate for the chat continuation loop (#11538, #21770).
+"""What a model can take: whether it reads images, whether it can think (#11538, #21770).
+
+One home for the chat loop and for the provider layer, which refuses a request with an image for a model that
+cannot read one (``provider_egress.assert_images_allowed``).
 
 The model runtime's model-details endpoint (``/api/show``) reports a
-``capabilities`` list per tag. That is the authority: it is read once per tag
-and cached for ``CHAT_VISION_CAPABILITY_TTL_S``. The model-name substrings
-(``CHAT_VISION_MODEL_PATTERNS``) are only the fallback for an endpoint that
-reports no capabilities and for a failed or unreachable lookup, so a runtime
-outage never fails a turn.
+``capabilities`` list per tag. That is the only authority for an Ollama model:
+it is read once per tag and cached for ``CHAT_VISION_CAPABILITY_TTL_S``. A
+failed lookup, or an endpoint that reports no capabilities, is no answer: the
+model gets no image, the turn goes on, and the lookup is repeated after
+``CHAT_VISION_CAPABILITY_FAILURE_TTL_S``. The model-name substrings
+(``CHAT_VISION_MODEL_PATTERNS``) are for every other API, hosted or local: those do not say.
 """
 
 from __future__ import annotations
 
-import os
 import time
 
 import aiohttp
 
-from autobot_shared.env_utils import env_float, env_int
+from autobot_shared.env_utils import env_float, env_int, env_str
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
@@ -27,13 +30,15 @@ from autobot_shared.ollama_urls import PATH_OLLAMA_SHOW, ollama_api_url
 
 logger = get_logger(__name__)
 
-# Case-insensitive substrings of a model name that indicate vision support (fallback only).
+# Case-insensitive substrings of a model name that indicate vision support: the only evidence for a model
+# behind any API but Ollama's, which do not say. CHAT_VISION_MODEL_PATTERNS replaces the list.
 _DEFAULT_VISION_MODEL_PATTERNS = (
-    "llava,vision,gpt-4o,gpt-4-vision,claude-3,claude-4,gemini,qwen-vl,qwen2-vl,qwen2.5-vl,pixtral,bakllava"
+    "llava,vision,bakllava,pixtral,gpt-4o,gpt-4-turbo,gpt-4.1,gpt-5,claude,gemini,qwen-vl,qwen2-vl,qwen2.5-vl,"
+    "qwen3-vl,llama-4,llama4,mistral-small-latest,mistral-medium,nova-lite,nova-pro,nova-premier"
 )
 VISION_MODEL_NAME_PATTERNS = tuple(
     p.strip().lower()
-    for p in os.getenv("CHAT_VISION_MODEL_PATTERNS", _DEFAULT_VISION_MODEL_PATTERNS).split(",")
+    for p in env_str("CHAT_VISION_MODEL_PATTERNS", _DEFAULT_VISION_MODEL_PATTERNS).split(",")
     if p.strip()
 )
 
@@ -48,7 +53,7 @@ _cache: dict[tuple[str, str], tuple[float, frozenset[str] | None]] = {}
 
 
 def model_name_suggests_vision(model_name: str) -> bool:
-    """Name-substring heuristic: the fallback when the runtime reports no capabilities."""
+    """Name-substring heuristic, for a model whose provider has no route that reports capabilities."""
     name = (model_name or "").lower()
     return any(pattern in name for pattern in VISION_MODEL_NAME_PATTERNS)
 
@@ -98,9 +103,8 @@ async def resolve_model_capabilities(model_name: str, endpoint: str) -> frozense
 
 
 async def resolve_model_supports_vision(model_name: str, endpoint: str) -> bool:
-    """True when *model_name* can take an image: runtime capabilities first, name patterns as fallback."""
-    capabilities = await resolve_model_capabilities(model_name, endpoint)
-    return "vision" in capabilities if capabilities is not None else model_name_suggests_vision(model_name)
+    """True only when the runtime lists ``vision`` for the model; an unanswered lookup is not a yes."""
+    return "vision" in (await resolve_model_capabilities(model_name, endpoint) or frozenset())
 
 
 async def resolve_model_supports_thinking(model_name: str, endpoint: str) -> bool:
@@ -111,16 +115,3 @@ async def resolve_model_supports_thinking(model_name: str, endpoint: str) -> boo
 def reset_vision_capability_cache() -> None:
     """Drop every cached lookup (tests, model pulls)."""
     _cache.clear()
-
-
-def image_fits_budget(prompt: str, model_name: str, image_token_estimate: int) -> bool:
-    """True when the prompt plus the fixed per-image token cost fits the model's history budget.
-
-    Uses ContextWindowManager's token estimate so a screenshot never silently
-    blows the model's max-history-token budget.
-    """
-    from context_window_manager import ContextWindowManager
-
-    mgr = ContextWindowManager()
-    prompt_tokens = mgr.estimate_tokens(prompt)
-    return (prompt_tokens + image_token_estimate) <= mgr.get_max_history_tokens(model_name)

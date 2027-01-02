@@ -68,6 +68,8 @@ class OpenAICompatibleProvider(BaseProvider):
     #: genuinely enforces a supplied schema -- the base stays at the mode the
     #: dialect guarantees rather than claiming one it cannot keep.
     structured_output_mode: StructuredOutputMode = StructuredOutputMode.JSON_OBJECT
+    #: The image part of a request goes out as it is: this API takes the same format.
+    image_input = True
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)

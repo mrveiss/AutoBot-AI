@@ -26,7 +26,6 @@ from context_aware_decision import (  # noqa: E402
     DecisionType,
     context_aware_decision_system,
 )
-from modern_ai_integration import AIProvider, get_modern_ai_integration  # noqa: E402
 from multimodal_processor import (  # noqa: E402
     ModalInput,
     ModalityType,
@@ -34,6 +33,8 @@ from multimodal_processor import (  # noqa: E402
     MultimodalResult,
 )
 from multimodal_processor import processor as multimodal_processor  # noqa: E402
+from screen_ai_tasks import command_to_actions  # noqa: E402
+from services.llm_service import get_llm_service  # noqa: E402
 from tests.test_helpers import live_backend_url  # noqa: E402
 from voice_processing_system import AudioInput, get_voice_processing_system  # noqa: E402
 
@@ -317,68 +318,52 @@ async def demo_context_aware_decision_system():
     return True
 
 
-async def demo_modern_ai_integration():
-    """Test the modern AI integration system"""
-    print("\n🤖 Testing Modern AI Integration...")  # noqa: print
+async def demo_language_model():
+    """Test the language model service and a question to it"""
+    print("\n🤖 Testing Language Model Service...")  # noqa: print
     print("=" * 50)  # noqa: print
 
     # Test 1: Provider Status
     print("\n1. Testing AI Provider Status...")  # noqa: print
     try:
-        status = get_modern_ai_integration().get_provider_status()
+        status = await get_llm_service().get_all_provider_status()
         print("✅ AI providers status:")  # noqa: print
         for provider, info in status.items():
             availability = "✅" if info.get("available") else "❌"
-            capabilities_count = len(info.get("capabilities", []))
-            model_name = info.get("model_name", "N/A")
-            print(f"   {availability} {provider}: {model_name} - " f"{capabilities_count} capabilities")  # noqa: print
+            print(f"   {availability} {provider}{' (active)' if info.get('active') else ''}")  # noqa: print
     except Exception as e:
         print(f"⚠️ Provider status test failed: {e}")  # noqa: print
 
-    # Test 2: Local Model Processing (safe fallback)
-    print("\n2. Testing Local Model Processing...")  # noqa: print
-    try:
-        response = await get_modern_ai_integration().process_with_ai(
-            provider=AIProvider.LOCAL_MODEL,
-            prompt="Describe the capabilities of AutoBot Multimodal AI",
-            task_type="description_generation",
-        )
-        print(f"✅ Local model response: {response.finish_reason}")  # noqa: print
-        print(f"   Content length: {len(response.content)} characters")  # noqa: print
-        print(f"   Confidence: {response.confidence:.2f}")  # noqa: print
-    except Exception as e:
-        print(f"⚠️ Local model test failed: {e}")  # noqa: print
+    # Test 2: One question to the configured model
+    print("\n2. Testing the Configured Model...")  # noqa: print
+    print(f"   Content length: {len(await _model_answer('Describe what AutoBot can do'))} characters")  # noqa: print
 
     # Test 3: Natural Language Processing
     print("\n3. Testing Natural Language to Actions...")  # noqa: print
     try:
-        actions = await get_modern_ai_integration().natural_language_to_actions(
-            user_command=("Click the submit button and then navigate to the " "settings page"),
-            context={
-                "current_page": "form",
-                "available_elements": ["submit_button", "cancel_button"],
-            },
+        actions = await command_to_actions(
+            "Click the submit button and then navigate to the settings page",
+            {"current_page": "form", "available_elements": ["submit_button", "cancel_button"]},
         )
         print(f"✅ NL to actions: {actions.get('intent', 'unknown')}")  # noqa: print
         print(f"   Actions count: {len(actions.get('actions', []))}")  # noqa: print
-        if "actions" in actions and actions["actions"]:
-            print(f"   First action: {actions['actions'][0].get('type', 'unknown')}")  # noqa: print  # noqa: print
     except Exception as e:
         print(f"⚠️ NL to actions test failed: {e}")  # noqa: print
 
     # Test 4: Usage Statistics
     print("\n4. Testing Usage Statistics...")  # noqa: print
-    try:
-        stats = get_modern_ai_integration().get_usage_statistics()
-        print("✅ AI usage statistics:")  # noqa: print
-        print(f"   Total requests: {stats.get('total_requests', 0)}")  # noqa: print
-        print(f"   Success rate: {stats.get('success_rate', 0):.2f}")  # noqa: print
-        if stats.get("provider_usage"):
-            print(f"   Provider usage: {stats['provider_usage']}")  # noqa: print
-    except Exception as e:
-        print(f"⚠️ Usage statistics test failed: {e}")  # noqa: print
+    stats = get_llm_service().get_stats()
+    print(f"✅ Requests: {stats['total_requests']}, errors: {stats['total_errors']}")  # noqa: print
 
     return True
+
+
+async def _model_answer(question: str) -> str:
+    """The configured model's answer to one question, or an empty text with the reason printed."""
+    response = await get_llm_service().chat([{"role": "user", "content": question}])
+    if response.error:
+        print(f"⚠️ No answer from the configured model: {response.error}")  # noqa: print
+    return response.content
 
 
 async def demo_integration():
@@ -427,15 +412,13 @@ async def demo_integration():
         )
 
         # Use AI to elaborate on the decision
-        ai_response = await get_modern_ai_integration().process_with_ai(
-            provider=AIProvider.LOCAL_MODEL,
-            prompt=(f"Elaborate on this automation decision: " f"{decision.chosen_action.get('action', 'unknown')}"),
-            task_type="decision_elaboration",
+        elaboration = await _model_answer(
+            f"Elaborate on this automation decision: {decision.chosen_action.get('action', 'unknown')}"
         )
 
         print("✅ Context + AI integration:")  # noqa: print
         print(f"   Decision: {decision.chosen_action.get('action', 'unknown')}")  # noqa: print  # noqa: print
-        print(f"   AI elaboration: {len(ai_response.content)} characters")  # noqa: print  # noqa: print
+        print(f"   AI elaboration: {len(elaboration)} characters")  # noqa: print  # noqa: print
 
     except Exception as e:
         print(f"⚠️ Context + AI integration test failed: {e}")  # noqa: print
@@ -454,18 +437,14 @@ async def demo_integration():
         )
 
         print("   → Processing with AI integration...")  # noqa: print
-        ai_insight = await get_modern_ai_integration().process_with_ai(
-            provider=AIProvider.LOCAL_MODEL,
-            prompt="Provide insights on workflow optimization opportunities",
-            task_type="workflow_analysis",
-        )
+        ai_insight = await _model_answer("Provide insights on workflow optimization opportunities")
 
         print("✅ Full pipeline integration completed:")  # noqa: print
         pipeline_screen_analysis = screen_analysis.get("screen_analysis", {})
         confidence = pipeline_screen_analysis.get("confidence_score", 0)
         print(f"   Screen analysis confidence: {confidence:.2f}")  # noqa: print
         print(f"   Decision confidence: {decision.confidence:.2f}")  # noqa: print
-        print(f"   AI insight quality: {ai_insight.confidence:.2f}")  # noqa: print
+        print(f"   AI insight: {len(ai_insight)} characters")  # noqa: print
 
     except Exception as e:
         print(f"⚠️ Full pipeline integration test failed: {e}")  # noqa: print
@@ -498,8 +477,8 @@ async def main():
         decision_result = await demo_context_aware_decision_system()
         test_results.append(("Context-Aware Decision System", decision_result))
 
-        ai_result = await demo_modern_ai_integration()
-        test_results.append(("Modern AI Integration", ai_result))
+        ai_result = await demo_language_model()
+        test_results.append(("Language Model Service", ai_result))
 
         # Test integration between components
         integration_result = await demo_integration()

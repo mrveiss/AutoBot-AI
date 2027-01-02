@@ -259,7 +259,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/middleware/audit_middleware.py": 652,
     "autobot-backend/middleware/extension_hooks_test.py": 802,
     "autobot-backend/migrations/versions/20260623_062_rbac_colon_to_dot_reconcile.py": 622,
-    "autobot-backend/modern_ai_integration.py": 1134,
     "autobot-backend/monitoring/alertmanager_webhook_test.py": 782,
     "autobot-backend/multimodal_processor/multimodal_integration_test.py": 633,
     "autobot-backend/multimodal_processor/processor.py": 774,

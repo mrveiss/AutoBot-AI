@@ -196,10 +196,10 @@ REACH_ROOTS = {
     "repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py": ("autobot-frontend/src",),
     "repo_tests/provenance_accessor_17527_test.py": ("autobot-backend",),
     "repo_tests/provider_tool_schema_single_source_16815_test.py": (
-        "autobot-backend/api/llm.py",
-        "autobot-backend/chat_workflow/manager.py",
-        "autobot-backend/llm_shared",
-        "autobot-backend/modern_ai_integration.py",
+        "autobot-backend",
+        "autobot_shared",
+        "libs",
+        "plugins",
     ),
     "repo_tests/redaction_placeholder_one_home_19337_test.py": (
         "autobot-backend",

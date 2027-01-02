@@ -25,6 +25,7 @@ import time
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_text, flat_parts, image_data, is_image_part
 from autobot_shared.security.redaction import redact_provider_error
 from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, strip_bedrock_profile_prefix
 from autobot_shared.ssot_config import config
@@ -47,6 +48,23 @@ from .message_formatting import anthropic_tool_schemas
 
 logger = get_logger(__name__)
 
+_IMAGE_FAMILIES = ("anthropic.claude", "amazon.nova")
+
+
+def _nova_block(part: Any) -> Dict[str, Any]:
+    """One content part as a Nova block: an image as base64 bytes, anything else as its text."""
+    if not is_image_part(part):
+        return {"text": content_text([part])}
+    media_type, data = image_data(part)
+    return {"image": {"format": media_type.split("/")[1], "source": {"bytes": data}}}
+
+
+def _close_body_of(invocation: asyncio.Future) -> None:
+    """Close the body a streaming call returned, in a thread: closing waits for a read that is under way."""
+    if not invocation.cancelled() and invocation.exception() is None:
+        if close := getattr(invocation.result().get("body"), "close", None):
+            invocation.get_loop().run_in_executor(None, close)
+
 
 class BedrockProvider(BaseProvider):
     """
@@ -60,6 +78,13 @@ class BedrockProvider(BaseProvider):
     """
 
     provider_name = ProviderType.BEDROCK.value
+    image_input = True  # Claude and Nova bodies; the other families are sent one text prompt
+
+    async def reads_images(self, request: LLMRequest) -> bool:
+        """Only the families whose body carries an image, and only a model of them that reads one."""
+        model = self.model_sent_for(request)
+        family_id = strip_bedrock_profile_prefix(CLAUDE_BEDROCK_IDS.get(model, model))
+        return family_id.startswith(_IMAGE_FAMILIES) and await super().reads_images(request)
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
@@ -249,15 +274,14 @@ class BedrockProvider(BaseProvider):
     def _build_nova_request(self, request: LLMRequest) -> Dict[str, Any]:
         """Build request body for Amazon Nova models."""
         # Nova uses a messages-based format similar to Claude
-        chat_messages = []
+        chat_messages, system_messages = [], []
         for msg in request.messages:
-            if msg.get("role") != "system":
-                chat_messages.append({"role": msg.get("role", "user"), "content": [{"text": msg.get("content", "")}]})
-
-        system_messages = []
-        for msg in request.messages:
+            content = msg.get("content", "")
             if msg.get("role") == "system":
-                system_messages.append({"text": msg.get("content", "")})
+                system_messages.append({"text": content_text(content)})
+            else:
+                blocks = map(_nova_block, flat_parts(content)) if isinstance(content, list) else ({"text": content},)
+                chat_messages.append({"role": msg.get("role", "user"), "content": [*blocks]})
 
         body: Dict[str, Any] = {
             "messages": chat_messages,
@@ -434,6 +458,11 @@ class BedrockProvider(BaseProvider):
             ),
         )
 
+    @staticmethod
+    def _invoke(client: Any, **call: Any) -> Dict[str, Any]:
+        """The model's whole answer. The SDK blocks for the call and for the body, so this runs in a thread."""
+        return json.loads(client.invoke_model(**call)["body"].read())
+
     async def _chat_completion_impl(self, request: LLMRequest) -> LLMResponse:
         """Execute a non-streaming chat completion via Bedrock."""
         self._total_requests += 1
@@ -446,16 +475,14 @@ class BedrockProvider(BaseProvider):
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
-            # Invoke the model
-            response = client.invoke_model(
+            response_body = await asyncio.to_thread(
+                self._invoke,
+                client,
                 modelId=model_id,
                 body=json.dumps(request_body),
                 contentType="application/json",
                 accept="application/json",
             )
-
-            # Parse response
-            response_body = json.loads(response["body"].read())
             return self._parse_response(model_id, response_body, start)
 
         except Exception as exc:
@@ -492,15 +519,10 @@ class BedrockProvider(BaseProvider):
         return ""
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
-        """
-        Stream a chat completion from Bedrock, yielding text chunks.
-
-        Uses ``invoke_model_with_response_stream`` for streaming support.
-        Only Claude and Nova models support streaming on Bedrock.
-        """
+        """Yield text chunks of ``invoke_model_with_response_stream``; only Claude and Nova models stream."""
         self._total_requests += 1
         model_name = request.model_name or self._get_setting("default_model", hosted_default_model("bedrock"))
-        model_id = model_name
+        model_id, invocation = model_name, None
 
         try:
             model_id = await self._resolve_model_id(model_name)
@@ -508,35 +530,32 @@ class BedrockProvider(BaseProvider):
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
-            # Invoke with streaming
-            response = client.invoke_model_with_response_stream(
-                modelId=model_id,
-                body=json.dumps(request_body),
-                contentType="application/json",
-                accept="application/json",
+            invocation = asyncio.create_task(
+                asyncio.to_thread(
+                    client.invoke_model_with_response_stream,
+                    modelId=model_id,
+                    body=json.dumps(request_body),
+                    contentType="application/json",
+                    accept="application/json",
+                )
             )
-
-            # Stream response chunks
-            stream = response.get("body")
-            if stream:
-                for event in stream:
-                    chunk = event.get("chunk")
-                    if chunk:
-                        chunk_data = json.loads(chunk.get("bytes").decode())
-
-                        text = self._stream_chunk_text(family_id, chunk_data)
-                        if text:
-                            yield text
+            await asyncio.wait([invocation])  # leaves the call running when the reader goes: a late body is closed too
+            events = iter(invocation.result().get("body") or ())
+            while (event := await asyncio.to_thread(next, events, None)) is not None:  # each event is a blocking read
+                chunk = event.get("chunk")
+                if chunk and (text := self._stream_chunk_text(family_id, json.loads(chunk["bytes"].decode()))):
+                    yield text
 
         except Exception as exc:
             self._total_errors += 1
             safe = redact_provider_error(exc)
             logger.error("Bedrock stream_completion error for model %s: %s", model_id, safe)
-            # `from None`, not `from exc`: chaining preserves the original as
-            # __cause__, so any traceback printed downstream re-exposes the raw
-            # message this redaction exists to suppress. The redacted text keeps
-            # the error class, service and region, which is the diagnostic value.
+            # `from None`, not `from exc`: a chained __cause__ would print the raw message this redaction
+            # suppresses. The redacted text keeps the error class, service and region.
             raise RuntimeError(safe) from None
+        finally:  # also when the reader is gone, or left before the response came
+            if invocation:
+                invocation.add_done_callback(_close_body_of)
 
     async def is_available(self) -> bool:
         """Return True if Bedrock credentials are configured and the service is reachable."""
@@ -550,7 +569,7 @@ class BedrockProvider(BaseProvider):
             credentials = self._resolve_credentials()
             self._ensure_runtime_client(credentials)
             # Simple health check - list foundation models (no cost)
-            build_boto3_client("bedrock", credentials).list_foundation_models(maxResults=1)
+            await asyncio.to_thread(build_boto3_client("bedrock", credentials).list_foundation_models, maxResults=1)
             return True
         except Exception as exc:
             logger.debug("Bedrock availability check failed: %s", scrub_credentials(str(exc), credentials))

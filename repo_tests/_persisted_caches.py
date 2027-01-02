@@ -32,6 +32,9 @@ TRUE_CACHES: dict[str, str] = {
     "process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.detection_failed": (
         "the detector kinds that failed at the last detection; detection at the next start writes it again"
     ),
+    "process autobot-backend/llm_shared/vision_capability.py:_cache": (
+        "what a runtime said a model can do, with a time limit; the next image asks the runtime again"
+    ),
     "process autobot-backend/tools/tool_records.py:_cache": (
         "views derived from the tool declarations in the code; the first access after a start builds them again"
     ),

@@ -95,7 +95,6 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
     "autobot_shared/knowledge_categories.py": frozenset({"get_category_color"}),
     "autobot-backend/knowledge_sync_incremental.py": frozenset({"start_background_sync_daemon"}),
     "autobot-backend/memory/compat.py": frozenset({"cleanup_old_memories"}),
-    "autobot-backend/modern_ai_integration.py": frozenset({"AnthropicClaudeProvider", "GoogleGeminiProvider"}),
     "autobot-backend/pki/config.py": frozenset({"CertificateStatus"}),
     "autobot-backend/pki/generator.py": frozenset({"get_certificate_status"}),
     "autobot-backend/planner/planner.py": frozenset({"get_current_step"}),
