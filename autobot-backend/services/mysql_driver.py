@@ -26,3 +26,8 @@ def load_mysql_driver() -> ModuleType:
     except ImportError as exc:
         raise MysqlUnavailableError(MYSQL_UNAVAILABLE) from exc
     return aiomysql
+
+
+def failure_text(exc: BaseException, general: str) -> str:
+    """What the user is told about *exc*: that there is no driver, or *general* for everything else."""
+    return MYSQL_UNAVAILABLE if isinstance(exc, MysqlUnavailableError) else general

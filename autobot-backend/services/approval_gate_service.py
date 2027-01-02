@@ -41,7 +41,7 @@ from services.approval_lifecycle import (
 )
 from services.approval_record_fields import record_fields, stored_form
 from services.approval_source_policy import (
-    is_admin_only_source,
+    is_restricted_source,
     open_to_non_admins_clause,
     refuse_revision_without_reviser,
 )
@@ -350,11 +350,10 @@ class ApprovalGateService:
     def visibility(viewer: str | None, is_admin: bool) -> tuple:
         """WHERE clauses limiting a read to the approvals *viewer* may see (#18413).
 
-        One rule for every read route: an admin sees all; anyone else, never an admin-only source (#13421), sees
-        rows whose ``owner_user``
-        is their username plus legacy unsourced rows with no owner, unless only an admin may approve what the
-        row asks for: such a row names stored data, and a refusal stands (#24170). Company-scoped rows never reach
-        this service (their reviewers use the tenant-checked ``llc`` routes).
+        One rule for every read route: an admin sees all; anyone else, never an admin-only source (#13421), sees rows
+        whose ``owner_user`` is their username plus legacy unsourced rows with no owner, unless only an admin may
+        approve what the row asks for: such a row names stored data, and a refusal stands (#24170). Company-scoped
+        rows never reach this service (their reviewers use the tenant-checked ``llc`` routes).
         """
         if is_admin:
             return ()
@@ -368,7 +367,7 @@ class ApprovalGateService:
         approval = await self.get(approval_id)
         if approval is None or is_admin:
             return approval
-        if is_admin_only_source(approval.source):
+        if is_restricted_source(approval.source):
             return None
         owned = approval.owner_user == viewer if viewer else False
         legacy = approval.source is None and approval.owner_user is None
@@ -557,9 +556,13 @@ class ApprovalGateService:
         try:
             from events.bus import PersistStrategy, publish_event
 
-            if is_admin_only_source(approval.source):  # ``global`` reaches every client: only say a row moved
-                moved = {"approval_id": str(approval.id), "status": approval.status}
-                await publish_event("global", event_type=event_type, payload=moved, persist=PersistStrategy.BOTH)
+            if is_restricted_source(approval.source):  # ``global`` reaches every client: only say a row moved
+                await publish_event(
+                    "global",
+                    event_type=event_type,
+                    payload={"approval_id": str(approval.id), "status": approval.status},
+                    persist=PersistStrategy.BOTH,
+                )
                 return
             await publish_event(
                 "global" if approval.company_id is None else f"company:{approval.company_id}",

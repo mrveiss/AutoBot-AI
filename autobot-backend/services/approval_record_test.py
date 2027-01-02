@@ -20,6 +20,8 @@ from testkit.fake_async_session import FakeAsyncSession
 
 pytestmark = pytest.mark.asyncio
 
+_NOTIFY = ApprovalGateService._notify  # the chain fixture replaces the method with one that sends nothing
+
 
 def _fields(**over):
     base = dict(source=None, risk_tier=None, expires_at=None, payload_hash=None, resume_ref=None, context=None)
@@ -210,7 +212,7 @@ async def test_the_global_event_of_an_admin_only_row_says_only_that_it_moved(mon
     monkeypatch.setattr("events.bus.publish_event", publish)
     row = Approval(id=uuid.uuid4(), title="t", status="pending", source=source, requested_by_agent="autoresearch:s1")
 
-    await ApprovalGateService(_session())._notify("approval_pending", row)
+    await _NOTIFY(ApprovalGateService(_session()), "approval_pending", row)
 
     channel, payload = publish.await_args.args[0], publish.await_args.kwargs["payload"]
     assert channel == "global"

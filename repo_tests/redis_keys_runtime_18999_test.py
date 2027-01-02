@@ -21,12 +21,12 @@ the runtime tree, all `dict.keys()`, so it is not done; `.keys(<pattern>)` is al
 from __future__ import annotations
 
 import ast
-import os
 import tokenize
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 from repo_tests.redis_keys_baseline_18999 import BASELINE
 
 from tools.lint import _parse_cache as parse_cache
@@ -109,11 +109,8 @@ def is_runtime(rel: Path) -> bool:
 
 def _population(root: Path) -> list[str]:
     """Repo-relative runtime `.py` paths under root (empty list for an empty tree)."""
-    found: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = Path(dirpath).relative_to(root)
-        dirnames[:] = [d for d in dirnames if is_runtime_dir(rel_dir / d)]
-        found += [(rel_dir / f).as_posix() for f in filenames if f.endswith(".py")]
+    rels = (path.relative_to(root) for path in tracked_paths_under(root, "*.py"))
+    found = [rel.as_posix() for rel in rels if all(is_runtime_dir(d) for d in list(rel.parents)[:-1])]
     return sorted(p for p in found if is_runtime(Path(p)))
 
 

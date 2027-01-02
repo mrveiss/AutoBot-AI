@@ -250,7 +250,8 @@ async def test_a_failed_lookup_is_an_error_not_a_clean_miss(remove):
     result = await remove(kb)(Path("/watched/gone.txt"))
 
     assert result["status"] == "error"
-    assert "store down" in result["message"]
+    assert result["message"] == "lookup failed: RuntimeError", "the kind of failure, not the store's own words"
+    assert result["removed"] == 0
     assert kb.deleted == []
 
 

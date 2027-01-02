@@ -130,7 +130,7 @@ async def skill_record_decisions(db: AsyncSession, skill_id: str) -> Tuple[Set[u
         Approval.status.in_((ApprovalStatus.APPROVED.value, ApprovalStatus.REJECTED.value)),
     )
     rows = (await db.execute(query)).all()
-    approved = {row_id for row_id, state in rows if state == ApprovalStatus.APPROVED.value}
+    approved = {row_id for row_id, row_status in rows if row_status == ApprovalStatus.APPROVED.value}
     return approved, {row_id for row_id, _ in rows} - approved
 
 

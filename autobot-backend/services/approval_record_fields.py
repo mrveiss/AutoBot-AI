@@ -22,7 +22,7 @@ from autobot_shared.secret_redaction import MatchPolicy, redact_content, redact_
 from autobot_shared.time_utils import now_utc
 from models.approval import ApprovalSource
 from services.approval_execution import is_registered_resume_source
-from services.approval_source_policy import is_admin_only_source
+from services.approval_source_policy import is_restricted_source
 
 #: Identifiers a reader looks the row up by. The server sets them, and they are stored as they are.
 IDENTIFIER_KEYS = ("skill_id", "session_id", "experiment_id")
@@ -91,7 +91,7 @@ def record_fields(
         if risk_tier is not None or resume_ref is not None or owner_user is not None:
             raise ValueError("risk_tier, resume_ref and owner_user require a source")
         return fields
-    if not owner_user and not is_admin_only_source(source):
+    if not owner_user and not is_restricted_source(source):
         raise ValueError("a sourced approval must carry the owner_user of the session that raised it")
     fields["source"] = ApprovalSource(source).value
     if risk_tier is None:

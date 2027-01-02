@@ -24,6 +24,8 @@ export const ATTACHMENT_NOTICE_CODES = [
   'truncated_legacy',
   'over_budget',
   'over_window',
+  'screenshot',
+  'screenshot_unresolved',
 ] as const
 
 export type AttachmentNoticeCode = (typeof ATTACHMENT_NOTICE_CODES)[number]
