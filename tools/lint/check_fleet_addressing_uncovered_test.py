@@ -219,3 +219,88 @@ def test_client_source_naming_a_host_variable_is_reported(tmp_path, monkeypatch)
         "autobot-frontend/src/config/e.ts",
         "libs/autobot-ui/src/c.vue",
     ]
+
+
+def _dotted(*parts: int) -> str:
+    """An address built from its parts, so this file publishes none."""
+    return ".".join(str(part) for part in parts)
+
+
+@pytest.mark.parametrize(
+    ("parts", "refused"),
+    [
+        ((10, 1, 2, 3), True),
+        ((172, 16, 0, 9), True),
+        ((172, 31, 4, 4), True),
+        ((192, 168, 1, 20), True),
+        ((172, 32, 0, 1), False),  # just past the block
+        ((127, 0, 0, 1), False),  # loopback
+        ((192, 0, 2, 10), False),  # documentation range
+        ((10, 0, 19041, 0), False),  # a Windows version
+        ((10, 2, 0), False),  # three parts
+        ((10, 1, 2, 3, 4), False),  # five parts
+    ],
+)
+def test_only_a_private_address_is_one(parts: tuple[int, ...], refused: bool) -> None:
+    """#24628: RFC 1918, and nothing that merely looks like it."""
+    text = f'first\nhost = "{_dotted(*parts)}:9100"\n'
+    assert hook.private_address_lines(text) == ([2] if refused else [])
+
+
+@pytest.mark.parametrize("dot", [".", "\\.", "\\\\.", "%2E", "%2e"])
+def test_an_escaped_address_is_one(dot: str) -> None:
+    """#24628: after an escaped line break in dashboard text, and in the pattern of a query."""
+    address = dot.join(("10", "1", "2", "3"))
+    assert hook.private_address_lines(f'"content": "Machines:\\n{address}"\n') == [1]
+    assert hook.private_address_lines(f'"expr": "up{{instance=~\\"{address}:.*\\"}}"\n') == [1]
+
+
+@pytest.mark.parametrize(
+    "escape", ["\\f", "\\u003e", "`n", "`r", "`t", "`0", "`a", "`b", "`e", "`f", "`v", "%22", "%3D", "%3d", "%"]
+)
+def test_an_address_after_an_escape_is_one(escape: str) -> None:
+    """#24628: once, also where a percent replacement would eat the address's first number."""
+    assert hook.private_address_lines(f'$u = "a{escape}{_dotted(10, 1, 2, 3)}"\n') == [1]
+
+
+def test_two_addresses_on_a_line_are_two() -> None:
+    line = f"{_dotted(10, 1, 2, 3)} %22{_dotted(10, 1, 2, 3)} {_dotted(192, 168, 7, 7)}"
+    assert hook.private_address_lines(line) == [1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "autobot-infrastructure/shared/config/grafana/dashboards/board.json",
+        "autobot-infrastructure/shared/config/grafana/grafana.ini",
+        "autobot-npu-worker/scripts/check.ps1",
+        "autobot-backend/skills/builtin/fix/SKILL.md",
+    ],
+)
+def test_a_private_address_outside_the_fleet_range_is_refused_in_these_kinds(rel, tmp_path, monkeypatch) -> None:
+    """#24628: each refused kind, through the audit's own entry point."""
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(f"host: {_dotted(192, 168, 7, 7)}\n", encoding="utf-8")
+    monkeypatch.setattr(hook, "tracked_files", lambda base=None: [rel])
+
+    reported = [line for line in hook.private_address_problems(tmp_path) if line.startswith(f"{rel}:1:")]
+
+    assert len(reported) == 1
+
+
+def test_a_sweep_of_the_refused_kinds_that_reaches_nothing_fails(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(hook, "tracked_files", lambda base=None: [])
+
+    problems = hook.private_address_problems(tmp_path)
+
+    assert len(problems) == len(hook.PRIVATE_ADDRESS_KINDS)
+
+
+def test_the_tree_holds_no_private_address_in_the_refused_kinds() -> None:
+    assert hook.private_address_problems() == []
+
+
+def test_the_workflow_filter_starts_the_guard_for_the_refused_kinds() -> None:
+    text = (hook.repo_root() / ".github/filters/code-quality-paths.yml").read_text(encoding="utf-8")
+    for entry in ("**/*.json", "**/*.ini", "**/*.ps1", "autobot-backend/skills/builtin/**"):
+        assert f"- '{entry}'" in text

@@ -20,6 +20,7 @@ from typing import Any
 from autobot_shared.role_group_ownership import merge_declared_roles
 from config import settings
 from services.inventory_builder import _strip_undeclared_privileged_groups, groups_for_role_tokens
+from services.inventory_node_name import node_name_vars
 from services.role_removal_dir import detected_roles_if_fresh
 from services.temp_inventory import single_host_inventory
 
@@ -55,6 +56,7 @@ def _host_facts(node: Any, deploying: list[str], removal_only: bool) -> tuple[di
     if not removal_only:
         groups = _strip_undeclared_privileged_groups(SimpleNamespace(roles=declared), groups)
     hostvars = {
+        **node_name_vars(node),
         "node_roles": running,
         "node_roles_declared": running if removal_only else declared,
         "host_roles_known": removal_only and _has_reported(node),

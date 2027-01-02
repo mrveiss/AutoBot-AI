@@ -39,7 +39,7 @@ export const HTTP_STATUS_KEYS: Readonly<Record<number, string>> = { 401: 'refuse
 export function causeKey(node: Pick<NodeMemoryLifecycle, 'error' | 'http_status'>): string | null {
   if (!node.error) return null
   if (node.error === 'node_status' && node.http_status != null) return ownValue(HTTP_STATUS_KEYS, node.http_status, CAUSE_KEYS.node_status)
-  return CAUSE_KEYS[node.error]
+  return ownValue(CAUSE_KEYS, node.error, null)
 }
 
 export function useMemoryLifecycleApi() {
