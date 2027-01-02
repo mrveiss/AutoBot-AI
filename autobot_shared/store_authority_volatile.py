@@ -224,6 +224,43 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
         "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
     ),
+    "npu_worker_observations": Concept(
+        name="npu_worker_observations",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=(
+            "autobot-backend/services/npu_worker_manager.py",
+            "autobot-backend/services/npu_worker_probe_record.py",
+        ),
+        rebuilt_by="The next health check writes a worker's status and metrics again; the latency window, "
+        "the probe's run of failures and its turn lease fill again with the next probes.",
+        note="Ephemeral by design: what was last seen of a worker, each key with a TTL (#24441, #24446). "
+        "The registered workers are in the manager's YAML file, not here. Losing these shows a worker as "
+        "unchecked and forgets a run of failed probes until it is seen again.",
+    ),
+    "npu_task_assignments": Concept(
+        name="npu_task_assignments",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=(
+            "autobot-backend/services/npu_worker_manager.py",
+            "autobot-backend/services/npu_worker_failover.py",
+        ),
+        rebuilt_by="Nothing rebuilds it: the next task a worker is given is recorded again.",
+        note="Which tasks of the Redis task queue each worker holds, and their move back to that queue when "
+        "the worker is dead (#2496, #24446). It is as durable as the queue it points into, which has no "
+        "other copy: a lost Redis loses the waiting and running tasks and this record with them.",
+    ),
+    "npu_script_task_queue": Concept(
+        name="npu_script_task_queue",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-infrastructure/shared/scripts/utilities/npu_worker.py",),
+        rebuilt_by="Nothing rebuilds it: a lost task is sent again by whoever queued it.",
+        note="The pending, processing, completed and failed lists of the standalone NPU worker script "
+        "(#24370). A work queue with no other copy; a task stays in the processing list until its outcome "
+        "is published in the same step.",
+    ),
     "approval_action_registry": Concept(
         name="approval_action_registry",
         system_of_record=Store.PROCESS,

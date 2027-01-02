@@ -514,7 +514,6 @@ redis ?autobot-backend/services/knowledge/sync_queue_in_work.py
 redis ?autobot-backend/services/llm_cost_tracker.py
 redis ?autobot-backend/services/memory/redis_provider.py
 redis ?autobot-backend/services/mesh_brain/reembed_consumer.py
-redis ?autobot-backend/services/npu_worker_manager.py
 redis ?autobot-backend/services/rs256_revocation.py
 redis ?autobot-backend/services/semantic_query_cache.py
 redis ?autobot-backend/services/skill_management/skill_metrics.py
@@ -763,12 +762,6 @@ redis model_pricing:refresh_status
 redis nl_database:history:*
 redis nl_database:history:all
 redis npu:pipeline:*
-redis npu:worker:*:metrics
-redis npu:worker:*:pulse_latency:*
-redis npu:worker:*:status
-redis npu_tasks_completed
-redis npu_tasks_failed
-redis npu_tasks_processing
 redis operation:*:progress
 redis org:policy:*
 redis org:sessions:*

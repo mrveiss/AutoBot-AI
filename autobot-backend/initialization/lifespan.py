@@ -1531,8 +1531,8 @@ async def _wire_npu_task_queue() -> None:
 
         redis_client = await get_async_redis_client(database="main")
         worker_manager = await get_worker_manager(redis_client=redis_client)
-        task_queue = get_task_queue()
-        task_queue.npu_worker_manager = worker_manager
+        worker_manager.redis_client = worker_manager.redis_client or redis_client  # built while Redis was away
+        get_task_queue().npu_worker_manager = worker_manager
         logger.info("[ 98%%] NPU Task Queue: NPUWorkerManager wired — per-worker task tracking active")
     except Exception as e:
         logger.warning("NPU task queue wiring failed (per-worker tracking disabled): %s", e)

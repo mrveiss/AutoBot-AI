@@ -113,7 +113,6 @@ queue:autobot-backend/services/conflict_resolver.py:review_queue:	#10603
 queue:autobot-backend/services/llm_api_key_service.py:llm:usage:stream	#10603
 queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_completed	#10603
 queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_failed	#10603
-queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_processing	#10603
 queue:autobot-slm-backend/monitoring/business_intelligence_dashboard.py:autobot:bi_dashboard:history	#10603
 table:deployment_logs	#10603
 table:host_health	#10603
