@@ -47,6 +47,7 @@ migrations:
   # #13421: test_autoresearch_approval_rows_13421 runs the gate and its wait against the migrated schema
   - 'autobot-backend/services/approval_wait.py'
   - 'autobot-backend/services/autoresearch/**'
+  - 'autobot_shared/eventually.py'
   # #13421: test_skill_approval_rows_13421 runs the skills modules against the migrated schema
   - 'autobot-backend/skills/approval_rows.py'
   - 'autobot-backend/skills/db.py'
