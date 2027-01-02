@@ -199,6 +199,17 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "WATCH/MULTI; a local copy read first would go stale and let session end overwrite another "
         "worker's usage.",
     ),
+    "voice_realtime_call": Concept(
+        name="voice_realtime_call",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/voice_realtime_calls.py",),
+        rebuilt_by="Nothing rebuilds it: an entry lives from the call's negotiation until the server or the client "
+        "ends the call. If it is lost the server can no longer end that call.",
+        note="The realtime voice calls in progress and the time each has to end by. Operational state shared by "
+        "every worker, kept whatever the telemetry consent; it holds ids and a deadline, nothing said in the call, "
+        "and expires a day after the deadline.",
+    ),
     "task_events": Concept(
         name="task_events",
         system_of_record=Store.REDIS,

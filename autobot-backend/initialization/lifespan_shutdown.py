@@ -419,6 +419,8 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)
+    sweeper = _cancelled(lambda: [getattr(app.state, "realtime_call_sweeper_task", None)])
+    await report.run("Realtime call sweeper task cancel", sweeper)
     # #19010: stop the Telegram poller and any polled replies still being generated.
     await report.run("Telegram poller task cancel", _cancelled(lambda: _telegram_tasks(app)))
 
