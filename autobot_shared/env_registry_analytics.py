@@ -532,3 +532,14 @@ register_env_var(
         range=(1, 31104000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
+        type=int,
+        default=1_000_000,
+        description="A larger file is left out of code analyses and counted as left out (#24409).",
+        component="analytics",
+        range=(1_000, 100_000_000),
+    )
+)

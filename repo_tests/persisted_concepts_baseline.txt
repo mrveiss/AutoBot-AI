@@ -10,7 +10,6 @@ process autobot-backend/agents/browser/captcha_solve_first.py:_escalations
 process autobot-backend/agents/browser/captcha_solver.py:_answer_cache
 process autobot-backend/agents/llm_failsafe_agent.py:LLMFailsafeAgent.tier_health
 process autobot-backend/agents/llm_failsafe_agent.py:LLMFailsafeAgent.tier_stats
-process autobot-backend/agents/npu_code_search_agent.py:NPUCodeSearchAgent._npu_by_source
 process autobot-backend/agents/overseer/command_explanation_service.py:CommandExplanationService._command_cache
 process autobot-backend/agents/overseer/command_explanation_service.py:CommandExplanationService._output_cache
 process autobot-backend/agents/system_command_agent.py:SystemCommandAgent.active_sessions
@@ -31,8 +30,6 @@ process autobot-backend/api/codebase_analytics/bug_prediction_scope.py:_cache
 process autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/cross_language_patterns.py:_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/duplicates.py:_duplicate_cache
-process autobot-backend/api/codebase_analytics/endpoints/environment.py:_env_analysis_cache
-process autobot-backend/api/codebase_analytics/endpoints/environment.py:_env_analysis_full_cache
 process autobot-backend/api/codebase_analytics/endpoints/ownership.py:_ownership_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/shared.py:_auto_index_inflight
 process autobot-backend/api/codebase_analytics/index_dedup.py:_keepalives
@@ -418,8 +415,6 @@ process autobot_shared/verifier_model.py:_residency
 process autobot_shared/worker_loop.py:_ABANDONED_DISPOSERS
 process autobot_shared/worker_loop.py:_ABANDONED_THREADS
 process scripts/migrate_connector_credentials.py:_AUTH_TYPE_MAP
-redis ?autobot-backend/agents/development_speedup_agent.py
-redis ?autobot-backend/agents/npu_code_search_agent.py
 redis ?autobot-backend/api/_connector_keys.py
 redis ?autobot-backend/api/_connector_sync_result.py
 redis ?autobot-backend/api/analytics_bug_prediction.py
@@ -451,7 +446,6 @@ redis ?autobot-backend/code_analysis/src/api_consistency_analyzer.py
 redis ?autobot-backend/code_analysis/src/architectural_pattern_analyzer.py
 redis ?autobot-backend/code_analysis/src/code_analyzer.py
 redis ?autobot-backend/code_analysis/src/code_quality_dashboard.py
-redis ?autobot-backend/code_analysis/src/env_analyzer.py
 redis ?autobot-backend/code_analysis/src/frontend_analyzer.py
 redis ?autobot-backend/code_analysis/src/ownership_analyzer.py
 redis ?autobot-backend/code_analysis/src/patch_generator.py
