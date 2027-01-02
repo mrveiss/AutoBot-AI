@@ -97,7 +97,7 @@ function serviceBadgeClass(status: string): string {
   switch (status) {
     case 'healthy': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'unhealthy': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -108,7 +108,7 @@ function getErrorLevelClass(level: string): string {
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'warning': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'info': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

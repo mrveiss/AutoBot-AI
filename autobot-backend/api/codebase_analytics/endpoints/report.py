@@ -1255,7 +1255,7 @@ def _fetch_problems_from_chromadb(
     """
     # Before the `try` below, which logs and swallows: a missing source is a caller bug.
     where_filter = {"$and": [{"type": "problem"}, {"source_id": require_source_id(source_id, "report problems query")}]}
-    code_collection = get_code_collection()
+    code_collection = get_code_collection(source_id)
     problems = []
 
     if not code_collection:
@@ -1279,13 +1279,13 @@ def _fetch_problems_from_chromadb(
                         "line_number": metadata.get("line_number"),
                         "description": metadata.get("description", ""),
                         "suggestion": metadata.get("suggestion", ""),
+                        "column": metadata.get("column"),
                     }
                 )
 
         logger.info("Retrieved %s problems for report (pre-validation)", len(problems))
 
-        # Issue #2724: Validate file paths — drop findings that reference
-        # files not present in the indexed repository.
+        # #2724: drop findings that reference files not present in the indexed repository.
         # #20513: the source's own root, never AutoBot's tree as a stand-in.
         problems = dedupe_same_location_problems(filter_problems_by_file_existence(problems, source_root))  # #20493
         logger.info("Returning %s validated problems for report", len(problems))
@@ -1549,9 +1549,8 @@ async def _get_cross_language_analysis(
     try:
         detector = CrossLanguagePatternDetector(
             project_root=str(project_root),
-            use_llm=True,
-            use_cache=True,
             source_id=source_id,
+            scan_limit_s=TIMEOUT_HTTP_LONG,  # the wait below; LLM and cache are on by default
         )
 
         analysis = await asyncio.wait_for(

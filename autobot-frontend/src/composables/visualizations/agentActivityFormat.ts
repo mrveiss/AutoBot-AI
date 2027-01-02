@@ -9,7 +9,7 @@
  * from i18n; an unmeasured figure reads "not reported", never 0.
  */
 
-import { createDateFormatter, createRecencyFormatter } from '@autobot/ui'
+import { createDateFormatter, createRecencyFormatter, ownValue } from '@autobot/ui'
 import type { ActivityAgent } from '@/composables/visualizations/useAgentActivityData'
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
@@ -30,7 +30,7 @@ export function agentActivityFormat(t: Translate, locale?: () => string) {
     return agent.tasksCompleted === 0 ? t(k('notApplicable')) : `${agent.successRate}%`
   }
 
-  const getAgentIcon = (type: string): string => AGENT_ICONS[type] || '🤖'
+  const getAgentIcon = (type: string): string => ownValue(AGENT_ICONS, type, '🤖')
   const formatAgentType = (type: string): string => t(k(`types.${type}`))
 
   function uptimeText(seconds: number): string {

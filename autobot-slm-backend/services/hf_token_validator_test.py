@@ -7,11 +7,13 @@
 Mocks ``httpx.AsyncClient`` — no real network calls.
 """
 
+import importlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+import services.hf_token_validator as validator
 from services.hf_token_validator import UNREACHABLE_WARNING, probe_hf_token
 
 FAKE_HF_VALUE = "hf" + "_" + "fixturevalue123"
@@ -80,3 +82,17 @@ class TestProbeHfTokenNeverLogsValue:
         with _mock_client_raising(httpx.ConnectError("no route")):
             _, warning = await probe_hf_token(FAKE_HF_VALUE)
         assert FAKE_HF_VALUE not in (warning or "")
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(None, 10.0), ("2.5", 2.5), ("0", 10.0)])
+def test_the_probe_timeout_comes_from_the_environment(monkeypatch, configured, expected):
+    """#23168: the default when unset or out of range, the override otherwise."""
+    name = "AUTOBOT_SLM_HF_PROBE_TIMEOUT_SECONDS"
+    monkeypatch.delenv(name, raising=False)
+    if configured is not None:
+        monkeypatch.setenv(name, configured)
+    try:
+        assert importlib.reload(validator).HF_PROBE_TIMEOUT_SECONDS == expected
+    finally:
+        monkeypatch.delenv(name, raising=False)
+        importlib.reload(validator)

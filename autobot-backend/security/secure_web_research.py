@@ -16,6 +16,7 @@ from typing import Any, Dict, FrozenSet
 from agents.web_researcher import ResearchType
 from agents.web_researcher import WebResearcher as WebResearchIntegration
 from autobot_shared.logging_manager import get_logger
+from services.web_search_privacy import saved_flag
 
 from .domain_security import DomainSecurityConfig, DomainSecurityManager
 from .input_validator import WebResearchInputValidator
@@ -328,9 +329,14 @@ class SecureWebResearch:
         research_type: ResearchType | None = None,
         max_results: int | None = None,
         timeout: int | None = None,
-        require_user_confirmation: bool = True,
+        require_user_confirmation: bool | None = None,
     ) -> Dict[str, Any]:
-        """Conduct secure web research with comprehensive safety checks."""
+        """Conduct secure web research with comprehensive safety checks.
+
+        ``require_user_confirmation`` None means the saved setting (#19225).
+        """
+        if require_user_confirmation is None:
+            require_user_confirmation = saved_flag("require_user_confirmation")
         research_result = self._create_research_result(query)
 
         try:
@@ -342,7 +348,7 @@ class SecureWebResearch:
                 return early_return
 
             # Step 2: Execute Research
-            logger.info("Executing secure research for query: %s...", sanitized_query[:50])
+            logger.info("Executing secure research, query of %d characters", len(sanitized_query))
             raw_results = await self.research_integration.conduct_research(
                 query=sanitized_query,
                 research_type=research_type,
@@ -365,7 +371,7 @@ class SecureWebResearch:
             return research_result
 
         except Exception as e:
-            logger.error("Error during secure research: %s", e)
+            logger.error("Error during secure research: %s", type(e).__name__)
             return self._create_error_result(query, e)
 
     async def validate_research_query(self, query: str) -> Dict[str, Any]:
@@ -494,7 +500,7 @@ async def conduct_secure_research(
     research_type: ResearchType | None = None,
     max_results: int | None = None,
     timeout: int | None = None,
-    require_user_confirmation: bool = True,
+    require_user_confirmation: bool | None = None,
 ) -> Dict[str, Any]:
     """Standalone function for secure research"""
     async with SecureWebResearch() as secure_research:

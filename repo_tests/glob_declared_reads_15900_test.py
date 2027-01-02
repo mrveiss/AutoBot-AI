@@ -37,17 +37,24 @@ The population is **discovered** — every quoted repo-relative string containin
 from __future__ import annotations
 
 import ast
+import collections
 import re
 from pathlib import Path
+from typing import Iterator, cast
 
 import pytest
-import yaml
 
 #: The record this guard enforces. It lives in its own module because this file
 #: reached the 600-line ceiling (#5060); the split is along data/assertions
 #: rather than at an arbitrary line, and appends now land in a small data file
 #: instead of colliding inside a long test.
-from repo_tests._glob_declared_uncovered import GLOB_DECLARED_UNCOVERED, GLOB_RUN_BY_A_DEDICATED_WORKFLOW
+from repo_tests._glob_built_patterns import built_patterns
+from repo_tests._glob_declared_uncovered import (
+    EXPLICIT_GLOB_DECLARATIONS,
+    GLOB_DECLARED_UNCOVERED,
+    GLOB_RUN_BY_A_DEDICATED_WORKFLOW,
+)
+from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
 from repo_tests._glob_temp_roots import temp_dir_glob_patterns
 
 from tools.lint import _parse_cache as parse_cache
@@ -65,10 +72,15 @@ from tools.lint import _parse_cache as parse_cache
 #: guard caught that on the first run rather than letting the record quietly
 #: become unfalsifiable.
 _SELF_AND_ITS_RECORD = frozenset(
-    {Path(__file__).name, "_glob_declared_uncovered.py", "glob_declared_detector_15900_test.py"}
+    {
+        Path(__file__).name,
+        "_glob_declared_uncovered.py",
+        "glob_declared_detector_15900_test.py",
+        "glob_declared_dedicated_workflow_19353_test.py",
+    }
 )
 from repo_tests._paths import repo_root
-from repo_tests.python_filter_covers_its_guards_test import _filter_patterns, _is_covered
+from repo_tests.python_filter_covers_its_guards_test import _filter_patterns
 
 from tools.lint._scan_helpers import tracked_paths
 
@@ -119,8 +131,10 @@ def _is_path_like(candidate: str) -> bool:
             return False
         if any(part in {".", ".."} for part in candidate.split("/")):
             return False
-        return (REPO_ROOT / head).is_dir()
-    return bool(_SUFFIX_GLOB.match(candidate) or _NAMED_GLOB.match(candidate))
+        return (REPO_ROOT / head).is_dir() or bool(prefix_glob_files(candidate))
+    if _SUFFIX_GLOB.match(candidate) or _NAMED_GLOB.match(candidate):
+        return True
+    return bool(prefix_glob_files(candidate))  # `requirements*.txt` (#22763)
 
 
 #: The characters a pathspec is made of, and at most one path component's length (#18800). Prose
@@ -146,7 +160,7 @@ _MIN_GUARDS_PARSED = 180
 
 
 def glob_declarations_in(source: str) -> set[str]:
-    """Repo-relative glob declarations mentioned in *source*."""
+    """Repo-relative glob declarations mentioned in *source*, literal or built (#19353)."""
     # Parsed, not grepped (#15998 review). A regex over raw source counts a glob
     # mentioned INSIDE a string literal — `source = 'for p in ROOT.rglob("*.sh")'`
     # is test data, not a read of the tree — and counts one mentioned in prose.
@@ -169,22 +183,34 @@ def glob_declarations_in(source: str) -> set[str]:
             continue
         if _is_path_like(value):
             found.add(value)
+    for node, values in built_patterns(cast(ast.Module, tree)):
+        if id(node) not in temp_walks:
+            found.update(value for value in values or () if _is_path_like(value))
     return found
 
 
-def _probe_path(glob: str) -> str:
-    """A concrete path the *glob* would match, for the filter's own matcher."""
-    # A leading `**/` matches zero directories; a mid-path one must probe a real subdirectory, or
-    # `docs/**/*.md` probes `docs/x.md` and is wrongly "covered" by a top-level `docs/*.md` (#17930).
-    head, sep, rest = glob.partition("**/")
-    probe = head + sep.replace("**/", "" if not head else "sub/") + rest
-    return probe.replace("**", "x").replace("*", "x")
+def unresolved_patterns_in(source: str) -> set[str]:
+    """The built patterns in *source* that cannot be read, as expressions (#19353).
+
+    A second identical expression is its own site, spelled ``<expression> #2``, so it needs its own declaration.
+    """
+    try:
+        tree = parse_cache.parse(source)
+    except SyntaxError:
+        return set()
+    temp_walks = temp_dir_glob_patterns(tree)
+    built = built_patterns(cast(ast.Module, tree))
+    texts = [ast.unparse(node) for node, values in built if values is None and id(node) not in temp_walks]
+    seen: collections.Counter[str] = collections.Counter()
+    sites = set()
+    for text in texts:
+        seen[text] += 1
+        sites.add(text if seen[text] == 1 else f"{text} #{seen[text]}")
+    return sites
 
 
-def _declared() -> tuple[dict[str, set[str]], int]:
-    """Every glob declaration in `repo_tests`, and the number of guards parsed."""
-    declarations: dict[str, set[str]] = {}
-    parsed = 0
+def _scanned_guards() -> Iterator[tuple[str, str]]:
+    """``(path, source)`` of every file whose declarations are swept."""
     for rel in tracked_paths(REPO_ROOT, "repo_tests/*.py"):
         # Excluded for the opposite reason to #15990's census: there the guard
         # counted invocations, so skipping itself hid a real bypass. Here the
@@ -192,13 +218,35 @@ def _declared() -> tuple[dict[str, set[str]], int]:
         if Path(rel).name in _SELF_AND_ITS_RECORD:
             continue
         try:
-            source = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            yield rel, (REPO_ROOT / rel).read_text(encoding="utf-8")
         except OSError:
             continue
+
+
+def _declared() -> tuple[dict[str, set[str]], int]:
+    """Every glob declaration in `repo_tests`, and the number of guards parsed."""
+    declarations: dict[str, set[str]] = {}
+    parsed = 0
+    for rel, source in _scanned_guards():
         parsed += 1
         for glob in glob_declarations_in(source):
             declarations.setdefault(glob, set()).add(rel)
+    for (rel, _expression), globs in EXPLICIT_GLOB_DECLARATIONS.items():
+        for glob in globs:
+            declarations.setdefault(glob, set()).add(rel)
     return declarations, parsed
+
+
+def test_every_unreadable_built_pattern_is_declared_by_hand() -> None:
+    """Fails loudly instead of passing silently (#19353); and a declaration whose expression is gone fails too."""
+    unresolved = {(rel, text) for rel, source in _scanned_guards() for text in unresolved_patterns_in(source)}
+    missing = sorted(unresolved - set(EXPLICIT_GLOB_DECLARATIONS))
+    assert not missing, (
+        "these built patterns cannot be read, so what they reach is unknown. Build them from literals, or add "
+        f"the globs they stand for to EXPLICIT_GLOB_DECLARATIONS: {missing}"
+    )
+    stale = sorted(set(EXPLICIT_GLOB_DECLARATIONS) - unresolved)
+    assert not stale, f"EXPLICIT_GLOB_DECLARATIONS entries with no such unreadable pattern; delete them: {stale}"
 
 
 def test_every_uncovered_glob_declaration_is_recorded() -> None:
@@ -209,14 +257,15 @@ def test_every_uncovered_glob_declaration_is_recorded() -> None:
         "a shrunken population reports 'no uncovered globs' for the same reason a covered tree does"
     )
     patterns = _filter_patterns()
-    uncovered = {g for g in declarations if not _is_covered(_probe_path(g), patterns)}
+    uncovered = {g for g in declarations if reads_uncovered(g, patterns)}
 
     # Two records, and the difference matters: `GLOB_DECLARED_UNCOVERED` is accepted DEBT,
     # `GLOB_RUN_BY_A_DEDICATED_WORKFLOW` is coverage by the other route this guard's own rule
     # names -- "a cheaper route runs that guard on its own trigger". Membership of the second
     # is worth something only because `test_a_dedicated_workflow_entry_really_runs_that_guard`
-    # below verifies the named workflow fires on that tree AND invokes the guard; without that
-    # check it would be an exemption, which the record's own header forbids.
+    # in `glob_declared_dedicated_workflow_19353_test.py` verifies the named workflow fires on that
+    # tree AND invokes the guard; without that check it would be an exemption, which the record's own
+    # header forbids.
     unrecorded = sorted(uncovered - set(GLOB_DECLARED_UNCOVERED) - set(GLOB_RUN_BY_A_DEDICATED_WORKFLOW))
     assert not unrecorded, (
         "these guards declare a glob into a tree the python filter does not cover, and the "
@@ -225,154 +274,11 @@ def test_every_uncovered_glob_declaration_is_recorded() -> None:
     )
 
 
-def workflow_triggers(document: dict) -> dict:
-    """A workflow's ``on:`` block.
-
-    PyYAML reads a bare ``on`` key as the BOOLEAN ``True`` (YAML 1.1's
-    yes/no/on/off), so ``document["on"]`` is ``KeyError`` on every GitHub Actions
-    file written the normal way. Both spellings are accepted rather than one, because
-    a quoted ``"on":`` is also legal and the difference is invisible in the diff.
-    """
-    for key in (True, "on"):
-        value = document.get(key)
-        if value:
-            return value
-    return {}
-
-
-def run_step_bodies(document: dict) -> list[str]:
-    """Every ``run:`` script in the workflow -- what the job will actually EXECUTE.
-
-    Parsed from the YAML rather than grepped out of the file, and this is the whole
-    point of the function. A comment naming a guard, a `name:` that quotes it, or a
-    path listed in prose all satisfy a text search while running nothing; twice in one
-    day a check keyed on text was satisfied by a sentence that merely resembled the
-    thing it was looking for. Only a `run:` value is evidence.
-    """
-    bodies: list[str] = []
-    for job in (document.get("jobs") or {}).values():
-        for step in (job or {}).get("steps") or []:
-            script = (step or {}).get("run")
-            if isinstance(script, str):
-                bodies.append(script)
-    return bodies
-
-
-def test_a_dedicated_workflow_entry_really_runs_that_guard() -> None:
-    """The second record is VERIFIED, not asserted (#17930).
-
-    `_glob_declared_uncovered.py`'s rule has always had two exits: an entry leaves when
-    the filter covers its tree, "or when a cheaper route runs that guard on its own
-    trigger". The second exit had no mechanism, so taking it meant writing a sentence --
-    and a record whose entries are sentences is the exemption its own header forbids.
-
-    Three facts, each independently checkable, and all three have to hold:
-
-      * the named workflow EXISTS;
-      * its path filter fires on the tree the glob names (since #20825 a pull request reaches a dedicated
-        workflow through ci.yml's fan-out, which reads its key in .github/filters/satellite-paths.yml) -- checked with the
-        same matcher the python filter is checked with, so the two cannot drift;
-      * a `run:` step in it INVOKES each guard recorded against the glob.
-
-    Plus the staleness direction, because a record that cannot go stale is not checked:
-    an entry whose glob the python filter now covers, or that no guard declares any
-    more, must be deleted rather than left as decoration.
-    """
-    declarations, _ = _declared()
-    patterns = _filter_patterns()
-
-    for glob, (recorded, workflow, reason) in GLOB_RUN_BY_A_DEDICATED_WORKFLOW.items():
-        assert len(reason) > 25, f"{glob}: reason too thin to act on -- {reason!r}"
-
-        discovered = declarations.get(glob, set())
-        assert discovered, f"{glob}: recorded, but no guard declares it any more -- delete the entry"
-        assert recorded == discovered, (
-            f"{glob}: the record names {sorted(recorded)} but the guards declaring it are "
-            f"{sorted(discovered)}. A workflow verified against the wrong guard list proves "
-            f"nothing about the guards actually declaring this glob"
-        )
-        assert not _is_covered(_probe_path(glob), patterns), (
-            f"{glob}: the python filter reaches this tree now, so the dedicated workflow is no "
-            f"longer the reason it is covered -- delete this entry"
-        )
-
-        path = REPO_ROOT / workflow
-        assert path.is_file(), (
-            f"{glob}: {workflow} does not exist, so nothing runs " f"{sorted(recorded)} when that tree changes"
-        )
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        satellites = (
-            yaml.safe_load((REPO_ROOT / ".github/filters/satellite-paths.yml").read_text(encoding="utf-8")) or {}
-        )
-        paths = [str(entry) for entry in satellites.get(path.stem) or []]
-        assert paths and paths != ["**"], (
-            f"{glob}: {workflow} has no path filter in .github/filters/satellite-paths.yml. Without one it either "
-            f"never runs on a pull request or runs on all of them -- neither is the targeted "
-            f"trigger this entry claims"
-        )
-        assert _is_covered(_probe_path(glob), paths), (
-            f"{glob}: {workflow}'s satellite paths {paths} do not fire on that tree, so a "
-            f"change confined to it runs neither the python suite nor this workflow -- which is "
-            f"the exact bypass this record exists to rule out"
-        )
-
-        bodies = run_step_bodies(document)
-        for guard in sorted(recorded):
-            assert any(guard in body for body in bodies), (
-                f"{glob}: no `run:` step in {workflow} invokes {guard}. The workflow fires on the "
-                f"right paths and then does not run the guard, which reads as coverage and is not"
-            )
-
-
-def test_a_workflow_that_only_MENTIONS_the_guard_does_not_count() -> None:
-    """The control for the check above, which is otherwise satisfied by prose.
-
-    Every string here names the guard somewhere a text search would find it -- a step
-    name, an `env:` value, a comment that YAML discards -- and none of them runs it.
-    Without this, `run_step_bodies` could be reduced to reading the file and the
-    verification would still pass.
-    """
-    guard = "repo_tests/docs_liquid_tags_are_defined_17930_test.py"
-    document = yaml.safe_load(
-        "name: looks-right\n"
-        "'on':\n"
-        "  pull_request:\n"
-        "    paths: ['docs/**/*.md']\n"
-        "jobs:\n"
-        "  j:\n"
-        "    steps:\n"
-        f"      # runs {guard}\n"
-        f"      - name: Run {guard}\n"
-        f"        env:\n"
-        f"          GUARD: {guard}\n"
-        "        uses: ./.github/actions/setup-python-ci\n"
-    )
-    assert not any(guard in body for body in run_step_bodies(document)), (
-        "a step that merely NAMES the guard was read as running it -- the detector is keyed on "
-        "text somewhere in the file rather than on a `run:` script"
-    )
-    # The contrast, so "ignore mentions" cannot degenerate into ignoring everything.
-    real = yaml.safe_load(f"jobs:\n  j:\n    steps:\n      - run: python3 -m pytest {guard} -q\n")
-    assert any(guard in body for body in run_step_bodies(real)), "a real `run:` step was not seen"
-
-
-def test_the_trigger_block_is_read_through_yamls_boolean_on_key() -> None:
-    """`on:` parses as `True`, and a lookup by the string silently finds nothing.
-
-    A helper that returned `{}` here would make every path assertion above vacuous while
-    the test still passed -- the failure is invisible precisely because it looks clean.
-    """
-    document = yaml.safe_load("on:\n  pull_request:\n    paths: ['docs/**/*.md']\n")
-    assert "on" not in document, "PyYAML no longer folds a bare `on` key to True; simplify the helper"
-    assert workflow_triggers(document).get("pull_request", {}).get("paths") == ["docs/**/*.md"]
-    assert workflow_triggers(yaml.safe_load("'on':\n  pull_request:\n    paths: ['x']\n"))
-
-
 def test_the_record_only_shrinks() -> None:
     """A resolved entry must be deleted, so the record cannot rot into a wish list."""
     declarations, _ = _declared()
     patterns = _filter_patterns()
-    uncovered = {g for g in declarations if not _is_covered(_probe_path(g), patterns)}
+    uncovered = {g for g in declarations if reads_uncovered(g, patterns)}
 
     stale = sorted(set(GLOB_DECLARED_UNCOVERED) - uncovered)
     assert not stale, (
@@ -392,16 +298,20 @@ def test_the_record_names_exactly_the_guards_that_declare_each_glob() -> None:
 
     Guards are structured data now, and both directions are checked: every guard
     discovered for a glob must be recorded, and every recorded guard must still
-    declare it.
+    declare it. A glob's guards may be split between the two records (#19353),
+    so the two are read together and may not share a guard.
     """
     declarations, _ = _declared()
-    for glob, (recorded, _reason) in GLOB_DECLARED_UNCOVERED.items():
+    for glob in sorted(set(GLOB_DECLARED_UNCOVERED) | set(GLOB_RUN_BY_A_DEDICATED_WORKFLOW)):
+        owed = GLOB_DECLARED_UNCOVERED.get(glob, (set(), ""))[0]
+        run = GLOB_RUN_BY_A_DEDICATED_WORKFLOW.get(glob, (set(), "", ""))[0]
         discovered = declarations.get(glob, set())
         assert discovered, f"{glob}: recorded, but no guard declares it any more — delete the entry"
-        assert recorded == discovered, (
-            f"{glob}: the record names {sorted(recorded)} but the guards declaring it are "
-            f"{sorted(discovered)}. Recorded-but-not-declaring: {sorted(recorded - discovered)}; "
-            f"declaring-but-not-recorded: {sorted(discovered - recorded)}"
+        assert not owed & run, f"{glob}: in both records, so one of them is wrong: {sorted(owed & run)}"
+        assert owed | run == discovered, (
+            f"{glob}: the records name {sorted(owed | run)} but the guards declaring it are "
+            f"{sorted(discovered)}. Recorded-but-not-declaring: {sorted((owed | run) - discovered)}; "
+            f"declaring-but-not-recorded: {sorted(discovered - owed - run)}"
         )
 
 
@@ -598,3 +508,64 @@ def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> No
 def test_a_name_that_may_not_be_temp_rooted_still_declares(label: str, source: str) -> None:
     """Fail closed (#22684 review): only a single binding rooted at a fixture parameter is exempt."""
     assert glob_declarations_in(source) == {"*.yaml"}, label
+
+
+# #19353: a glob built with an f-string or ``str.format`` is a declaration, or fails loudly.
+_BOTH_EXTENSIONS = {"*.md", "*.txt"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'EXTS = ("md", "txt")\nPATTERNS = tuple(f"*.{ext}" for ext in EXTS)\n',
+        'PATTERNS = [f"*.{ext}" for ext in ["md", "txt"]]\n',
+        'for ext in sorted({"md", "txt"}):\n    ROOT.rglob(f"*.{ext}")\n',
+        'def test_x():\n    exts = ("md", "txt")\n    for ext in exts:\n        ROOT.rglob("*.{}".format(ext))\n',
+        'A = ("md",)\nB = (*A, "txt")\nPATTERNS = {f"*.{ext}" for ext in B}\n',
+    ],
+    ids=["module-tuple", "comprehension-over-list", "loop-over-sorted-set", "local-and-format", "starred"],
+)
+def test_a_built_glob_over_literals_is_declared(source: str) -> None:
+    assert glob_declarations_in(source) == _BOTH_EXTENSIONS
+    assert unresolved_patterns_in(source) == set()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'def f(ext):\n    ROOT.rglob(f"*.{ext}")\n',
+        'from x import ext\nROOT.rglob(f"*.{ext}")\n',
+        'NAMES = {"md": 1}\nPATTERNS = [f"*.{ext}" for ext in NAMES]\n',
+        'EXTS = []\nEXTS.append("md")\nPATTERNS = [f"*.{ext}" for ext in EXTS]\n',
+        'for ext in exts():\n    ROOT.rglob(f"*.{ext}")\n',
+    ],
+    ids=["parameter", "import", "dict", "filled-later", "call"],
+)
+def test_a_built_glob_that_cannot_be_read_is_reported(source: str) -> None:
+    assert unresolved_patterns_in(source) == {"f'*.{ext}'"}
+    assert glob_declarations_in(source) == set()
+
+
+def test_a_name_follows_its_own_scope() -> None:
+    """A local of the same name hides the module's, and a class body's names are not a method's."""
+    shadowed = 'ext = "md"\ndef f(ext):\n    ROOT.rglob(f"*.{ext}")\n'
+    assert unresolved_patterns_in(shadowed) == {"f'*.{ext}'"}
+    in_class = 'ext = "md"\nclass C:\n    ext = "txt"\n    def f(self):\n        ROOT.rglob(f"*.{ext}")\n'
+    assert glob_declarations_in(in_class) == {"*.md"}
+
+
+def test_a_built_glob_walked_from_a_temporary_directory_is_not_a_declaration() -> None:
+    source = 'def test_x(tmp_path, ext):\n    tmp_path.rglob(f"*.{ext}")\n'
+    assert glob_declarations_in(source) == set()
+    assert unresolved_patterns_in(source) == set()
+
+
+def test_a_regular_expression_is_not_a_built_glob() -> None:
+    source = 'import re\ndef f(name):\n    return re.search(f"^\\\\s*{name}:", text)\n'
+    assert glob_declarations_in(source) == set()
+    assert unresolved_patterns_in(source) == set()
+
+
+def test_a_second_identical_unreadable_pattern_is_its_own_site() -> None:
+    source = "def f(root, ext):\n    root.glob(f'*.{ext}')\n    root.glob(f'*.{ext}')\n"
+    assert unresolved_patterns_in(source) == {"f'*.{ext}'", "f'*.{ext}' #2"}

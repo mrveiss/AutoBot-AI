@@ -185,6 +185,9 @@
       "deletedWithFactsRemoved": "Usunięto czaty {count} i usunięto powiązane fakty",
       "deletedWithFactsPreserved": "Usunięte czaty {count} (fakty zachowane w bazie wiedzy)",
       "deletedSuccess": "Usunięto czaty {count}",
+      "filesKept": "Czat nie został usunięty, ponieważ niektórych plików nie udało się przenieść. Jeśli ponowna próba nie pomoże, wybierz inny folder lub inną opcję.",
+      "filesNotMoved": "Nieprzeniesione: {files}.",
+      "filesCopiedKept": "Skopiowane, ale oryginał pozostał: {files}.",
       "deleteFailed": "Nie udało się usunąć niektórych czatów",
       "sharedSuccess": "Czat został udostępniony",
       "showFallbackChip": "Pokaż odznakę awaryjną"
@@ -812,6 +815,8 @@
     "confirmDeleteVoice": "Usunąć głos „{name}”?",
     "languageVoicesActive": "Skonfigurowano głosy specyficzne dla języka {count}",
     "confirmDeleteVoiceTitle": "Usuń profil głosu",
+    "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
+    "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "speech": {
       "url": "link",
@@ -1360,6 +1365,12 @@
         "complexity": "Złożoność",
         "maintainability": "Łatwość utrzymania",
         "documentation": "Dokumentacja"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła.",
+        "saveFailed": "Zapisywanie nie powiodło się: {error}"
       }
     }
   },
@@ -4474,6 +4485,9 @@
       "severity": "Powaga",
       "unavailable": "Zasady ustaleń niedostępne — skanowanie nie może zostać udostępnione.",
       "forbidden": "Nie masz uprawnień do skanowania tego projektu."
+    },
+    "repo": {
+      "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
     }
   },
   "admin": {
@@ -5351,5 +5365,24 @@
     "label": "Drzewo plików piaskownicy",
     "empty": "Piaskownica jest pusta",
     "loading": "Ładowanie…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Ta prośba zmieniła się po jej otwarciu. Przeczytaj ją ponownie, a potem zdecyduj.",
+      "read": "Nowa wersja przeczytana",
+      "reload": "Przed podjęciem decyzji odśwież stronę. Ta strona nie ma aktualnej wersji prośby.",
+      "settled": "W sprawie tej prośby już zdecydowano lub ją wycofano. Lista została zaktualizowana.",
+      "reviewInInbox": "Sprawdź w skrzynce",
+      "fields": "Zmienione pola: {fields}"
+    },
+    "details": {
+      "show": "Pokaż szczegóły",
+      "hide": "Ukryj szczegóły",
+      "openToApprove": "Przed zatwierdzeniem otwórz szczegóły.",
+      "label": "Szczegóły prośby"
+    },
+    "requester": {
+      "named": "{id} (przedstawia się jako: {name})"
+    }
   }
 }

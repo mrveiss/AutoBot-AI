@@ -263,7 +263,7 @@ onMounted(() => {
                   {{ prompt.content.substring(0, 100) }}{{ prompt.content.length > 100 ? '...' : '' }}
                 </p>
                 <div class="flex items-center gap-2 mt-2">
-                  <span class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs">
+                  <span class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs">
                     {{ prompt.category }}
                   </span>
                   <span v-if="prompt.is_default" class="px-2 py-0.5 bg-autobot-illus-1-tint text-autobot-text-primary rounded-sm text-xs">
@@ -283,7 +283,7 @@ onMounted(() => {
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="p-4 bg-autobot-bg-secondary border-b border-autobot-border flex items-center justify-between">
           <h3 class="font-medium text-autobot-text-primary">
-            {{ selectedPrompt ? `Editing: ${selectedPrompt.name}` : $t('settings.admin.promptsSettings.selectAPrompt') }}
+            {{ selectedPrompt ? $t('settings.admin.promptsSettings.editing', { name: selectedPrompt.name }) : $t('settings.admin.promptsSettings.selectAPrompt') }}
           </h3>
           <div v-if="hasUnsavedChanges" class="px-2 py-0.5 bg-autobot-pill-warn-bg text-autobot-pill-warn-fg rounded-sm text-xs font-medium">
             {{ $t('settings.admin.promptsSettings.unsavedChanges') }}

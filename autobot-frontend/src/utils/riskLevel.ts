@@ -36,6 +36,8 @@
  * that producer instead, the same way this one was fixed.
  */
 
+import { ownValue } from '@autobot/ui'
+
 export type RiskSeverity = 'low' | 'medium' | 'high' | 'critical'
 
 const RISK_SEVERITY_BY_LEVEL: Record<string, RiskSeverity> = {
@@ -53,7 +55,15 @@ const RISK_SEVERITY_BY_LEVEL: Record<string, RiskSeverity> = {
  */
 export function getRiskSeverity(riskLevel: string | null | undefined): RiskSeverity | null {
   if (!riskLevel) return null
-  return RISK_SEVERITY_BY_LEVEL[riskLevel.toUpperCase()] ?? null
+  return ownValue(RISK_SEVERITY_BY_LEVEL, riskLevel.toUpperCase(), null)
+}
+
+export type WireRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+
+/** The backend's verdict as the wire value, or `undefined` for anything it did not classify (#15011). */
+export function toWireRiskLevel(riskLevel: unknown): WireRiskLevel | undefined {
+  if (typeof riskLevel !== 'string') return undefined
+  return getRiskSeverity(riskLevel)?.toUpperCase() as WireRiskLevel | undefined
 }
 
 export type RiskBadgeVariant = 'success' | 'warning' | 'error' | 'neutral'

@@ -9,7 +9,7 @@ Issue #2013: Decomposed from scanner.py god module.
 """
 
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from utils.file_categorization import (
@@ -27,6 +27,9 @@ from utils.file_categorization import (
 from .types import FileAnalysisResult
 
 logger = get_logger(__name__)
+
+#: Results aggregated between two progress reports (#18055): far fewer than fit in the watchdog's window.
+AGGREGATION_REPORT_EVERY = 500
 
 
 def _aggregate_stats_for_countable(stats: Dict, file_analysis: Dict, file_line_count: int) -> None:
@@ -296,6 +299,7 @@ def _aggregate_from_file_result(
 
 def _aggregate_all_results(
     all_results: List[FileAnalysisResult],
+    report: Callable[[int], None] | None = None,
 ) -> Dict:
     """
     Aggregate all FileAnalysisResult objects into a single results dictionary.
@@ -306,14 +310,17 @@ def _aggregate_all_results(
 
     Args:
         all_results: List of FileAnalysisResult from parallel processing
+        report: Called with the number of results done, every ``AGGREGATION_REPORT_EVERY`` (#18055)
 
     Returns:
         Complete analysis_results dictionary matching existing format
     """
     analysis_results = _create_empty_analysis_results()
 
-    for result in all_results:
+    for done, result in enumerate(all_results, 1):
         _aggregate_from_file_result(analysis_results, result)
+        if report and done % AGGREGATION_REPORT_EVERY == 0:
+            report(done)
 
     _calculate_analysis_statistics(analysis_results)
     return analysis_results

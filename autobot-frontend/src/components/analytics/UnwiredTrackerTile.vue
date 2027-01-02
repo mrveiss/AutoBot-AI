@@ -5,7 +5,7 @@
     :class="{ 'has-findings': count > 0 }"
     role="button"
     tabindex="0"
-    :aria-label="`Unwired trackers: ${count} modules with zero production callers. Click to view details.`"
+    :aria-label="$t('analytics.codeQuality.unwired.tileLabel', { count }, count)"
     @click="navigateToProblems"
     @keydown.enter="navigateToProblems"
     @keydown.space.prevent="navigateToProblems"
@@ -20,7 +20,7 @@
     <!-- Count -->
     <div class="tile-count" :class="countClass">
       <span class="count-value">{{ count }}</span>
-      <span class="count-unit">{{ count === 1 ? 'module' : 'modules' }}</span>
+      <span class="count-unit">{{ $t('analytics.codeQuality.unwired.modules', { count }, count) }}</span>
     </div>
 
     <!-- Sparkline (7 points, newest right) -->
@@ -44,7 +44,7 @@
 
     <!-- Footer hint -->
     <div class="tile-footer">
-      <span class="footer-hint">{{ count > 0 ? 'Click to view →' : 'All wired in' }}</span>
+      <span class="footer-hint">{{ $t(count > 0 ? 'analytics.codeQuality.unwired.open' : 'analytics.codeQuality.unwired.allWired') }}</span>
     </div>
   </div>
 </template>
@@ -202,9 +202,9 @@ function navigateToProblems(): void {
 }
 
 /* Count severity colors */
-.count-ok .count-value   { color: var(--color-success); }
-.count-low .count-value  { color: var(--color-success); }
-.count-medium .count-value { color: var(--color-warning); }
+.count-ok .count-value   { color: var(--ok-fg); }
+.count-low .count-value  { color: var(--ok-fg); }
+.count-medium .count-value { color: var(--warn-fg); }
 .count-high .count-value { color: var(--alert-text); }
 
 /* Sparkline */
@@ -230,6 +230,6 @@ function navigateToProblems(): void {
 
 .unwired-tracker-tile:hover .footer-hint,
 .unwired-tracker-tile:focus-visible .footer-hint {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 </style>

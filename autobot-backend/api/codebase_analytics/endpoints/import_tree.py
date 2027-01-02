@@ -8,11 +8,12 @@ Import tree visualization endpoints
 
 import ast
 import asyncio
+import functools
 import json
+import threading
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import aiofiles
 from fastapi import APIRouter, Depends
 
 from api.codebase_analytics.task_routes import add_clear_stuck_route
@@ -23,19 +24,23 @@ from api.source_scope import (
     source_scoped_prefix,
 )
 from auth_middleware import get_current_user
-from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
+from autobot_shared.code_graph import module_path_from_rel_path
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_import_tree_analysis
+from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chromadb_client import get_all_paginated
 
+from ..import_graph import iter_import_statements, read_source_tree
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .shared import (
+    COMMON_THIRD_PARTY,
     INTERNAL_MODULE_PREFIXES,
     STDLIB_MODULES,
     resolve_scan_root,
+    source_python_files,
     trigger_auto_index_if_unindexed,
 )
 
@@ -45,19 +50,9 @@ router = APIRouter()
 
 _REDIS_PREFIX = "import_task:"
 
-# Issue #12330: directories excluded from both the indexed and live-walk scans.
-_EXCLUDED_SCAN_DIRS = {
-    ".git",
-    "__pycache__",
-    "node_modules",
-    ".venv",
-    "venv",
-    "env",
-    ".env",
-    "archive",
-    "dist",
-    "build",
-}
+# Files of a live-walk tree that are sent back, most connected first: the page draws one node each.
+# Every file is read; the summary says how many there are (#24473).
+_LISTED_FILES = 500
 
 
 def _register_short_names(module_to_file: Dict[str, str], module_path: str, rel_path: str) -> None:
@@ -76,7 +71,7 @@ def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, 
     """
     module_to_file: Dict[str, str] = {}
 
-    for rel_path in rel_paths[:500]:
+    for rel_path in rel_paths:
         try:
             module_path = rel_path.replace("/", ".").replace(".py", "")
             module_to_file[module_path] = rel_path
@@ -84,7 +79,8 @@ def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, 
             if module_path.endswith(".__init__"):
                 # A package is also reachable by its own dotted name (#17583).
                 package = module_path.removesuffix(".__init__")
-                module_to_file.setdefault(package, rel_path)
+                # #24541: directly, so a nested file registered as its suffix never shadows the package.
+                module_to_file[package] = rel_path
                 _register_short_names(module_to_file, package, rel_path)
         except Exception:
             continue
@@ -99,7 +95,7 @@ def _build_module_to_file_mapping(python_files: List[Path], project_root: Path) 
     string then delegates to the shared string-based mapper.
     """
     rel_paths: List[str] = []
-    for py_file in python_files[:500]:
+    for py_file in python_files:
         try:
             rel_paths.append(str(py_file.relative_to(project_root)))
         except Exception:
@@ -107,24 +103,83 @@ def _build_module_to_file_mapping(python_files: List[Path], project_root: Path) 
     return _build_module_to_file_mapping_from_paths(rel_paths)
 
 
+def _is_library(name: str, module_to_file: Dict[str, str]) -> bool:
+    """A standard-library name, or a third-party one the source holds no module of at its top (#24541)."""
+    if name in STDLIB_MODULES:
+        return True
+    return name in COMMON_THIRD_PARTY and module_to_file.get(name) not in (f"{name}.py", f"{name}/__init__.py")
+
+
+def _in_package(package_file: str, name: str, module_to_file: Dict[str, str]) -> str | None:
+    """The full dotted name of *name* when it lies directly in the folder of *package_file* (#24541).
+
+    A source with several roots imports a package by a short name, so the submodule's file does not sit
+    at the imported path itself.
+    """
+    if not package_file.endswith("/__init__.py"):
+        return None
+    folder = package_file.removesuffix("/__init__.py")
+    full = f"{folder.replace('/', '.')}.{name}"
+    return full if module_to_file.get(full) in (f"{folder}/{name}.py", f"{folder}/{name}/__init__.py") else None
+
+
+def _from_target(level: int, module: str, name: str, rel_path: str, module_to_file: Dict[str, str]) -> str | None:
+    """The module ``from <level dots><module> import name`` loads in *rel_path*.
+
+    The submodule ``name`` when the source holds it, else the module itself (#17583, #24541). A relative
+    import may reach the top of the source. ``None`` when it reaches above it.
+    """
+    base = module
+    if level:
+        parts = module_path_from_rel_path(rel_path).split(".")
+        if level > len(parts):
+            return None
+        base = ".".join(parts[: len(parts) - level] + ([module] if module else []))
+    dotted = f"{base}.{name}" if base else name
+    library = not level and _is_library(base.split(".")[0], module_to_file)
+    # #24541: the file itself, or one inside the package *base* resolves to; never one elsewhere that only
+    # ends in the same names.
+    if name != "*" and not library:
+        path = dotted.replace(".", "/")
+        if module_to_file.get(dotted) in (f"{path}.py", f"{path}/__init__.py"):
+            return dotted
+        if inside := _in_package(module_to_file.get(base, ""), name, module_to_file):
+            return inside
+    if base:
+        return base
+    return "__init__" if module_to_file.get("__init__") == "__init__.py" else None
+
+
+def _stored_target(entry: str, rel_path: str, module_to_file: Dict[str, str]) -> str | None:
+    """One stored import: ``..pkg.mod:name`` for a from-import, else a module name.
+
+    A row indexed before #24541 holds module names only and is read as it was.
+    """
+    source, colon, name = entry.partition(":")
+    if not colon:
+        return entry
+    module = source.lstrip(".")
+    return _from_target(len(source) - len(module), module, name, rel_path, module_to_file)
+
+
 def _process_import_node(
-    module_name: str, module_to_file: Dict[str, str], member_of_package: bool = False
+    module_name: str, module_to_file: Dict[str, str], relative: bool = False
 ) -> Tuple[Dict, str | None]:
     """Process a single import and return import info and target file (Issue #315).
 
-    ``member_of_package``: *module_name* came from ``from pkg import name``. An exact module match
-    wins; otherwise ``name`` is a member of ``pkg`` and resolves to the package file (#17583).
+    ``relative``: it came from a relative import, so it is never a library (#24541).
     """
     base_module = module_name.split(".")[0]
     is_external = base_module in STDLIB_MODULES or base_module not in INTERNAL_MODULE_PREFIXES
+    # A bare ``import types`` or ``import redis`` is the library, not a file that ends in that name.
+    if not relative and _is_library(module_name, module_to_file):
+        return {"module": module_name, "file": None, "is_external": True}, None
     target_file = module_to_file.get(module_name)
-    if target_file is None and member_of_package and "." in module_name:
-        target_file = module_to_file.get(module_name.rsplit(".", 1)[0])
 
     import_info = {
         "module": module_name,
         "file": target_file,
-        "is_external": is_external and target_file is None,
+        "is_external": not relative and is_external and target_file is None,
     }
     return import_info, target_file
 
@@ -163,8 +218,11 @@ def _extract_imports_from_ast(
 
     elif isinstance(node, ast.ImportFrom):
         # Level-aware (#17583): a relative import resolves against this file's own package.
-        for target in import_from_targets(node, module_path_from_rel_path(rel_path)):
-            import_info, target_file = _process_import_node(target, module_to_file, member_of_package=not node.module)
+        targets = [
+            _from_target(node.level, node.module or "", alias.name, rel_path, module_to_file) for alias in node.names
+        ]
+        for target in dict.fromkeys(filter(None, targets)):
+            import_info, target_file = _process_import_node(target, module_to_file, relative=node.level > 0)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, target)
 
@@ -190,7 +248,7 @@ async def _load_import_tree_from_index(
     can fall back to the live filesystem walk instead of returning an empty
     tree for a source that simply hasn't been indexed yet.
     """
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         return None
 
@@ -218,15 +276,43 @@ async def _load_import_tree_from_index(
     file_imported_by: Dict[str, List[Dict]] = {}
     for rel_path, imports in raw_imports.items():
         file_imports[rel_path] = []
-        for module_name in imports:
-            import_info, target_file = _process_import_node(module_name, module_to_file)
+        targets = [(_stored_target(entry, rel_path, module_to_file), entry.startswith(".")) for entry in imports]
+        for module_name, relative in dict.fromkeys(t for t in targets if t[0]):
+            import_info, target_file = _process_import_node(module_name, module_to_file, relative)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, module_name)
 
     return file_imports, file_imported_by
 
 
-async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]]]:
+def _scan_import_files(
+    project_root: Path, cancel_token: threading.Event | None = None
+) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]], int]:
+    """Read every Python file under *project_root*. Blocking: call it in a thread.
+
+    Returns what each file imports, what imports it, and how many files were read (#24473).
+    """
+    python_files = source_python_files(project_root)
+    module_to_file = _build_module_to_file_mapping(python_files, project_root)
+    file_imports: Dict[str, List[Dict]] = {}
+    file_imported_by: Dict[str, List[Dict]] = {}
+    files_read = 0
+    for f in python_files:
+        raise_if_cancelled(cancel_token, what="import tree scan")  # the caller has gone: stop here (#24473)
+        files_read += _analyze_file_imports(f, project_root, module_to_file, file_imports, file_imported_by)
+    return file_imports, file_imported_by, files_read
+
+
+def _import_tree_result(
+    file_imports: Dict[str, List[Dict]], file_imported_by: Dict[str, List[Dict]], files_read: int
+) -> Dict:
+    """The tree of a live walk: a summary over every file, and the most connected files listed."""
+    import_tree = _build_import_tree(file_imports, file_imported_by)
+    summary = {**_build_summary(import_tree), "files_read": files_read}
+    return {"import_tree": import_tree[:_LISTED_FILES], "summary": summary}
+
+
+async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]], int]:
     """Live filesystem walk (fallback path, #12364).
 
     Used only when the indexed store has no import data yet for this
@@ -236,17 +322,13 @@ async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]],
     path, not dead code.
     """
     project_root = await resolve_scan_root(source_id)
-    # Issue #358 - avoid blocking (use lambda to defer rglob to thread)
-    python_files = await asyncio.to_thread(lambda: list(project_root.rglob("*.py")))
-    python_files = [f for f in python_files if not any(excluded in f.parts for excluded in _EXCLUDED_SCAN_DIRS)]
-
-    file_imports: Dict[str, List[Dict]] = {}
-    file_imported_by: Dict[str, List[Dict]] = {}
-    module_to_file = _build_module_to_file_mapping(python_files, project_root)
-    for py_file in python_files[:500]:
-        await _analyze_file_imports(py_file, project_root, module_to_file, file_imports, file_imported_by)
-
-    return file_imports, file_imported_by
+    token = new_cancel_token()
+    return await run_cancellable(  # off the event loop (#358), stopped when abandoned
+        None,
+        functools.partial(_scan_import_files, project_root, token),
+        operation="import_tree_scan",
+        cancel_token=token,
+    )
 
 
 @router.get("/analytics/import-tree")
@@ -277,7 +359,8 @@ async def get_import_tree(
     """
     indexed = await _load_import_tree_from_index(source_id)
     if indexed is not None:
-        file_imports, file_imported_by = indexed
+        import_tree = _build_import_tree(*indexed)
+        result = {"import_tree": import_tree, "summary": _build_summary(import_tree)}
         storage_type = "chromadb"
     else:
         logger.info(
@@ -285,47 +368,35 @@ async def get_import_tree(
             source_id,
         )
         await trigger_auto_index_if_unindexed(source_id)
-        file_imports, file_imported_by = await _scan_import_tree_live(source_id)
+        result = _import_tree_result(*await _scan_import_tree_live(source_id))
         storage_type = "live_walk"
 
-    # Build result with bidirectional relationships
-    import_tree = _build_import_tree(file_imports, file_imported_by)
-
-    return {
-        "status": "success",
-        "source_id": source_id,
-        "import_tree": import_tree,
-        "summary": _build_summary(import_tree),
-        "storage_type": storage_type,
-    }
+    return {"status": "success", "source_id": source_id, **result, "storage_type": storage_type}
 
 
-async def _analyze_file_imports(
+def _analyze_file_imports(
     py_file: Path,
     project_root: Path,
     module_to_file: Dict[str, str],
     file_imports: Dict[str, List[Dict]],
     file_imported_by: Dict[str, List[Dict]],
-) -> None:
-    """Analyze imports for a single file (Issue #315)."""
+) -> bool:
+    """Analyze imports for a single file (Issue #315). Returns whether it was read and parsed."""
     try:
         rel_path = str(py_file.relative_to(project_root))
         file_imports[rel_path] = []
 
-        try:
-            async with aiofiles.open(py_file, "r", encoding="utf-8") as f:
-                content = await f.read()
-        except OSError as e:
-            logger.debug("Failed to read file for import analysis %s: %s", py_file, e)
-            return
+        tree = read_source_tree(py_file)
+        if tree is None:
+            return False
 
-        tree = ast.parse(content)
-
-        for node in ast.walk(tree):
+        for node, _at_load in iter_import_statements(tree):
             _extract_imports_from_ast(node, module_to_file, rel_path, file_imports, file_imported_by)
+        return True
 
     except Exception as e:
         logger.debug("Could not analyze %s: %s", py_file, e)
+        return False
 
 
 def _build_import_tree(

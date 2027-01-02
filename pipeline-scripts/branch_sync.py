@@ -36,7 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 import branch_sync_core as core  # noqa: E402
-from github_api import GitHubApi, WatchdogError, build_api  # noqa: E402
+from github_api import GitHubApi, WatchdogError, build_api, workflow_runs_path  # noqa: E402
 from issue_api import load_upsert  # noqa: E402  # the ONE by-path loader for the comment upsert (#12984, #19522)
 
 from autobot_shared.git_probe import run_git  # noqa: E402  # scrubbed-env git (#15783)
@@ -117,8 +117,11 @@ class Git:
         return int(count) if count and count.isdigit() else None
 
     def contains(self, ancestor: str, tip: str) -> bool:
-        """Whether ``ancestor`` is in ``tip``'s history; an unknown commit answers False (#23045)."""
-        return self.out("merge-base", "--is-ancestor", ancestor, tip) is not None
+        """Whether ``ancestor`` is in ``tip``'s history; an unknown commit answers False, and is logged (#23045)."""
+        returncode, output = self._run(["merge-base", "--is-ancestor", ancestor, tip])
+        if returncode not in (0, 1):  # 1 is git's "no"; anything else is no answer
+            _emit(f"cannot tell whether {tip[:10]} contains {ancestor[:10]}: {output.strip()[:200]}")
+        return returncode == 0
 
     def checkout(self, branch: str) -> bool:
         return self._run(["checkout", "--quiet", "-B", WORK_BRANCH, f"origin/{branch}"])[0] == 0
@@ -197,15 +200,14 @@ class SyncApi:
 
     def ci_runs(self, head_sha: str) -> List[Dict[str, Any]]:
         """ci.yml runs at exactly this head SHA (a run at an older head says nothing about this one)."""
-        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
-        path = f"{workflow}/runs?head_sha={head_sha}&per_page={PAGE_SIZE}"
+        path = workflow_runs_path(self.repo, core.CI_WORKFLOW_FILE, head_sha=head_sha, per_page=PAGE_SIZE)
         body = self._expect((200,), "GET", path)
         return body.get("workflow_runs", []) if isinstance(body, dict) else []
 
     def stack_runs(self) -> List[Dict[str, Any]]:
         """The newest dispatched ci.yml runs; the core keeps those on ``stack/*`` branches (#23045)."""
-        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
-        body = self._expect((200,), "GET", f"{workflow}/runs?event=workflow_dispatch&per_page={PAGE_SIZE}")
+        path = workflow_runs_path(self.repo, core.CI_WORKFLOW_FILE, event="workflow_dispatch", per_page=PAGE_SIZE)
+        body = self._expect((200,), "GET", path)
         return body.get("workflow_runs", []) if isinstance(body, dict) else []
 
     def _expect(self, ok: Sequence[int], method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
@@ -307,8 +309,30 @@ class Syncer:
         if held:
             return held
         if self._stack_runs is None:
-            self._stack_runs = self.gh.stack_runs()
+            self._stack_runs = self.all_stack_runs()
         return core.stack_hold_reason(self._stack_runs, lambda tip: self.git.contains(head, tip))
+
+    def all_stack_runs(self) -> List[Dict[str, Any]]:
+        """The listed stack runs, plus the run at each fetched stack tip that the listing does not carry.
+
+        A finished green run was once not held for (2026-12-28), and nothing in the log said what the listing
+        had answered. So a tip the listing omits is asked for by its SHA, and what was seen is logged. A run older
+        than all the listed ones is left out: the listing ends before it, and an abandoned stack must not hold.
+        """
+        runs = self.gh.stack_runs()
+        oldest = min((str(run.get("created_at") or "") for run in runs), default="")
+        listed = {str(run.get("head_sha") or "") for run in runs}
+        for branch in self.git.branches():
+            if not branch.startswith(core.STACK_BRANCH_PREFIX):
+                continue
+            tip = self.git.out("rev-parse", "--verify", "--quiet", f"origin/{branch}") or ""
+            if tip and tip not in listed:
+                missing = [run for run in self.gh.ci_runs(tip) if str(run.get("created_at") or "") >= oldest]
+                _emit(f"stack tip {tip[:10]} on {branch} is not in the run listing; {len(missing)} run(s) by its SHA")
+                runs = [*runs, *missing]
+        for line in core.stack_run_lines(runs):
+            _emit(line)
+        return runs
 
     def merge(self, target: core.SyncTarget, local: str) -> Tuple[str, str]:
         if not self.git.checkout(target.branch):

@@ -13,7 +13,16 @@ fixtures are test data, so the sweep skips this file (``_SELF_AND_ITS_RECORD``).
 from __future__ import annotations
 
 import pytest
-from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB, _is_path_like, glob_declarations_in
+from repo_tests import _glob_built_patterns, _glob_prefix_reads
+from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
+from repo_tests._python_filter_match import _filter_patterns
+from repo_tests.glob_declared_reads_15900_test import (
+    _NAMED_GLOB,
+    _QUOTED_GLOB,
+    _is_path_like,
+    glob_declarations_in,
+    unresolved_patterns_in,
+)
 
 
 @pytest.mark.parametrize(
@@ -28,6 +37,9 @@ from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB,
         'x = "*Containerfile"',
         'x = "Makefile*"',
         'x = "*Jenkinsfile"',
+        'x = "requirements*.txt"',
+        'x = "requirements*/*.txt"',
+        'x = "vite.config.*"',
     ],
     ids=[
         "root-suffix",
@@ -39,6 +51,9 @@ from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB,
         "dotless-head",
         "makefile",
         "jenkinsfile",
+        "literal-prefix",
+        "glob-first-segment",
+        "any-suffix",
     ],
 )
 def test_the_detector_accepts_every_supported_glob_form(declaration: str) -> None:
@@ -120,6 +135,57 @@ def test_the_pathspec_filter_alone_stops_a_candidate_before_the_filesystem(candi
     assert not _is_path_like(candidate)
 
 
+def test_a_literal_prefix_glob_is_judged_by_the_files_it_names() -> None:
+    """`requirements*.txt` was invisible, and so was `requirements*/*.txt` (#22763).
+
+    The contrast is the same glob against a filter that covers only some of its files: one uncovered
+    file is enough, which a single made-up path could not show.
+    """
+    patterns = _filter_patterns()
+    for glob in ("requirements*.txt", "requirements*/*.txt"):
+        assert prefix_glob_files(glob), f"{glob} names no tracked file any more"
+        assert not reads_uncovered(glob, patterns)
+        assert reads_uncovered(glob, ["requirements-ci/agent.txt"])
+
+
+def test_a_glob_with_a_slash_is_matched_below_every_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A guard walks `requirements*/*.txt` with `rglob`, so a nested file it reads must be covered as well."""
+    nested = "worker/requirements-extra/custom.txt"
+    monkeypatch.setattr(_glob_prefix_reads, "_tracked", lambda: ("requirements-ci/agent.txt", nested))
+    prefix_glob_files.cache_clear()
+    try:
+        assert prefix_glob_files("requirements*/*.txt") == ("requirements-ci/agent.txt", nested)
+        assert reads_uncovered("requirements*/*.txt", ["requirements-ci/*.txt"])
+        assert not reads_uncovered("requirements*/*.txt", ["requirements-ci/*.txt", "worker/**"])
+    finally:
+        prefix_glob_files.cache_clear()
+
+
+def test_an_uncovered_literal_prefix_glob_is_flagged() -> None:
+    """The alert rules: their guard did not run when only they changed, and nothing said so (#22763)."""
+    without = [p for p in _filter_patterns() if "alerts-" not in p]
+    assert glob_declarations_in('x = "alerts-*.yml"') == {"alerts-*.yml"}
+    assert reads_uncovered("alerts-*.yml", without)
+    assert not reads_uncovered("alerts-*.yml", _filter_patterns())
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'x = "no-such-name-*.md"',
+        'x = "no-such-tree-*/a.yml"',
+        'x = "*/tasks/*.yml"',
+        # These name tracked files, but by accident: a regex, and the start of a name a test compares with.
+        'x = ".*"',
+        'x = ".*?"',
+        'x = "rel*"',
+    ],
+    ids=["names-no-file", "names-no-directory", "walked-from-elsewhere", "regex", "lazy-regex", "word"],
+)
+def test_a_string_that_only_looks_like_a_literal_prefix_glob_is_not_a_declaration(source: str) -> None:
+    assert glob_declarations_in(source) == set()
+
+
 def test_the_named_glob_pattern_stays_linear() -> None:
     """Same time budget as `_QUOTED_GLOB`: a pathological dotless input must not backtrack (#15998)."""
     import time
@@ -170,3 +236,77 @@ def test_the_pattern_still_matches_every_declaration_form() -> None:
         ('x = "*Dockerfile*"', {"*Dockerfile*"}),
     ):
         assert glob_declarations_in(source) == expected, source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'EXTS = []\nalias = EXTS\nalias.append("md")\nPATTERNS = [f"*.{ext}" for ext in EXTS]\n',
+        'ext = "md"\ndef change():\n    global ext\n    ext = "txt"\nchange()\nPATTERN = f"*.{ext}"\n',
+        'def f():\n    ext = "md"\n    def g():\n        nonlocal ext\n        ext = "txt"\n    g()\n    return f"*.{ext}"\n',
+        'ext = "md"\nmatch value:\n    case ext:\n        PATTERN = f"*.{ext}"\n',
+        'ext = "md"\ntry:\n    run()\nexcept Exception as ext:\n    PATTERN = f"*.{ext}"\n',
+        'def sorted(xs):\n    return ["txt"]\nPATTERNS = [f"*.{ext}" for ext in sorted(["md"])]\n',
+        'EXTS = {"md"}\nEXTS.symmetric_difference_update({"txt"})\nPATTERNS = [f"*.{ext}" for ext in EXTS]\n',
+        'ext = "md"\nclass C:\n    PATTERN = f"*.{ext}"\n    ext = "txt"\n',
+        'ext = "md"\nclass C:\n    if flag:\n        ext = "txt"\n    PATTERN = f"*.{ext}"\n',
+    ],
+    ids=[
+        "filled-by-alias",
+        "global-write",
+        "nonlocal-write",
+        "match-capture",
+        "except-name",
+        "shadowed-sorted",
+        "symmetric-difference",
+        "class-read-before-its-binding",
+        "class-binding-not-certain",
+    ],
+)
+def test_a_name_rebound_out_of_sight_is_not_read_as_its_literal(source: str) -> None:
+    assert unresolved_patterns_in(source) == {"f'*.{ext}'"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    ['ext = ["md"]\nPATTERNS = [f"*.{ext}" for ext in ext]\n', 'ext = "md"\ndef f(ext=f"*.{ext}"):\n    pass\n'],
+    ids=["first-iterable", "parameter-default"],
+)
+def test_what_python_evaluates_outside_a_scope_reads_the_outer_name(source: str) -> None:
+    assert glob_declarations_in(source) == {"*.md"}
+    assert unresolved_patterns_in(source) == set()
+
+
+def test_a_name_assigned_inside_a_comprehension_belongs_to_the_scope_around_it() -> None:
+    source = 'ext = "md"\nchanges = [(ext := "txt") for _ in (0,)]\nPATTERN = f"*.{ext}"\n'
+    assert glob_declarations_in(source) == {"*.md", "*.txt"}
+    assert unresolved_patterns_in(source) == set()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'ext = "md"\nclass C:\n    ext = "txt"\n    PATTERN = f"*.{ext}"\n',
+        'class C:\n    for ext in ("txt",):\n        PATTERN = f"*.{ext}"\n',
+    ],
+    ids=["assigned-above", "own-loop"],
+)
+def test_a_class_body_reads_what_it_has_already_bound(source: str) -> None:
+    assert glob_declarations_in(source) == {"*.txt"}
+    assert unresolved_patterns_in(source) == set()
+
+
+def test_a_collection_past_the_limit_is_given_up_before_it_is_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """400 entries starred 400 times are 160,000; the first 65 read already say it cannot be declared."""
+    read: list[object] = []
+    values = _glob_built_patterns._Resolver.values
+
+    def counted(self, node, depth=0):
+        read.append(node)
+        return values(self, node, depth)
+
+    monkeypatch.setattr(_glob_built_patterns._Resolver, "values", counted)
+    many, starred = ", ".join(['"md"'] * 400), ", ".join(["*A"] * 400)
+    source = f'A = ({many})\nB = ({starred})\nPATTERNS = [f"*.{{ext}}" for ext in B]\n'
+    assert unresolved_patterns_in(source) == {"f'*.{ext}'"}
+    assert len(read) < 200, f"{len(read)} values read for a limit of 64"

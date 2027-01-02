@@ -21,6 +21,7 @@ import apiClient from '@/utils/ApiClient'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { createLogger } from '@/utils/debugUtils'
 import type { components } from '@/types/generated/api'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useOrgModelConfig')
 
@@ -106,7 +107,7 @@ export function useOrgModelConfig() {
     return ok
   }
 
-  const effectiveText = (key: keyof OrgModelForm): string => String(effective.value[key] ?? '')
+  const effectiveText = (key: keyof OrgModelForm): string => String(ownValue(effective.value, key, ''))
 
   return { form, effective, busy, error, saved, hasStored, loaded, load, save, effectiveText }
 }

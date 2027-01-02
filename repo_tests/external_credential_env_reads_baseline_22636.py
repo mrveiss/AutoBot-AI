@@ -29,8 +29,6 @@ BASELINE: dict[str, int] = {
     "autobot-backend/llc/api/github_webhooks.py::GITHUB_WEBHOOK_SECRET": 1,  # #23410
     "autobot-backend/llm_shared/providers/bedrock.py::AWS_ACCESS_KEY_ID": 1,  # #23411
     "autobot-backend/llm_shared/providers/bedrock.py::AWS_SECRET_ACCESS_KEY": 1,  # #23411
-    "autobot-backend/llm_shared/providers/bootstrap.py::AWS_ACCESS_KEY_ID": 1,  # #23411
-    "autobot-backend/llm_shared/providers/bootstrap.py::AWS_SECRET_ACCESS_KEY": 1,  # #23411
     "autobot-backend/operator_dashboard/gmail_service.py::GMAIL_TOKEN_PATH": 1,  # #23413
     "autobot-backend/services/execution/modal_backend.py::MODAL_TOKEN_ID": 1,  # #23411
     "autobot-backend/services/execution/modal_backend.py::MODAL_TOKEN_SECRET": 1,  # #23411

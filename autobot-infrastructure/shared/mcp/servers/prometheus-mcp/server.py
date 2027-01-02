@@ -12,31 +12,63 @@ import asyncio
 import os
 import sys
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any, List
 
 import aiohttp
-
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import Resource, TextContent, Tool
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListResourcesResult,
+    ListToolsResult,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    Resource,
+    TextContent,
+    TextResourceContents,
+    Tool,
+)
 
 # The instant and range queries are the canonical client's (#18964); `autobot_shared` is the repo-root package.
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from autobot_shared.http_client import close_http_client, get_http_client  # noqa: E402
 from autobot_shared.monitoring.prometheus_query import query_instant, query_range_series  # noqa: E402
-from autobot_shared.network_constants import NetworkConstants  # noqa: E402
+from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 
 # Prometheus configuration: the registry env var, else the SSOT monitoring node (#639, #17440).
-PROMETHEUS_URL = os.getenv("AUTOBOT_PROMETHEUS_URL", "") or NetworkConstants.PROMETHEUS_API
+PROMETHEUS_URL = os.getenv("AUTOBOT_PROMETHEUS_URL", "") or ServiceURLs.PROMETHEUS_API
 
-_query_instant = partial(query_instant, base_url=PROMETHEUS_URL)
-_query_range_series = partial(query_range_series, base_url=PROMETHEUS_URL)
 
-app = Server("prometheus-mcp")
+def _answered(data: Any, query: str) -> Any:
+    """*data*, unless it is None: the shared client's word for "no answer", not "no data" (#24177)."""
+    if data is None:
+        raise RuntimeError(f"Prometheus did not answer the query: {query}")
+    return data
+
+
+async def _query_instant(query: str) -> dict[str, Any]:
+    """The current value of *query*; no answer is an error."""
+    return _answered(await query_instant(query, base_url=PROMETHEUS_URL), query)
+
+
+async def _query_range_series(query: str, hours: float, step: str) -> List[dict[str, Any]]:
+    """The series of *query* over the last *hours*; no answer is an error."""
+    return _answered(await query_range_series(query, hours, step, base_url=PROMETHEUS_URL), query)
+
+
+#: The time ranges ``query_range`` answers; any other is refused, not answered with another range.
+_DURATIONS = {
+    "15m": timedelta(minutes=15),
+    "1h": timedelta(hours=1),
+    "6h": timedelta(hours=6),
+    "1d": timedelta(days=1),
+    "7d": timedelta(days=7),
+}
 
 # Tool definitions extracted as module-level constant (#639)
 _PROMQL_QUERY_SCHEMA = {
@@ -56,7 +88,8 @@ _RANGE_QUERY_SCHEMA = {
         "query": {"type": "string", "description": "PromQL query expression"},
         "duration": {
             "type": "string",
-            "description": "Time duration (e.g., '1h', '6h', '1d')",
+            "description": "How far back to look",
+            "enum": list(_DURATIONS),
             "default": "1h",
         },
         "step": {
@@ -93,8 +126,7 @@ _FILTER_SCHEMA = {
 _EMPTY_SCHEMA = {"type": "object", "properties": {}}
 
 
-@app.list_tools()
-async def list_tools() -> List[Tool]:
+def _tools() -> List[Tool]:
     """List available Prometheus query tools."""
     return [
         Tool(
@@ -130,9 +162,8 @@ async def list_tools() -> List[Tool]:
     ]
 
 
-@app.call_tool()
-async def call_tool(name: str, arguments: Any) -> List[TextContent]:
-    """Handle tool calls."""
+async def _dispatch_tool_call(name: str, arguments: dict[str, Any]) -> List[TextContent]:
+    """Run the tool called *name*."""
 
     if name == "query_metric":
         return await query_metric(arguments["query"])
@@ -156,7 +187,7 @@ async def call_tool(name: str, arguments: Any) -> List[TextContent]:
         return await list_available_metrics(filter_pattern)
 
     else:
-        return [TextContent(type="text", text=f"Unknown tool: {name}")]
+        raise ValueError(f"Unknown tool: {name}")
 
 
 async def query_metric(query: str) -> List[TextContent]:
@@ -183,17 +214,9 @@ async def query_metric(query: str) -> List[TextContent]:
 
 async def render_query_range(query: str, duration: str, step: str) -> List[TextContent]:
     """Render the ``query_range`` MCP tool: the last points of each series as text."""
-    # Parse duration
-    duration_map = {
-        "15m": timedelta(minutes=15),
-        "1h": timedelta(hours=1),
-        "6h": timedelta(hours=6),
-        "1d": timedelta(days=1),
-        "7d": timedelta(days=7),
-    }
-
-    delta = duration_map.get(duration, timedelta(hours=1))
-    series_list = await _query_range_series(query, delta.total_seconds() / 3600, step)
+    if duration not in _DURATIONS:
+        raise ValueError(f"Unknown duration '{duration}'; use one of: {', '.join(_DURATIONS)}")
+    series_list = await _query_range_series(query, _DURATIONS[duration].total_seconds() / 3600, step)
 
     if not series_list:
         return [TextContent(type="text", text=f"No data found for query: {query}")]
@@ -222,6 +245,10 @@ async def render_query_range(query: str, duration: str, step: str) -> List[TextC
     ]
 
 
+def _percent(value: float | None) -> str:
+    return "N/A" if value is None else f"{value:.1f}%"
+
+
 async def get_system_metrics() -> List[TextContent]:
     """Get system metrics for all machines."""
 
@@ -230,7 +257,7 @@ async def get_system_metrics() -> List[TextContent]:
     cpu_data = await _query_instant("100 - (avg by (instance) (rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)")
     memory_data = await _query_instant("(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100")
 
-    if not load_data or not load_data.get("result"):
+    if not any(data and data.get("result") for data in (load_data, cpu_data, memory_data)):
         return [
             TextContent(
                 type="text",
@@ -244,31 +271,29 @@ async def get_system_metrics() -> List[TextContent]:
     vms = {}
 
     # Load averages
-    for result in load_data.get("result", []):
+    for result in load_data.get("result", []) if load_data else []:
         instance = result["metric"]["instance"]
         load = float(result["value"][1])
-        vms[instance] = {"load": load}
+        vms.setdefault(instance, {})["load"] = load
 
     # CPU usage
     for result in cpu_data.get("result", []) if cpu_data else []:
         instance = result["metric"]["instance"]
         cpu = float(result["value"][1])
-        if instance in vms:
-            vms[instance]["cpu"] = cpu
+        vms.setdefault(instance, {})["cpu"] = cpu
 
     # Memory usage
     for result in memory_data.get("result", []) if memory_data else []:
         instance = result["metric"]["instance"]
         memory = float(result["value"][1])
-        if instance in vms:
-            vms[instance]["memory"] = memory
+        vms.setdefault(instance, {})["memory"] = memory
 
     # Format output
     for instance, metrics in sorted(vms.items()):
         output += f"VM: {instance}\n"
         output += f"  Load (1m): {metrics.get('load', 'N/A')}\n"
-        output += f"  CPU: {metrics.get('cpu', 'N/A'):.1f}%\n"
-        output += f"  Memory: {metrics.get('memory', 'N/A'):.1f}%\n\n"
+        output += f"  CPU: {_percent(metrics.get('cpu'))}\n"
+        output += f"  Memory: {_percent(metrics.get('memory'))}\n\n"
 
     return [TextContent(type="text", text=output)]
 
@@ -347,59 +372,62 @@ async def list_available_metrics(filter_pattern: str) -> List[TextContent]:
 
     # Query label values for __name__ (all metric names)
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(f"{PROMETHEUS_URL}/api/v1/label/__name__/values", timeout=10) as response:
-                if response.status != 200:
-                    return [TextContent(type="text", text="Failed to fetch metrics list")]
+        async with get_http_client().tracked_request(
+            "GET",
+            f"{PROMETHEUS_URL}/api/v1/label/__name__/values",
+            timeout=aiohttp.ClientTimeout(total=10),
+            suppress_error_log=True,  # the failure reaches the caller as a tool error
+        ) as response:
+            if response.status != 200:
+                raise RuntimeError("Prometheus did not return the list of metrics")
 
-                data = await response.json()
-                if data.get("status") != "success":
-                    return [TextContent(type="text", text="Failed to fetch metrics list")]
+            data = await response.json()
+            if data.get("status") != "success":
+                raise RuntimeError("Prometheus did not return the list of metrics")
 
-                metrics = data.get("data", [])
+            metrics = data.get("data", [])
 
-                # Filter if pattern provided
-                if filter_pattern:
-                    metrics = [m for m in metrics if filter_pattern in m]
+            # Filter if pattern provided
+            if filter_pattern:
+                metrics = [m for m in metrics if filter_pattern in m]
 
-                # Categorize metrics
-                autobot_metrics = [m for m in metrics if m.startswith("autobot_")]
-                node_metrics = [m for m in metrics if m.startswith("node_")]
-                other_metrics = [m for m in metrics if not m.startswith("autobot_") and not m.startswith("node_")]
+            # Categorize metrics
+            autobot_metrics = [m for m in metrics if m.startswith("autobot_")]
+            node_metrics = [m for m in metrics if m.startswith("node_")]
+            other_metrics = [m for m in metrics if not m.startswith("autobot_") and not m.startswith("node_")]
 
-                output = "Available Prometheus Metrics\n" + "=" * 50 + "\n\n"
+            output = "Available Prometheus Metrics\n" + "=" * 50 + "\n\n"
 
-                if autobot_metrics:
-                    output += f"AutoBot Metrics ({len(autobot_metrics)}):\n"
-                    for metric in sorted(autobot_metrics)[:20]:
-                        output += f"  - {metric}\n"
-                    if len(autobot_metrics) > 20:
-                        output += f"  ... and {len(autobot_metrics) - 20} more\n"
-                    output += "\n"
+            if autobot_metrics:
+                output += f"AutoBot Metrics ({len(autobot_metrics)}):\n"
+                for metric in sorted(autobot_metrics)[:20]:
+                    output += f"  - {metric}\n"
+                if len(autobot_metrics) > 20:
+                    output += f"  ... and {len(autobot_metrics) - 20} more\n"
+                output += "\n"
 
-                if node_metrics:
-                    output += f"Node/System Metrics ({len(node_metrics)}):\n"
-                    for metric in sorted(node_metrics)[:20]:
-                        output += f"  - {metric}\n"
-                    if len(node_metrics) > 20:
-                        output += f"  ... and {len(node_metrics) - 20} more\n"
-                    output += "\n"
+            if node_metrics:
+                output += f"Node/System Metrics ({len(node_metrics)}):\n"
+                for metric in sorted(node_metrics)[:20]:
+                    output += f"  - {metric}\n"
+                if len(node_metrics) > 20:
+                    output += f"  ... and {len(node_metrics) - 20} more\n"
+                output += "\n"
 
-                if other_metrics and not filter_pattern:
-                    output += f"Other Metrics ({len(other_metrics)}):\n"
-                    for metric in sorted(other_metrics)[:10]:
-                        output += f"  - {metric}\n"
-                    if len(other_metrics) > 10:
-                        output += f"  ... and {len(other_metrics) - 10} more\n"
+            if other_metrics and not filter_pattern:
+                output += f"Other Metrics ({len(other_metrics)}):\n"
+                for metric in sorted(other_metrics)[:10]:
+                    output += f"  - {metric}\n"
+                if len(other_metrics) > 10:
+                    output += f"  ... and {len(other_metrics) - 10} more\n"
 
-                return [TextContent(type="text", text=output)]
+            return [TextContent(type="text", text=output)]
 
     except Exception as e:
-        return [TextContent(type="text", text=f"Error fetching metrics: {str(e)}")]
+        raise RuntimeError(f"Error fetching metrics: {e}") from e
 
 
-@app.list_resources()
-async def list_resources() -> List[Resource]:
+def _resources() -> List[Resource]:
     """List available resources."""
     return [
         Resource(
@@ -411,20 +439,57 @@ async def list_resources() -> List[Resource]:
     ]
 
 
-@app.read_resource()
-async def read_resource(uri: str) -> str:
-    """Read resource content."""
+async def _resource_text(uri: str) -> str:
+    """The content of the resource at *uri*."""
     if uri == "prometheus://current_metrics":
         result = await get_system_metrics()
         return result[0].text
 
-    return f"Unknown resource: {uri}"
+    raise ValueError(f"Unknown resource: {uri}")
+
+
+async def _on_list_tools(_context: Any, _params: Any) -> ListToolsResult:
+    """Answer ``tools/list``."""
+    return ListToolsResult(tools=_tools())
+
+
+async def _on_call_tool(_context: Any, params: CallToolRequestParams) -> CallToolResult:
+    """Answer ``tools/call``; a failure is marked as one, so the client need not read it out of the text."""
+    try:
+        return CallToolResult(content=await _dispatch_tool_call(params.name, params.arguments or {}))
+    except Exception as e:
+        text = f"Error executing {params.name}: {type(e).__name__}: {e}"
+        return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+
+
+async def _on_list_resources(_context: Any, _params: Any) -> ListResourcesResult:
+    """Answer ``resources/list``."""
+    return ListResourcesResult(resources=_resources())
+
+
+async def _on_read_resource(_context: Any, params: ReadResourceRequestParams) -> ReadResourceResult:
+    """Answer ``resources/read``."""
+    uri = str(params.uri)
+    text = await _resource_text(uri)
+    return ReadResourceResult(contents=[TextResourceContents(uri=uri, mimeType="text/plain", text=text)])
+
+
+app = Server(
+    "prometheus-mcp",
+    on_list_tools=_on_list_tools,
+    on_call_tool=_on_call_tool,
+    on_list_resources=_on_list_resources,
+    on_read_resource=_on_read_resource,
+)
 
 
 async def main():
     """Run the MCP server."""
-    async with stdio_server() as (read_stream, write_stream):
-        await app.run(read_stream, write_stream, app.create_initialization_options())
+    try:
+        async with stdio_server() as (read_stream, write_stream):
+            await app.run(read_stream, write_stream, app.create_initialization_options())
+    finally:
+        await close_http_client()
 
 
 if __name__ == "__main__":

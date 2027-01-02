@@ -49,7 +49,7 @@
           <span v-if="step.completed" class="check">&#10003;</span>
           <span v-else>{{ i + 1 }}</span>
         </div>
-        <span class="step-label">{{ stepLabels[step.name] || step.name }}</span>
+        <span class="step-label">{{ ownValue(stepLabels, step.name, step.name) }}</span>
       </div>
     </div>
 
@@ -118,7 +118,7 @@
               <span class="field-label">{{ $t('setupWizardView.sSHUser') }}</span>
               <input
                 v-model="newNode.ssh_user"
-                :placeholder="$t('setupWizardView.defaultAutobot')"
+                :placeholder="$t('setupWizardView.sshServerDefault')"
                 autocomplete="username"
               />
             </label>
@@ -159,6 +159,7 @@
       <div v-if="currentStep === 'test_connections'" class="step-panel">
         <h2>{{ $t('setupWizardView.testConnections') }}</h2>
         <p>{{ $t('setupWizardView.verifySSHConnectivityTo') }}</p>
+        <p>{{ $t('setupWizardView.failedTestDoesNotStop') }}</p>
 
         <div class="nodes-list">
           <div v-for="node in nodes" :key="node.node_id" class="node-card">
@@ -168,8 +169,8 @@
             </div>
             <span
               class="status-badge"
-              :class="connectionResults[node.node_id] || 'pending'"
-            >{{ connectionResults[node.node_id] || $t('setupWizardView.untested') }}</span>
+              :class="ownValue(connectionResults, node.node_id, 'pending')"
+            >{{ ownValue(connectionResults, node.node_id, $t('setupWizardView.untested')) }}</span>
           </div>
         </div>
 
@@ -239,7 +240,7 @@
                   :key="role.name"
                   class="role-chip"
                   :class="[
-                    { selected: (nodeRoles[node.node_id] || []).includes(role.name) },
+                    { selected: ownValue(nodeRoles, node.node_id, []).includes(role.name) },
                     `state-${roleState(node, role.name)}`,
                   ]"
                   :title="roleState(node, role.name) === 'running'
@@ -249,7 +250,7 @@
                   <input
                     type="checkbox"
                     :value="role.name"
-                    :checked="(nodeRoles[node.node_id] || []).includes(role.name)"
+                    :checked="ownValue(nodeRoles, node.node_id, []).includes(role.name)"
                     @change="toggleRole(node.node_id, role.name)"
                   />
                   <span class="state-dot"></span>
@@ -277,7 +278,7 @@
                   :key="role.name"
                   class="role-chip optional-chip"
                   :class="[
-                    { selected: (nodeRoles[node.node_id] || []).includes(role.name) },
+                    { selected: ownValue(nodeRoles, node.node_id, []).includes(role.name) },
                     `state-${roleState(node, role.name)}`,
                   ]"
                   :title="roleState(node, role.name) === 'running'
@@ -289,7 +290,7 @@
                   <input
                     type="checkbox"
                     :value="role.name"
-                    :checked="(nodeRoles[node.node_id] || []).includes(role.name)"
+                    :checked="ownValue(nodeRoles, node.node_id, []).includes(role.name)"
                     @change="toggleRole(node.node_id, role.name)"
                   />
                   <span class="state-dot"></span>
@@ -317,7 +318,7 @@
 
           <!-- Infra roles: auto-deployed, shown as locked (#1344) -->
           <div
-            v-if="(nodeRoles[node.node_id] || []).some(r => !INFRA_ROLES.includes(r) && !SLM_ROLES.includes(r))"
+            v-if="ownValue(nodeRoles, node.node_id, []).some(r => !INFRA_ROLES.includes(r) && !SLM_ROLES.includes(r))"
             class="infra-roles-row"
           >
             <span class="infra-label">{{ $t('setupWizardView.autoDeployed') }}</span>
@@ -509,7 +510,7 @@ import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
 import { useWizardSecretStatus } from '@/composables/useWizardSecretStatus'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, BaseButton, createLogger } from '@autobot/ui'
+import { PollingPausedAlert, BaseButton, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('SetupWizard')
 
@@ -583,7 +584,7 @@ const nodes = ref<Node[]>([])
 const newNode = ref({
   hostname: '',
   ip_address: '',
-  ssh_user: 'autobot',
+  ssh_user: '',
   auth_method: 'key',
   ssh_password: '',
 })
@@ -591,12 +592,10 @@ const addingNode = ref(false)
 
 // ── Connection testing ────────────────────────────────────────────────────
 
-const connectionResults = ref<Record<string, string>>({})
+const connectionResults = ref<Record<string, string>>(Object.create(null))
 const testingConnections = ref(false)
-const allConnectionsTested = computed(() =>
-  nodes.value.length > 0 &&
-  nodes.value.every(n => connectionResults.value[n.node_id] === 'success')
-)
+const isTested = (node: Node) => ['success', 'failed'].includes(connectionResults.value[node.node_id])
+const allConnectionsTested = computed(() => nodes.value.length > 0 && nodes.value.every(isTested))
 
 // ── Enrollment ────────────────────────────────────────────────────────────
 
@@ -629,7 +628,7 @@ const INFRA_ROLES = ['autobot_shared', 'slm-agent']
 const SLM_ROLES = ['slm-backend', 'slm-frontend', 'slm-database', 'slm-monitoring']
 
 const availableRoles = ref<WizardRoleOption[]>([])
-const nodeRoles = ref<Record<string, string[]>>({})
+const nodeRoles = ref<Record<string, string[]>>(Object.create(null))
 const savingRoles = ref(false)
 
 const requiredRoles = computed(() => availableRoles.value.filter(r => r.required))
@@ -639,7 +638,7 @@ const optionalRoles = computed(() => availableRoles.value.filter(r => !r.require
 function rolesForNode(nodeId: string, roles: WizardRoleOption[]): WizardRoleOption[] {
   return roles.filter(r => {
     const assignedTo = nodes.value.find(
-      n => n.node_id !== nodeId && (nodeRoles.value[n.node_id] || []).includes(r.name)
+      n => n.node_id !== nodeId && ownValue(nodeRoles.value, n.node_id, []).includes(r.name)
     )
     return !assignedTo
   })
@@ -731,7 +730,7 @@ function groupedRolesForNode(
 /** Determine per-chip state for a role on a given node (#1353). */
 function roleState(node: Node, roleName: string): RoleState {
   if (node.detected_roles.includes(roleName)) return 'running'
-  if ((nodeRoles.value[node.node_id] || []).includes(roleName)) return 'assigned'
+  if (ownValue(nodeRoles.value, node.node_id, []).includes(roleName)) return 'assigned'
   return 'available'
 }
 
@@ -897,12 +896,12 @@ async function addNode() {
     await registerNode({
       hostname: newNode.value.hostname,
       ip_address: newNode.value.ip_address,
-      ssh_user: newNode.value.ssh_user || 'autobot',
+      ssh_user: newNode.value.ssh_user.trim() || undefined,
       auth_method: newNode.value.auth_method as 'key' | 'password',
       ssh_password: newNode.value.auth_method === 'password' ? newNode.value.ssh_password : undefined,
       roles: [],
     })
-    newNode.value = { hostname: '', ip_address: '', ssh_user: 'autobot', auth_method: 'key', ssh_password: '' }
+    newNode.value = { hostname: '', ip_address: '', ssh_user: '', auth_method: 'key', ssh_password: '' }
     await loadNodes()
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail || t('setupWizardView.failedToAddNode')
@@ -917,13 +916,13 @@ async function testAllConnections() {
   for (const node of nodes.value) {
     try {
       connectionResults.value[node.node_id] = 'testing'
-      await testConnection({
+      const result = await testConnection({
         ip_address: node.ip_address,
-        ssh_user: node.ssh_user || 'autobot',
-        ssh_port: node.ssh_port || 22,
+        ssh_user: node.ssh_user || undefined,
+        ssh_port: node.ssh_port || undefined,
         auth_method: (node.auth_method || 'key') as 'key' | 'password',
       })
-      connectionResults.value[node.node_id] = 'success'
+      connectionResults.value[node.node_id] = result.success ? 'success' : 'failed'
     } catch {
       connectionResults.value[node.node_id] = 'failed'
     }
@@ -949,7 +948,7 @@ async function enrollAllNodes() {
 }
 
 function toggleRole(nodeId: string, roleName: string) {
-  let current = nodeRoles.value[nodeId] || []
+  let current = ownValue(nodeRoles.value, nodeId, [])
   if (current.includes(roleName)) {
     current = current.filter(r => r !== roleName)
   } else {
@@ -957,7 +956,7 @@ function toggleRole(nodeId: string, roleName: string) {
     if (!INFRA_ROLES.includes(roleName)) {
       for (const node of nodes.value) {
         if (node.node_id !== nodeId) {
-          const otherRoles = nodeRoles.value[node.node_id] || []
+          const otherRoles = ownValue(nodeRoles.value, node.node_id, [])
           if (otherRoles.includes(roleName)) {
             let updated = otherRoles.filter(r => r !== roleName)
             // Remove infra roles if no user roles remain
@@ -991,7 +990,7 @@ async function saveRoles() {
     // will silently deploy nothing rather than one toast per node.
     const unreachable = new Set<string>()
     for (const node of nodes.value) {
-      const roles = nodeRoles.value[node.node_id] || []
+      const roles = ownValue(nodeRoles.value, node.node_id, [])
       const updated = await updateNodeRoles(node.node_id, roles as NodeRole[])
       for (const name of updated?.unreachable_roles ?? []) unreachable.add(name)
     }
@@ -1043,7 +1042,7 @@ function formatStage(stage: string): string {
     node_complete: 'Node update complete',
     complete: 'Complete',
   }
-  return stageLabels[stage] || stage.replace(/_/g, ' ')
+  return ownValue(stageLabels, stage, stage.replace(/_/g, ' '))
 }
 
 function scrollProvisionLog() {
@@ -1324,14 +1323,14 @@ onMounted(async () => {
 .status-badge.online,
 .status-badge.success {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.pending,
 .status-badge.untested,
 .status-badge.testing {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.failed,
@@ -1343,7 +1342,7 @@ onMounted(async () => {
 
 .status-badge.enrolling {
   background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .empty-state {
@@ -1587,12 +1586,12 @@ input.full-width {
 }
 
 .log-task {
-  color: var(--color-info-light);
+  color: var(--terminal-log-task);
   font-weight: 600;
 }
 
 .log-success {
-  color: var(--color-success-light);
+  color: var(--terminal-log-ok);
 }
 
 .log-error {
@@ -1600,7 +1599,7 @@ input.full-width {
 }
 
 .log-warning {
-  color: var(--color-warning-light);
+  color: var(--terminal-log-warn);
 }
 
 .provision-status-bar {
@@ -1616,7 +1615,7 @@ input.full-width {
 }
 
 .provision-stage {
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
@@ -1635,7 +1634,7 @@ input.full-width {
 
 .provision-failure-title {
   margin: 0 0 0.25rem;
-  color: var(--error-color);
+  color: var(--alert-text);
   font-weight: 600;
 }
 
@@ -1664,13 +1663,13 @@ input.full-width {
 
 .phase-active {
   border-color: rgba(96, 165, 250, 0.5);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
 .phase-done {
   border-color: rgba(74, 222, 128, 0.3);
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .provision-current-task {
@@ -1721,12 +1720,12 @@ input.full-width {
 
 .health-badge.healthy {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .health-badge.degraded {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .health-badge.critical {
@@ -1778,6 +1777,6 @@ input.full-width {
 
 .success-box {
   border-color: var(--color-success);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 </style>

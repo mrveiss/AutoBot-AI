@@ -36,6 +36,7 @@ from knowledge.search_filters import (
     filter_for_principal,
     require_kb_principal,
 )
+from knowledge.tenant_groups import teams_unknown, with_team_groups
 
 logger = get_logger(__name__)
 
@@ -251,7 +252,7 @@ class EssentialStoryGenerator:
         """
         try:
             model = model_name or "default"
-            principal = require_kb_principal(principal)
+            principal = await with_team_groups(require_kb_principal(principal))  # one lookup: key and filter
             key = await self._cache_key(model, principal)
             if key is None:
                 return await self._build(model, principal)
@@ -272,7 +273,8 @@ class EssentialStoryGenerator:
         A superadmin's root read is audited per generation and a cache hit would skip it (#19860); with no
         trustworthy epoch there is nothing safe to key on.
         """
-        epoch = None if getattr(principal, "is_superadmin", False) else await _trusted_epoch()
+        uncached = getattr(principal, "is_superadmin", False) or teams_unknown(principal)
+        epoch = None if uncached else await _trusted_epoch()
         if epoch is None:
             return None
         return _STORY_CACHE_KEY.format(model_name=model, scope=principal_scope_key(principal, epoch))

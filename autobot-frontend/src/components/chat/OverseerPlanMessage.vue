@@ -55,7 +55,7 @@
 
 import { computed } from 'vue'
 import type { OverseerPlan, OverseerStep } from '@/composables/useOverseerAgent'
-import { BaseProgress } from '@autobot/ui'
+import { BaseProgress, ownValue } from '@autobot/ui'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 
 
@@ -103,7 +103,7 @@ const STEP_ICONS: Record<string, IconName> = {
   failed: 'times-circle'
 }
 
-const getStepIcon = (step: { step_number: number }): IconName => STEP_ICONS[getStepStatus(step)] || STEP_ICONS.pending
+const getStepIcon = (step: { step_number: number }): IconName => ownValue(STEP_ICONS, getStepStatus(step), STEP_ICONS.pending)
 </script>
 
 <style scoped>
@@ -130,7 +130,7 @@ const getStepIcon = (step: { step_number: number }): IconName => STEP_ICONS[getS
   color: var(--aui-color-text-muted);
   font-size: var(--aui-text-sm);
 }
-.plan-analysis :deep(svg) { color: var(--aui-color-warning); }
+.plan-analysis :deep(svg) { color: var(--aui-color-warning-text); }
 .steps-preview { display: flex; flex-direction: column; gap: var(--aui-space-2); }
 .step-preview {
   display: flex;
@@ -158,9 +158,9 @@ const getStepIcon = (step: { step_number: number }): IconName => STEP_ICONS[getS
 .step-command { display: block; overflow: hidden; color: var(--aui-color-text-muted); font-family: var(--aui-font-mono); font-size: var(--aui-text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .step-preview.running { border-color: var(--aui-color-info); }
 .step-preview.running .step-desc { color: var(--aui-color-text); font-weight: var(--aui-font-weight-semibold); }
-.step-preview.completed .step-status-icon { color: var(--aui-color-success); }
+.step-preview.completed .step-status-icon { color: var(--aui-color-success-text); }
 .step-preview.failed .step-status-icon { color: var(--aui-color-error-text); }
-.step-preview.running .step-status-icon { color: var(--aui-color-info); }
+.step-preview.running .step-status-icon { color: var(--aui-color-info-text); }
 .step-preview.pending .step-status-icon { color: var(--aui-color-text-muted); }
 .step-status-icon { font-size: var(--aui-text-lg); }
 </style>

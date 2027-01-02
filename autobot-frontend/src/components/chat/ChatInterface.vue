@@ -260,7 +260,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBackoffPoller } from '@/composables/useBackoffPoller'
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, saveTextFile } from '@autobot/ui'
+import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, saveTextFile, ownValue } from '@autobot/ui'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceConversation } from '@/composables/useVoiceConversation'
 import { useChatStore } from '@/stores/useChatStore'
@@ -300,6 +300,7 @@ import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { approvalErrorMessage } from '@/utils/approvalResult'
+import type { WireRiskLevel } from '@/utils/riskLevel'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
 import ReasoningTrace from './ReasoningTrace.vue'
@@ -330,6 +331,7 @@ interface DetectedToolCall {
   command: string
   purpose: string
   terminal_session_id?: string | null
+  riskLevel?: WireRiskLevel
 }
 
 // i18n
@@ -553,7 +555,7 @@ const currentChatContext = ref<KnowledgeChatContext | null>(null)
 const pendingCommand = ref({
   command: '',
   purpose: '',
-  riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
+  riskLevel: undefined as WireRiskLevel | undefined,
   originalMessage: '',
   terminalSessionId: null as string | null
 })
@@ -783,23 +785,11 @@ const onChatCompiled = (compiledData: unknown) => {
 const handleToolCallDetected = async (toolCall: DetectedToolCall) => {
   logger.debug('TOOL_CALL detected, showing approval dialog:', toolCall)
 
-  // Assess risk level (simple heuristics for now)
-  let riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' = 'MEDIUM'
-  const cmd = toolCall.command.toLowerCase()
-
-  if (cmd.includes('rm -rf') || cmd.includes('sudo') || cmd.includes('dd') || cmd.includes('mkfs')) {
-    riskLevel = 'HIGH'
-  } else if (cmd.includes('apt') || cmd.includes('systemctl') || cmd.includes('reboot')) {
-    riskLevel = 'MEDIUM'
-  } else {
-    riskLevel = 'LOW'
-  }
-
   // Set pending command data
   pendingCommand.value = {
     command: toolCall.command,
     purpose: toolCall.purpose,
-    riskLevel: riskLevel,
+    riskLevel: toolCall.riskLevel, // the backend's verdict; none shown without one (#15011)
     originalMessage: JSON.stringify(toolCall),
     terminalSessionId: toolCall.terminal_session_id || null
   }
@@ -828,7 +818,7 @@ const handleVisionSendToChat = (payload: {
     automation: 'Automation Detection',
     content_generation: 'Content Generation',
   }
-  const intentLabel = intentLabels[payload.intent] || payload.intent
+  const intentLabel = ownValue(intentLabels, payload.intent, payload.intent)
 
   // Add user message
   store.addMessage({
@@ -1412,7 +1402,7 @@ watch(
   background: var(--color-warning-bg);
   border-bottom: 1px solid var(--color-warning-border);
 }
-.tool-approval-header .icon { color: var(--color-warning); width: 1.25rem; height: 1.25rem; }
+.tool-approval-header .icon { color: var(--warn-fg); width: 1.25rem; height: 1.25rem; }
 .tool-approval-header h3 { @apply text-sm font-semibold; color: var(--text-primary); margin: var(--spacing-0); }
 .tool-approval-body { @apply flex flex-col gap-3 px-5 py-4; }
 .tool-approval-row { @apply flex flex-col gap-1; }
@@ -1420,8 +1410,8 @@ watch(
 .tool-approval-value { @apply text-sm; color: var(--text-primary); }
 .tool-approval-value code { @apply font-mono text-xs px-2 py-0.5 rounded; background: var(--bg-tertiary); }
 .tool-approval-args { @apply text-xs font-mono p-2 rounded overflow-auto max-h-32; background: var(--bg-tertiary); color: var(--text-primary); margin: var(--spacing-0); }
-.risk-low    { color: var(--color-success); font-weight: 600; }
-.risk-medium { color: var(--color-warning); font-weight: 600; }
+.risk-low    { color: var(--ok-fg); font-weight: 600; }
+.risk-medium { color: var(--warn-fg); font-weight: 600; }
 .risk-high   { color: var(--alert-text); font-weight: 600; }
 .risk-critical { color: var(--alert-text); font-weight: 700; }
 .tool-approval-footer { @apply flex items-center justify-end gap-3 px-5 py-4; border-top: 1px solid var(--border-subtle); }
@@ -1429,7 +1419,7 @@ watch(
 .tool-approval-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .tool-approval-btn--deny { background: var(--color-error-bg); color: var(--alert-text); border: 1px solid var(--color-error-border); }
 .tool-approval-btn--deny:hover:not(:disabled) { background: var(--color-error-solid); color: var(--text-on-error); }
-.tool-approval-btn--approve { background: var(--color-success-bg); color: var(--color-success); border: 1px solid var(--color-success-border); }
+.tool-approval-btn--approve { background: var(--color-success-bg); color: var(--ok-fg); border: 1px solid var(--color-success-border); }
 .tool-approval-btn--approve:hover:not(:disabled) { background: var(--color-success); color: var(--text-on-success); }
 /* Issue #4960: countdown timer */
 .tool-approval-countdown { @apply flex flex-col gap-1 pt-1; }

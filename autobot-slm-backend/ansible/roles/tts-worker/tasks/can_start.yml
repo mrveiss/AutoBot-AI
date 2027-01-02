@@ -1,0 +1,53 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Whether the worker could start now, asked of the venv itself before any restart (#19930): a running worker is never
+# stopped for one that cannot start. The one place that decides it. The update runs this whatever its tags; the
+# restart handler reads what it left, and does not restart where it never ran.
+
+- name: "TTS Worker | Find the interpreter the worker starts with"
+  ansible.builtin.stat:
+    path: "{{ tts_install_dir }}/venv/bin/python"
+    follow: true
+  register: _tts_start_python
+  failed_when: false
+  become: true
+  tags: [always]
+
+- name: "TTS Worker | Import what the worker needs"
+  ansible.builtin.command:
+    argv: ["{{ tts_install_dir }}/venv/bin/python", -c, "{{ tts_worker_import_check }}"]
+  register: _tts_start_import
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  become_user: "{{ tts_user }}"
+  when: _tts_start_python.stat.exists | default(false)
+  tags: [always]
+
+- name: "TTS Worker | Say whether the worker can start"
+  ansible.builtin.set_fact:
+    tts_worker_can_start: >-
+      {{ _tts_start_import.rc | default(1) == 0
+         and (tts_install_dir ~ '/venv') not in (venv_unrecovered_paths | default([])) }}
+  tags: [always]
+
+# A node with no speech venv is not a fault. One that has a venv the worker cannot import is: the title warns.
+- name: "TTS Worker | Keep for the summary that the venv does not import"
+  ansible.builtin.set_fact:
+    tts_venv_imports: "{{ _tts_start_import.rc | default(1) == 0 }}"
+  when: _tts_start_python.stat.exists | default(false)
+  tags: [always]
+
+- name: "TTS Worker | Say that the worker will not be restarted"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: the speech worker is not restarted on {{ inventory_hostname }}: its venv does not import what the
+      worker needs. A running worker is left as it is; a full run of the tts-worker role rebuilds the venv.
+  when:
+    - _tts_start_python.stat.exists | default(false)
+    - _tts_start_import.rc | default(1) != 0
+  tags: [always]

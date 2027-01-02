@@ -12,45 +12,17 @@ between tests so each test starts with a cold cache.
 
 from __future__ import annotations
 
-import sys
 import textwrap
-import types
 from unittest.mock import patch
 
 import pytest
-
-# ---------------------------------------------------------------------------
-# Minimal stubs so the module imports cleanly outside the full runtime.
-# (mirrors the pattern in anthropic_provider_test.py)
-# ---------------------------------------------------------------------------
-
-
-def _stub_module(name: str, **attrs) -> types.ModuleType:
-    m = types.ModuleType(name)
-    for k, v in attrs.items():
-        setattr(m, k, v)
-    sys.modules[name] = m
-    return m
-
-
-if "xxhash" not in sys.modules:
-    from unittest.mock import MagicMock
-
-    _stub_module(
-        "xxhash",
-        xxh64=MagicMock(return_value=MagicMock(hexdigest=MagicMock(return_value="0" * 16))),
-    )
-
-# ---------------------------------------------------------------------------
-# Now safe to import the registry
-# ---------------------------------------------------------------------------
 
 # _yaml_path() reads config.llm_models_yaml from the SSOT config singleton
 # (env alias AUTOBOT_LLM_MODELS_YAML is only read at config construction —
 # commit 0af9875cd / #6941), so tests must patch the config attribute, not
 # os.environ (issue #11834).
-from autobot_shared.ssot_config import config as ssot_config  # noqa: E402
-from llm_shared.model_param_registry import (  # noqa: E402
+from autobot_shared.ssot_config import config as ssot_config
+from llm_shared.model_param_registry import (
     _FALLBACK_KWARGS,
     ArchitectureFamily,
     _load_registry,

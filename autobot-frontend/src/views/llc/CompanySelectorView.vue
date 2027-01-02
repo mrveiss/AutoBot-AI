@@ -174,11 +174,12 @@ onMounted(async () => {
     </div>
 
     <ul v-else class="company-list">
-      <li v-for="company in companyStore.companies" :key="company.id" class="company-row">
+      <li v-for="company in companyStore.companies" :key="company.id" class="company-row"
+        :class="{ selected: company.id === companyStore.selectedCompanyId }">
         <button
           type="button"
           class="company-card"
-          :class="{ active: company.id === companyStore.selectedCompanyId }"
+          :aria-current="company.id === companyStore.selectedCompanyId ? 'true' : undefined"
           @click="selectCompany(company)"
         >
           <span
@@ -247,7 +248,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* Ember semantic tokens — marigold accent (--color-accent = #C4651A light) */
 .company-selector {
   max-width: 42rem;
   margin: 0 auto;
@@ -303,7 +303,7 @@ onMounted(async () => {
   padding: 0.75rem 1rem;
   border-radius: var(--radius-md);
   background: var(--color-danger-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 
@@ -355,12 +355,14 @@ onMounted(async () => {
 }
 
 .company-row:hover {
-  border-color: var(--color-accent-border, var(--color-accent, var(--coselector-accent)));
+  border-color: var(--border-strong);
   background: var(--bg-hover);
 }
 
-.company-card.active {
-  color: var(--color-accent, var(--coselector-accent));
+/* After the hover rule, so that the selected row keeps its edge under the pointer. */
+.company-row.selected {
+  border-left: var(--tbl-selected-edge);
+  background: var(--tbl-row-selected);
 }
 
 /* #12212: status control + delete action share the row's action strip */
@@ -397,7 +399,7 @@ onMounted(async () => {
 .company-delete-error {
   margin: 0.5rem 0 0;
   font-size: var(--text-xs);
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .company-dot {
@@ -405,7 +407,7 @@ onMounted(async () => {
   height: 0.625rem;
   border-radius: var(--radius-full);
   flex: none;
-  background: var(--color-accent, var(--coselector-accent));
+  background: var(--color-primary);
 }
 
 .company-meta {
@@ -429,7 +431,7 @@ onMounted(async () => {
 }
 
 .selector-create {
-  color: var(--color-accent-text, var(--color-accent, var(--coselector-accent)));
+  color: var(--text-link);
   font-size: var(--text-sm);
   font-weight: 600;
   text-decoration: none;

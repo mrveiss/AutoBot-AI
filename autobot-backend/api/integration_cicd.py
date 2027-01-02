@@ -60,8 +60,9 @@ async def test_connection(request: CICDConnectionTestBody, creds: CicdCredential
     Raises:
         HTTPException: If provider is unknown or test fails
     """
+    credentials = creds.for_target(_target(request.provider, request.base_url))
     try:
-        integration = _create_integration(request.provider, request.base_url, creds)
+        integration = _create_integration(request.provider, request.base_url, credentials)
         health = await integration.test_connection()
         return {
             "status": health.status.value,
@@ -133,8 +134,9 @@ async def list_pipelines(
     Raises:
         HTTPException: If operation fails
     """
+    credentials = creds.for_target(_target(provider, base_url))
     try:
-        integration = _create_integration(provider, base_url, creds)
+        integration = _create_integration(provider, base_url, credentials)
         params = {}
         if project_id:
             params["project_id"] = int(project_id) if project_id.isdigit() else project_id
@@ -178,8 +180,9 @@ async def get_pipeline_status(
     Raises:
         HTTPException: If operation fails
     """
+    credentials = creds.for_target(_target(provider, base_url))
     try:
-        integration = _create_integration(provider, base_url, creds)
+        integration = _create_integration(provider, base_url, credentials)
         params = _build_status_params(provider, pipeline_id, job_name, project_id)
         action = _get_status_action(provider)
         return await integration.execute_action(action, params)
@@ -220,8 +223,9 @@ async def trigger_pipeline(
     """
     if not request.confirm:
         raise HTTPException(status_code=400, detail="Confirmation required to trigger pipeline")
+    credentials = creds.for_target(_target(provider, base_url))
     try:
-        integration = _create_integration(provider, base_url, creds)
+        integration = _create_integration(provider, base_url, credentials)
         params = _build_trigger_params(provider, pipeline_id, project_id, request.parameters)
         return await integration.execute_action("trigger_pipeline", params)
     except Exception:
@@ -262,8 +266,9 @@ async def get_pipeline_logs(
             status_code=400,
             detail=f"Log retrieval not supported for {provider}",
         )
+    credentials = creds.for_target(_target(provider, base_url))
     try:
-        integration = _create_integration(provider, base_url, creds)
+        integration = _create_integration(provider, base_url, credentials)
         if not job_name:
             raise HTTPException(status_code=400, detail="job_name required for Jenkins")
         params = {"job_name": job_name, "build_number": int(pipeline_id)}
@@ -273,6 +278,11 @@ async def get_pipeline_logs(
     except Exception:
         logger.exception("Failed to get logs for %s build %s", provider, pipeline_id)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+def _target(provider: CICDProvider, base_url: str) -> str:
+    """The URL the integration will send to, asked of one built without credentials (no request is made)."""
+    return _create_integration(provider, base_url, {}).base_url
 
 
 def _create_integration(provider: CICDProvider, base_url: str, credentials: Dict[str, str]):

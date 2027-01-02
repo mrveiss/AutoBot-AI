@@ -83,7 +83,7 @@ def test_ci_has_no_push_trigger_and_keeps_its_dispatch_and_merge_group() -> None
 
 
 def test_the_satellite_filter_keys_still_map_to_workflow_files() -> None:
-    keys = set(load(FILTERS / "satellite-paths.yml")) | set(load(FILTERS / "satellite-paths-ignore.yml"))
+    keys = set(load(FILTERS / "satellite-paths.yml"))
     assert len(keys) >= 25, f"the filters hold {len(keys)} keys; the parse found almost nothing"
     assert not {k for k in keys if not (WORKFLOWS / f"{k}.yml").is_file()}
 
@@ -92,6 +92,5 @@ def test_the_stack_fan_out_dispatches_the_satellites() -> None:
     fan_out = load(WORKFLOWS / "ci.yml")["jobs"]["fan-out"]
     assert "is_stack == 'true'" in fan_out["if"], "a stack run must dispatch the path-filtered satellites"
     changes = load(WORKFLOWS / "ci.yml")["jobs"]["changes"]["steps"]
-    for step_id in ("sat_paths", "sat_ignore"):
-        (step,) = [s for s in changes if s.get("id") == step_id]
-        assert "is-stack == 'true'" in step["if"], f"{step_id} must read a stack's paths too"
+    (step,) = [s for s in changes if s.get("id") == "sat_paths"]
+    assert "is-stack == 'true'" in step["if"], "sat_paths must read a stack's paths too"

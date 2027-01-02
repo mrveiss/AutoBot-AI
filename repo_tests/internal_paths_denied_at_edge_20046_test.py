@@ -144,6 +144,16 @@ def test_the_discovery_finds_the_known_positives() -> None:
         assert known in files, f"{known} is not discovered, so this guard would not read it"
 
 
+def test_a_server_that_serves_the_slm_alone_answers_below_slm_api() -> None:
+    """The backend builds the SLM's address with ``rest_url``, which names ``/slm/api`` whatever serves it (#22493)."""
+    for rel in (
+        _KEY_INJECTING,
+        "autobot-infrastructure/autobot-slm-frontend/templates/autobot-slm.conf",
+        "autobot-infrastructure/shared/scripts/install-slm.sh",
+    ):
+        assert "/slm/api" in _proxied_prefixes((repo_root() / rel).read_text(encoding="utf-8")), rel
+
+
 def test_the_key_injecting_prefix_is_denied() -> None:
     text = (repo_root() / _KEY_INJECTING).read_text(encoding="utf-8")
     assert "X-Internal-API-Key" in text and "/autobot-api" in _proxied_prefixes(text)

@@ -266,7 +266,7 @@ const showMore = ref(false)
 }
 
 .more-tabs-item.active {
-  color: var(--color-info);
+  color: var(--info-fg);
   background: var(--color-info-bg);
 }
 
@@ -292,13 +292,13 @@ const showMore = ref(false)
 }
 
 .nav-tab-active {
-  color: var(--color-info);
+  color: var(--info-fg);
   border-bottom-color: var(--color-info);
   background-color: transparent;
 }
 
 .nav-tab-active:hover {
-  color: var(--color-info);
+  color: var(--info-fg);
   background-color: var(--color-info-bg);
 }
 

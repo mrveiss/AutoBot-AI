@@ -44,6 +44,7 @@ _TEAM_FACT = {"id": "f-team", "metadata": {"owner_id": "carol", "visibility": "g
 @pytest.fixture(autouse=True)
 def _fresh_cache():
     tenant_groups._cache.clear()
+    tenant_groups._failed.clear()
     # A readable, unchanging ACL epoch (#19630); the epoch behaviour has its own test file.
     with patch.object(tenant_groups, "read_membership_epoch", AsyncMock(return_value="0")):
         yield
@@ -95,6 +96,7 @@ async def test_a_failed_membership_lookup_reads_with_no_groups_logged_and_not_ca
     with patch(_GET_USER_TEAMS, failing), caplog.at_level(logging.WARNING):
         principal = await kb_principal_from_tenant(tenant, MagicMock())
     assert principal.group_ids == frozenset() and "reading with no groups" in caplog.text
+    tenant_groups._failed.clear()  # the short memory of the failure has run out (#24137)
 
     with patch(_GET_USER_TEAMS, AsyncMock(side_effect=lambda uid: _TEAMS[uid])):
         assert (await kb_principal_from_tenant(tenant, MagicMock())).group_ids == {str(TEAM_T)}

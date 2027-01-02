@@ -203,7 +203,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
-import { HttpError, RequestTimeoutError, saveUrl } from '@autobot/ui'
+import { HttpError, RequestTimeoutError, saveUrl, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { getApiBase } from '@/config/ssot-config'
 import { buildVncBaseUrl, buildVncClientUrl, DESKTOP_VM_HOST_ID, VNC_CLIENT_PATH, VNC_LOAD_TIMEOUT_MS, VNC_PROBE_TIMEOUT_MS } from '@/config/vnc-client'
@@ -304,7 +304,7 @@ const connectionStatusDisplay = computed(() => {
     'Timeout': t('desktop.interface.statusTimeout'),
     'Error': t('desktop.interface.statusConfigError')
   }
-  return statusMap[connectionStatus.value] || connectionStatus.value
+  return ownValue(statusMap, connectionStatus.value, connectionStatus.value)
 })
 
 const openInNewWindow = (): void => {
@@ -657,7 +657,7 @@ onUnmounted(() => {
 }
 
 .control-lock-mine .control-lock-owner {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: 500;
 }
 

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 import api.chat_folders as chat_folders
 import api.chat_sessions as chat_sessions
+import security.session_posture as session_posture
 from security.session_ownership import validate_session_ownership
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
@@ -38,6 +39,7 @@ def make_client(monkeypatch):
         middleware = MagicMock()
         middleware.get_user_from_request.return_value = user if auth_user == "unset" else auth_user
         monkeypatch.setattr(chat_sessions, "get_auth_middleware", lambda: middleware)
+        monkeypatch.setattr(session_posture, "resolve_human_user", AsyncMock(return_value=user))
         return TestClient(_app(user or {"username": "u", "role": "user"}), raise_server_exceptions=False), manager
 
     return _make
@@ -55,7 +57,8 @@ def test_org_listing_by_a_non_admin_is_403(make_client, monkeypatch):
     assert client.get("/api/chat/sessions?scope=org").status_code == 403
 
 
-def test_clearing_checkpoints_by_a_non_admin_is_403(make_client):
+def test_clearing_checkpoints_by_a_non_admin_is_403(make_client, monkeypatch):
+    monkeypatch.setattr("autobot_shared.redis_client.get_redis_client", AsyncMock(return_value=MagicMock()))
     client, _ = make_client(user={"username": "u", "role": "user"})
     assert client.delete(f"/api/sessions/{SID}/checkpoints").status_code == 403
 

@@ -12,6 +12,13 @@ from __future__ import annotations
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
+#: The ONE default for ``AUTOBOT_DOC_SYNC_LEASE_S`` and what the queue accepts of it (#24148).
+DOC_SYNC_LEASE_DEFAULT_S = 300
+DOC_SYNC_LEASE_BOUNDS_S = (30, 86400)
+#: The ONE default for ``AUTOBOT_SLACK_LOOKBACK_DAYS`` and what the Slack connector accepts of it (#24246).
+SLACK_LOOKBACK_DEFAULT_DAYS = 7
+SLACK_LOOKBACK_BOUNDS_DAYS = (0, 365)
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_KB_UPLOAD_MAX_MB",
@@ -143,6 +150,20 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 5000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BACKUP_RETRY_SECONDS",
+        type=int,
+        default=900,
+        description=(
+            "Seconds between a daily knowledge backup that failed and the next attempt to make it "
+            "(autobot-backend/backup/daily_run.py, #24142)."
+        ),
+        component="knowledge",
+        range=(60, 86400),
     )
 )
 
@@ -343,6 +364,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS",
+        type=int,
+        default=86400,
+        range=(0, None),
+        description=(
+            "Seconds a file must be stored before it can count as left behind by a deleted chat, so that a chat "
+            "that is not written yet is not taken for a deleted one (conversation_file_gone_chat.py, #24033)."
+        ),
+        component="conversation_files",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CONVERSATION_FILE_CLEANUP_COOLDOWN_SECONDS",
         type=int,
         default=86400,
@@ -489,5 +524,68 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_FAILURE_SECONDS",
+        type=int,
+        default=5,
+        description="Seconds a failed team-membership lookup is remembered before the team service is asked again.",
+        component="knowledge",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description="Seconds one team-membership lookup may take before it counts as failed.",
+        component="knowledge",
+        range=(0.1, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_SYNC_LEASE_S",
+        type=int,
+        default=DOC_SYNC_LEASE_DEFAULT_S,
+        description=(
+            "Seconds a document stays with the worker that indexes it without a sign of life from that worker; "
+            "after that it is queued again (services/knowledge/sync_queue_in_work.py, #24148)."
+        ),
+        component="knowledge",
+        range=DOC_SYNC_LEASE_BOUNDS_S,
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONNECTOR_READ_WAIT_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "Seconds a connector read waits for a change in progress before it answers that the connector "
+            "is being changed. At most 5 (#23093)."
+        ),
+        component="knowledge",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_LOOKBACK_DAYS",
+        type=int,
+        default=SLACK_LOOKBACK_DEFAULT_DAYS,
+        description=(
+            "Days before the last sync from which an incremental Slack connector run lists messages, so that an "
+            "older message that was edited or newly answered is read again (knowledge/connectors/slack.py, #24246)."
+        ),
+        component="knowledge",
+        range=SLACK_LOOKBACK_BOUNDS_DAYS,
     )
 )

@@ -20,9 +20,9 @@ monitoring_install_alertmanager: false
 # inventory/group_vars/all.yml: the slm_agent role renders this role's
 # node_exporter.service.j2 too, and a role default is not in scope there.
 
-# Prometheus settings. prometheus_version is the ONE Prometheus version: CI reads
-# it from this line to pin promtool (.github/workflows/ci.yml, #18556).
-prometheus_version: "2.53.0"
+# Prometheus settings. The tool versions below are read from their ONE home,
+# roles/_shared/files/tool-images.yml (#19329). Do not type a version here.
+prometheus_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.prometheus.image.split(':')[-1].lstrip('v') }}"
 prometheus_port: 9090
 prometheus_retention_time: "15d"
 prometheus_retention_size: "10GB"
@@ -61,11 +61,21 @@ alertmanager_owned_paths:
 autobot_install_record: /etc/autobot/install-record
 # The backend as another host reaches it, for the scrape target and the Alertmanager webhook. The inventory the SLM
 # generates defines no `infrastructure`, so the backend group's first host is used there (#23809).
+# #18994: backend_host is also what uvicorn LISTENS on, and the updater's vars/backend-env.yml leaves it bind-all on a
+# backend host for the rest of the run. A bind-all address is never one to connect to (no certificate names it), so
+# it is passed over for the address the inventory reaches the backend's node at, which node_cert_names.yml puts into
+# that node's certificate.
 monitoring_backend_host: >-
-  {{ backend_host | default(infrastructure.hosts.backend if infrastructure is defined
-  else (hostvars[groups['backend'][0]]['ansible_host'] | default(groups['backend'][0]))
-  if (groups['backend'] | default([]))
-  else monitoring_local_host) }}
+  {%- set _given = backend_host | default('') | string | trim -%}
+  {%- if _given and (_given | replace('[', '') | replace(']', '') | regex_search(unspecified_host_pattern)) is none -%}
+  {{ _given }}
+  {%- else -%}
+  {%- set _inv = (infrastructure.hosts.backend if infrastructure is defined
+      else (hostvars[groups['backend'][0]]['ansible_host'] | default(groups['backend'][0]))
+      if (groups['backend'] | default([])) else '') | string | trim -%}
+  {{ _inv if (_inv and (_inv | replace('[', '') | replace(']', '') | regex_search(unspecified_host_pattern)) is none)
+     else monitoring_local_host }}
+  {%- endif -%}
 # #23809: where Alertmanager posts its alerts. The host that runs both reaches uvicorn on loopback, any other
 # host only the backend's TLS front: the decision prometheus_config.yml makes for the scrape target. Not
 # monitoring_local_host, which may be routable while uvicorn listens on loopback only.
@@ -100,10 +110,10 @@ alertmanager_rules_src: "{{ code_source_dir }}/autobot-infrastructure/shared/con
 alertmanager_health_check_retries: 12
 alertmanager_health_check_delay: 5
 
-# Grafana settings. grafana_version is the ONE Grafana version (#19329): the compose
-# stacks pin the same value, and repo_tests/monitoring_versions_one_home_19329_test.py
-# fails when one differs.
-grafana_version: "11.6.16"
+# Grafana settings. The version comes from the same home as Prometheus (#19329);
+# repo_tests/monitoring_versions_one_home_19329_test.py fails when a reader
+# states its own.
+grafana_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.grafana.image.split(':')[-1].lstrip('v') }}"
 grafana_apt_host: "apt.grafana.com"
 grafana_port: 3000
 grafana_admin_user: "admin"
@@ -113,7 +123,7 @@ grafana_health_check_retries: 12
 grafana_health_check_delay: 5
 
 # Node exporter settings
-node_exporter_version: "1.7.0"
+node_exporter_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.node_exporter.image.split(':')[-1].lstrip('v') }}"
 node_exporter_port: 9100
 
 # User/group settings

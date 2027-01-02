@@ -192,7 +192,13 @@ UNSCOPED = frozenset(
         # #23643: tracked files matching the full-suite globs, several of which match by name at any depth
         # (requirements, pyproject), so no path prefix describes them.
         "full-suite-trigger-paths-23643",
+        # #17450: every tracked product .py file, since a store can be written in any component; the population is
+        # the whole tree by suffix and test-file rule, so no prefix describes it.
+        "persisted-concepts-17450",
         # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
         "no-keyshaped-literals",
+        # #14982: every tracked conftest.py and testkit file, since a stub module can be added beside any test
+        # tree; the population is chosen by file name at any depth, not by a set of prefixes.
+        "conftest-testkit-stubs-14982",
     }
 )

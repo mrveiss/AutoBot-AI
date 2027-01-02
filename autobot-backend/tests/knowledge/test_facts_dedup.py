@@ -5,7 +5,7 @@
 """
 Tests for semantic duplicate guard on individual fact writes — Issue #3788.
 
-Verifies that store_fact() skips near-duplicate content above the configured
+Verifies that store_fact(near_match=True) skips near-duplicate content above the configured
 threshold, allows content below threshold, and handles edge cases correctly.
 
 No stubbing is needed: every module below imports for real (#13361).
@@ -19,7 +19,7 @@ import pytest
 import knowledge.facts as facts_module
 from knowledge.facts import FactsMixin
 from knowledge.serving import STORE_CHROMA, clear_superseded
-from tests.helpers.fake_kb import FactsFakeKB
+from tests.helpers._fake_kb import FactsFakeKB
 
 # #13361: a block of eleven ``sys.modules.setdefault`` stubs used to sit here —
 # llama_index.*, chromadb, redis, aioredis, knowledge.utils,
@@ -199,7 +199,9 @@ class TestStoreFact:
             ),
             patch("autobot_shared.ssot_config.config", self._make_config_mock()),
         ):
-            result = await kb.store_fact("This is a near-duplicate fact", metadata={"category": "test"})
+            result = await kb.store_fact(
+                "This is a near-duplicate fact", metadata={"category": "test"}, near_match=True
+            )
 
         assert result["status"] == "duplicate"
         assert result["fact_id"] == "existing-001"
@@ -230,7 +232,7 @@ class TestStoreFact:
             # rows the developer's database happens to hold.
             patch("knowledge.fact_store.facts_for_content_hash", new=AsyncMock(return_value=[])),
         ):
-            result = await kb.store_fact("Completely different content", metadata={"category": "test"})
+            result = await kb.store_fact("Completely different content", metadata={"category": "test"}, near_match=True)
 
         assert result["status"] == "success"
         assert "fact_id" in result
@@ -334,6 +336,6 @@ class TestStoreFact:
             # rows the developer's database happens to hold.
             patch("knowledge.fact_store.facts_for_content_hash", new=AsyncMock(return_value=[])),
         ):
-            result = await kb.store_fact("Brand new fact", metadata={})
+            result = await kb.store_fact("Brand new fact", metadata={}, near_match=True)
 
         assert result["status"] == "success"

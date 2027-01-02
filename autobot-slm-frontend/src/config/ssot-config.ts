@@ -37,6 +37,7 @@ export interface SLMConfig {
     redis: number
     vnc: number
     ollama: number
+    npu: number
     elasticsearch: number
     tlsFrontend: number
     tlsBackend: number
@@ -111,6 +112,7 @@ const config: SLMConfig = {
     // DORMANT: VNC replaced by screenshot panel (#1130); see #5136
     vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORTS.vnc),
     ollama: getEnvPositiveInt(import.meta.env, 'VITE_OLLAMA_PORT', PORTS.ollama),
+    npu: getEnvPositiveInt(import.meta.env, 'VITE_NPU_WORKER_PORT', PORTS.npu),
     elasticsearch: getEnvPositiveInt(import.meta.env, 'VITE_ELASTICSEARCH_PORT', 9200),
     tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', TLS_PORTS.frontend_tls_port),
     tlsBackend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_BACKEND_PORT', TLS_PORTS.backend_tls_port),
@@ -190,7 +192,8 @@ export function getUserAppScreenUrl(screen: UserAppScreen): string {
  * than kept as a fallback: the SLM node registry is the fleet's definition,
  * and a second answer that cannot see an enrolled node is not a safety net —
  * it is the bug. Callers use the fleet store (`stores/fleet.ts`), which reads
- * `GET /api/nodes` and reports a failed read as a failed read.
+ * `GET /api/nodes` and reports a failed read as a failed read. `getKnownHosts()`,
+ * a second literal list that nothing called, went the same way (#15231).
  */
 
 /**
@@ -201,21 +204,6 @@ export function getUserAppScreenUrl(screen: UserAppScreen): string {
  */
 export function getVNCHosts(): Array<{ id: string; name: string; host: string; port: number; description: string }> {
   return []
-}
-
-/**
- * Get known hosts for log forwarding
- * Related to Issue #729 - SSOT for infrastructure hosts
- */
-export function getKnownHosts(): Array<{ hostname: string; ip: string }> {
-  return [
-    { hostname: 'autobot-main', ip: config.vm.main },
-    { hostname: 'autobot-frontend', ip: config.vm.frontend },
-    { hostname: 'autobot-npu', ip: config.vm.npu },
-    { hostname: 'autobot-redis', ip: config.vm.redis },
-    { hostname: 'autobot-ai', ip: config.vm.ai },
-    { hostname: 'autobot-browser', ip: config.vm.browser },
-  ]
 }
 
 export default config

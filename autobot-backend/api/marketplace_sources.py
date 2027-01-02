@@ -30,6 +30,7 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
+from autobot_shared.http_body import read_limited
 from autobot_shared.http_egress_guard import assert_public_egress
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
@@ -262,6 +263,7 @@ async def _fetch_catalog_document(url: str) -> CatalogDocument:
 
     connector = aiohttp.TCPConnector(resolver=_PinnedResolver(), use_dns_cache=False)
     try:
+        # raw-session: connector pinned to the checked IP; the pooled session cannot take one per request
         async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
             # allow_redirects=False — a redirect to an internal IP would bypass
             # the SSRF guard. Reject any 3xx so the caller fixes the URL.
@@ -277,8 +279,8 @@ async def _fetch_catalog_document(url: str) -> CatalogDocument:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Marketplace catalog exceeds 4MB",
                     )
-                body = await response.content.read(_MAX_CATALOG_BYTES + 1)
-                if len(body) > _MAX_CATALOG_BYTES:
+                body, longer = await read_limited(response, _MAX_CATALOG_BYTES)
+                if longer:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Marketplace catalog exceeds 4MB",

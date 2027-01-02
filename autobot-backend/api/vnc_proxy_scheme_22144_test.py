@@ -69,6 +69,7 @@ def _proxy_client():
 
     app = FastAPI()
     app.include_router(vnc_proxy.router, prefix="/vnc-proxy")
+    app.dependency_overrides[vnc_proxy.require_ws_desktop] = lambda: None  # see ws_router_guard_14963_test
     return TestClient(app)
 
 

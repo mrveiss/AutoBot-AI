@@ -10,6 +10,7 @@
  * AutoBot - AI-Powered Automation Platform
  * Author: mrveiss
  */
+import { ownValue } from '@autobot/ui'
 import type { HardcodedValue, Problem, DuplicateCode, Declaration } from '@/composables/analytics/analyticsTypes'
 import i18n from '@/i18n'
 import { duplicateSummary, rowPlaces } from './duplicatePayload'
@@ -18,10 +19,11 @@ import type {
   ApiEndpointAnalysisResult,
   ConfigDuplicatesResult,
   CrossLanguageAnalysisResult,
-  CodeHealthScoreData,
   ApiEndpointInfo,
 } from '@/composables/analytics/codeIntelTypes'
 import type { SmellsExport } from '@/composables/analytics/codeSmellSummary'
+import type { CodeFindingsExport, DependencyExport, ImpactRun, IntelligenceScoresExport } from './resultExports'
+import { generateCodeFindingsMd, generateDependenciesMd, generateImpactMd, generateScoresMd } from './sectionMarkdownResults'
 
 export type SectionType = keyof SectionDataMap
 
@@ -76,7 +78,10 @@ export interface SectionDataMap {
   'api-endpoints': ApiEndpointAnalysisResult
   'cross-language': CrossLanguageAnalysisResult
   'config-duplicates': ConfigDuplicatesResult
-  'code-intelligence': CodeHealthScoreData
+  'code-intelligence': IntelligenceScoresExport
+  'code-findings': CodeFindingsExport
+  'dependencies': DependencyExport
+  'change-impact': ImpactRun
   'environment': EnvExportData
   'statistics': Record<string, unknown>
   'ownership': OwnershipExportData
@@ -292,12 +297,13 @@ function _generateEnvCategories(env: EnvExportData): string {
 
 function _generateEnvHardcodedValues(env: EnvExportData): string {
   if (!env.hardcoded_values || env.hardcoded_values.length === 0) return ''
-  const byPriority = { high: [], medium: [], low: [] } as Record<string, typeof env.hardcoded_values>
-  env.hardcoded_values.forEach(v => {
-    const sev = (v.severity || 'low').toLowerCase()
-    if (!byPriority[sev]) byPriority[sev] = []
-    byPriority[sev].push(v)
+  const byPriority: Record<string, typeof env.hardcoded_values> = Object.assign(Object.create(null), {
+    high: [],
+    medium: [],
+    low: [],
   })
+  // a priority without a heading of its own is written with the low ones, so that no finding is missing
+  env.hardcoded_values.forEach(v => ownValue(byPriority, (v.severity || 'low').toLowerCase(), byPriority.low).push(v))
   let md = ''
   const levels = [
     { key: 'high', emoji: '🔴' },
@@ -326,21 +332,6 @@ function _generateEnvRecommendations(env: EnvExportData): string {
     if (rec.env_var_name) md += ` → \`${rec.env_var_name}\``
     md += `\n`
   })
-  return md
-}
-
-function _generateCodeIntelligenceMd(ci: SectionDataMap['code-intelligence']): string {
-  // Fields of GET /api/code-intelligence/health-score (api/code_intelligence.py).
-  let md = `## Code Intelligence Scores\n\n| Metric | Value |\n|--------|-------|\n`
-  md += `| Health Score | ${ci.health_score ?? 'N/A'} |\n`
-  md += `| Grade | ${ci.grade || 'N/A'} |\n`
-  md += `| Total Issues | ${ci.total_issues ?? 'N/A'} |\n`
-  md += `| Files Analyzed | ${ci.files_analyzed ?? 'N/A'} |\n`
-  const severities = Object.entries(ci.severity_breakdown ?? {})
-  if (severities.length > 0) {
-    md += `\n### Severity Breakdown\n\n`
-    severities.forEach(([severity, count]) => { md += `- **${severity}:** ${count}\n` })
-  }
   return md
 }
 
@@ -389,7 +380,10 @@ const sectionGenerators: { [S in SectionType]: (data: SectionDataMap[S]) => stri
   'cross-language': _generateCrossLanguageMd,
   'config-duplicates': _generateConfigDuplicatesMd,
   'environment': _generateEnvironmentMd,
-  'code-intelligence': _generateCodeIntelligenceMd,
+  'code-intelligence': generateScoresMd,
+  'code-findings': generateCodeFindingsMd,
+  'dependencies': generateDependenciesMd,
+  'change-impact': generateImpactMd,
   'ownership': _generateOwnershipMd,
   'hardcodes': _generateHardcodesMd,
 }

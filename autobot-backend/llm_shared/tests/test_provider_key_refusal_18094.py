@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
@@ -38,7 +39,17 @@ def test_the_refused_provider_is_skipped_and_its_siblings_register(refusing_open
     assert "<credential> provider not registered" in caplog.text and "OPENAI_API_KEY" not in caplog.text
 
 
-_AWS_ENV = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION")
+_AWS_ENV = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_DEFAULT_REGION",
+    "AWS_PROFILE",
+    "AWS_ROLE_ARN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+)
 
 
 class _KeylessConfig:
@@ -55,22 +66,25 @@ class _KeylessConfig:
 
 
 @pytest.fixture
-def keyless_deploy(monkeypatch):
+def keyless_deploy(monkeypatch, tmp_path):
     """No credential from any source bootstrap reads: vault/env keys, endpoint gates, AWS, sign-in (#19290)."""
     import llm_shared.provider_oauth_credentials as oauth
     import services.provider_key_vault as vault_mod
-    from llm_shared.providers import bootstrap
+    from llm_shared.providers.bedrock_credentials import load_credentials_from_vault
     from llm_shared.providers.ollama_provider import OllamaProvider
 
+    bootstrap = importlib.import_module("llm_shared.providers.bootstrap")  # the package stub answers with a mock
     monkeypatch.setattr(vault_mod, "resolve_provider_key", lambda name, fallback="": "")
     monkeypatch.setattr(bootstrap, "config", _KeylessConfig())
     monkeypatch.setattr(oauth, "sign_in_configured", lambda name: False)
     for var in _AWS_ENV:
         monkeypatch.delenv(var, raising=False)
-    # BedrockProvider's constructor is lazy and never raises, so bootstrap's IAM-role branch registers Bedrock on
-    # every keyless host. This patch forces that branch's except path so the test sees the keyless-host provider set
-    # (["ollama"]) that #22417 will make real; #22417 owns removing this patch (its third acceptance criterion).
-    monkeypatch.setattr(bootstrap, "BedrockProvider", MagicMock(side_effect=RuntimeError("no IAM role")))
+    # The AWS chain finds nothing: no env source (cleared above), no profile or config file, no metadata service.
+    for var in ("AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "BOTO_CONFIG"):
+        monkeypatch.setenv(var, str(tmp_path / "absent"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    vault = MagicMock(list_secrets=MagicMock(return_value=[]))
+    monkeypatch.setitem(load_credentials_from_vault.__globals__, "get_secrets_service", lambda: vault)
     monkeypatch.delenv("AUTOBOT_LLM_PROVIDER_ORDER", raising=False)
     monkeypatch.setattr(OllamaProvider, "is_available", AsyncMock(return_value=True))
 

@@ -38,14 +38,13 @@ An advanced MCP (Model Context Protocol) server that tracks Claude chat conversa
 
 ### Prerequisites
 - Node.js 18+ with npm
-- Redis server (AutoBot's Redis instance at 172.16.168.23:6379)
+- Redis server (AutoBot's Redis instance, named by `AUTOBOT_REDIS_HOST` and `AUTOBOT_REDIS_PORT`)
 - Claude Desktop application
 - AutoBot system running
 
 ### Quick Install
 ```bash
-# From AutoBot root directory
-cd mcp-autobot-tracker
+# From the tracker directory (the script also works when run from elsewhere)
 chmod +x install.sh
 ./install.sh
 ```
@@ -78,8 +77,14 @@ The installer automatically configures Claude Desktop. Manual configuration:
             "command": "node",
             "args": ["/path/to/mcp-autobot-tracker/dist/index.js"],
             "env": {
-                "REDIS_HOST": "<redis-host>",
-                "AUTOBOT_REDIS_PORT": "6379"
+                "AUTOBOT_REDIS_HOST": "<value>",
+                "AUTOBOT_REDIS_PORT": "<value>",
+                "MCP_TRACKER_REDIS_DB": "<value>",
+                "MCP_TRACKER_REDIS_KNOWLEDGE_DB": "<value>",
+                "MCP_TRACKER_REDIS_MAIN_DB": "<value>",
+                "MCP_TRACKER_REDIS_AUDIT_DB": "<value>",
+                "MCP_TRACKER_PROJECT_ROOT": "<value>",
+                "MCP_TRACKER_LOG_DIR": "<value>"
             }
         }
     }
@@ -87,9 +92,15 @@ The installer automatically configures Claude Desktop. Manual configuration:
 ```
 
 ### Environment Variables
-- `REDIS_HOST`: Redis server host (empty by default; set it to your Redis node)
-- `AUTOBOT_REDIS_PORT`: Redis server port (default: 6379), the same name the platform's `PortConfig` reads. The bare `REDIS_PORT` is still read as a fallback for one release (#19489); every port in `src/constants/network.ts` follows the same `AUTOBOT_*`-first rule.
-- The `*.cjs` scripts, run by hand, need `AUTOBOT_REDIS_HOST` and `AUTOBOT_REDIS_PORT`. `validate-fixes.cjs` also needs `AUTOBOT_BACKEND_HOST` and `AUTOBOT_BACKEND_TLS_PORT`, and accepts a backend certificate from the CA in `AUTOBOT_TLS_CA_PATH`. In a shell, `shared/scripts/lib/ssot-config.sh` sets the four addresses, from `.env` or the defaults.
+**After updating the tracker, run the installer again.** An install made before these settings existed lacks them, so the tracker stops and names the missing one.
+
+- `AUTOBOT_REDIS_PASSWORD`, `AUTOBOT_REDIS_USERNAME` (`REDIS_PASSWORD`, `REDIS_USERNAME` win, as in the platform's client): Redis AUTH. The installers put the password only in `redis.env` (mode 600), which the service reads. They never write it into the unit or the Claude Desktop config: for Claude Desktop, add it to the `env` block yourself and keep that file private.
+- `AUTOBOT_REDIS_TLS_ENABLED=true` with `AUTOBOT_REDIS_TLS_PORT`, and `AUTOBOT_TLS_CA_PATH`, `AUTOBOT_TLS_CERT_PATH`, `AUTOBOT_TLS_KEY_PATH` for the certificates. The tracker has no default certificate directory: set the paths.
+- `AUTOBOT_REDIS_HOST`, `AUTOBOT_REDIS_PORT`: the Redis endpoint. There is no built-in host; a missing value stops the tracker with a message naming it.
+- Service hosts: `AUTOBOT_BACKEND_HOST`, `AUTOBOT_FRONTEND_HOST`, `AUTOBOT_NPU_WORKER_HOST`, `AUTOBOT_AI_STACK_HOST`, `AUTOBOT_BROWSER_SERVICE_HOST`. The old bare names (`MAIN_MACHINE_IP` and the `*_VM_IP` ones) still work for one release.
+- `MCP_TRACKER_PROJECT_ROOT`, `MCP_TRACKER_LOG_DIR`: the project root and the directory of the watched logs (`data/logs` under it). `redis-env.sh` sets both; the installer creates the logs there.
+- `MCP_TRACKER_REDIS_DB`, `MCP_TRACKER_REDIS_KNOWLEDGE_DB`, `MCP_TRACKER_REDIS_MAIN_DB`, `MCP_TRACKER_REDIS_AUDIT_DB`: database numbers, derived from `redis-databases.yaml`. `install.sh` writes all of these settings; by hand, run `. ./redis-env.sh` in the tracker directory and re-run the installer after a number changes.
+- `validate-fixes.cjs` also needs `AUTOBOT_BACKEND_HOST` and `AUTOBOT_BACKEND_TLS_PORT` (`redis-env.sh` sets them too), and accepts a backend certificate from the CA in `AUTOBOT_TLS_CA_PATH`.
 - `NODE_ENV`: Environment mode (development/production)
 
 ## 🛠️ Usage
@@ -164,9 +175,12 @@ The MCP server provides these resources:
 ## 🗃️ Database Structure
 
 ### Redis Database Layout
-- **DB 10**: MCP tracking data (tasks, errors, correlations)
-- **DB 1**: AutoBot knowledge base integration
-- **DB 0**: Main AutoBot data (read-only access)
+The names are declared in `redis-databases.yaml`:
+
+- `mcp_tracker`: MCP tracking data (tasks, errors, correlations)
+- `knowledge`: generated insights (`mcp_insights:*`, `knowledge:entries`)
+- `main`: a short-lived test key written by `validate-fixes.cjs`
+- `audit`: read only, to report tracker keys left there by earlier versions; they are moved only by an approved request
 
 ### Data Types Stored
 - **Tasks**: Extracted from conversations and logs
@@ -206,8 +220,8 @@ System Logs → Background Monitor → Redis Storage → MCP Resources
 
 ### Manual Testing
 ```bash
-# Test Redis connection
-redis-cli -h 172.16.168.23 -p 6379 ping
+# Test Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 
 # Test service
 systemctl status autobot-mcp-tracker.service
@@ -225,8 +239,8 @@ systemctl status autobot-mcp-tracker.service
 # Check logs
 journalctl -u autobot-mcp-tracker.service -f
 
-# Check Redis connection
-redis-cli -h 172.16.168.23 -p 6379 ping
+# Check Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 ```
 
 **Claude Desktop not seeing MCP server**

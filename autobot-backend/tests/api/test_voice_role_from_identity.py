@@ -61,8 +61,12 @@ _ROUTES = [
     ("/api/voice/listen", {}, None),
     ("/api/voice/speak", {"text": "hi"}, None),
     ("/api/voice/synthesize", {"text": "hi"}, None),
-    ("/api/voice/clone-voice", {"text": "hi"}, {"reference_audio": ("r.wav", b"RIFF", "audio/wav")}),
-    ("/api/voice/transcribe", {}, {"audio": ("a.webm", b"x", "audio/webm")}),
+    (
+        "/api/voice/clone-voice",
+        {"text": "hi"},
+        {"reference_audio": ("r.wav", b"RIFF\x00\x00\x00\x00WAVE", "audio/wav")},
+    ),
+    ("/api/voice/transcribe", {}, {"audio": ("a.webm", b"\x1a\x45\xdf\xa3", "audio/webm")}),
 ]
 
 
@@ -105,7 +109,8 @@ def test_real_admin_gate_refuses_anonymous_and_non_admin(user, status):
     app, middleware = _real_gate_client(user)
     with real_admin_gate(middleware) as wire:
         client = wire(TestClient(app))
-        response = client.post("/api/voice/speak", data={"text": "hi", "user_role": _CLAIMED_ROLE})
+        path, data, files = _ROUTES[3]  # /clone-voice: an administrator's route (#24385)
+        response = client.post(path, data={**data, "user_role": _CLAIMED_ROLE}, files=files)
     assert response.status_code == status
     assert app.state.security_layer.asked == []
 

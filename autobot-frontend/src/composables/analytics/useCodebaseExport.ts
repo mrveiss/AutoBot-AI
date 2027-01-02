@@ -7,7 +7,7 @@
  * AutoBot - AI-Powered Automation Platform
  * Author: mrveiss
  */
-import { saveTextFile, isoTimestampStamp } from '@autobot/ui'
+import { saveTextFile, isoTimestampStamp, ownValue } from '@autobot/ui'
 import type { Ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { createLogger } from '@/utils/debugUtils'
@@ -41,6 +41,8 @@ export function useCodebaseExport(deps: {
   withSourceId: (url: string) => string
   notify: (msg: string, type: 'info' | 'success' | 'warning' | 'error') => void
   t: (key: string, params?: Record<string, unknown>) => string
+  /** The name of a source, when it is the selected one: a result names its source (#24509). */
+  sourceName?: (sourceId: string) => string | undefined
 }) {
   /**
    * Export full codebase analysis report (quick or full).
@@ -171,6 +173,10 @@ export function useCodebaseExport(deps: {
       data = deps.sectionData[section]?.value
     }
 
+    const scoped = data as { source_id?: string; run?: { source_id?: string } } | null | undefined
+    const name = deps.sourceName?.(scoped?.source_id ?? scoped?.run?.source_id ?? '')
+    if (name) data = { ...(data as object), source_name: name }
+
     if (!data) {
       deps.notify(deps.t('analytics.codebase.notify.noDataAvailable', { section }), 'warning')
       return
@@ -184,9 +190,10 @@ export function useCodebaseExport(deps: {
       'cross-language': 'cross-language', 'config-duplicates': 'config-duplicates',
       'code-intelligence': 'code-intelligence-scores', 'environment': 'environment-analysis',
       'statistics': 'codebase-statistics', 'ownership': 'ownership-analysis',
-      'hardcodes': 'hardcoded-values',
+      'hardcodes': 'hardcoded-values', 'code-findings': 'code-intelligence-findings',
+      'dependencies': 'dependencies', 'change-impact': 'change-impact',
     }
-    const baseName = nameMap[section] || section
+    const baseName = ownValue(nameMap, section, section)
     const ext = format === 'json' ? '.json' : '.md'
     const filename = `${baseName}-${timestamp}${ext}`
 

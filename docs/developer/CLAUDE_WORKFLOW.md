@@ -209,7 +209,7 @@ Subagents cannot autonomously acquire Bash permission. Run batch file-manipulati
 ## GitHub Workflow
 
 **Issue Labels — always apply:**
-- **Type:** `bug`, `enhancement`, `technical-debt`, `refactoring`, `security`, `performance`, `testing`, `documentation`
+- **Type:** `bug`, `enhancement`, `tech-debt`, `refactoring`, `security`, `performance`, `testing`, `docs`
 - **Area:** `backend`, `frontend`, `devops`, `database`, `mcp`, `rag`, `deployment`
 - **Priority:** `priority: critical`, `priority: high`, `priority: medium`, `priority: low`
   — these four are the **complete** set; the repo defines no other `priority:` label, so a
@@ -323,6 +323,10 @@ scripts/pr-preflight.sh --issue N [--body pr.md] [--message msg.txt]
 scripts/pr-preflight.sh --issue N --full   # also run the checks a path filter would otherwise skip
 scripts/pr-preflight.sh --issue N --only 'ERE'   # run only the required checks whose name matches; the rest are named as not selected
 ```
+
+The two `verify-precommit-config` checks run `pre-commit` themselves and check what it printed. The sweep half
+(hooks executed, and any finding) needs the work committed, because its fixer hooks rewrite files; with
+uncommitted changes, or no `pre-commit`, it is reported as not run.
 
 **Before merging, run the other half — `scripts/pr-merge-gate.sh` (#15995).**
 

@@ -12,16 +12,19 @@ population that must not retype it. Later literals of the class add a row; nothi
 **What this detects:** a non-docstring string literal matching the row's pattern in a tracked, non-test Python
 file under the row's scope, other than the home file itself. An f-string part counts.
 
-**What it does not detect:** the same value spelled in words, built by concatenation across literals, or held
+**What it does not detect:** the same value spelled in words, joined by `+` or another operator, or held
 in a non-Python file. Those are out of reach of a syntactic check, and nothing here claims them.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
+from typing import Mapping
 
 import pytest
 from repo_tests._paths import repo_root
@@ -126,8 +129,9 @@ def restaters(row: Row, root: Path, rels) -> list[str]:
     for rel in rels:
         if rel == row.home or not rel.startswith(row.scope):
             continue
+        # No raw-text prefilter: it skipped literals split across lines, and an anchored pattern never hit (#20854).
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        if row.pattern.search(text) and any(row.pattern.search(s) for s in string_literals(text)):
+        if any(row.pattern.search(s) for s in string_literals(text)):
             found.append(rel)
     return found
 
@@ -165,6 +169,20 @@ def test_the_detector_reads_literals_not_prose(tmp_path):
     assert restaters(row, tmp_path, rels) == ["autobot-backend/a.py", "autobot-backend/b.py"]
 
 
+@pytest.mark.parametrize(
+    "row,source",
+    [(ROWS[0], 'x = ("Fact not "\n     "found")\n'), (ROWS[1], 'SUFFIXES = (".md",)\n')],
+    ids=["split-literal", "anchored-pattern"],
+)
+def test_a_retyped_literal_the_raw_text_does_not_match_is_reported(tmp_path, row, source):
+    """#20854: the pattern matches the literal, not the file's text; the file is read all the same."""
+    rel = row.scope[0] if row.scope[0].endswith(".py") else f"{row.scope[0]}split.py"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(source, encoding="utf-8")
+    assert not row.pattern.search(source), "the case no longer tells the literal from the raw text"
+    assert restaters(row, tmp_path, [rel]) == [rel]
+
+
 # ---------------------------------------------------------------------------
 # #18056 -- a timeout message states the duration the code waits on, not a literal.
 #
@@ -173,12 +191,16 @@ def test_the_detector_reads_literals_not_prose(tmp_path):
 # was reported as a fixed 300 s). The pattern below is "timed out after <digits>" in a literal; a message built from
 # the constant carries no digits in the literal and passes. A message spelling the number in words, or reported far
 # from the call that waits, is out of reach of a syntactic check and nothing here claims it. The population is derived
-# twice, from the syntax tree and from the raw text, and compared as a set (RATCHET_BASELINES.md).
+# twice, from the syntax tree and from the raw text, and compared as a set (RATCHET_BASELINES.md). Every examined
+# file is parsed, so a message split across adjacent literals is read as the one string it is (#20854).
 # ---------------------------------------------------------------------------
 
 #: "timed out after 30s", "Timeout after 120 seconds", "Analysis timeout (5 minutes)",
 #: "Redis set timeout after 2s", "after 10s timeout". Case-insensitive.
 _LITERAL = re.compile(r"(?i)\btime(d\s*)?\s*out\s*(after|\()\s*\d|\bafter\s+\d+\s*(s|sec|seconds?)\s+timeout")
+
+#: Closing quote, blank space, opening quote: the join between adjacent literals, removed for the text derivation.
+_SEAM = re.compile(r"""["']\s*[rRuUfF]{0,2}["']""")
 
 #: Literals checked against their code and found not to report a wait: the matching line of each, and why.
 #: Keyed by the line, not a count, so a removed literal and a new one in the same file are told apart.
@@ -232,19 +254,21 @@ def _scan(root: Path, rels) -> tuple[dict[str, list[str]], set[str]]:
     by_text: set[str] = set()
     for rel in rels:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        if _LITERAL.search(text):
+        if _LITERAL.search(_SEAM.sub("", text)):
             by_text.add(rel)
-            if lines := literal_lines(text):
-                by_ast[rel] = lines
+        if lines := literal_lines(text):
+            by_ast[rel] = lines
     return by_ast, by_text
 
 
-def _populations() -> tuple[dict[str, list[str]], set[str]]:
-    examined = _examined()
-    return _scan(_ROOT, examined)
+@functools.lru_cache(maxsize=1)
+def _populations() -> tuple[Mapping[str, tuple[str, ...]], frozenset[str]]:
+    """Both derivations over the tree: every file is parsed, so once per process, and read-only for its readers."""
+    by_ast, by_text = _scan(_ROOT, _examined())
+    return MappingProxyType({rel: tuple(lines) for rel, lines in by_ast.items()}), frozenset(by_text)
 
 
-def _unexplained(rel: str, lines: list[str]) -> int:
+def _unexplained(rel: str, lines: tuple[str, ...]) -> int:
     """Literals in *rel* that no exclusion accounts for; each must be derived from its constant."""
     excluded = set(_NOT_A_WAIT.get(rel, ((), ""))[0])
     return sum(1 for line in lines if line not in excluded)
@@ -314,16 +338,36 @@ def test_the_population_scan_reports_a_literal_in_a_test_script(tmp_path):
     assert by_text == {"test_script.py"}
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        'log.error("timed out " "after 30 seconds")\n',
+        'log.error(\n    "Request timed "\n    f"out after 30s for {name}"\n)\n',
+    ],
+    ids=["one-line", "f-string-over-lines"],
+)
+def test_a_message_split_across_adjacent_literals_is_seen_by_both_derivations(tmp_path, source):
+    """#20854: no line of the file spells the message, and both derivations still name the file."""
+    (tmp_path / "split.py").write_text(source, encoding="utf-8")
+    assert not _LITERAL.search(source), "the case is not split"
+    by_ast, by_text = _scan(tmp_path, ["split.py"])
+    assert list(by_ast) == ["split.py"]
+    assert by_text == {"split.py"}
+
+
 @pytest.mark.parametrize("constant", ["_PYTHON_PROVISION_TIMEOUT", "_PG_DUMP_TIMEOUT"])
 def test_a_code_sync_timeout_is_enforced_and_reported_from_one_constant(constant):
     """#18056: the call that enforces each code_sync timeout and its message read the constant; it is defined once.
 
-    The call is `communicate_or_kill`: a bare `wait_for` leaves the timed-out child running (#23741).
+    The call is `communicate_or_kill`: a bare `wait_for` leaves the timed-out child running (#23741). For a command
+    that root ends itself it is `communicate_within`, which builds on that one (#23744).
     """
     sync = (_ROOT / "autobot-slm-backend/api/code_sync.py").read_text(encoding="utf-8")
     home = (_ROOT / "autobot-slm-backend/api/code_sync_paths.py").read_text(encoding="utf-8")
-    assert len(re.findall(rf"{constant}: float = env_float\(", home)) == 1, f"{constant} must be defined once"
-    enforced = rf"await communicate_or_kill\(proc, timeout={constant}[,)]"
-    assert re.search(enforced, sync), f"no communicate_or_kill enforces {constant}"
+    assert (
+        len(re.findall(rf"{constant}: float = env_float(?:_clamped)?\(", home)) == 1
+    ), f"{constant} must be defined once"
+    enforced = rf"await communicate_(?:or_kill|within)\(proc, timeout={constant}[,)]"
+    assert re.search(enforced, sync), f"no bounded wait that stops the child enforces {constant}"
     assert re.search(rf"timed out after \{{{constant}:g\}}s", sync), f"the message no longer reports {constant}"
     assert f"{constant}: float" not in sync, f"{constant} is redefined in code_sync.py"

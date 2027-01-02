@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 
 from autobot_shared import node_proxy
-from autobot_shared.http_egress_guard import assert_egress_policy
+from autobot_shared.http_client import get_http_client
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import APPROVAL_QUERY, slm_direct_url
 from autobot_shared.slm_stale_file_actions import (
@@ -30,8 +31,7 @@ from autobot_shared.slm_stale_file_actions import (
     SSH_TIMEOUT_SECONDS,
     STALE_SYNC_FILES_CLEANUP,
 )
-from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -51,15 +51,20 @@ async def _remove_in_slm(node_id: str, approval_id: str) -> dict[str, Any]:
     if not node_proxy.internal_api_key():
         raise RuntimeError("the internal service key is not configured")
     url = f"{slm_direct_url()}{REMOVAL_PATH_TEMPLATE.format(node_id=node_id)}"
-    await assert_egress_policy(url)  # #17576
     timeout = aiohttp.ClientTimeout(total=max(node_proxy.node_timeout(), SSH_TIMEOUT_SECONDS * 2))
-    async with aiohttp.ClientSession(headers=node_proxy.internal_headers()) as http:
-        async with http.post(
-            url, params={APPROVAL_QUERY: approval_id}, timeout=timeout, allow_redirects=False
-        ) as response:
-            if response.status != 200:
-                raise RuntimeError(f"the SLM answered HTTP {response.status}")
-            return dict(await response.json())
+    async with get_http_client().tracked_request(
+        "POST",
+        url,
+        params={APPROVAL_QUERY: approval_id},
+        headers=node_proxy.internal_headers(),  # this request only: the pooled session is shared
+        timeout=timeout,
+        allow_redirects=False,
+        guard_egress=EGRESS_POLICY,  # #17576
+        suppress_error_log=True,  # the caller audits the failure and raises
+    ) as response:
+        if response.status != 200:
+            raise RuntimeError(f"the SLM answered HTTP {response.status}")
+        return dict(await response.json())
 
 
 async def _audit(approval: "Approval", result: str, **details: object) -> bool:
@@ -100,11 +105,6 @@ async def execute_stale_sync_files_cleanup(approval: "Approval", session: "Async
     await _finish(approval, session, _summary(report))
 
 
-async def _comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
-
-
 async def _finish(approval: "Approval", session: "AsyncSession", counts: Counter) -> None:
     """The completion entry first, on its own: a failed comment commit cannot lose the known removal results.
 
@@ -114,9 +114,11 @@ async def _finish(approval: "Approval", session: "AsyncSession", counts: Counter
     outcome = "failed" if counts[RESULT_FAILED] else "success"
     written = await _audit(approval, outcome, phase="completion", removed=counts[RESULT_REMOVED], results=dict(counts))
     listed = ", ".join(f"{n} {name}" for name, n in sorted(counts.items())) or "none listed"
-    await _comment(approval, session, f"Stale code-sync files: {listed}")
+    await add_system_comment(approval, session, f"Stale code-sync files: {listed}")
     if not written:
-        await _comment(approval, session, "The removal ran but its completion audit entry could not be written.")
+        await add_system_comment(
+            approval, session, "The removal ran but its completion audit entry could not be written."
+        )
         raise ValueError("the completion audit entry could not be written, though the SLM finished the removal")
 
 

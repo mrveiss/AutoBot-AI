@@ -20,8 +20,9 @@ async def test_create_github_source_builds_and_saves(monkeypatch):
         return True
 
     monkeypatch.setattr(source_service, "save_source", fake_save)
+    monkeypatch.setattr(source_service, "require_usable_source_credential", AsyncMock())  # its own test file
     src = await source_service.create_github_source(
-        name="acme/site", repo="acme/site", credential_id="cred1", branch="main", auto_sync=False
+        name="acme/site", repo="acme/site", credential_id="cred1", http_request=object(), auto_sync=False
     )
     assert src.source_type == SourceType.GITHUB
     assert src.repo == "acme/site"
@@ -34,9 +35,9 @@ class TestDeleteSourceAndCleanupReportsAFailedRemoval:
 
     @pytest.mark.asyncio
     async def test_a_failed_rmtree_keeps_the_record_marked_cleanup_failed(self, monkeypatch, tmp_path):
-        clone_dir = tmp_path / "clone-1"
+        clone_dir = tmp_path / "src-1"
         clone_dir.mkdir()
-        source = CodeSource(name="x", clone_path=str(clone_dir))
+        source = CodeSource(id="src-1", name="x", clone_path=str(clone_dir))
 
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
 
@@ -75,9 +76,9 @@ class TestDeleteSourceAndCleanupReportsAFailedRemoval:
 
     @pytest.mark.asyncio
     async def test_a_successful_removal_still_deletes_the_record(self, monkeypatch, tmp_path):
-        clone_dir = tmp_path / "clone-2"
+        clone_dir = tmp_path / "src-2"
         clone_dir.mkdir()
-        source = CodeSource(name="y", clone_path=str(clone_dir))
+        source = CodeSource(id="src-2", name="y", clone_path=str(clone_dir))
 
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
 
@@ -136,8 +137,8 @@ class TestDeletingASourceDeletesItsCodeGraph:
 
     @pytest.mark.asyncio
     async def test_deleting_the_source_runs_the_graph_purge(self, monkeypatch, tmp_path):
-        (tmp_path / "clone-3").mkdir()
-        source = CodeSource(name="z", clone_path=str(tmp_path / "clone-3"))
+        (tmp_path / "src-3").mkdir()
+        source = CodeSource(id="src-3", name="z", clone_path=str(tmp_path / "src-3"))
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
         purge = AsyncMock()
 
@@ -155,8 +156,8 @@ class TestDeletingASourceDeletesItsCodeGraph:
 
     @pytest.mark.asyncio
     async def test_a_failed_source_delete_keeps_the_graph(self, monkeypatch, tmp_path):
-        (tmp_path / "clone-4").mkdir()
-        source = CodeSource(name="z", clone_path=str(tmp_path / "clone-4"))
+        (tmp_path / "src-4").mkdir()
+        source = CodeSource(id="src-4", name="z", clone_path=str(tmp_path / "src-4"))
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
         purge = AsyncMock()
 
@@ -264,6 +265,7 @@ def _index_client(collection=None, error=None) -> AsyncMock:
     """A ``get_async_default_client`` whose client returns *collection*, or whose lookup raises *error*."""
     client = MagicMock()
     client.get_collection_or_none = AsyncMock(return_value=collection, side_effect=error)
+    client.list_collections = AsyncMock(return_value=[])
     return AsyncMock(return_value=client)
 
 
@@ -272,6 +274,7 @@ async def _delete_with_index(monkeypatch, factory) -> tuple[bool, CodeSource, As
     source = CodeSource(name="idx")
     delete = AsyncMock(return_value=True)
     monkeypatch.setattr(storage, "get_async_default_client", factory)
+    monkeypatch.setattr("knowledge.backends.get_async_default_client", factory)  # the purge of its own collections
     monkeypatch.setattr(source_storage, "delete_source", delete)
     monkeypatch.setattr(source_service, "save_source", AsyncMock(return_value=True))
     monkeypatch.setattr(source_service, "_clean_up_after_delete", AsyncMock())

@@ -432,9 +432,10 @@ import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/ui/Icon.vue'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import Sparkline from '@/components/llc/Sparkline.vue'
-import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, ownValue } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
+import { isCloneCredential, isCredentialRefusal } from '@/utils/sourceCredential'
 
 // GH#11271: finding proposal returned from the API.
 interface FindingProposal {
@@ -600,7 +601,7 @@ const findingsEnabled = computed(() => findingsPolicy.value === 'enabled')
 const findingsError = ref<Record<string, string>>({})
 
 function velocityFor(projectId: string): number[] {
-  return velocities.value[projectId] ?? []
+  return ownValue(velocities.value, projectId, [])
 }
 
 const breadcrumb = computed<BreadcrumbItem[]>(() => [
@@ -795,12 +796,11 @@ function normalizeRepo(raw: string): string {
 async function loadCredentials(): Promise<void> {
   credentialsError.value = false
   try {
-    const res = (await secretsApiClient.getSecrets({})) as { secrets?: CredentialOption[] }
-    const list = (res.secrets ?? []) as Array<{ id: string; name?: string; type?: string }>
-    credentialOptions.value = list.map(sec => ({
-      id: sec.id,
-      label: sec.type ? `${sec.name ?? sec.id} (${sec.type})` : (sec.name ?? sec.id),
-    }))
+    const res = (await secretsApiClient.getSecrets({})) as {
+      secrets?: Array<{ id: string; name?: string; type?: string }>
+    }
+    const usable = (res.secrets ?? []).filter(isCloneCredential)
+    credentialOptions.value = usable.map(sec => ({ id: sec.id, label: `${sec.name ?? sec.id} (${sec.type})` }))
   } catch (err) {
     logger.error('Failed to load credentials', err)
     credentialsError.value = true
@@ -845,9 +845,9 @@ async function submitAttach(): Promise<void> {
     // Surface the backend 422/error text instead of silently closing (#11129 repo-link bug 1).
     logger.error('Failed to attach repo', err)
     const detail = err instanceof Error ? err.message : ''
-    attachError.value = detail
-      ? t('llcBrowser.repo.attachErrorDetail', { detail })
-      : t('llcBrowser.repo.attachError')
+    if (isCredentialRefusal(err)) attachError.value = t('llcBrowser.repo.credentialRefused')
+    else if (detail) attachError.value = t('llcBrowser.repo.attachErrorDetail', { detail })
+    else attachError.value = t('llcBrowser.repo.attachError')
   } finally {
     attaching.value = false
   }
@@ -1158,12 +1158,9 @@ onMounted(async () => {
 .action-link {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
-  text-decoration: none;
-}
-
-.action-link:hover {
+  color: var(--text-link);
   text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 .create-form {
@@ -1213,7 +1210,7 @@ onMounted(async () => {
 }
 
 .create-help-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* GH#11129: repo linkage styles */
@@ -1247,13 +1244,15 @@ onMounted(async () => {
 
 .repo-link {
   font-size: 0.8125rem;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
-  text-decoration: none;
+  color: var(--text-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
   word-break: break-all;
 }
 
+.action-link:hover,
 .repo-link:hover {
-  text-decoration: underline;
+  color: var(--text-link-hover);
 }
 
 .repo-path {
@@ -1276,17 +1275,17 @@ onMounted(async () => {
 }
 
 .repo-status-ready {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .repo-status-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
 .repo-status-syncing {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -1335,17 +1334,17 @@ onMounted(async () => {
 }
 
 .lifecycle-active {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .lifecycle-archived {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
 .lifecycle-pending_disposal {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 

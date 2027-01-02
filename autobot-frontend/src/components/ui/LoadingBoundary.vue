@@ -18,7 +18,7 @@
       <slot name="error-content">
         <div class="error-content">
           <div class="error-icon">
-            <Icon name="exclamation-triangle" size="xl" class="text-4xl" style="color: var(--color-error)" />
+            <Icon name="exclamation-triangle" size="xl" class="text-4xl" style="color: var(--alert-text)" />
           </div>
           <h3 class="error-title">{{ t('ui.unifiedLoading.somethingWentWrong') }}</h3>
           <p class="error-message">{{ error }}</p>
@@ -45,7 +45,7 @@
           <p class="loading-message">{{ message || t('ui.unifiedLoading.loading') }}</p>
         </slot>
         <div v-if="hasTimedOut" class="timeout-warning">
-          <p style="color: var(--color-warning)">{{ t('ui.unifiedLoading.takingLonger') }}</p>
+          <p style="color: var(--warn-fg)">{{ t('ui.unifiedLoading.takingLonger') }}</p>
           <BaseButton variant="warning" @click="emit('loading-timeout')">
             {{ t('ui.unifiedLoading.cancelAndContinue') }}
           </BaseButton>

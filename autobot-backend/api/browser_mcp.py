@@ -82,7 +82,6 @@ from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.time_utils import now_utc
 from autobot_shared.url_safety import is_public_url_async
 from constants.network_constants import ServiceURLs
@@ -92,6 +91,7 @@ from services.fleet_registry import fleet_snapshot
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from services.web_pipeline.interceptor import XHRInterceptor
 from services.web_pipeline.snapshot import AccessibilitySnapshot
+from services.worker_call_context import SlotRateLimiter
 from type_defs.common import Metadata
 
 MANIFEST = MCPBridgeManifest(
@@ -132,8 +132,8 @@ DEFAULT_BROWSER_SESSION_ID = "default"
 # Rate limiting: max requests per minute
 MAX_REQUESTS_PER_MINUTE = env_int_clamped("AUTOBOT_MCP_BROWSER_RATE_LIMIT", 60, min_v=1, max_v=1_000_000)
 RATE_LIMIT_WINDOW_SECONDS = env("AUTOBOT_MCP_BROWSER_RATE_WINDOW_S")  # registered range: out of range -> 60
-# One global Redis-backed count shared by every worker (#18087); fails open when Redis is down.
-_rate_limiter = RateLimiter("mcp:browser", log_label="mcp:browser")
+# One global Redis count (#18087), fails open without Redis; a bridge worker uses the backend's slot (#24191).
+_rate_limiter = SlotRateLimiter("mcp:browser", log_label="mcp:browser")
 _RATE_LIMIT_KEY = "global"
 
 

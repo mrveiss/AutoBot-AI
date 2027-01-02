@@ -78,7 +78,7 @@ class KBStoreFactHandler(TaskHandler):
 
         kb = await ctx.worker.resolve_knowledge_base()
         with caller_write_scope(ctx.metadata.get("user_id"), ctx.metadata.get("org_id"), ctx.user_role):  # #19517
-            result = await kb.store_fact(content, metadata)
+            result = await kb.store_fact(content, metadata, near_match=True)
 
         ctx.audit_log(
             "kb_store_fact",

@@ -4,35 +4,55 @@
 # Author: mrveiss
 """The backend's connection points: what the base asks an installed module for (#23842).
 
-A module fills a point from its own ``connection_points.json``; see
-``autobot_shared.plugin_sdk.connection_points``. This file names points, never modules.
+A module fills a point from the ``provides`` of its own ``plugin.json``; see
+``autobot_shared.plugin_sdk.connection_points``. The points and their contracts are in
+``autobot_shared.plugin_sdk.point_catalog``. This file names no module.
 """
 
 from pathlib import Path
 
 from autobot_shared.plugin_sdk.connection_points import ConnectionPoints
+from autobot_shared.plugin_sdk.point_catalog import (
+    CHAT_GOAL_SERVICE,
+    CHAT_MEMBERSHIP_SERVICE,
+    CHAT_TOOL_DISPATCH,
+    CHAT_TOOL_ERROR,
+    CHAT_TOOL_PROMPT,
+    CHAT_TOOL_SCHEMAS,
+    CHAT_WORK_ITEM_SERVICE,
+    COMPANY_AI_LINE,
+    COMPANY_MEMBER_CHECK,
+    COMPANY_MEMBER_COMPANIES,
+    COMPANY_SUCCESSOR,
+    KNOWLEDGE_CODE_COUNT,
+    KNOWLEDGE_CODE_NODES,
+    KNOWLEDGE_ORGANIZATION_WRITE,
+    KNOWLEDGE_SOURCE_ACCESS,
+    ORGANIZATION_DELETION,
+    SECURITY_AGENT_CONTROLS,
+    SECURITY_AGENT_NOT_FOUND,
+)
+
+__all__ = [
+    "CHAT_GOAL_SERVICE",
+    "CHAT_MEMBERSHIP_SERVICE",
+    "CHAT_TOOL_DISPATCH",
+    "CHAT_TOOL_ERROR",
+    "CHAT_TOOL_PROMPT",
+    "CHAT_TOOL_SCHEMAS",
+    "CHAT_WORK_ITEM_SERVICE",
+    "COMPANY_AI_LINE",
+    "COMPANY_MEMBER_CHECK",
+    "COMPANY_MEMBER_COMPANIES",
+    "COMPANY_SUCCESSOR",
+    "KNOWLEDGE_CODE_COUNT",
+    "KNOWLEDGE_CODE_NODES",
+    "KNOWLEDGE_ORGANIZATION_WRITE",
+    "KNOWLEDGE_SOURCE_ACCESS",
+    "ORGANIZATION_DELETION",
+    "SECURITY_AGENT_CONTROLS",
+    "SECURITY_AGENT_NOT_FOUND",
+    "connections",
+]
 
 connections = ConnectionPoints(Path(__file__).resolve().parent)
-
-#: Chat tools: ``{name: JSON schema}``, the system-prompt text, ``async (name, params, company_id, user_id)``
-#: and the exception class that dispatch raises for a refusal the model may read.
-CHAT_TOOL_SCHEMAS = "chat.tool_schemas"
-CHAT_TOOL_PROMPT = "chat.tool_prompt"
-CHAT_TOOL_DISPATCH = "chat.tool_dispatch"
-CHAT_TOOL_ERROR = "chat.tool_error"
-#: The goal chain of the work item a chat session is bound to.
-CHAT_MEMBERSHIP_SERVICE = "chat.membership_service"
-CHAT_WORK_ITEM_SERVICE = "chat.work_item_service"
-CHAT_GOAL_SERVICE = "chat.goal_service"
-#: Companies: membership check, a user's companies in join order, a successor, and the stored AI line.
-COMPANY_MEMBER_CHECK = "company.member_check"
-COMPANY_MEMBER_COMPANIES = "company.member_companies"
-COMPANY_SUCCESSOR = "company.successor"
-COMPANY_AI_LINE = "company.ai_line"
-#: Pausing the agent a threat names, and the exception that says the company has no such agent.
-SECURITY_AGENT_CONTROLS = "security.agent_controls"
-SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
-#: Who may read a code source, and the per-codebase nodes of the knowledge graph.
-KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
-KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
-KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"

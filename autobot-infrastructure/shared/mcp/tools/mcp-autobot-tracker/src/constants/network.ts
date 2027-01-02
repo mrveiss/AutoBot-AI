@@ -20,18 +20,24 @@ const port = (canonical: string, legacy: string, fallback: string): number =>
   parseInt(process.env[canonical] || process.env[legacy] || fallback, 10);
 
 /**
+ * A host override: the canonical AUTOBOT_* name first, then the legacy bare name, which is a
+ * deprecated fallback kept for one release (#19800). Empty when neither is set.
+ */
+const host = (canonical: string, legacy: string): string => process.env[canonical] || process.env[legacy] || '';
+
+/**
  * Core network configuration constants
  */
 export const NetworkConstants = {
   // Main machine (WSL)
-  MAIN_MACHINE_IP: process.env.MAIN_MACHINE_IP || '',
+  MAIN_MACHINE_IP: host('AUTOBOT_BACKEND_HOST', 'MAIN_MACHINE_IP'),
 
-  // VM Infrastructure IPs
-  FRONTEND_VM_IP: process.env.FRONTEND_VM_IP || '',
-  NPU_WORKER_VM_IP: process.env.NPU_WORKER_VM_IP || '',
-  REDIS_VM_IP: process.env.REDIS_VM_IP || '',
-  AI_STACK_VM_IP: process.env.AI_STACK_VM_IP || '',
-  BROWSER_VM_IP: process.env.BROWSER_VM_IP || '',
+  // VM Infrastructure IPs: the SSOT's AUTOBOT_* name (VMConfig alias) first
+  FRONTEND_VM_IP: host('AUTOBOT_FRONTEND_HOST', 'FRONTEND_VM_IP'),
+  NPU_WORKER_VM_IP: host('AUTOBOT_NPU_WORKER_HOST', 'NPU_WORKER_VM_IP'),
+  REDIS_VM_IP: host('AUTOBOT_REDIS_HOST', 'REDIS_VM_IP'), // display only
+  AI_STACK_VM_IP: host('AUTOBOT_AI_STACK_HOST', 'AI_STACK_VM_IP'),
+  BROWSER_VM_IP: host('AUTOBOT_BROWSER_SERVICE_HOST', 'BROWSER_VM_IP'),
 
   // Local/Localhost addresses
   LOCALHOST_IP: '127.0.0.1',

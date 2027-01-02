@@ -13,15 +13,19 @@ extraction and Content-Type dispatch (#7401, #18826).
 import json
 import os
 import platform
-import subprocess  # nosec B404  # required for system commands
+import re
+import shlex
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from utils.command_utils import execute_command_sync
 
 logger = get_logger(__name__)
 
 # Performance optimization: O(1) lookup for valid service actions (Issue #326)
 VALID_SERVICE_ACTIONS = {"start", "stop", "restart"}
+# Every character PowerShell reads as a single quote; doubling one keeps it inside a '...' string.
+_POWERSHELL_QUOTES = re.compile("(['\u2018\u2019\u201a\u201b])")
 
 
 def _parse_windows_systeminfo(output: str) -> Dict[str, str]:
@@ -81,47 +85,32 @@ class SystemIntegration:
 
     def _run_command(self, command: List[str], shell: bool = False) -> Dict[str, Any]:
         """Helper to run shell commands and capture output."""
-        try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                check=True,
-                shell=shell,  # nosec B602  # shell=False by default, caller controls
-            )
-            # Cache stripped values to avoid repeated calls (Issue #624)
-            stdout_stripped = result.stdout.strip() if result.stdout else ""
-            stderr_stripped = result.stderr.strip() if result.stderr else ""
-            return {
-                "status": "success",
-                "output": stdout_stripped,
-                "error": stderr_stripped,
-            }
-        except subprocess.CalledProcessError as e:
-            # Cache stripped values to avoid repeated calls (Issue #624)
-            stdout_stripped = e.stdout.strip() if e.stdout else ""
-            stderr_stripped = e.stderr.strip() if e.stderr else ""
-            return {
-                "status": "error",
-                "message": f"Command failed with exit code {e.returncode}",
-                "output": stdout_stripped,
-                "error": stderr_stripped,
-            }
-        except FileNotFoundError:
+        result = execute_command_sync(  # nosec B604  # shell is off unless execute_system_command asks
+            command, shell=shell, raw_output=True, redact_errors=True
+        )
+        if result.error_type == "FileNotFoundError":
             return {
                 "status": "error",
                 "message": f"Command not found: {command[0]}",
                 "output": "",
                 "error": "",
             }
-        except Exception as e:
-            logger.error("System integration error: %s", e)
+        if result.error_type:
             return {
                 "status": "error",
                 "message": "An unexpected error occurred",
                 "output": "",
                 "error": "Internal error",
             }
+        output, error = result.stdout.strip(), result.stderr.strip()
+        if result.return_code != 0:
+            return {
+                "status": "error",
+                "message": f"Command failed with exit code {result.return_code}",
+                "output": output,
+                "error": error,
+            }
+        return {"status": "success", "output": output, "error": error}
 
     def query_system_info(self) -> Dict[str, Any]:
         """Queries basic system information."""
@@ -234,14 +223,15 @@ class SystemIntegration:
     def _manage_windows_service(self, service_name: str, action: str) -> Dict[str, Any]:
         """Manage Windows service (Issue #665: extracted helper)."""
         # Map action to PowerShell cmdlet
+        name = _POWERSHELL_QUOTES.sub(r"\1\1", service_name)
         action_map = {
-            "start": f"Start-Service -Name '{service_name}'",
-            "stop": f"Stop-Service -Name '{service_name}'",
-            "restart": f"Restart-Service -Name '{service_name}'",
+            "start": f"Start-Service -Name '{name}'",
+            "stop": f"Stop-Service -Name '{name}'",
+            "restart": f"Restart-Service -Name '{name}'",
         }
         cmd = [
             "powershell",
-            action_map.get(action, f"Start-Service -Name '{service_name}'"),
+            action_map.get(action, f"Start-Service -Name '{name}'"),
         ]
 
         result = self._run_command(cmd)
@@ -255,7 +245,7 @@ class SystemIntegration:
     def _manage_linux_service(self, service_name: str, action: str) -> Dict[str, Any]:
         """Manage Linux service with elevation fallback (Issue #665: extracted helper)."""
         # Use systemctl without sudo - elevation will be handled if needed
-        cmd = ["systemctl", action, service_name]
+        cmd = ["systemctl", action, "--", service_name]
         result = self._run_command(cmd)
 
         # Check if permission denied - try elevation
@@ -280,7 +270,7 @@ class SystemIntegration:
         # threadpool detour in that case; behavior identical otherwise.
         elevation_result = run_or_schedule(
             execute_with_elevation(
-                f"systemctl {action} {service_name}",
+                f"systemctl {action} -- {shlex.quote(service_name)}",
                 operation=f"Manage service: {service_name}",
                 reason=(f"Need administrator privileges to {action} the {service_name} " f"service"),
                 risk_level="MEDIUM",

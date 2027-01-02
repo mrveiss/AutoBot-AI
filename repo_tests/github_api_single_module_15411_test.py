@@ -11,12 +11,17 @@ now live in `pipeline-scripts/github_api.py`.
 
 The detector reads the syntax tree: a `class GitHubApi` or `def build_api` statement. An
 import, a re-export, or prose naming them is not a definition.
+
+The addresses of the Actions API are spelled there too, and nowhere else: a script that builds
+`/repos/<repo>/actions/...` itself has written the client's call a second time. `nightly_red_issue.py`
+asks through the `gh` program (`repos/...`, no leading slash) and is not a user of this client.
 """
 
 from __future__ import annotations
 
 import ast
 import functools
+import re
 from pathlib import Path
 
 import pytest
@@ -28,6 +33,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "pipeline-scripts/github_api.py"
 _NAMES = frozenset({"GitHubApi", "build_api"})
+_ACTIONS_ADDRESS = re.compile(r"/repos/\0(?:/\0)?/actions/")
 
 
 def _defined_names(source: str) -> set[str]:
@@ -53,6 +59,32 @@ def _defined_names(source: str) -> set[str]:
 )
 def test_the_matcher_tells_a_definition_from_a_use(label: str, source: str, expected: set[str]) -> None:
     assert _defined_names(source) == expected, label
+
+
+def _actions_addresses(source: str) -> int:
+    """How many f-strings in `source` build the address of an Actions API call."""
+    found = 0
+    for node in ast.walk(parse_cache.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            pieces = [p.value if isinstance(p, ast.Constant) else "\0" for p in node.values]
+            found += bool(_ACTIONS_ADDRESS.match("".join(pieces)))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "expected"),
+    [
+        ("the runs of a workflow", 'x = f"/repos/{repo}/actions/workflows/{file}/runs?per_page=1"\n', 1),
+        ("one job", 'x = f"/repos/{api.repository}/actions/jobs/{job}"\n', 1),
+        ("owner and name apart", 'x = f"/repos/{owner}/{name}/actions/runs/{run}/cancel"\n', 1),
+        ("the gh program's spelling", 'x = f"repos/{repo}/actions/runs/{run}/jobs"\n', 0),
+        ("the web page of a run", 'x = f"{server}/{repo}/actions/runs/{run}"\n', 0),
+        ("another call", 'x = f"/repos/{repo}/pulls/{number}"\n', 0),
+        ("prose", '"""GET /repos/{repo}/actions/jobs/{id}"""\n', 0),
+    ],
+)
+def test_the_matcher_tells_an_actions_address_from_others(label: str, source: str, expected: int) -> None:
+    assert _actions_addresses(source) == expected, label
 
 
 def _is_source_python(rel: str) -> bool:
@@ -98,4 +130,13 @@ def test_each_name_is_defined_only_in_the_canonical_module(name: str) -> None:
     assert _definers().get(name) == (_CANONICAL,), (
         f"#15411: {name} is defined in {list(_definers().get(name, ()))}; it lives once in {_CANONICAL}. "
         "Import it instead of copying it."
+    )
+
+
+def test_only_the_client_module_spells_an_actions_address() -> None:
+    sources = {rel: (repo_root() / rel).read_text(encoding="utf-8") for rel in REACH.examined(repo_root())}
+    spelled = sorted(rel for rel, source in sources.items() if "/actions/" in source and _actions_addresses(source))
+    assert spelled == [_CANONICAL], (
+        f"#15411: {spelled} build an Actions API address; use a method of GitHubApi, or workflow_path, "
+        f"workflow_runs_path or run_jobs_path from {_CANONICAL}"
     )

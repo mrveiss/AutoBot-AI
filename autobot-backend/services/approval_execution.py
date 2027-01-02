@@ -34,6 +34,8 @@ import asyncio
 from typing import TYPE_CHECKING, Awaitable, Callable
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import current_plugin, record_reversal
+from autobot_shared.plugin_sdk.hooks import is_package_running, refresh_plugin_activity
 from autobot_shared.security.safe_response import safe_error_reason
 from models.approval import ApprovalComment, ApprovalStatus
 from services.audit_logger import audit_log
@@ -68,6 +70,14 @@ class ActionRefused(ValueError):
 
     A ``ValueError`` so every existing ``except ValueError`` keeps working; the dispatcher reports it as ``refused``.
     """
+
+
+class ActionUnavailable(ActionRefused):
+    """An approval nothing here may run: it stays pending, and rejecting it stays possible (#23844)."""
+
+    @property
+    def public_detail(self) -> str:
+        return str(self)
 
 
 PostApprovalAction = Callable[["Approval", "AsyncSession"], Awaitable[None]]
@@ -113,19 +123,92 @@ _SERVER_ONLY: set[str] = set()
 #: approving the deletion of a stored credential is an admin decision, not any signed-in person's.
 _ADMIN_ONLY: set[str] = set()
 
+#: ``("action" | "resume", name)`` -> the package that registered it (#23844). It outlives the package: the name stays
+#: that package's, and an approval naming it stays frozen, until the base registers the name itself.
+#: This, and the limits it stands for, last for the process: one that never loaded the package has none of them,
+#: so it approves nothing of that package's (:func:`unapprovable_reason`).
+_PACKAGE_OWNERS: dict[tuple[str, str], str] = {}
+_PACKAGE_NOT_ENABLED = "the package that registered it is not enabled"
+_NOT_APPROVABLE_NOT_LOADED = (
+    "nothing loaded here handles this action, so it cannot be approved: load the package that proposes it, "
+    "or reject the request"
+)
+_NOT_APPROVABLE_NOT_ENABLED = f"{_PACKAGE_NOT_ENABLED}, so it cannot be approved: enable it, or reject the request"
+
+
+def _claim_name(kind: str, name: str, *, taken: bool) -> None:
+    """Record the package registering *name*, so its handlers are removed when it is unloaded (#23844).
+
+    Raises:
+        PermissionError: a package registers a name the base or another package holds.
+    """
+    owner, key = current_plugin(), (kind, name)
+    if owner is None:
+        if _PACKAGE_OWNERS.pop(key, None) is not None and kind == "action":
+            _DECLINED_HANDLERS.pop(name, None)  # the package's own, which the base's registration may not replace
+            _DECISION_REVIEWS.pop(name, None)
+        return
+    holder = _PACKAGE_OWNERS.get(key)
+    if holder != owner and (holder is not None or taken):
+        raise PermissionError(f"package {owner!r} cannot register the {kind} {name!r}: it is already held")
+    _PACKAGE_OWNERS[key] = owner
+    record_reversal(owner, _remove_package_handlers)
+
+
+def _remove_package_handlers(owner: str) -> None:
+    """Forget the handlers of an unloaded package; who may decide or create its approvals stays as declared."""
+    for (kind, name), holder in _PACKAGE_OWNERS.items():
+        if holder == owner:
+            for store in (_RESUME_HANDLERS,) if kind == "resume" else (_REGISTRY, _PROPOSERS, _DECLINED_HANDLERS):
+                store.pop(name, None)
+
+
+async def _package_off(kind: str, name: str) -> bool:
+    """Whether *name* was registered by a package that is not enabled now, so its handler does not run (#23844).
+
+    Such an action cannot be approved either, so its decider check does not run (:func:`unapprovable_reason`).
+    """
+    if (kind, name) not in _PACKAGE_OWNERS:
+        return False
+    await refresh_plugin_activity()
+    owner = _PACKAGE_OWNERS.get((kind, name))
+    return owner is not None and not is_package_running(owner)
+
+
 #: Attribute carrying the VERIFIED decider's user id from the decision route to the handler. Never persisted and
 #: never parsed from ``decided_by_user``, which is a display name on one route and a different shape on the other.
 _DECIDER_ATTR = "_verified_decider_id"
+
+
+async def add_system_comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
+    """Append one ``system`` comment to *approval* and commit it: an action handler's own trail."""
+    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
+    await session.commit()
+
+
+async def unapprovable_reason(action: object) -> str | None:
+    """Why an approval naming *action* cannot be approved here, or None; one naming no action can (#23844).
+
+    Who may approve is known only from the loaded registration: without it, nobody does.
+    """
+    if not isinstance(action, str) or not action:
+        return None
+    if action not in _REGISTRY:
+        return _NOT_APPROVABLE_NOT_LOADED
+    return _NOT_APPROVABLE_NOT_ENABLED if await _package_off("action", action) else None
 
 
 async def review_decision(approval: "Approval", session: "AsyncSession", decider: "uuid.UUID | None") -> bool:
     """Run the action's decider check before the decision commits; True for a flagged self-approval.
 
     A refusal raises, and the caller rolls back so the approval stays pending for someone who may decide it.
-    An approval naming no reviewed action passes unflagged.
+    An approval naming no reviewed action passes unflagged; one naming an action that is not loaded or whose
+    package is not enabled is refused (:class:`ActionUnavailable`).
     """
     set_verified_decider(approval, decider)
     action = (approval.context or {}).get("action")
+    if reason := await unapprovable_reason(action):
+        raise ActionUnavailable(reason)
     review = _DECISION_REVIEWS.get(action) if isinstance(action, str) else None
     return await review(approval, session) if review is not None else False
 
@@ -138,6 +221,11 @@ def is_server_only_action(action: object) -> bool:
 def action_needs_elevated_approver(action: object) -> bool:
     """Whether approving *action* needs the admin role (#20046)."""
     return isinstance(action, str) and action in _ADMIN_ONLY
+
+
+def admin_only_actions() -> list[str]:
+    """Every action only an admin may approve; their requests are shown to admins only (#24170)."""
+    return sorted(_ADMIN_ONLY)
 
 
 def set_verified_decider(approval: "Approval", user_id: "uuid.UUID | None") -> None:
@@ -168,9 +256,10 @@ def context_change_violation(old: "dict | None", new: "dict | None") -> str | No
     old, new = old or {}, new or {}
     if old.get("action") != new.get("action"):
         return "context.action"
-    if old.get("action") not in _REGISTRY:
+    action = old.get("action")
+    if action not in _REGISTRY and ("action", action) not in _PACKAGE_OWNERS:
         return None
-    free = _FREE_TEXT_KEYS.get(old["action"], frozenset())
+    free = _FREE_TEXT_KEYS.get(action, frozenset())
     for key in sorted((set(old) | set(new)) - free - _DISPLAY_ONLY_KEYS):
         if old.get(key) != new.get(key):
             return f"context.{key}"
@@ -209,6 +298,7 @@ def register_post_approval_action(
         raise ValueError("a post-approval action needs a non-empty name")
     if not proposed_by or not proposed_by.strip():
         raise ValueError(f"action {action!r} must name the production module that proposes it (#17315)")
+    _claim_name("action", action, taken=action in _REGISTRY)
     _REGISTRY[action] = handler
     _PROPOSERS[action] = proposed_by.strip()
     if server_only:
@@ -230,6 +320,7 @@ def register_resume_handler(source: str, handler: PostApprovalAction) -> None:
     """
     if not source or not source.strip():
         raise ValueError("a resume handler needs a non-empty source")
+    _claim_name("resume", source, taken=source in _RESUME_HANDLERS)
     _RESUME_HANDLERS[source] = handler
 
 
@@ -302,6 +393,10 @@ async def _dispatch_action(
             reason=f"no handler registered for action {action!r} -- the module that registers it may not be loaded",
         )
         return OUTCOME_FAILED, REASON_NO_HANDLER
+    if await _package_off("action", action):
+        logger.error("Approved action %r belongs to a package that is not enabled (approval %s)", action, approval.id)
+        await _record_dispatch_failure(approval, session, action=action, reason=_PACKAGE_NOT_ENABLED)
+        return OUTCOME_FAILED, REASON_NO_HANDLER
     try:
         await handler(approval, session)
     except Exception as exc:
@@ -326,7 +421,7 @@ async def _publish_completion(approval: "Approval", outcome: str, reason: str | 
             "global",
             event_type=COMPLETION_EVENT,
             payload={"approval_id": str(approval.id), "outcome": outcome, "reason": reason},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
     except Exception as exc:
         logger.warning("Failed to publish %s for approval %s: %s", COMPLETION_EVENT, approval.id, type(exc).__name__)
@@ -349,6 +444,9 @@ async def resume_decided_approval(approval: "Approval", session: "AsyncSession")
             approval, session, action=f"resume:{source}", reason=f"no resume handler registered for source {source!r}"
         )
         return
+    if await _package_off("resume", source):
+        await _record_dispatch_failure(approval, session, action=f"resume:{source}", reason=_PACKAGE_NOT_ENABLED)
+        return
     try:
         await handler(approval, session)
     except Exception as exc:
@@ -360,11 +458,21 @@ async def release_declined_action(approval: "Approval", session: "AsyncSession")
     """Run the ``on_declined`` handler of a gate that ended rejected, expired or withdrawn (#22384).
 
     A no-op for any other status (a revision request keeps the proposal alive) and for an action with no
-    handler. Like the post-approval dispatch it never raises: the decision is already committed.
+    handler, unless its package is unloaded, which is recorded. Like the post-approval dispatch it never raises:
+    the decision is already committed.
     """
     action = (approval.context or {}).get("action")
     handler = _DECLINED_HANDLERS.get(action) if isinstance(action, str) else None
-    if handler is None or approval.status not in _DECLINED_STATUSES:
+    if approval.status not in _DECLINED_STATUSES:
+        return
+    if handler is None:
+        if isinstance(action, str) and action not in _REGISTRY and ("action", action) in _PACKAGE_OWNERS:
+            reason = "the package that registered it is not loaded, so anything it held back is not released"
+            await _record_dispatch_failure(approval, session, action=f"declined:{action}", reason=reason)
+        return
+    if await _package_off("action", action):
+        reason = f"{_PACKAGE_NOT_ENABLED}, so anything it held back is not released"
+        await _record_dispatch_failure(approval, session, action=f"declined:{action}", reason=reason)
         return
     try:
         await handler(approval, session)

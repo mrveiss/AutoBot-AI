@@ -125,6 +125,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Tracked .js under three roots is a subset of those trees; the unrelated-script share drifts.",
     ),
+    "one-browser-server-launch-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test deployment files by extension under the deployment trees; the other-code share drifts.",
+    ),
     "one-system-knowledge-template-tree": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -283,8 +288,8 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
     "severity-enum-fork-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Tracked Python under three roots against all tracked Python: the other roots (frontend "
-        "tooling, SLM, tests, docs scripts) grow independently, so a share of the whole sinks "
+        "Tracked Python under four roots against all tracked Python: the other roots (frontend "
+        "tooling, tests, docs scripts) grow independently, so a share of the whole sinks "
         "with nothing wrong. The guard needs the roots reached, not a share of the repository.",
     ),
     "slm-frontend-locale-keys": (
@@ -364,9 +369,8 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
     "service-port-homes-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Non-test Python and nine text extensions under seven roots, plus .env.example, a subset of tracked "
-        "files; the test "
-        "share and the other extensions grow at their own rate.",
+        "Non-test Python, ten text extensions and the environment files outside docs/ and repo_tests/, a subset "
+        "of tracked files; the test share and the other extensions grow at their own rate.",
     ),
     "ssot-rehardcode-scan-19730": (
         ABSOLUTE,

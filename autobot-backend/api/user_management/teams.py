@@ -336,6 +336,8 @@ async def remove_team_member(
             message="Member removed from team",
         )
 
+    except TeamNotFoundError:
+        raise fixed_refusal(status.HTTP_404_NOT_FOUND)
     except MembershipError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
 

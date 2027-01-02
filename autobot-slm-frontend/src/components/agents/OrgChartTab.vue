@@ -24,7 +24,7 @@ import {
   type AgentDirectReport,
   type AgentOrgNode,
 } from '@/composables/useAutobotApi'
-import { BaseFormField, BaseButton, BaseBadge, BaseTree } from '@autobot/ui'
+import { BaseFormField, BaseButton, BaseBadge, BaseTree, ownValue } from '@autobot/ui'
 import OrgTreeNode, { roleText, roleVariant } from './OrgTreeNode.vue'
 
 const { t, te } = useI18n()
@@ -122,7 +122,7 @@ function statusBadgeClass(status: string): string {
     failed: 'badge-red',
     escalated: 'badge-orange',
   }
-  return map[status] || 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 
 onMounted(fetchTree)
@@ -268,10 +268,10 @@ onMounted(fetchTree)
 .tree-panel h3, .detail-panel h3 { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
 .tree-list { max-height: 600px; overflow-y: auto; }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }
-.badge-green { background: var(--color-success-bg); color: var(--color-success-hover); }
+.badge-green { background: var(--color-success-bg); color: var(--ok-fg); }
 .badge-gray { background: var(--bg-tertiary); color: var(--muted); }
 .badge-red { background: var(--color-error-bg); color: var(--alert-text); }
-.badge-orange { background: var(--color-warning-bg); color: var(--color-warning-hover); }
+.badge-orange { background: var(--color-warning-bg); color: var(--warn-fg); }
 .agent-title { color: var(--text-secondary); font-size: var(--text-sm); margin: var(--spacing-1) 0 var(--spacing-4); }
 .capabilities { font-size: 13px; color: var(--text-secondary); margin-bottom: var(--spacing-4); line-height: 1.5; }
 .activity-summary, .direct-reports, .delegate-section, .delegations-list { margin-top: var(--spacing-5); padding-top: var(--spacing-4); border-top: 1px solid var(--border); }

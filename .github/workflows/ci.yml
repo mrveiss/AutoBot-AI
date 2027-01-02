@@ -552,8 +552,7 @@ jobs:
           echo "CodeQL languages: ${langs}"
 
       # The path-filtered advisory workflows (#20825). Their `pull_request` triggers are gone, so the path
-      # filter is evaluated HERE, once, and `fan-out` dispatches what matched. Two filter files because a
-      # `paths-ignore` rule needs dorny's `every` quantifier, which applies to a whole step.
+      # filter is evaluated HERE, once, and `fan-out` dispatches what matched.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: sat_paths
         if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
@@ -561,22 +560,19 @@ jobs:
           base: ${{ inputs.base_sha }}
           filters: .github/filters/satellite-paths.yml
 
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
-        id: sat_ignore
-        if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
-        with:
-          base: ${{ inputs.base_sha }}
-          predicate-quantifier: every
-          filters: .github/filters/satellite-paths-ignore.yml
-
       - name: Select the satellite workflows
         id: sat
         env:
           MATCHED: ${{ steps.sat_paths.outputs.changes || '[]' }}
-          MATCHED_IGNORE: ${{ steps.sat_ignore.outputs.changes || '[]' }}
+          # #19353: the built-glob guards cover what does not start the python suite; when the suite runs, it runs
+          # them. The same expression as this job's `run_python_suite` output, so python-paths.yml stays the source.
+          SUITE_RUNS: ${{ inputs.nightly == true || steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
         run: |
           set -euo pipefail
-          echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson b "${MATCHED_IGNORE}" '$a + $b | unique')" >> "$GITHUB_OUTPUT"
+          # $a and $suite are jq's variables, not the shell's.
+          # shellcheck disable=SC2016
+          keys='$a | unique | if $suite then . - ["built-glob-guards"] else . end'
+          echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson suite "${SUITE_RUNS}" "${keys}")" >> "$GITHUB_OUTPUT"
 
       # #22586/#22584: the guard subjects of this pull request's changed paths. Its one gating output is
       # `frontend_only`; a failure of either step is advisory and leaves it false (the full suite runs).
@@ -689,14 +685,10 @@ jobs:
         echo "$RUNNER_TEMP/short-check-venv/bin" >> "$GITHUB_PATH"
         bash scripts/ci/host_venv_cache.sh pip-cache
     - name: Install what the guards import
-      run: |
-        grep -E '^pytest(-asyncio|-xdist)?(==|$)' requirements-ci-test.txt > "$RUNNER_TEMP/short-check.txt"
-        pip install -c constraints/shared.txt -r "$RUNNER_TEMP/short-check.txt" pyyaml jinja2
+      run: bash scripts/ci/pytest_guard_list.sh install
+    # #18499: the same script and list as pr-precheck.yml's fast-guards job.
     - name: Fast guards
-      run: |
-        sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' tools/git-hooks/fast_guard_tests.txt \
-          | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
-          | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
+      run: bash scripts/ci/pytest_guard_list.sh run tools/git-hooks/fast_guard_tests.txt
 
   # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict. Every test
   # runs, except on a stack run, which runs the selection its diff reaches (#23551). Impact analysis under-selects
@@ -908,6 +900,7 @@ jobs:
       CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
       CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_PEAK_POLL_S: ${{ vars.CI_MEM_PEAK_POLL_S || '2' }}
       CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
       CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
@@ -1108,19 +1101,19 @@ jobs:
     # against 0.15 and could never fire. Every Python test passed, because they
     # asserted substrings of the expr strings. The promtool suite catches it.
     #
-    # Version: read from the monitoring role's prometheus_version, the one
-    # declaration of the Prometheus version (#18556), so CI and hosts cannot drift.
+    # Version: read from the Prometheus image in tool-images.yml, the one
+    # declaration of the Prometheus version (#19329), so CI and hosts cannot drift.
     # Cached: the tarball is ~95.7 MB and this job runs 8 shards, so an
     # uncached download is ~1.15 GB per run of which ~1.05 GB is waste — the
     # promtool tests collect into exactly one shard. Not gated on the shard
     # number: which shard they land in is a function of .test_durations and
     # moves silently.
-    - name: Resolve the Prometheus version from the monitoring role (#18556)
+    - name: Resolve the Prometheus version from its one home (#19329)
       timeout-minutes: 35
       id: promver
       run: |
         set -euo pipefail
-        V=$(sed -nE 's/^prometheus_version:[[:space:]]*"?([0-9][0-9.]*)"?.*/\1/p' autobot-slm-backend/ansible/roles/monitoring/defaults/main.yml)
+        V=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*prom\/prometheus:v([0-9][0-9.]*)[[:space:]]*$/\1/p' autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml)
         test -n "$V"
         echo "version=$V" >> "$GITHUB_OUTPUT"
 
@@ -1439,7 +1432,8 @@ jobs:
       run: |
         out=$(python -m pytest repo_tests/backup_embeddings_on_real_chroma_19647_test.py \
           repo_tests/chromadb_missing_key_serving_where_18820_test.py \
-          repo_tests/knowledge_own_store_23775_test.py -q -rs) || { echo "$out"; exit 1; }
+          repo_tests/knowledge_own_store_23775_test.py \
+          repo_tests/transferred_file_kept_from_others_20669_test.py -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a real-ChromaDB test was skipped"
@@ -1458,17 +1452,24 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        # #23520: only the two tests that skip in a shallow checkout (the allowlist's two history entries); the
-        # rest of both files already ran once in the shards.
+        # #23520: only the three tests that skip in a shallow checkout (the allowlist's history entries); the
+        # rest of their files already ran once in the shards.
         out=$(python -m pytest \
           scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists \
           repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision \
+          repo_tests/migration_revisions_unique_15866_test.py::test_no_revision_id_is_taken_on_main_already \
           -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"
           exit 1
         fi
+
+    # #14895: a test that lets a mock through as a path leaves a directory behind, which .gitignore hides from git.
+    - name: No test left a path named after a mock
+      timeout-minutes: 35
+      if: ${{ !cancelled() }}
+      run: bash scripts/ci/mock_path_artifacts.sh "$GITHUB_WORKSPACE"
 
     # #22910: what the pre-board lane proved beyond "pytest exited 0": the executed floor, a test from every
     # recorded file, and no skip off the reviewed allowlist. Each shard records its junit and floor; the

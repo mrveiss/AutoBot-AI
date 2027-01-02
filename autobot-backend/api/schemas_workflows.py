@@ -819,7 +819,7 @@ class LongRunningOperationMigrateResponse(BaseModel):
 
 
 class LongRunningOperationStatusResponse(BaseModel):
-    """Response for GET /{operation_id} — opaque shape from _convert_operation_to_response."""
+    """Response for GET /{operation_id} — opaque shape from operation_view."""
 
     model_config = {"extra": "allow"}
 
@@ -964,12 +964,6 @@ class SystemValidationBenchmarkResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # sequential_thinking_mcp.py schemas  (Issue #5989)
 # ---------------------------------------------------------------------------
-
-
-class SequentialThinkingMCPToolsResponse(BaseModel):
-    """Response for GET /mcp/tools — list of MCP tools (each has name/description/input_schema)."""
-
-    model_config = {"extra": "allow"}
 
 
 class SequentialThinkingResponse(BaseModel):

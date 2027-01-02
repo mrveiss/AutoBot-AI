@@ -317,6 +317,12 @@
     },
     "truncation": {
       "showingOf": "نمایش {shown} از {total}"
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "اعتبارنامه انتخاب‌شده برای این منبع قابل استفاده نیست.",
+        "saveFailed": "ذخیره ناموفق بود: {error}"
+      }
     }
   },
   "knowledge": {
@@ -720,6 +726,9 @@
       "deletedWithFactsMixed": "Deleted {count} chats (facts removed from some, preserved in others)",
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "گفتگو حذف نشد، زیرا برخی فایل‌ها منتقل نشدند. اگر تلاش دوباره کمک نکرد، پوشه یا گزینهٔ دیگری انتخاب کنید.",
+      "filesNotMoved": "منتقل نشدند: {files}.",
+      "filesCopiedKept": "کپی شدند، اما نسخهٔ اصلی باقی ماند: {files}.",
       "showFallbackChip": "نمایش نشان جایگزین"
     },
     "overseer": {
@@ -1105,6 +1114,8 @@
   },
   "voice": {
     "confirmDeleteVoiceTitle": "حذف نمایه صدا",
+    "voiceNotOffered": "این صدا برای شما در دسترس نیست، بنابراین از صدای پیش‌فرض استفاده می‌شود.",
+    "speechNotPermitted": "حساب شما اجازهٔ استفاده از گفتار را ندارد.",
     "tapToEnableAudio": "برای فعال‌سازی پخش صدا هر جایی را لمس کنید",
     "speech": {
       "url": "یک پیوند",
@@ -1762,6 +1773,9 @@
       "severity": "شدت",
       "unavailable": "سیاست یافته‌ها در دسترس نیست — پویش قابل ارائه نیست.",
       "forbidden": "شما اجازه پویش این پروژه را ندارید."
+    },
+    "repo": {
+      "credentialRefused": "اعتبارنامه انتخاب‌شده برای این منبع قابل استفاده نیست."
     }
   },
   "admin": {
@@ -2537,5 +2551,24 @@
     "label": "درخت فایل‌های سندباکس",
     "empty": "سندباکس خالی است",
     "loading": "در حال بارگذاری…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "این درخواست پس از باز کردن آن تغییر کرده است. دوباره آن را بخوانید و سپس تصمیم بگیرید.",
+      "read": "نسخهٔ جدید را خواندم",
+      "reload": "پیش از تصمیم‌گیری صفحه را دوباره بارگذاری کنید. این صفحه نسخهٔ فعلی درخواست را ندارد.",
+      "settled": "دربارهٔ این درخواست قبلاً تصمیم گرفته شده یا پس گرفته شده است. فهرست به‌روز شد.",
+      "reviewInInbox": "بررسی در صندوق ورودی",
+      "fields": "فیلدهای تغییرکرده: {fields}"
+    },
+    "details": {
+      "show": "نمایش جزئیات",
+      "hide": "پنهان کردن جزئیات",
+      "openToApprove": "پیش از تأیید، جزئیات را باز کنید.",
+      "label": "جزئیات درخواست"
+    },
+    "requester": {
+      "named": "{id} (خود را چنین می‌نامد: {name})"
+    }
   }
 }

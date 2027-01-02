@@ -36,6 +36,7 @@ register_env_var(
         default=5900,
         description="RFB base port; a desktop session listens on this plus its X display number (#22146).",
         component="backend",
+        range=(1, 65535),
     )
 )
 

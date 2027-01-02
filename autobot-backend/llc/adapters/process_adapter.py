@@ -32,6 +32,7 @@ host commands from untrusted config. It is therefore hardened three ways:
 import os
 import shlex
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 
 from ..models.enums import LLCRunStatus
@@ -54,7 +55,6 @@ _LOG_NAME = "ProcessAdapter"
 # backend host. It is DISABLED unless an operator explicitly enables it via this
 # server-side env flag — never runnable from tenant config alone.
 _ENABLE_FLAG = "LLC_PROCESS_ADAPTER_ENABLED"
-_TRUTHY = {"1", "true", "yes", "on"}
 
 # Non-secret environment variables forwarded to the spawned subprocess. The full
 # backend environment (DB/LLC creds, API keys) is NEVER inherited — only these,
@@ -64,7 +64,7 @@ _SAFE_ENV_PASSTHROUGH = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TM
 
 def _process_adapter_enabled() -> bool:
     """True only when an operator has explicitly enabled ProcessAdapter (GH#11059)."""
-    return os.environ.get(_ENABLE_FLAG, "").strip().lower() in _TRUTHY
+    return env_flag(_ENABLE_FLAG)
 
 
 def _encode_run_id(pid: int, create_time: float | None) -> str:

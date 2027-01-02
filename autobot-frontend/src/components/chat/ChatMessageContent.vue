@@ -32,7 +32,7 @@
     </div>
     <details class="summary-details">
       <summary class="summary-toggle">{{ $t('chat.contextWindow.summaryToggle') }}</summary>
-      <div class="summary-content message-text" v-html="html" @click="handleContentClick"></div>
+      <div class="summary-content message-text wrap-anywhere" v-html="html" @click="handleContentClick"></div>
     </details>
   </div>
 
@@ -40,19 +40,19 @@
   <div v-else-if="isToolOutput && isLong" :class="contentClass">
     <details class="summary-details">
       <summary class="summary-toggle">{{ $t('chat.message.toolOutputToggle', { count: compact.length }) }}</summary>
-      <div class="summary-content message-text" v-html="html" @click="handleContentClick"></div>
+      <div class="summary-content message-text wrap-anywhere" v-html="html" @click="handleContentClick"></div>
     </details>
   </div>
 
   <div v-else :class="contentClass">
     <!-- Streaming content with typing dots -->
     <div v-if="streaming" class="streaming-content">
-      <div class="message-text" v-html="html" @click="handleContentClick"></div>
+      <div class="message-text wrap-anywhere" v-html="html" @click="handleContentClick"></div>
       <div v-if="isTyping && isLast" class="typing-indicator">
         <div class="typing-dots"><span></span><span></span><span></span></div>
       </div>
     </div>
-    <div v-else class="message-text" v-html="html" @click="handleContentClick"></div>
+    <div v-else class="message-text wrap-anywhere" v-html="html" @click="handleContentClick"></div>
 
     <!-- Mockup: model, tokens and time as one mono line, advanced mode only -->
     <div v-if="message.metadata && showMetadata" class="message-metadata adv">
@@ -202,7 +202,6 @@ function viewAttachment(attachment: { url?: string }) {
 
 <style scoped>
 .message-content { font-size: var(--aui-text-sm); line-height: 1.4; }
-.message-text { overflow-wrap: anywhere; line-height: 1.4; }
 .streaming-content { display: flex; flex-direction: column; gap: var(--aui-space-2); }
 .user-content { color: var(--aui-color-primary-contrast); }
 .assistant-content { color: var(--aui-color-text); }
@@ -275,7 +274,7 @@ function viewAttachment(attachment: { url?: string }) {
   margin-block-end: var(--aui-space-2);
   font-weight: var(--aui-font-weight-semibold);
 }
-.summary-toggle { cursor: pointer; color: var(--aui-color-info); font-size: var(--aui-text-sm); user-select: none; }
+.summary-toggle { cursor: pointer; color: var(--aui-color-info-text); font-size: var(--aui-text-sm); user-select: none; }
 .summary-content {
   margin-block-start: var(--aui-space-2);
   padding-block-start: var(--aui-space-2);

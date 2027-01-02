@@ -63,8 +63,8 @@ function getStatusClass(status: string | null): string {
     case 'active': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'idle': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    case 'stopped': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    case 'stopped': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -325,7 +325,7 @@ onMounted(() => refreshPoller.start(''))
             <span
               v-for="cap in agent.capabilities"
               :key="cap"
-              class="px-2 py-1 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+              class="px-2 py-1 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
             >
               {{ cap }}
             </span>

@@ -17,17 +17,19 @@ Public functions
 
 import asyncio
 import sys
+from functools import partial
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
 
+from .collection_retirement import purge_if_source_deleted
 from .indexing_executor import (
     _SUBPROCESS_HARD_TIMEOUT,
     _SUBPROCESS_PROGRESS_TIMEOUT,
     _SUBPROCESS_WATCHDOG_INTERVAL,
 )
-from .progress_tracker import _forget_save_failure, load_task_from_redis
+from .progress_tracker import _forget_save_failure, adopt_saved_task, load_task_from_redis
 from .run_status import (
     STATUS_CANCELLED,
     STATUS_FAILED,
@@ -134,7 +136,8 @@ def _progress_snapshot(task_data: dict) -> tuple:
 
 def _track_progress(task_data: dict, last_snapshot, last_time: float) -> tuple:
     """Update the watchdog's view of a task: (snapshot, time it last changed, idle seconds once past the timeout)."""
-    snapshot = _progress_snapshot(task_data)
+    # #18055: a record that cannot be read is no sign of life, so the idle clock keeps running.
+    snapshot = _progress_snapshot(task_data) if task_data else last_snapshot
     now = asyncio.get_running_loop().time()
     if snapshot != last_snapshot:
         return snapshot, now, None
@@ -147,6 +150,28 @@ async def _kill_stale(proc, task_id: str, idle: int, kill_reasons: list[str] | N
     if kill_reasons is not None:
         kill_reasons.append(watchdog_kill_reason(idle, _SUBPROCESS_PROGRESS_TIMEOUT))
     await kill_and_reap(proc, bounded=True)
+
+
+async def _readable_record(task_id: str) -> dict:
+    """The task record, or ``{}`` when it cannot be used: unreadable, absent or damaged (#18055)."""
+    record = await load_task_from_redis(task_id)
+    try:
+        if not isinstance(record.get("status"), (str, type(None))):
+            return {}
+        _progress_snapshot(record)
+    except (AttributeError, TypeError):
+        return {}
+    return record
+
+
+async def _wait_after_terminal(proc, task_id: str) -> int:
+    """The worker saved its outcome: allow the progress window for its exit, then end it; the saved outcome stands."""
+    try:
+        return await asyncio.wait_for(proc.wait(), timeout=_SUBPROCESS_PROGRESS_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.error("[Task %s] Worker saved its outcome but did not exit, killing it", task_id)
+        await kill_and_reap(proc, bounded=True)
+        return -9
 
 
 async def _wait_with_watchdog(
@@ -167,11 +192,9 @@ async def _wait_with_watchdog(
         except asyncio.TimeoutError:
             pass  # Process still running — check progress
 
-        task_data = await load_task_from_redis(task_id)
-        if not task_data:
-            continue
+        task_data = await _readable_record(task_id)
         if task_data.get("status") in TERMINAL_STATUSES:
-            return await proc.wait()
+            return await _wait_after_terminal(proc, task_id)
         last_progress_snapshot, last_progress_time, idle = _track_progress(
             task_data, last_progress_snapshot, last_progress_time
         )
@@ -255,19 +278,25 @@ async def _run_indexing_subprocess(
             # #20491: known from the first save, so no reader takes it for another source's job.
             indexing_tasks[task_id] = {**create_initial_state_fn(), "source_id": source_id}
             await save_task_fn(task_id)
-        await _supervise_subprocess(task_id, root_path, mark_task_failed_fn, save_task_fn, source_id)
+        adopt_fn = partial(adopt_saved_task, indexing_tasks=indexing_tasks)
+        await _supervise_subprocess(task_id, root_path, mark_task_failed_fn, save_task_fn, source_id, adopt_fn)
     finally:
         # #18764: the worker's saves clear the worker's set; this process's record ends with its supervision.
         _forget_save_failure(task_id)
 
 
-async def _supervise_subprocess(task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id) -> None:
+async def _supervise_subprocess(
+    task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id, adopt_fn=None
+) -> None:
     """Wait for the indexing subprocess; record a crash as failed, a clean exit as terminal."""
     returncode, kill_reason = await _launch_and_wait(task_id, root_path, source_id)
     if returncode != 0:
+        if adopt_fn:
+            await adopt_fn(task_id)  # #18764: keep the worker's progress and started_at on the failed record
         await _handle_subprocess_crash(
             task_id, returncode, mark_task_failed_fn, save_task_fn, source_id=source_id, kill_reason=kill_reason
         )
+        await purge_if_source_deleted(source_id)  # #24541: a killed worker could not do this itself
     else:
         logger.info("[Task %s] Subprocess completed successfully (rc=0)", task_id)
         await _record_terminal_if_done(task_id, source_id)

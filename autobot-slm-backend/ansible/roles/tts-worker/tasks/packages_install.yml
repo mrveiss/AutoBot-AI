@@ -1,0 +1,37 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The speech venv's install, run by packages_update.yml inside _shared/tasks/venv_install_with_rollback.yml:
+# anything that fails here puts the venv back as it was.
+
+- name: "TTS Worker | Install the Python packages"
+  ansible.builtin.include_tasks:
+    file: packages.yml
+    apply:
+      tags: [tts, packages, deps]
+  tags: ['tts', 'packages', 'deps']
+
+- name: "TTS Worker | Install the watermark packages (#23316)"
+  ansible.builtin.include_tasks:
+    file: watermark_packages.yml
+    apply:
+      tags: [tts, packages, deps]
+  when:
+    - tts_watermark_enabled | bool
+    - _tts_dry_run.rc | default(1) != 0
+  tags: ['tts', 'packages', 'deps']
+
+- name: "TTS Worker | A torch that could not be installed counts as a failed update"
+  ansible.builtin.assert:
+    that: _tts_torch_kept is not defined
+    fail_msg: torch for this node could not be installed.
+  tags: ['tts', 'packages', 'deps']
+
+- name: "TTS Worker | Import torch and the speech library"
+  ansible.builtin.command:
+    argv: ["{{ tts_install_dir }}/venv/bin/python", -c, "{{ tts_worker_import_check }}"]
+  changed_when: false
+  become_user: "{{ tts_user }}"
+  tags: ['tts', 'packages', 'deps']

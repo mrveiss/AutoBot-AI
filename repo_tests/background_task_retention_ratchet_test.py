@@ -55,14 +55,13 @@ possible reason. The reach count is invariant under conversion.
 from __future__ import annotations
 
 import ast
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from functools import lru_cache
 from typing import NamedTuple
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -161,7 +160,7 @@ KNOWN_DISCARDED_LAUNCHES: dict[str, int] = {
     "autobot-backend/security/enterprise/threat_detection/engine.py": 3,
     "autobot-backend/services/tool_output_filter.py": 1,
     "autobot-backend/workflow_scheduler.py": 2,
-    "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py": 4,
+    "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py": 1,
     # audit_middleware surfaced only when `run_coroutine_threadsafe` joined
     # LAUNCHERS: it hands an audit write into the loop from another thread and
     # drops the future. Censused, not converted — the fix belongs with #15637,
@@ -207,15 +206,7 @@ def _named_call(node: ast.AST, names: frozenset[str]) -> bool:
 
 
 def _tracked_python_files(root: str) -> tuple[str, ...]:
-    out = subprocess.run(  # nosec B603  # fixed argv, no shell
-        ["git", "ls-files", f"{root}*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    return tuple(line for line in out.stdout.splitlines() if line)
+    return tuple(tracked_paths(REPO_ROOT, f"{root}*.py"))
 
 
 class RootCensus(NamedTuple):

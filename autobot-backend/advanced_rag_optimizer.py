@@ -19,16 +19,21 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import PartialSearch
+from autobot_shared.singleton_factory import async_lazy_singleton
 from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
 from knowledge.chunk_identity import resolve_chunk_id
+from knowledge.identical_passages import hybrid_merge_key, same_fact
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.query_term_replace import replace_whole_word
 from knowledge.search_components.bm25 import BM25Scorer
@@ -43,6 +48,7 @@ from knowledge.search_components.reranking import (
 )
 from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal
 from rag_optimizer_context import OptimizedContextMixin
+from rag_optimizer_keyword_leg import KeywordLegMixin
 from utils.semantic_chunker_gpu import get_gpu_semantic_chunker
 
 logger = get_llm_logger("advanced_rag_optimizer")
@@ -101,6 +107,7 @@ class RAGMetrics:
     final_results_count: int = 0
     gpu_acceleration_used: bool = False
     hybrid_search_enabled: bool = False
+    degraded: bool = False  # a search leg failed; the results come from the others (#22373)
     # Retrieval strategy that produced this result: "rag" | "cag" | "kag" (#9018).
     strategy: str = "rag"
     # CAG-specific observability (0 for non-CAG strategies).
@@ -119,7 +126,7 @@ class _MapElitesCell:
     score: float
 
 
-class AdvancedRAGOptimizer(OptimizedContextMixin):
+class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
     """
     Advanced RAG optimizer implementing state-of-the-art retrieval strategies.
 
@@ -141,20 +148,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         min_score: float | None = None,
         mmr_lambda: float | None = None,
     ):
-        """Initialize RAG optimizer with search configuration. Issue #620.
-
-        Args:
-            rerank_weights: Blend weights forwarded to the cross-encoder scoring step.
-                None uses the shared RAGConfig.rerank_weights (#2034, #18141).
-            bm25_hybrid_enabled: Issue #10600 — route the hybrid keyword half
-                through BM25 Okapi instead of the substring TF scan.  None falls
-                back to model_config.RAG_BM25_HYBRID_ENABLED (default False).
-            min_score: Issue #10600 — default relevance floor applied by
-                advanced_search when the caller passes 0.0.  None falls back to
-                model_config.RAG_MIN_SCORE (default 0.0 = no floor).
-            mmr_lambda: Issue #10600 — MMR diversity trade-off applied after
-                reranking.  None falls back to rerank_weights.mmr_lambda.
-        """
+        """Initialize RAG optimizer with search configuration. Issue #620."""
         self.kb = None
         self.semantic_chunker = None
         self._rerank_weights: RerankWeights = rerank_weights if rerank_weights is not None else shared_rerank_weights()
@@ -276,7 +270,9 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         return f"{query}|{max_results}|{enable_reranking}|{min_score}"
 
     @staticmethod
-    def _apply_relevance_floor(results: List[RankedResult], min_score: float) -> List[RankedResult]:
+    def _apply_relevance_floor(
+        results: List[RankedResult], min_score: float, degraded: bool = False
+    ) -> List[RankedResult]:
         """Drop results scoring below min_score (#10703).
 
         Uses rerank_score when present, else hybrid_score. min_score <= 0 returns
@@ -284,7 +280,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         """
         if min_score <= 0.0:
             return results
-        return [r for r in results if ranking_score(r) >= min_score]
+        # #22373: a degraded search's keyword-only scores are not on the scale the floor is set for
+        return [r for r in results if (degraded and not r.semantic_score) or ranking_score(r) >= min_score]
 
     def _get_cached_result(self, key: str) -> Tuple[List[RankedResult], RAGMetrics] | None:
         """Return cached result if present and within TTL, else None. Issue #1548."""
@@ -390,42 +387,43 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         return unique_expanded
 
     async def _perform_semantic_search(self, query: str, limit: int = 20) -> List[RankedResult]:
-        """Perform semantic similarity search using embeddings."""
+        """Perform semantic similarity search using embeddings; a failed search raises (#22373)."""
+        # Use knowledge base's search method for semantic search
+        # Issue #429: Fixed - was incorrectly calling get_fact(query=query)
+        # get_fact() only accepts fact_id, not query. Use search() instead.
+        # Issue #13009: reachable via RAGService -> ChatWorkflowManager on every
+        # chat turn -- must exclude quarantined research facts (#12622).
         try:
-            # Use knowledge base's search method for semantic search
-            # Issue #429: Fixed - was incorrectly calling get_fact(query=query)
-            # get_fact() only accepts fact_id, not query. Use search() instead.
-            # Issue #13009: reachable via RAGService -> ChatWorkflowManager on every
-            # chat turn -- must exclude quarantined research facts (#12622).
             facts = await self.kb.search(query, top_k=limit, filters=RESEARCH_QUARANTINE_FILTER)
-
-            semantic_results = []
-            for i, fact in enumerate(facts[:limit]):
-                # Extract metadata - already a dict from search results
-                # Issue #429: Fixed - metadata is already parsed, no need for json.loads
-                metadata = fact.get("metadata", {})
-
-                # Issue #1526: Use real ChromaDB cosine similarity score
-                # instead of artificial rank-based score
-                real_score = fact.get("score", 0.0)
-                result = RankedResult(
-                    content=fact.get("content", ""),
-                    metadata=metadata,
-                    semantic_score=real_score,
-                    keyword_score=0.0,  # Will be computed later
-                    hybrid_score=0.0,  # Will be computed later
-                    relevance_rank=i + 1,
-                    source_path=metadata.get("relative_path", "unknown"),
-                    chunk_index=metadata.get("chunk_index", 0),
-                )
-                semantic_results.append(result)
-
-            logger.debug("Semantic search returned %s results", len(semantic_results))
-            return semantic_results
-
-        except Exception as e:
+        except SearchFailedError:
+            raise
+        except Exception as e:  # any other error is a failed leg too, never "no results"
             logger.error("Semantic search failed: %s", e)
-            return []
+            raise SearchFailedError("semantic search failed") from e
+
+        semantic_results = []
+        for i, fact in enumerate(facts[:limit]):
+            # Extract metadata - already a dict from search results
+            # Issue #429: Fixed - metadata is already parsed, no need for json.loads
+            metadata = fact.get("metadata", {})
+
+            # Issue #1526: Use real ChromaDB cosine similarity score
+            # instead of artificial rank-based score
+            real_score = fact.get("score", 0.0)
+            result = RankedResult(
+                content=fact.get("content", ""),
+                metadata=metadata,
+                semantic_score=real_score,
+                keyword_score=0.0,  # Will be computed later
+                hybrid_score=0.0,  # Will be computed later
+                relevance_rank=i + 1,
+                source_path=metadata.get("relative_path", "unknown"),
+                chunk_index=metadata.get("chunk_index", 0),
+            )
+            semantic_results.append(result)
+
+        logger.debug("Semantic search returned %s results", len(semantic_results))
+        return semantic_results
 
     def _calculate_keyword_score(self, query_lower: str, query_terms: set, combined_text: str) -> float:
         """Calculate keyword score for a fact. Issue #620."""
@@ -510,30 +508,24 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
     def _perform_keyword_search(self, query: str, all_facts: List[Dict]) -> List[RankedResult]:
         """Keyword search — BM25 when enabled (#10600), else legacy substring TF."""
-        try:
-            if self._bm25_hybrid_enabled:
-                return self._keyword_search_bm25(query, all_facts)
-            return self._keyword_search_substring(query, all_facts)
-        except Exception as e:
-            logger.error("Keyword search failed: %s", e)
-            return []
+        if self._bm25_hybrid_enabled:
+            return self._keyword_search_bm25(query, all_facts)
+        return self._keyword_search_substring(query, all_facts)
 
     def _combine_hybrid_results(
         self, semantic_results: List[RankedResult], keyword_results: List[RankedResult]
     ) -> List[RankedResult]:
         """Combine semantic and keyword results with hybrid scoring."""
 
-        # Create a mapping by content to combine scores
-        result_map = {}
+        result_map = {}  # one entry per passage of a fact (#24060)
 
-        # Add semantic results
         for result in semantic_results:
-            key = hash(result.content[:100])  # Use first 100 chars as key
-            result_map[key] = result
+            kept = result_map.setdefault(hybrid_merge_key(result), result)
+            kept.semantic_score = max(kept.semantic_score, result.semantic_score)
 
         # Merge keyword results
         for result in keyword_results:
-            key = hash(result.content[:100])
+            key = hybrid_merge_key(result)
 
             if key in result_map:
                 # Combine scores
@@ -583,7 +575,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
                     union = len(candidate_words | selected_words)
                     similarity = intersection / union if union > 0 else 0
 
-                    if similarity > self.diversity_threshold:
+                    # before the read filter, only one fact's own near-duplicates may go (#24060)
+                    if similarity > self.diversity_threshold and same_fact(candidate.metadata, selected.metadata):
                         is_diverse = False
                         break
 
@@ -769,15 +762,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         """
         Perform advanced RAG search with all optimizations (Issue #665: refactored).
 
-        Args:
-            query: Search query string.
-            max_results: Maximum number of results to return.
-            enable_reranking: Whether to apply cross-encoder reranking.
-            diversity_strategy: ``"cosine"`` (default word-overlap dedup) or
-                ``"map_elites"`` (structured coverage grid, Issue #4677).
-            min_score: Relevance floor (#10703) — drop results scoring below this
-                (rerank_score if present, else hybrid_score). Default 0.0 = no
-                floor, so existing callers are unaffected.
+        ``diversity_strategy`` is ``"cosine"`` or ``"map_elites"`` (#4677). ``min_score`` drops results scoring
+        below it (rerank_score if present, else hybrid_score); 0.0 means the configured floor (#10703).
 
         Returns:
             (search_results, performance_metrics)
@@ -817,12 +803,10 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             # Step 4: Apply context optimization and limit results
             optimized_results = self._optimize_result_count(final_results, max_results, context)
 
-            # #10703 / #10600: relevance floor — drop sub-threshold results.
-            # When the caller leaves min_score at 0.0, fall back to the
-            # config-driven default floor (self._default_min_score, itself 0.0
-            # by default so existing callers see no behaviour change).
+            # #10703 / #10600: relevance floor — drop sub-threshold results. A min_score
+            # left at 0.0 means the configured default (self._default_min_score, 0.0).
             effective_min_score = min_score if min_score > 0.0 else self._default_min_score
-            optimized_results = self._apply_relevance_floor(optimized_results, effective_min_score)
+            optimized_results = self._apply_relevance_floor(optimized_results, effective_min_score, metrics.degraded)
 
             metrics.final_results_count = len(optimized_results)
             metrics.total_time = time.time() - start_time
@@ -832,9 +816,12 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
             # Cache write — store result before returning (Issue #1548)
             result = (optimized_results, metrics)
-            self._set_cached_result(cache_key, result)
+            if not metrics.degraded:
+                self._set_cached_result(cache_key, result)
             return result
 
+        except SearchFailedError:
+            raise
         except Exception as e:
             logger.error("Advanced search failed: %s", e)
             metrics.total_time = time.time() - start_time
@@ -857,13 +844,12 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         retrieval_start = time.time()
 
         # Issue #619: Parallelize semantic search and facts retrieval
-        semantic_results, all_facts = await asyncio.gather(
-            self._perform_semantic_search(query, limit=self.max_results_per_stage),
-            self.kb.get_all_facts(),
+        partial = PartialSearch()
+        semantic_results, (all_facts, keyword_results) = await asyncio.gather(
+            partial.leg(self._perform_semantic_search(query, limit=self.max_results_per_stage)),
+            partial.leg(self._keyword_leg(query), ([], [])),
         )
-
-        # Keyword search (needs all_facts from above)
-        keyword_results = self._perform_keyword_search(query, all_facts)
+        semantic_down = partial.degraded and not semantic_results
 
         # Combine with hybrid scoring
         hybrid_results = self._combine_hybrid_results(semantic_results, keyword_results)
@@ -877,28 +863,32 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
                 expanded_queries,
             )
             # Build a dedup set from primary results (content hash → already present)
-            seen_keys = {hash(r.content[:100]) for r in hybrid_results}
+            seen = {hybrid_merge_key(r): r for r in hybrid_results}
 
             # Fan-out supplemental semantic searches in parallel
             expanded_semantic_lists = await asyncio.gather(
-                *[self._perform_semantic_search(eq, limit=self.max_results_per_stage) for eq in expanded_queries]
+                *[partial.leg(self._perform_semantic_search(q, self.max_results_per_stage)) for q in expanded_queries]
             )
             for eq, eq_semantic in zip(expanded_queries, expanded_semantic_lists):
                 eq_keyword = self._perform_keyword_search(eq, all_facts)
                 eq_combined = self._combine_hybrid_results(eq_semantic, eq_keyword)
                 for result in eq_combined:
-                    key = hash(result.content[:100])
-                    if key not in seen_keys:
+                    key = hybrid_merge_key(result)
+                    if key not in seen:
                         hybrid_results.append(result)
-                        seen_keys.add(key)
+                        seen[key] = result
 
             logger.debug("After expanded-query merge: %d total candidates", len(hybrid_results))
+
+        if semantic_down:  # "a" or "is" must not make every fact a match (#22373)
+            hybrid_results = self._keyword_only_hits(query, all_facts, hybrid_results)
 
         metrics.retrieval_time = time.time() - retrieval_start
         metrics.documents_considered = len(hybrid_results)
         metrics.hybrid_search_enabled = True
+        metrics.degraded = partial.degraded
 
-        return hybrid_results
+        return partial.settle(hybrid_results)
 
     async def _diversify_and_rerank(
         self,
@@ -986,12 +976,11 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         }
 
     async def advanced_search_with_refinement(
-        self,
-        query: str,
-        max_results: int = 5,
-        enable_reranking: bool = True,
+        self, query: str, max_results: int = 5, enable_reranking: bool = True, *, keep: Callable[..., Awaitable[list]]
     ) -> Tuple[List[RankedResult], RAGMetrics, list]:
         """Run advanced_search with RLM-driven query refinement (#1382).
+
+        *keep* takes a round's results and returns those the caller may read; the refiner sees only them.
 
         Falls back to standard advanced_search if the rlm module is
         unavailable or if the refiner deems the first-pass results
@@ -1007,41 +996,40 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             return results, metrics, []
 
         refiner = AdaptiveRAGRefiner()
+        partial, earlier = PartialSearch(), []  # #22373: a failed later round keeps what the earlier ones found
 
         async def _search_fn(q: str) -> List[RankedResult]:
-            res, _ = await self.advanced_search(q, max_results, enable_reranking)
+            res, _ = await partial.leg(self.advanced_search(q, max_results, enable_reranking), (earlier, None))
+            res = await keep(res)
+            earlier[:] = res or earlier
             return res
 
         results, history = await refiner.adaptive_refine(query, _search_fn)
 
         # Re-run with metrics for the final query
         final_query = history[-1]["query"] if history else query
-        final_results, metrics = await self.advanced_search(final_query, max_results, enable_reranking)
+        final_results, metrics = await partial.leg(
+            self.advanced_search(final_query, max_results, enable_reranking), (results, RAGMetrics())
+        )
+        if partial.degraded:
+            final_results, metrics = final_results or results, dataclasses.replace(metrics, degraded=True)
 
-        return final_results, metrics, history
+        return partial.settle(final_results), metrics, history
 
 
-# Global instance for system integration (thread-safe)
-import asyncio as _asyncio_lock
-
+# Global instance for system integration
 from autobot_shared.async_compat import run_or_schedule
 
-_rag_optimizer_instance = None
-_rag_optimizer_lock = _asyncio_lock.Lock()
+
+async def _build_rag_optimizer() -> AdvancedRAGOptimizer:
+    """One initialised optimizer; a failed setup raises, so nothing is kept (#24257)."""
+    optimizer = AdvancedRAGOptimizer()
+    if not await optimizer.initialize():
+        raise RuntimeError("RAG optimizer setup failed")
+    return optimizer
 
 
-async def get_rag_optimizer() -> AdvancedRAGOptimizer:
-    """Get the global RAG optimizer instance (thread-safe)."""
-    global _rag_optimizer_instance
-
-    if _rag_optimizer_instance is None:
-        async with _rag_optimizer_lock:
-            # Double-check after acquiring lock
-            if _rag_optimizer_instance is None:
-                _rag_optimizer_instance = AdvancedRAGOptimizer()
-                await _rag_optimizer_instance.initialize()
-
-    return _rag_optimizer_instance
+get_rag_optimizer = async_lazy_singleton(_build_rag_optimizer)
 
 
 # Convenience functions for integration

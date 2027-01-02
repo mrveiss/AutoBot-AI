@@ -19,7 +19,7 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from testkit.canonical_gate import unauthenticated_canonical_gate
@@ -198,6 +198,19 @@ class TestContactsActorDerivation:
         assert resp.status_code == 201
         _, kwargs = ContactService.create.call_args
         assert kwargs["actor"] == _FIXED_USER_ID
+
+    def test_a_company_that_is_deleted_gets_no_contact(self):
+        """#24103: the route holds the company against a deletion before it writes the contact."""
+        from llc.api.contacts import ContactService  # noqa: PLC0415
+
+        company_id = str(uuid.uuid4())
+        client = _make_client(company_id)
+        gone = AsyncMock(side_effect=HTTPException(status_code=404, detail="Company not found"))
+        with patch("llc.api.contacts.keep_company", new=gone):
+            resp = client.post(f"/api/llc/contacts/{company_id}", json={"full_name": "Ada Lovelace"})
+        assert (resp.status_code, resp.json()["detail"]) == (404, "Company not found")
+        assert gone.await_args.args[1] == uuid.UUID(company_id)
+        ContactService.create.assert_not_awaited()
 
     def test_delete_derives_actor_from_authenticated_user(self):
         from llc.api.contacts import ContactDirectoryService  # noqa: PLC0415

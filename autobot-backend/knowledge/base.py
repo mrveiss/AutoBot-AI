@@ -30,6 +30,7 @@ from autobot_shared.error_boundaries import error_boundary, get_error_boundary_m
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.single_flight import SHUTDOWN_SETUP_WAIT_SECONDS, SingleFlight
 from autobot_shared.ssot_config import config as ssot_config
 from config.manager import get_config_manager
 from knowledge import chroma_settings
@@ -135,7 +136,7 @@ class KnowledgeBaseCore:
         self.config_manager = config_manager or get_config_manager()
 
         self.initialized = False
-        self.initialization_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, bool] = SingleFlight()
         self.error_manager = get_error_boundary_manager()
 
         self._init_redis_config()
@@ -144,47 +145,40 @@ class KnowledgeBaseCore:
 
     @error_boundary(component="knowledge_base", function="initialize")
     async def initialize(self) -> bool:
-        """Async initialization method - must be called after construction"""
+        """Set up once: concurrent callers share one attempt, and a failed one is retried (#22597)."""
         if self.initialized:
             return True
+        return await self._init_flight.run(None, self._initialize_once)
 
-        async with self.initialization_lock:
-            if self.initialized:  # Double-check after acquiring lock
-                return True
+    async def _initialize_once(self) -> bool:
+        try:
+            logger.info("Starting async knowledge base initialization...")
 
-            try:
-                logger.info("Starting async knowledge base initialization...")
+            await self._init_redis_connections()
 
-                # Step 1: Initialize Redis connections first
-                await self._init_redis_connections()
+            # Step 2: Configure LlamaIndex (needs Redis for dimension detection)
+            await self._configure_llama_index()
 
-                # Step 2: Configure LlamaIndex (needs Redis for dimension detection)
-                await self._configure_llama_index()
+            await self._init_vector_store()
 
-                # Step 3: Initialize vector store
-                await self._init_vector_store()
+            if not self.vector_store:
+                logger.error("Vector store initialization failed - self.vector_store is None")
+                raise RuntimeError("Vector store failed to initialize")
 
-                # Verify vector store was actually initialized
-                if not self.vector_store:
-                    logger.error("Vector store initialization failed - self.vector_store is None")
-                    raise RuntimeError("Vector store failed to initialize")
+            # Step 5: Initialize ownership manager (Issue #688)
+            await self._init_ownership_manager()
+            if self._init_flight.abandoned():  # close() stopped waiting: the handler below releases it all
+                raise RuntimeError("closed during set-up")
 
-                # Step 4: Initialize stats counters (Issue #71 - O(1) stats)
-                # Note: This will be called from StatsMixin when it's composed
-                # For now, we'll assume it's handled by the composed class
+            self.initialized = True
+            self._redis_initialized = True  # V1 compatibility flag
+            logger.info("Knowledge base initialization completed successfully")
+            return True
 
-                # Step 5: Initialize ownership manager (Issue #688)
-                await self._init_ownership_manager()
-
-                self.initialized = True
-                self._redis_initialized = True  # V1 compatibility flag
-                logger.info("Knowledge base initialization completed successfully")
-                return True
-
-            except Exception as e:
-                logger.error("Knowledge base initialization failed: %s", e)
-                await self._cleanup_on_failure()
-                return False
+        except Exception as e:
+            logger.error("Knowledge base initialization failed: %s", e)
+            await self._cleanup_on_failure()
+            return False
 
     async def ainit(self) -> bool:
         """Alias for initialize() - backward compatibility with existing scripts."""
@@ -628,6 +622,7 @@ class KnowledgeBaseCore:
         """Close all connections and cleanup resources"""
         try:
             logger.info("Closing knowledge base connections...")
+            await self._init_flight.abandon(SHUTDOWN_SETUP_WAIT_SECONDS, "knowledge base set-up")
 
             if self._aioredis_client:
                 await self._aioredis_client.close()
@@ -648,8 +643,7 @@ class KnowledgeBaseCore:
             logger.error("Error closing knowledge base connections: %s", e)
 
     def __del__(self):
-        """Destructor to ensure cleanup"""
-        # Only log, don't perform async operations in __del__
+        """Only log: ``__del__`` cannot await a cleanup."""
         # Use getattr so __new__'d instances (tests that skip __init__) don't
         # raise AttributeError during GC (#5357).
         if getattr(self, "initialized", False):

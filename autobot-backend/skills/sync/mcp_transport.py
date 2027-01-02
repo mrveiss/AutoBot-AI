@@ -141,11 +141,18 @@ class StdioTransport(MCPTransport):
         policy = self._resource_policy
         if policy is None:
             return None
+        # Imported and counted here, in the parent: after the fork nothing may import, read /proc or log (#22474).
+        from services.mcp_isolation_config import apply_rlimits, external_nproc_limit
+
+        limits = {
+            "cpu_seconds": policy.external_cpu_seconds,  # a long-lived server; each request has its own timeout
+            "memory_mb": policy.memory_mb,
+            "nofile": policy.nofile,
+            "nproc": external_nproc_limit(),
+        }
 
         def _preexec() -> None:
-            from services.mcp_isolation_config import apply_rlimits
-
-            apply_rlimits(cpu_seconds=policy.cpu_seconds, memory_mb=policy.memory_mb, nofile=policy.nofile)
+            apply_rlimits(**limits)
 
         return _preexec
 
@@ -155,7 +162,10 @@ class StdioTransport(MCPTransport):
             raise RuntimeError("StdioTransport not connected")
         line = json.dumps(request) + "\n"
         self._proc.stdin.write(line.encode("utf-8"))
-        await self._proc.stdin.drain()
+        try:
+            await asyncio.wait_for(self._proc.stdin.drain(), timeout=self._timeout)
+        except asyncio.TimeoutError:
+            raise TimeoutError(f"StdioTransport: request not taken within {self._timeout}s")
         logger.debug("StdioTransport: sent method=%s", request.get("method"))
 
     async def receive(self) -> Dict[str, Any]:
@@ -230,6 +240,7 @@ class SSETransport(MCPTransport):
         ``get_http_client().tracked_request()``.
         """
         await _check_egress(f"{self._base_url}/sse", self._guard_egress)
+        # raw-session: held across calls: the SSE stream stays open until close()
         self._session = aiohttp.ClientSession()
         self._sse_task = asyncio.create_task(self._read_sse())
         logger.info("SSETransport: connected to %s", self._base_url)

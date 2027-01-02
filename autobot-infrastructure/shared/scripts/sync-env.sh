@@ -47,7 +47,11 @@ FRONTEND_ENVS=("$MAIN_ENV" "$SLM_ENV")
 MAIN_ONLY_KEYS=(
     VITE_AI_STACK_PORT VITE_API_RETRY_ATTEMPTS VITE_API_RETRY_DELAY
     VITE_API_TIMEOUT VITE_BROWSER_PORT VITE_DEBUG VITE_DEPLOYMENT_MODE
-    VITE_ENABLE_DEBUG VITE_NPU_WORKER_PORT VITE_OLLAMA_HOST VITE_WEBSOCKET_TIMEOUT
+    VITE_ENABLE_DEBUG VITE_WEBSOCKET_TIMEOUT
+)
+# VITE_* keys only the SLM console reads: the web client names no service host (#16258).
+SLM_ONLY_KEYS=(
+    VITE_AI_STACK_HOST VITE_FRONTEND_HOST VITE_NPU_WORKER_HOST VITE_REDIS_HOST
 )
 
 # Managed block: sync-env only ever writes between these markers, so hand-edited
@@ -157,6 +161,15 @@ app_reads() {
         || grep -qw -e "$2" "$1"/vite.config.* 2> /dev/null
 }
 
+# True when $1 (a VITE_* key) is in SLM_ONLY_KEYS
+is_slm_only() {
+    local k
+    for k in "${SLM_ONLY_KEYS[@]}"; do
+        [[ "$k" == "$1" ]] && return 0
+    done
+    return 1
+}
+
 # Append one VITE_* line to the block of every app that reads the key.
 # $1 = key, $2 = full KEY=value line, $3 = "mapped" (static routing) or
 # "passthrough" (the key is read from the app sources).
@@ -165,7 +178,7 @@ app_reads() {
 emit_line() {
     local key="$1" line="$2" mode="$3" wrote=1
     if [[ "$mode" == "mapped" ]]; then
-        echo "$line" >> "$MAIN_BLOCK" || return 2
+        is_slm_only "$key" || echo "$line" >> "$MAIN_BLOCK" || return 2
         is_main_only "$key" || echo "$line" >> "$SLM_BLOCK" || return 2
         return 0
     fi
@@ -194,9 +207,6 @@ map_key() {
             ;;
         AUTOBOT_REDIS_HOST)
             echo "VITE_REDIS_HOST=$value"
-            ;;
-        AUTOBOT_OLLAMA_HOST)
-            echo "VITE_OLLAMA_HOST=$value"
             ;;
         AUTOBOT_AI_STACK_HOST)
             echo "VITE_AI_STACK_HOST=$value"

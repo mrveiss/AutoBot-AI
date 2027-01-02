@@ -12,25 +12,17 @@ source "$SCRIPT_DIR/../../../scripts/lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
+source "$SCRIPT_DIR/redis-env.sh" || exit 1
+source "$SCRIPT_DIR/claude-config.sh" || exit 1
+
 echo "Installing AutoBot MCP Tracker..."
 
-# Check if we're in the AutoBot directory
-if [[ ! -f "CLAUDE.md" ]]; then
-    echo "❌ Error: Please run this script from the AutoBot root directory"
-    exit 1
-fi
-
-# Ensure mcp-autobot-tracker directory exists
-if [[ ! -d "mcp-autobot-tracker" ]]; then
-    echo "❌ Error: mcp-autobot-tracker directory not found"
-    exit 1
-fi
-
-cd mcp-autobot-tracker
+# This script sits in the tracker directory, wherever it is run from.
+cd "$SCRIPT_DIR"
 
 # Install dependencies
 echo "📦 Installing Node.js dependencies..."
-npm install
+npm install --include=dev  # the build needs tsc, and the built server imports `tail`
 
 # Build the TypeScript project
 echo "🔨 Building TypeScript project..."
@@ -38,10 +30,12 @@ npm run build
 
 # Create log directories if they don't exist
 echo "📁 Creating log directories..."
-mkdir -p ../data/logs
-touch ../data/logs/backend.log
-touch ../data/logs/frontend.log
-touch ../data/logs/redis.log
+mkdir -p "$MCP_TRACKER_LOG_DIR"
+touch "$MCP_TRACKER_LOG_DIR/backend.log" "$MCP_TRACKER_LOG_DIR/frontend.log" "$MCP_TRACKER_LOG_DIR/redis.log"
+
+# The settings, password included, go to a file only this user can read, never into the unit.
+ENV_FILE="$SCRIPT_DIR/redis.env"
+tracker_write_env_file "$ENV_FILE"
 
 # Create systemd service file
 echo "⚙️ Creating systemd service file..."
@@ -68,8 +62,7 @@ SyslogIdentifier=autobot-mcp-tracker
 
 # Environment variables
 Environment=NODE_ENV=production
-Environment=REDIS_HOST=${AUTOBOT_REDIS_HOST}
-Environment=REDIS_PORT=${AUTOBOT_REDIS_PORT}
+EnvironmentFile=$ENV_FILE
 
 [Install]
 WantedBy=multi-user.target
@@ -99,60 +92,9 @@ mkdir -p "$CLAUDE_CONFIG_DIR"
 
 # Create or update claude_desktop_config.json
 CONFIG_FILE="$CLAUDE_CONFIG_DIR/claude_desktop_config.json"
-
-if [[ -f "$CONFIG_FILE" ]]; then
-    echo "📝 Updating existing Claude Desktop config..."
-    # Backup existing config
-    cp "$CONFIG_FILE" "$CONFIG_FILE.backup"
-
-    # Use jq to add our MCP server configuration
-    if command -v jq &> /dev/null; then
-        jq '. + {
-            "mcpServers": ((.mcpServers // {}) + {
-                "autobot-tracker": {
-                    "command": "'"$(which node)"'",
-                    "args": ["'"$INSTALL_DIR/dist/index.js"'"],
-                    "env": {
-                        "REDIS_HOST": "'"${AUTOBOT_REDIS_HOST}"'",
-                        "REDIS_PORT": "'"${AUTOBOT_REDIS_PORT}"'"
-                    }
-                }
-            })
-        }' "$CONFIG_FILE" > "$CONFIG_FILE.tmp" && mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
-    else
-        echo "⚠️ jq not found, creating basic configuration..."
-        cat > "$CONFIG_FILE" << EOF
-{
-    "mcpServers": {
-        "autobot-tracker": {
-            "command": "$(which node)",
-            "args": ["$INSTALL_DIR/dist/index.js"],
-            "env": {
-                "REDIS_HOST": "${AUTOBOT_REDIS_HOST}",
-                "REDIS_PORT": "${AUTOBOT_REDIS_PORT}"
-            }
-        }
-    }
-}
-EOF
-    fi
-else
-    echo "📝 Creating new Claude Desktop config..."
-    cat > "$CONFIG_FILE" << EOF
-{
-    "mcpServers": {
-        "autobot-tracker": {
-            "command": "$(which node)",
-            "args": ["$INSTALL_DIR/dist/index.js"],
-            "env": {
-                "REDIS_HOST": "${AUTOBOT_REDIS_HOST}",
-                "REDIS_PORT": "${AUTOBOT_REDIS_PORT}"
-            }
-        }
-    }
-}
-EOF
-fi
+echo "📝 Writing the Claude Desktop config..."
+tracker_configure_claude "$CONFIG_FILE" "$(which node)" "$INSTALL_DIR/dist/index.js" ||
+    echo "⚠️ Could not update $CONFIG_FILE; it was not replaced"
 
 # Create management scripts
 echo "🛠️ Creating management scripts..."
@@ -193,21 +135,15 @@ echo "📖 Following AutoBot MCP Tracker logs..."
 journalctl -u autobot-mcp-tracker.service -f
 EOF
 
-# The next two scripts run without the config library: each gets the address configured now, and a
-# variable set when it runs still wins (#19331).
 # Test script
-cat > test-mcp-tracker.sh << EOF
+cat > test-mcp-tracker.sh << 'EOF'
 #!/bin/bash
 echo "🧪 Testing AutoBot MCP Tracker..."
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 
-# Test Redis connection
+# Test Redis connection, with the settings the service uses
 echo "Testing Redis connection..."
-if redis-cli -h "\${AUTOBOT_REDIS_HOST:-${AUTOBOT_REDIS_HOST}}" -p "\${AUTOBOT_REDIS_PORT:-${AUTOBOT_REDIS_PORT}}" ping | grep -q PONG; then
-    echo "✅ Redis connection successful"
-else
-    echo "❌ Redis connection failed"
-    exit 1
-fi
+bash ./check-redis.sh || exit 1
 
 # Test service status
 echo "Testing service status..."
@@ -232,17 +168,7 @@ EOF
 # Make scripts executable
 chmod +x *.sh
 
-# Create development runner
-cat > dev-run.sh << EOF
-#!/bin/bash
-echo "🚀 Running AutoBot MCP Tracker in development mode..."
-export NODE_ENV=development
-export REDIS_HOST="\${AUTOBOT_REDIS_HOST:-${AUTOBOT_REDIS_HOST}}"
-export REDIS_PORT="\${AUTOBOT_REDIS_PORT:-${AUTOBOT_REDIS_PORT}}"
-npm run dev
-EOF
-
-chmod +x dev-run.sh
+# dev-run.sh is checked in and reads redis-env.sh; the chmod above covers it (#19389).
 
 echo "✅ Installation complete!"
 echo ""

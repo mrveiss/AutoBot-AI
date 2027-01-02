@@ -188,6 +188,9 @@
       "deletedWithFactsRemoved": "Izdzēstas {count} tērzēšanas sarunas un noņemti saistītie fakti",
       "deletedWithFactsPreserved": "Izdzēstas {count} tērzēšanas sarunas (fakti saglabāti zināšanu bāzē)",
       "deletedSuccess": "Izdzēstas {count} tērzēšanas sarunas",
+      "filesKept": "Tērzēšana netika izdzēsta, jo dažus failus neizdevās pārvietot. Ja atkārtots mēģinājums nepalīdz, izvēlieties citu mapi vai citu iespēju.",
+      "filesNotMoved": "Nav pārvietoti: {files}.",
+      "filesCopiedKept": "Nokopēti, bet oriģināls palika: {files}.",
       "deleteFailed": "Neizdevās izdzēst dažas tērzēšanas sarunas",
       "sharedSuccess": "Tērzēšana veiksmīgi kopīgota",
       "showFallbackChip": "Rādīt rezerves atzīmi"
@@ -818,6 +821,8 @@
     "confirmDeleteVoice": "Vai dzēst balsi \"{name}\"?",
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
+    "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
+    "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
       "url": "saite",
@@ -1364,6 +1369,12 @@
         "complexity": "Sarežģītība",
         "maintainability": "Uzturamība",
         "documentation": "Dokumentācija"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot.",
+        "saveFailed": "Saglabāšana neizdevās: {error}"
       }
     }
   },
@@ -4476,6 +4487,9 @@
       "severity": "Nopietnība",
       "unavailable": "Atklājumu politika nav pieejama — skenēšanu nevar piedāvāt.",
       "forbidden": "Jums nav atļaujas skenēt šo projektu."
+    },
+    "repo": {
+      "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot."
     }
   },
   "admin": {
@@ -5371,5 +5385,24 @@
     "label": "Smilšu kastes failu koks",
     "empty": "Smilšu kaste ir tukša",
     "loading": "Notiek ielāde…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Šis pieprasījums mainījās pēc tam, kad to atvērāt. Izlasiet to vēlreiz un tad izlemiet.",
+      "read": "Esmu izlasījis jauno versiju",
+      "reload": "Pirms lemšanas pārlādējiet lapu. Šajā lapā nav pašreizējās pieprasījuma versijas.",
+      "settled": "Par šo pieprasījumu jau ir izlemts, vai tas ir atsaukts. Saraksts ir atjaunināts.",
+      "reviewInInbox": "Pārskatīt iesūtnē",
+      "fields": "Mainītie lauki: {fields}"
+    },
+    "details": {
+      "show": "Rādīt detaļas",
+      "hide": "Paslēpt detaļas",
+      "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
+      "label": "Pieprasījuma detaļas"
+    },
+    "requester": {
+      "named": "{id} (dēvē sevi: {name})"
+    }
   }
 }

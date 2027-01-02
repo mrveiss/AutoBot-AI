@@ -29,6 +29,7 @@ from typing import Any, Dict, List
 from langchain_core.runnables import RunnableConfig
 
 import chat_workflow.limits as limits
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
@@ -853,11 +854,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         user_query = state["user_message"]
         try:
             # Allow extensions to inspect/modify the query
-            user_query = await _emit_before_rag_query(
-                user_query,
-                state.get("session_id") or "",
-                {},
-            )
+            user_query = await _emit_before_rag_query(user_query, state.get("session_id") or "", {})
         except Exception as hook_exc:  # noqa: BLE001
             logger.debug("BEFORE_RAG_QUERY hook failed (non-fatal): %s", hook_exc)
 
@@ -885,7 +882,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         }
     except Exception as exc:
         logger.warning("Agentic search failed (non-fatal): %s", exc)
-        return {"agentic_context": "", "agentic_search_queries": []}
+        return {"agentic_context": failed_search_note(exc), "agentic_search_queries": []}
 
 
 async def _persist_error_turn(manager, state: ChatState) -> None:
@@ -1212,21 +1209,20 @@ async def get_redis_checkpointer() -> "AsyncRedisSaver":  # type: ignore[return]
     return saver
 
 
-async def delete_thread_checkpoints(thread_id: str) -> None:
-    """Delete all LangGraph checkpoints for a session thread.
+async def delete_thread_checkpoints(thread_id: str) -> bool:
+    """Delete all LangGraph checkpoints for a session thread; False when that failed (logged, never raised).
 
     Issue #1475: Called after unrecoverable graph errors to prevent corrupted
     checkpoints from blocking future invocations on the same chat session.
-
-    Args:
-        thread_id: The session ID whose checkpoints should be deleted.
     """
     try:
         checkpointer = await get_redis_checkpointer()
         await checkpointer.adelete_thread(thread_id)
         logger.info("Cleared LangGraph checkpoints for thread: %s", thread_id)
+        return True
     except Exception as exc:
         logger.warning("Failed to clear checkpoints for thread %s: %s", thread_id, describe_error(exc))
+        return False
 
 
 async def get_compiled_graph(manager):

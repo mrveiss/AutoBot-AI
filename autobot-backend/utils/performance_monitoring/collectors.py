@@ -36,6 +36,7 @@ from utils.performance_monitoring.metrics import (
     ServicePerformanceMetrics,
     SystemPerformanceMetrics,
 )
+from utils.performance_monitoring.npu_worker_stats import npu_metric_fields
 from utils.performance_monitoring.types import AUTOBOT_PROCESS_KEYWORDS
 
 logger = get_logger(__name__)
@@ -81,7 +82,7 @@ class NPUCollector:
 
             http_client = get_http_client()
             async with await http_client.get(
-                f"http://{npu_host}:{npu_port}/stats",
+                f"http://{npu_host}:{npu_port}/health",
                 timeout=aiohttp.ClientTimeout(total=5.0),
             ) as response:
                 if response.status == 200:
@@ -104,14 +105,7 @@ class NPUCollector:
                 hardware_detected=self.npu_available,
                 driver_available=True,
                 openvino_support=True,
-                utilization_percent=npu_stats.get("utilization_percent", 0),
-                inference_count=npu_stats.get("inference_count", 0),
-                average_inference_time_ms=npu_stats.get("avg_inference_time_ms", 0),
-                model_cache_hits=npu_stats.get("cache_hits", 0),
-                model_cache_misses=npu_stats.get("cache_misses", 0),
-                thermal_state=npu_stats.get("thermal_state", "normal"),
-                power_efficiency_rating=npu_stats.get("power_efficiency", 90.0),
-                acceleration_ratio=npu_stats.get("acceleration_ratio", 5.42),
+                **npu_metric_fields(npu_stats),
                 wsl_limitation=HardwareDetector.check_wsl_environment(),
             )
 
@@ -256,35 +250,7 @@ class SystemCollector:
             return await self._build_system_metrics(cpu_metrics, io_metrics, memory, swap, autobot_processes)
         except Exception as e:
             logger.error("Error collecting system performance metrics: %s", e)
-            return self._empty_metrics()
-
-    def _empty_metrics(self) -> SystemPerformanceMetrics:
-        """Return empty metrics on error."""
-        return SystemPerformanceMetrics(
-            timestamp=time.time(),
-            cpu_usage_percent=0,
-            cpu_cores_physical=0,
-            cpu_cores_logical=0,
-            cpu_frequency_mhz=0,
-            cpu_load_1m=0,
-            cpu_load_5m=0,
-            cpu_load_15m=0,
-            memory_total_gb=0,
-            memory_used_gb=0,
-            memory_available_gb=0,
-            memory_usage_percent=0,
-            swap_usage_percent=0,
-            disk_read_mb_s=0,
-            disk_write_mb_s=0,
-            disk_usage_percent=0,
-            disk_queue_depth=0,
-            network_upload_mb_s=0,
-            network_download_mb_s=0,
-            network_latency_ms=0,
-            network_packet_loss_percent=0,
-            autobot_memory_usage_mb=0,
-            autobot_cpu_usage_percent=0,
-        )
+            return SystemPerformanceMetrics.empty()
 
 
 class ServiceCollector:

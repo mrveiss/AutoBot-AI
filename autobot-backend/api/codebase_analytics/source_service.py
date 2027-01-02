@@ -8,9 +8,13 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+from fastapi import HTTPException, Request
+
 from autobot_shared.async_compat import fire_and_forget, pending_background_tasks
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import SecretType
+from security.secrets_store_reader import secret_log_ref
 
 from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
 from .source_paths import make_clone_path
@@ -26,9 +30,51 @@ SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_GRAPH_PURGE_TIMEO
 SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 5.0)
 _CLEANUP_TASK_PREFIX = "source-delete-cleanup-"
 
+# One refusal for every credential a source may not store: the answer does not say which rule it was (#24471).
+SOURCE_CREDENTIAL_REFUSED_CODE = "source_credential_refused"
+_SOURCE_CREDENTIAL_REFUSED_MESSAGE = "The selected credential cannot be used for this source."
+_CLONE_CREDENTIAL_TYPES = frozenset({SecretType.TOKEN.value, SecretType.API_KEY.value})
+
+
+async def require_usable_source_credential(credential_id: str | None, http_request: Request) -> None:
+    """A repository's credential is checked before it is stored on a code source (#24471).
+
+    The caller must pass the rule of the secrets read routes (``check_admin_permission``, then the store's own
+    chat-scope refusal), and the entry must be a token or an API key in the store a sync reads. No credential, no check.
+    """
+    if not credential_id:
+        return
+    reason = await _source_credential_refusal(credential_id, http_request)
+    if reason is None:
+        return
+    logger.warning("Refused a source credential (ref: %s): %s", secret_log_ref(credential_id), reason)
+    detail = {"code": SOURCE_CREDENTIAL_REFUSED_CODE, "message": _SOURCE_CREDENTIAL_REFUSED_MESSAGE}
+    raise HTTPException(status_code=400, detail=detail)
+
+
+async def _source_credential_refusal(credential_id: str, http_request: Request) -> str | None:
+    """Why *credential_id* is refused, for the server log only; None when it may be stored."""
+    from api.secrets import secrets_manager  # noqa: PLC0415
+    from auth_middleware import check_admin_permission  # noqa: PLC0415
+
+    try:
+        await check_admin_permission(http_request)  # first: a refused caller learns nothing from a lookup
+        secret = await asyncio.to_thread(secrets_manager.get_secret, credential_id)
+    except HTTPException as exc:
+        if exc.status_code not in (401, 403):
+            raise
+        return "the caller may not read secrets"
+    except PermissionError:
+        return "the store refused the read (chat-scoped entry)"
+    if secret is None:
+        return "no such entry"
+    if secret.get("type") not in _CLONE_CREDENTIAL_TYPES:
+        return "the entry is not a token or an API key"
+    return None
+
 
 async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = None) -> bool:
-    """Delete a CodeSource: its clone dir (only under CODE_SOURCES_BASE), its
+    """Delete a CodeSource: its own managed clone dir, its
     ChromaDB documents, and its Redis record. Idempotent; returns False on a
     cleanup failure (#17036) as well as a missing source, so a caller cannot
     tell those apart from the return value alone -- both mean "not deleted"
@@ -64,15 +110,18 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
 
 
 async def _remove_clone_dir(source_id: str, source: CodeSource) -> bool:
-    """Remove the clone directory, only one under CODE_SOURCES_BASE; False when its removal failed."""
+    """Remove the source's own managed clone directory, never another path; False when its removal failed.
+
+    A local source's path is the user's directory, and a path to another source's clone is that source's (#12358).
+    """
     import shutil  # noqa: PLC0415
     from pathlib import Path  # noqa: PLC0415
 
-    from .source_paths import CODE_SOURCES_BASE  # noqa: PLC0415
+    from .source_paths import owns_clone_dir  # noqa: PLC0415
 
     if not source.clone_path or not Path(source.clone_path).exists():
         return True
-    if not Path(source.clone_path).resolve().is_relative_to(CODE_SOURCES_BASE):
+    if not owns_clone_dir(source):
         return True
     try:
         shutil.rmtree(source.clone_path)
@@ -109,6 +158,8 @@ async def drain_source_cleanups() -> None:
 
 
 async def _clean_up_after_delete(source_id: str, source_name: str) -> None:
+    # #24541: again, now the record is gone: an index run may have written since the first purge.
+    await _purge_source_index(source_id)
     await _purge_source_graph(source_id, source_name)
     await _propose_run_record_removal(source_id, source_name)
 
@@ -132,6 +183,9 @@ async def _purge_source_index(source_id: str) -> bool:
         collection = await get_existing_code_collection_async()
         if collection is not None:
             await _delete_source_documents(collection, task_id="dispose", source_id=source_id)
+        from .collection_retirement import purge_source_generations  # noqa: PLC0415
+
+        await purge_source_generations(source_id)
     except Exception as exc:  # noqa: BLE001 — reported to the caller, which keeps the record
         logger.error("ChromaDB purge for source %s failed: %s", source_id, exc, exc_info=True)
         return False
@@ -166,6 +220,7 @@ async def create_github_source(
     name: str,
     repo: str,
     credential_id: str | None,
+    http_request: Request,
     branch: str = "main",
     owner_id: str | None = None,
     access: SourceAccess = SourceAccess.PRIVATE,
@@ -175,7 +230,9 @@ async def create_github_source(
 
     Extracted from endpoints/sources.py::create_code_source (#11129) so the
     LLC project layer can create a CodeSource without going through HTTP.
+    *http_request* names the caller the credential is checked for (#24471).
     """
+    await require_usable_source_credential(credential_id, http_request)
     source = CodeSource(
         name=name,
         source_type=SourceType.GITHUB,

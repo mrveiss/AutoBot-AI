@@ -17,11 +17,12 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from chat_history import ChatHistoryManager
-from models.approval import ApprovalComment
+from security.session_owner_claim import release_owner_claim
 from security.session_owner_errors import SessionOwnerUnreadable
 from security.session_ownership import SessionOwnershipValidator, build_owner_metadata
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import add_system_comment, register_post_approval_action
 from services.approval_four_eyes import is_self_approval
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit_logger import audit_log
@@ -76,7 +77,7 @@ async def active_user_id(session: "AsyncSession", username: str, lock: bool = Fa
     *lock* takes the row ``FOR UPDATE`` until the transaction ends, as user removal does
     (``session_successor``): a removal then waits for the assignment, or the assignment sees it.
     """
-    query = select(User.id).filter_by(username=username, is_active=True, deleted_at=None)
+    query = select(User.id).where(User.username == username, *usable_account_criteria(User))
     found = (await session.execute(query.with_for_update() if lock else query)).scalars().first()
     return str(found) if found else None
 
@@ -93,11 +94,6 @@ async def _audit_skipped(approval: "Approval", session_id: str, **details: objec
         resource=session_id,
         details={"approval_id": str(approval.id), **details},
     )
-
-
-async def _comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
 
 
 async def _write_owner(manager, session_id: str, owner: str, user_id: str) -> None:
@@ -134,14 +130,6 @@ async def _owner_elsewhere(manager, validator, session_id: str, owner: str) -> s
     return await _claim(validator, session_id, owner)
 
 
-async def _release_claim(validator, session_id: str, owner: str) -> None:
-    try:
-        await validator.redis.delete(validator._get_ownership_key(session_id))
-        await validator.redis.srem(validator._get_user_sessions_key(owner), session_id)
-    except Exception as exc:  # the failure that brought us here is the one to raise
-        logger.warning("Could not release the claim on session %s: %s", session_id, type(exc).__name__)
-
-
 async def _audited_write(approval: "Approval", manager, user_id: str, self_approved: bool) -> "AuditEvent":
     """The ``attempted`` row through the shared helper, then the owner write; no committed row, no write (#22130)."""
     ctx = approval.context
@@ -175,7 +163,7 @@ async def _attempt(
     except BaseException:
         if claimed:
             ctx = approval.context
-            await _release_claim(validator, ctx["session_id"], ctx["owner"])
+            await release_owner_claim(validator, ctx["session_id"], ctx["owner"])
         raise
 
 
@@ -201,12 +189,13 @@ async def execute_owner_assign(approval: "Approval", session: "AsyncSession") ->
     held_before = await validator.get_session_owner(session_id)
     existing = await _owner_elsewhere(manager, validator, session_id, owner)
     if existing:
-        await _comment(approval, session, f"Session {session_id} already belongs to {existing}; nothing changed.")
+        note = f"Session {session_id} already belongs to {existing}; nothing changed."
+        await add_system_comment(approval, session, note)
         await _audit_skipped(approval, session_id, stage="skipped", existing_owner=existing)
         return
     attempt = await _attempt(approval, manager, validator, held_before is None, user_id, self_approved)
     note = " (self-approved)" if self_approved else ""
-    await _comment(approval, session, f"Session {session_id} now belongs to {owner}{note}.")
+    await add_system_comment(approval, session, f"Session {session_id} now belongs to {owner}{note}.")
     await record_control_outcome(attempt, SUCCESS, details={"stage": "success"})
 
 

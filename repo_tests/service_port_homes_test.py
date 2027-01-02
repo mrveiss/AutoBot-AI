@@ -5,9 +5,17 @@
 """A service port found with two numbers has ONE home per concept; a re-added copy fails.
 
 Homes are ``PortConfig`` fields in ``autobot_shared/ssot_config.py``; Python readers import them.
-A file that cannot import them (the Windows NPU worker bundle, shell, YAML, PowerShell, the MCP
-tracker's TypeScript) states the number at each site, and ``PINNED`` holds every site equal to its
-home -- a non-Python copy pinned by a failing guard counts as derived (owner ruling, #19343).
+A file that cannot import them (the Windows NPU worker bundle, shell, YAML, PowerShell, unit files,
+environment templates, the MCP tracker's TypeScript) states the number at each site, and ``PINNED``
+holds every site equal to its home -- a non-Python copy pinned by a failing guard counts as derived
+(owner ruling, #19343). The two console frontends import the generated ``ssotConstants.ts``.
+
+What the sweep reads (#19487): every tracked file, in any tree and at the repository root, that ends
+in one of ``_TEXT_SUFFIXES`` or ``.py``, and every tracked ``.env*`` file. What it does not read:
+``docs/``, ``repo_tests/``, test and generated-directory paths (``_NOT_PRODUCTION``), untracked files,
+and other file types (Markdown, JSON, TOML, plain text, Dockerfiles, ``.conf``). A pin on a ``.txt``
+file still checks its own sites, but the rest of that file is not swept. Findings name file, line and
+number only, never the line, so an environment file's content is not printed.
 
 Two checks, each with a contrast test proving it fires:
 
@@ -21,7 +29,10 @@ Two checks, each with a contrast test proving it fires:
 
 Concepts: the Windows NPU worker, 8082, separate from the Linux worker's ``npu`` (#19325); the
 noVNC web port, ``vnc``, which the browser host serves on the same 6080 as the backend desktop --
-the frontend's Playwright default of 6081 was a port no host listens on, now retired (#19327).
+the frontend's Playwright default of 6081 was a port no host listens on, now retired (#19327); the
+Linux NPU worker, 8081, ``npu`` (#19487).
+
+The tables (``PINNED``, ``FORBIDDEN``, ``KNOWN``) are in ``repo_tests/_service_port_data.py``.
 """
 
 from __future__ import annotations
@@ -29,13 +40,15 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-from typing import NamedTuple, Sequence
+from typing import Sequence
 
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._pinned_sweep import masked
 from repo_tests._reach import declare
+from repo_tests._service_port_data import _SSOT_HOME, _WIN, FORBIDDEN, KNOWN, PINNED, Pin
 
+from autobot_shared.isolated_git import git, make_repo
 from autobot_shared.ssot_config import PortConfig
 from tools.lint import _parse_cache as parse_cache
 from tools.lint import check_getenv_ssot_drift  # noqa: F401 -- puts tools/lint on sys.path for the sibling import
@@ -44,102 +57,55 @@ from tools.lint import _env_fork_scan as scan_mod  # isort: skip
 from tools.lint._scan_helpers import EmptyEnumeration  # isort: skip
 
 _ROOT = repo_root()
-_SSOT_HOME = "autobot_shared/ssot_config.py"
 #: Literal tables of every SSOT port by design: the hardcoded-value detector's rules (#14316).
 _DETECTOR_TABLES = frozenset({"scripts/lib/hardcoded-value-rules.sh"})
-_WIN = "autobot-npu-worker/resources/windows-npu-worker"
-_ANSIBLE = "autobot-slm-backend/ansible"
 
-
-class Pin(NamedTuple):
-    """One non-importing copy: the concept it restates, where, how to find each site, and how many."""
-
-    field: str
-    rel: str
-    pattern: str
-    floor: int
-
-
-#: Every copy that cannot import its home. Each pattern has ONE capture group: the port number.
-PINNED: tuple[Pin, ...] = (
-    Pin("npu_windows", f"{_WIN}/app/utils/config_bootstrap.py", r"^DEFAULT_WORKER_PORT = (\d+)$", 1),
-    Pin("npu_windows", f"{_WIN}/gui/utils/app_config.py", r"^DEFAULT_WORKER_PORT = (\d+)$", 1),
-    Pin("npu_windows", f"{_WIN}/config/npu_worker.yaml", r"^service:\n(?:  .*\n)*?  port: (\d+)", 1),
-    Pin("npu_windows", f"{_WIN}/installer/installer.iss", r"(?:-LocalPort |localhost:)(\d+)", 2),
-    Pin("npu_windows", f"{_WIN}/scripts/install.ps1", r"(?:-LocalPort |localhost:|allow port |port: )(\d+)", 6),
-    Pin("npu_windows", f"{_WIN}/scripts/check-health.ps1", r"\[int\]\$Port = (\d+)", 1),
-    Pin("npu_windows", f"{_WIN}/scripts/update.ps1", r"localhost:(\d+)", 1),
-    Pin("npu_windows", f"{_WIN}/scripts/start-service.ps1", r"localhost:(\d+)", 1),
-    Pin("npu_windows", f"{_WIN}/scripts/restart-service.ps1", r"localhost:(\d+)", 1),
-    Pin("npu_windows", f"{_WIN}/scripts/uninstall.ps1", r"rules for port (\d+)", 1),
-    Pin("npu_windows", f"{_WIN}/installer/build.ps1", r"localhost:(\d+)", 1),
-    Pin(
-        "npu_windows",
-        f"{_WIN}/PACKAGE_INFO.txt",
-        r"(?:localhost:|<windows-ip>:|findstr :|\"port\": |service\.port:\s+|(?<![.-])[Pp]ort[:(]?\s+\(?)(\d{4})\b",
-        19,
-    ),
-    Pin("npu_windows", "autobot-infrastructure/shared/config/npu_workers.yaml", r"AUTOBOT_BACKEND_HOST\}:(\d+)", 1),
-    Pin(
-        "npu_windows",
-        "autobot-infrastructure/shared/config/npu_workers.example.yaml",
-        r'id: "windows-npu-1"\n(?:.*\n)*?\s+port: (\d+)',
-        1,
-    ),
-    Pin(
-        "npu_windows",
-        "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/constants/network.ts",
-        r"'NPU_WORKER_WINDOWS_PORT', '(\d+)'",
-        1,
-    ),
-    Pin(
-        "npu_windows",
-        "autobot-infrastructure/shared/scripts/lib/ssot-config.sh",
-        r"AUTOBOT_NPU_WORKER_WINDOWS_PORT:=(\d+)",
-        1,
-    ),
-    Pin("vnc", ".env.example", r"^AUTOBOT_VNC_PORT=(\d+)$", 1),
-    Pin("vnc", ".env.example", r"^VITE_(?:DESKTOP|TERMINAL|PLAYWRIGHT)_VNC_PORT=(\d+)$", 3),
-    Pin("vnc", "autobot-infrastructure/shared/scripts/lib/ssot-config.sh", r"AUTOBOT_VNC_PORT:=(\d+)", 1),
-    Pin(
-        "vnc",
-        "autobot-infrastructure/shared/scripts/infrastructure/browser-vnc-websockify.service",
-        r"0\.0\.0\.0:(\d+)",
-        1,
-    ),
-    Pin(
-        "vnc",
-        "autobot-infrastructure/shared/docker/compose/docker-compose.playwright-vnc.yml",
-        r':(\d+):\d+"\s+# noVNC',
-        1,
-    ),
-    Pin("vnc", f"{_ANSIBLE}/inventory/group_vars/all.yml", r"^novnc_port: (\d+)$", 1),
+_TEXT_SUFFIXES = (".ts", ".js", ".vue", ".sh", ".yml", ".yaml", ".j2", ".ps1", ".iss", ".service")
+#: Every tracked environment file and template, at the root and below it (#19487).
+_ENV_PATHSPECS = (".env*", "*/.env*")
+#: Trees that state port numbers as prose or as test data.
+_UNSWEPT_TREES = ("docs/", "repo_tests/")
+#: Where the sweep claims to reach. It does not filter the sweep: a new tree or root file is read at
+#: once, and the reach declaration's scope check fails until it is named here.
+_SCAN_ROOTS = (
+    ".claude",
+    ".coderabbit.yaml",
+    ".env",
+    ".github",
+    ".mcp",
+    ".pre-commit",
+    ".semgrep",
+    "autobot-backend",
+    "autobot-browser-worker",
+    "autobot-frontend",
+    "autobot-infrastructure",
+    "autobot-monitoring",
+    "autobot-npu-worker",
+    "autobot-plugins",
+    "autobot-slm-backend",
+    "autobot-slm-frontend",
+    "autobot-tts-worker",
+    "autobot_shared",
+    "check-grafana-health.sh",
+    "codecov.yml",
+    "cognition_seed.yaml",
+    "conftest.py",
+    "data/",
+    "debug/",
+    "docker",
+    "install.sh",
+    "libs",
+    "main.py",
+    "pipeline-scripts",
+    "plugins",
+    "run_agent.sh",
+    "scripts",
+    "security/",
+    "site/",
+    "sync-frontend.sh",
+    "tools",
+    "verify_causal_extractor.py",
 )
-
-#: number -> the PortConfig field a reader should use instead. A number equal to its field's value
-#: is forbidden outside that field's homes and pins; a RETIRED number (no host serves it) everywhere.
-FORBIDDEN: dict[int, str] = {
-    8082: "npu_windows",  # #19325
-    6081: "vnc",  # #19327: retired -- the browser host's noVNC is port.vnc; nothing listens on 6081
-}
-
-#: number -> {file: (how many sites, reason)} for a forbidden number that legitimately stays.
-#: Shrink-only and per occurrence: a new site in a listed file fails, and so does a stale count.
-KNOWN: dict[int, dict[str, tuple[int, str]]] = {
-    8082: {
-        "autobot-slm-backend/ansible/fix-slm-env-ports.yml": (
-            4,
-            "a one-off fixer that rewrites a Linux worker env still set to the old wrong 8082 -- "
-            "it names the bad value it removes, it does not define the Windows port",
-        ),
-    },
-}
-
-_TEXT_SUFFIXES = (".ts", ".js", ".vue", ".sh", ".yml", ".yaml", ".j2", ".ps1", ".iss")
-#: Root-level files swept as well: ``.env.example`` carries port keys beyond its pins, and a retired
-#: port is forbidden everywhere, so it is read in full (#19429 review).
-_ROOT_FILES = (".env.example",)
-_SCAN_ROOTS = (*scan_mod.SCAN_ROOTS, "autobot-frontend", *_ROOT_FILES)
 _NOT_PRODUCTION = re.compile(r"(_test\.py$|(^|/)test_[^/]*\.py$|/tests?/|/__tests__/|\.spec\.|\.test\.|/generated/)")
 #: Stories are sample data, so a live number may stand in one -- but a RETIRED number may not (#19429).
 _STORY = re.compile(r"\.stories\.")
@@ -154,13 +120,13 @@ def ssot_port(field: str) -> int:
 
 
 def _production(rel: str) -> bool:
-    return rel.split("/")[0] in _SCAN_ROOTS and not _NOT_PRODUCTION.search(rel)
+    return not rel.startswith(_UNSWEPT_TREES) and not _NOT_PRODUCTION.search(rel)
 
 
 def _scanned_files(root: Path) -> list[str]:
-    """Tracked production Python and text sources under the sweep roots; ``[]`` on an empty tree."""
+    """Tracked production Python, text sources and environment files; ``[]`` on an empty tree."""
     try:
-        paths = scan_mod.tracked_paths(root, "*.py", *(f"*{s}" for s in _TEXT_SUFFIXES), *_ROOT_FILES)
+        paths = scan_mod.tracked_paths(root, "*.py", *(f"*{s}" for s in _TEXT_SUFFIXES), *_ENV_PATHSPECS)
     except EmptyEnumeration:
         return []
     return sorted(rel for rel in paths if _production(rel))
@@ -170,7 +136,7 @@ FILES = declare(
     "service-port-homes-scan",
     discover=_scanned_files,
     growth=150,
-    what="production python and text sources swept for a second definition of a service port",
+    what="production python, text sources and environment files swept for a second definition of a service port",
     roots=_SCAN_ROOTS,
 )
 
@@ -293,7 +259,8 @@ def test_every_pinned_copy_states_its_home() -> None:
 
 def test_no_forbidden_number_outside_its_homes() -> None:
     sources = _sources()
-    assert len(sources) >= 1000, f"the sweep read {len(sources)} files -- a clean result would be blind"
+    # 8015 files on 2027-01-01 (#19487), 7135 before the sweep was widened: the floor sits between the two.
+    assert len(sources) >= 7500, f"the sweep read {len(sources)} files -- a clean result would be blind"
     missing = [pin.rel for pin in PINNED if pin.rel.endswith(".py") and pin.rel not in sources]
     assert missing == [], f"the sweep never reached the in-bundle homes {missing}"
     found = [f for number in FORBIDDEN for f in forbidden_sites(number, sources)]
@@ -303,10 +270,10 @@ def test_no_forbidden_number_outside_its_homes() -> None:
 def stale_known(sources: dict[str, str], known_table: dict = KNOWN) -> list[str]:
     """Each KNOWN entry whose file now states its number fewer times than recorded."""
     return [
-        f"{rel}: known {count}, states {len(sites(rel, sources.get(rel, ''), number))}"
+        f"{rel}: known {count}, states {len(sites(rel, _unpinned(rel, sources.get(rel, ''), number), number))}"
         for number, entries in known_table.items()
         for rel, (count, _) in entries.items()
-        if len(sites(rel, sources.get(rel, ""), number)) < count
+        if len(sites(rel, _unpinned(rel, sources.get(rel, ""), number), number)) < count
     ]
 
 
@@ -400,3 +367,64 @@ def test_a_retired_number_is_caught_in_a_story_but_a_live_one_is_not() -> None:
     story = "autobot-frontend/src/components/x.stories.ts"
     assert forbidden_sites(6081, {story: "vnc_port: 6081,\n"}) == [f"{story}:1: 6081 -- read PortConfig.vnc"]
     assert forbidden_sites(8082, {story: "port: 8082,\n"}) == []
+
+
+@pytest.mark.parametrize(
+    ("number", "planted"),
+    [(8081, "NPU_PORT = 8081\n"), (6080, 'PORT = os.getenv("AUTOBOT_VNC_PORT", "6080")\n')],
+)
+def test_a_planted_live_port_default_fails_and_a_pinned_copy_passes(number, planted) -> None:
+    """#19487: neither number was swept, so a new copy of the Linux worker's or the noVNC port passed."""
+    assert forbidden_sites(number, {"autobot-backend/x.py": planted}) == [
+        f"autobot-backend/x.py:1: {number} -- read PortConfig.{FORBIDDEN[number]}"
+    ]
+    rel = "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
+    name = "AUTOBOT_NPU_WORKER_PORT" if number == 8081 else "AUTOBOT_VNC_PORT"
+    assert forbidden_sites(number, {rel: f': "${{{name}:={number}}}"\n'}) == []
+
+
+def test_a_known_site_removed_from_a_pinned_file_is_stale() -> None:
+    """The pinned site must not stand in for the known one."""
+    rel = ".env.example"
+    known = {8081: {rel: (1, "a second, unpinned statement")}}
+    assert stale_known({rel: "AUTOBOT_NPU_WORKER_PORT=8081\n"}, known) == [f"{rel}: known 1, states 0"]
+
+
+#: One path of each kind the sweep did not reach before #19487, with a port stated in it.
+_NEWLY_SWEPT = {
+    "autobot-slm-frontend/src/views/X.vue": "  port: 8081,\n",
+    "autobot-tts-worker/x.py": "PORT = 8081\n",
+    "run_x.sh": "curl http://localhost:8081/health\n",
+    "autobot-x/templates/x.service": "    --port 8081 \\\n",
+    ".env.x": "AUTOBOT_NPU_WORKER_PORT=8081\n",
+    "autobot-x/.env.example": "VITE_NPU_WORKER_PORT=8081\n",
+}
+
+
+def test_a_planted_number_in_each_newly_swept_kind_is_found(tmp_path: Path) -> None:
+    unswept = {"docs/x.sh": "P=8081\n", "repo_tests/x.py": "P = 8081\n", "a/tests/x.sh": "P=8081\n"}
+    for rel, text in {**_NEWLY_SWEPT, **unswept}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    git(make_repo(tmp_path), "add", "-A", "-f")
+    found = _scanned_files(tmp_path)
+    assert found == sorted(_NEWLY_SWEPT)
+    reported = forbidden_sites(8081, read_sources(tmp_path, found), {})
+    assert reported == [f"{rel}:1: 8081 -- read PortConfig.npu" for rel in sorted(_NEWLY_SWEPT)]
+
+
+@pytest.mark.parametrize(
+    ("rel", "pinned"),
+    [
+        ("run_agent.sh", "if curl -sf http://localhost:8081/health; then\n"),
+        ("autobot-infrastructure/autobot-npu-worker/templates/autobot-npu-worker.service", "    --port 8081 \\\n"),
+        (".env.base", "AUTOBOT_NPU_WORKER_PORT=8081\n"),
+        (".env.localhost", "AUTOBOT_NPU_WORKER_URL=http://worker:8081\n"),
+        ("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", "  npu: 8081,\n"),
+    ],
+)
+def test_the_newly_pinned_site_passes_and_a_second_one_fails(rel: str, pinned: str) -> None:
+    assert forbidden_sites(8081, {rel: pinned}) == []
+    assert forbidden_sites(8081, {rel: pinned + "OTHER=8081\n"}) == [f"{rel}:2: 8081 -- read PortConfig.npu"]
+    (pin,) = [p for p in PINNED if p.rel == rel and p.field == "npu"]
+    assert pin_violations(pin, pinned.replace("8081", "8099"), 8081), "a drifted copy must fail"

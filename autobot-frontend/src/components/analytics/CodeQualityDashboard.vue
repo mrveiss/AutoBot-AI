@@ -17,7 +17,7 @@
           {{ loading ? $t('analytics.codeQuality.loading') : $t('analytics.codeQuality.refresh') }}
         </BaseButton>
         <div class="export-dropdown" v-click-outside="closeExportMenu">
-          <BaseButton variant="info" size="sm" @click="exportMenuOpen = !exportMenuOpen">
+          <BaseButton variant="secondary" size="sm" @click="exportMenuOpen = !exportMenuOpen">
             <span class="icon">↓</span>
             {{ $t('analytics.codeQuality.export') }}
           </BaseButton>
@@ -435,7 +435,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue';
 import { createDateFormatter, formatLocalTime } from '@/utils/formatHelpers'
 import TruncationNotice from './TruncationNotice.vue';
-import { useShowMore, BaseButton, saveTextFile } from '@autobot/ui'
+import { useShowMore, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import type { DirectiveBinding } from 'vue';
 import { BaseBadge, BaseModal, BaseTable, type BadgeVariant, type BaseTableColumn } from '@autobot/ui'
 import { useRoute } from 'vue-router';
@@ -935,11 +935,11 @@ function getTrendClass(trend: number): string {
 }
 
 function getGradeDescription(grade: string): string {
-  return GRADE_DESCRIPTIONS[grade] || 'Unknown';
+  return ownValue(GRADE_DESCRIPTIONS, grade, 'Unknown');
 }
 
 function getMetricIcon(category: string): string {
-  return METRIC_ICONS[category] || '📊';
+  return ownValue(METRIC_ICONS, category, '📊');
 }
 
 // Localised label for a quality dimension. Falls back to the backend-provided
@@ -956,7 +956,7 @@ function getMetricDescription(category: string): string {
 }
 
 function getPatternIcon(severity: string): string {
-  return PATTERN_ICONS[severity] || '⚪';
+  return ownValue(PATTERN_ICONS, severity, '⚪');
 }
 
 function getComplexityClass(complexity: number): string {
@@ -1069,7 +1069,7 @@ watch(selectedPeriod, () => {
 
 .realtime-status.connected {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-dot {
@@ -1179,9 +1179,9 @@ watch(selectedPeriod, () => {
   margin-top: var(--spacing-1);
 }
 
-.grade-A { background: var(--color-success-bg); color: var(--color-success); }
-.grade-B { background: var(--color-info-bg); color: var(--color-info); }
-.grade-C { background: var(--color-warning-bg); color: var(--color-warning); }
+.grade-A { background: var(--color-success-bg); color: var(--ok-fg); }
+.grade-B { background: var(--color-info-bg); color: var(--info-fg); }
+.grade-C { background: var(--color-warning-bg); color: var(--warn-fg); }
 .grade-D { background: var(--chart-orange-bg); color: var(--chart-orange); }
 .grade-F { background: var(--color-error-bg); color: var(--alert-text); }
 
@@ -1212,7 +1212,7 @@ watch(selectedPeriod, () => {
 
 .trend-indicator.positive {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-indicator.negative {
@@ -1326,7 +1326,7 @@ watch(selectedPeriod, () => {
   color: var(--text-tertiary);
 }
 
-.metric-trend.positive { color: var(--color-success); }
+.metric-trend.positive { color: var(--ok-fg); }
 .metric-trend.negative { color: var(--alert-text); }
 
 /* Panels */
@@ -1562,7 +1562,7 @@ watch(selectedPeriod, () => {
   display: block;
   font-size: var(--text-sm);
   font-family: var(--font-mono);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .hotspot-lines {
@@ -1579,12 +1579,12 @@ watch(selectedPeriod, () => {
 
 .complexity-badge.safe {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .complexity-badge.warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .complexity-badge.critical {
@@ -1710,7 +1710,7 @@ watch(selectedPeriod, () => {
   color: var(--text-primary);
 }
 
-.trend-stat .stat-value.positive { color: var(--color-success); }
+.trend-stat .stat-value.positive { color: var(--ok-fg); }
 .trend-stat .stat-value.negative { color: var(--alert-text); }
 
 /* Issue #6871: Unwired Tracker Tile section */

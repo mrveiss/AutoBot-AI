@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -103,6 +104,17 @@ async def test_the_listing_hides_admin_tools_from_a_run() -> None:
     admin = {tool["name"] for tool in await get_redis_mcp_tools(ADMIN)}
 
     assert admin - model == {"redis_client_list", "redis_slowlog"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sign_in", [True, False], ids=["sign-in-on", "sign-in-off"])
+async def test_the_registrys_key_lists_the_admin_tools_only_while_sign_in_is_off(sign_in: bool) -> None:
+    key = {"username": "service:mcp-tool-registry", "role": "service", "service": True}
+    with patch.object(router_module, "get_auth_middleware", return_value=SimpleNamespace(enable_auth=sign_in)):
+        listed = {tool["name"] for tool in await get_redis_mcp_tools(key)}
+
+    admin_only = {"redis_client_list", "redis_slowlog"}
+    assert listed & admin_only == (set() if sign_in else admin_only)
 
 
 PLAIN_RUN = run_jwt_principal({"run_id": "r2", "user_id": "u1", "user_role": "user"})

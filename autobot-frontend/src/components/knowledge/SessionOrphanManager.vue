@@ -240,7 +240,7 @@ const cleanupSessionOrphans = async () => {
 .orphan-preview h5 {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-warning-darker);
+  color: var(--warn-fg);
   margin: var(--spacing-0) var(--spacing-0) var(--spacing-3) var(--spacing-0);
 }
 
@@ -256,7 +256,7 @@ const cleanupSessionOrphans = async () => {
   font-size: var(--text-xs);
   padding: var(--spacing-0-5) var(--spacing-2);
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   border-radius: var(--radius-full);
 }
 

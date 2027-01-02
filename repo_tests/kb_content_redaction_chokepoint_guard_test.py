@@ -108,6 +108,7 @@ _KNOWN_TO_REDACT = frozenset(
         "update_fact",  # calls sanitize_fact_content itself, before any sink call
         "_apply_version_to_fact",  # calls redact_content itself, right before the hset
         "_durable_update_or_adopt",  # pass-through: update_fact() is its only caller, already redacted
+        "carry_update_to_vectors",  # pass-through: update_fact() is its only caller, already redacted (#16654)
         "_project_fact_to_redis",  # pass-through: both its callers (below) already covered
         # bulk.py's backup restore: _store_restored_fact calls store_fact (redacts),
         # then passes store_fact's own RETURNED (redacted) content -- not its own
@@ -132,6 +133,8 @@ _EXEMPT_REDERIVES_EXISTING_CONTENT = frozenset(
     {
         "_adopt_one_fact",  # re-persists a Redis-only fact's existing content into the durable store
         "rebuild_fact_projections",  # rebuilds Redis from the durable store's own content
+        "serve_what_is_stored",  # projects the durable row's own content to Redis again after a failed write
+        "_project_stored_row",  # in project_again_if_stored: the row's own content, read under its lock (#24249)
         "vectorize_existing_fact",  # re-embeds a fact's already-stored content in ChromaDB
         # knowledge/index.py: copies documents/embeddings/metadatas verbatim from an
         # OLD ChromaDB collection's own .get() into a NEW one during a collection
@@ -169,10 +172,9 @@ _EXEMPT_INFRASTRUCTURE = frozenset(
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "add"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "upsert"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "update"),
-        # knowledge/rag_benchmarks.py: a pytest fixture seeding an ephemeral,
-        # in-memory ChromaDB client with a hardcoded synthetic corpus for benchmark
-        # timing -- no production write path, no user-controllable content.
-        ("autobot-backend/knowledge/rag_benchmarks.py", "chroma_collection"),
+        # #24434: RunRecords forwards a code analysis's run record (how a run ended) to its collection.
+        # The caller composes that text from the run's own state; no ingested content passes here.
+        ("autobot-backend/knowledge/code_generations.py", "upsert"),
     }
 )
 

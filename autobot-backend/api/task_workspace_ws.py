@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, status
 
@@ -55,6 +54,7 @@ from api.ws_security import authenticate_ws_admin
 from api.ws_security import validate_ws_origin as _validate_ws_origin
 from auth_middleware import check_admin_permission
 from autobot_shared.client_disconnect import is_client_disconnect, log_client_disconnect
+from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.websocket_subprotocol import accept_websocket
 from services.docker_task_workspace import (
@@ -69,7 +69,7 @@ router = APIRouter(prefix="/workspace", tags=["task-workspace"])
 # client. Without this, a runaway command (e.g. `cat /dev/urandom`, `yes`) streams
 # unbounded data through the WebSocket, exhausting backend memory/bandwidth. The
 # cap is generous for interactive use and env-overridable.
-_WS_OUTPUT_CAP_BYTES: int = int(os.environ.get("AUTOBOT_WORKSPACE_WS_OUTPUT_CAP_MB", "25")) * 1024 * 1024
+_WS_OUTPUT_CAP_BYTES: int = env_int("AUTOBOT_WORKSPACE_WS_OUTPUT_CAP_MB", 25) * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -224,9 +224,8 @@ async def workspace_shell(
     this shell.
 
     Auth: an interactive container shell is admin-only. The connection is
-    authenticated (JWT/session/cookie or the internal-service key) AND required
-    to be an admin — identical to the REST workspace endpoints — before any
-    shell is attached. Fail-closed: any auth error closes the socket (1008).
+    authenticated AND required to be an admin — identical to the REST workspace
+    endpoints — before it is accepted. Fail-closed: any auth error refuses it (1008).
     """
     # Reject cross-origin (CSWSH) BEFORE completing the handshake — a disallowed
     # Origin never gets an accepted socket (#11016). Headers are available on the
@@ -237,14 +236,12 @@ async def workspace_shell(
         await websocket.close(code=1008)
         return
 
-    await accept_websocket(websocket)
-    # Authentication (bearer header / cookie-session / internal-service key) + admin
-    # is decided solely here, so cookie-authenticated admins and internal-key clients
-    # are no longer locked out by an Authorization-header precondition (#11016).
+    # The login and the admin role are decided solely here, without an Authorization-header
+    # precondition (#11016), and before the accept: nothing is sent to a refused caller (#14965).
     if not await _authenticate_ws_admin(websocket):
-        await _ws_error(websocket, "Authentication required (admin)")
-        await websocket.close(code=1008)
+        await websocket.close(code=1008, reason="Admin login required")
         return
+    await accept_websocket(websocket)
 
     mgr = await get_task_workspace_manager()
     info = await mgr.get(task_id)
