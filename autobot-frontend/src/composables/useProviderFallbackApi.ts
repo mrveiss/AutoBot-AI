@@ -80,10 +80,11 @@ export function useProviderFallbackApi(): UseProviderFallbackApiReturn {
       callback(payload)
     }
     const stopEvents = liveEventService.subscribe('global', handler)
-    const stopResync = onResync ? liveEventService.onResync('global', onResync) : undefined
+    if (!onResync) return stopEvents
+    const stopResync = liveEventService.onResync('global', onResync)
     return () => {
       stopEvents()
-      stopResync?.()
+      stopResync()
     }
   }
 
