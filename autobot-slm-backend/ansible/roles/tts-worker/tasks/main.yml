@@ -397,3 +397,19 @@
     daemon_reload: true
   when: tts_worker_can_start | default(false) | bool
   tags: ['tts', 'service']
+
+# The restart is a handler: it runs first, then the worker is checked (#23316).
+- name: "TTS Worker | Restart now what this run changed"
+  ansible.builtin.meta: flush_handlers
+  tags: ['tts', 'service']
+
+- name: "TTS Worker | Check that the worker is running (#23316)"
+  ansible.builtin.include_tasks:
+    file: verify_running.yml
+    apply:
+      tags: [tts, service]
+  when:
+    - tts_worker_can_start | default(false) | bool
+    - autobot_restart_services | default(true) | bool
+    - not ansible_check_mode
+  tags: ['tts', 'service']

@@ -115,6 +115,24 @@ def test_apply_pushes_the_stored_value_with_the_tts_playbook(tts, monkeypatch):
     )
 
 
+def test_a_failed_apply_answers_with_the_reason_and_keeps_the_stored_switch(tts, monkeypatch):
+    output = (
+        "TASK [tts-worker : Fail where the worker is not running] ***\n"
+        'fatal: [n1]: FAILED! => {"msg": "not running: Missing mandatory value: nbits token=abc123secret"}\n'
+    )
+    executor = SimpleNamespace(execute_playbook=AsyncMock(return_value={"success": False, "output": output}))
+    monkeypatch.setattr("services.playbook_executor.get_playbook_executor", lambda: executor)
+    monkeypatch.setattr(role_settings, "_resolve_limit", AsyncMock(return_value=(["n1"], 1)))
+    row = SimpleNamespace(key="tts_watermark_enabled", value="true")
+
+    body = _client(tts, _db(row)).post(f"{_PATH}/apply", json={}).json()
+
+    assert body["success"] is False
+    assert "Missing mandatory value: nbits" in body["message"] and "n1" in body["message"]
+    assert "abc123secret" not in body["message"]
+    assert row.value == "true", "no automatic switch-back: what was saved stays saved"
+
+
 @pytest.mark.asyncio
 async def test_the_provider_declares_its_var_and_emits_the_stored_switch_only_when_saved(tts):
     registered = role_settings._PROVIDERS["tts-worker"]

@@ -168,6 +168,15 @@ async def _resolve_limit(
     return limit, sum(1 for n in nodes if _role_runs_on(n, role_tokens))
 
 
+def _run_message(play_result: Mapping[str, Any]) -> str:
+    """What an Apply says: for a failed run the host, the task and ansible's reason, credentials masked (#23316)."""
+    if play_result.get("success"):
+        return "Apply complete"
+    from services.ansible_utils import AnsibleRunFailed, failure_log_text
+
+    return failure_log_text(AnsibleRunFailed(play_result.get("output") or ""))
+
+
 async def apply_role_config(
     db: AsyncSession,
     playbook: str,
@@ -195,7 +204,7 @@ async def apply_role_config(
     logger.info("Config applied: playbook=%s nodes=%d success=%s", playbook, node_count, play_result.get("success"))
     return {
         "success": play_result.get("success", False),
-        "message": play_result.get("message", "Apply complete"),
+        "message": _run_message(play_result),
         "node_count": node_count,
         "output": play_result.get("output"),
     }

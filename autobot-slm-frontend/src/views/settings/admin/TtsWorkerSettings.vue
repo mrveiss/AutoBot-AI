@@ -84,7 +84,8 @@ async function applyToNodes(): Promise<void> {
     if (resp.success) {
       showSuccessMsg(t('settings.admin.ttsWorkerSettings.applied', { count: resp.node_count }))
     } else {
-      error.value = resp.message || t('settings.admin.ttsWorkerSettings.applyFailed')
+      const reason = resp.message || t('settings.admin.ttsWorkerSettings.applyFailed')
+      error.value = t('settings.admin.ttsWorkerSettings.savedNotApplied', { reason })
     }
   } catch (e: unknown) {
     error.value = autobotApiErrorMessage(e, t('settings.admin.ttsWorkerSettings.failedToApply'))

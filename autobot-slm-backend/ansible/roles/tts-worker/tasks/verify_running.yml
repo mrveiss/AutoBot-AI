@@ -1,0 +1,67 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Whether the worker is running after a restart (#23316): `systemctl restart` returns at once for this unit, so a
+# worker that exits while it starts passed every run. The health route must answer, and systemd must not have had to
+# start the unit again meanwhile. Callers flush the restart handler first; without that this reads the old process.
+
+- name: "TTS Worker | Read the unit before waiting for it (#23316)"
+  ansible.builtin.command:
+    argv: [systemctl, show, -p, ActiveState, -p, NRestarts, autobot-tts-worker]
+  register: _tts_unit_before
+  changed_when: false
+  become: true
+
+# The model loads before the worker listens, so an answer means startup finished.
+- name: "TTS Worker | Wait for the health route to answer (#23316)"
+  ansible.builtin.uri:
+    url: "http://{{ tts_health_host }}:{{ tts_port }}/health"
+    status_code: 200
+    timeout: 10
+    use_proxy: false
+  register: _tts_health
+  until: _tts_health is succeeded
+  retries: "{{ tts_health_retries }}"
+  delay: "{{ tts_health_delay }}"
+  ignore_errors: true  # the task below fails the run, with the unit's log
+
+- name: "TTS Worker | Read the unit after waiting for it (#23316)"
+  ansible.builtin.command:
+    argv: [systemctl, show, -p, ActiveState, -p, NRestarts, autobot-tts-worker]
+  register: _tts_unit_after
+  changed_when: false
+  become: true
+
+- name: "TTS Worker | Say whether the worker is running (#23316)"
+  ansible.builtin.set_fact:
+    _tts_worker_running: >-
+      {{ _tts_health is succeeded and 'ActiveState=active' in _tts_unit_after.stdout_lines
+         and (_tts_unit_after.stdout_lines | select('match', 'NRestarts=') | list)
+             == (_tts_unit_before.stdout_lines | select('match', 'NRestarts=') | list) }}
+
+# The unit appends the worker's stderr to this file, so the traceback is here and not in the journal.
+- name: "TTS Worker | Read the end of the worker's error log (#23316)"
+  ansible.builtin.command:
+    argv: [tail, -n, "{{ tts_failure_log_lines | string }}", "{{ tts_log_dir }}/tts-worker-error.log"]
+  register: _tts_error_log
+  changed_when: false
+  failed_when: false
+  become: true
+  when: not _tts_worker_running | bool
+
+# Credentials are masked and each line cut before they reach the run's output; the SLM masks the message again.
+- name: "TTS Worker | Fail where the worker is not running (#23316)"
+  ansible.builtin.fail:
+    msg: >-
+      The speech worker on {{ inventory_hostname }} is not running:
+      {{ 'its health route did not answer' if _tts_health is failed else 'systemd had to start it again' }}
+      ({{ _tts_unit_after.stdout_lines | join(', ') }}). End of its error log:
+      {{ _tts_error_log.stdout_lines | default([])
+         | map('regex_replace', 'hf_[A-Za-z0-9]+', 'hf_***')
+         | map('regex_replace', '://[^/@ ]+@', '://***@')
+         | map('regex_replace', '(?i)((token|password|secret|api_?key|authorization)[^=: ]*\s*[=:]\s*).+', '\1***')
+         | map('regex_replace', '^(.{150}).+$', '\1...')
+         | join(' | ') }}
+  when: not _tts_worker_running | bool

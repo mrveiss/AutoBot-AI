@@ -12,6 +12,7 @@
 # for a settings change, as in update-all-nodes.yml (#12886). The one provisioning step it does run
 # is the one the switch needs: with the watermark on, watermark_packages.yml installs AudioSeal into
 # the existing venv first, so a node provisioned before the watermark existed gets it (#23316).
+# The run succeeds only when the worker then answers on its health route (tasks/verify_running.yml).
 #
 # Extra vars (injected by SLM backend, #23316; also merged into every tts-worker run, #23461):
 #   tts_watermark_enabled  - "true" or "false": AudioSeal watermark on synthesized speech
@@ -51,6 +52,33 @@
           become: true
           tags: ['tts-worker']
       when: role_tts_worker_active | bool
+      tags: ['tts-worker']
+
+    # The restart is a handler, which would otherwise run after the checks below (#23316).
+    - name: "TTS Config | Restart now what the settings changed"
+      ansible.builtin.meta: flush_handlers
+      tags: ['tts-worker']
+
+    - name: "TTS Config | Fail where the worker could not be restarted"
+      ansible.builtin.assert:
+        that: tts_worker_can_start | default(false) | bool
+        fail_msg: >-
+          The setting is not in use on {{ inventory_hostname }}: the speech worker's venv does not import what the
+          worker needs, so the worker was not restarted. A full run of the tts-worker role rebuilds the venv.
+      when: role_tts_worker_active | bool
+      tags: ['tts-worker']
+
+    # Asked also when nothing changed: a worker already restarting over and over must not read as applied.
+    - name: "TTS Config | Check that the worker is running"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: verify_running
+        apply:
+          become: true
+          tags: ['tts-worker']
+      when:
+        - role_tts_worker_active | bool
+        - not ansible_check_mode
       tags: ['tts-worker']
 
     - name: "TTS Config | Report completion"

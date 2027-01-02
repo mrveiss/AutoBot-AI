@@ -96,6 +96,7 @@ describe('TtsWorkerSettings', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('playbook failed')
+    expect(wrapper.text()).toContain('The switch stays as saved')
   })
 
   it('a failed load disables every control, so Save cannot write off over a stored on, until Retry works', async () => {
