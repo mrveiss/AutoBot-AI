@@ -17,3 +17,8 @@
   color: var(--alert-text);
   font-size: var(--text-sm);
 }
+
+/* A note about the result, not a failure */
+.section-status-compact--note {
+  border-color: var(--info-fg);
+}

@@ -1364,6 +1364,7 @@
         "resultOf": "Result of {time}",
         "stale": "The source was synced after it.",
         "tooLarge": "The last result was too large to keep. Run it again to see it.",
+        "tooLargeEarlier": "The newest result was too large to keep; this is an earlier one.",
         "unreadable": "The last result could not be read.",
         "newerRunning": "A newer run is going.",
         "latestFailed": "The last run failed; this is the result before it."
@@ -2795,6 +2796,7 @@
       "exported": "Exported",
       "emptyMessage": "No declarations found",
       "exporting": "Reading the whole list…",
+      "listChanging": "The declarations list is changing while it is read.",
       "exportChanged": "The declarations changed while they were read. Nothing was written; export again.",
       "exportSourceChanged": "Another source was chosen while the list was read. Nothing was written.",
       "exportUnavailable": "The declarations could not be read in full. Nothing was written.",

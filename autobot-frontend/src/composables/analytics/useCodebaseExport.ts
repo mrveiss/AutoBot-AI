@@ -169,7 +169,8 @@ export function useCodebaseExport(deps: {
   const _readAll = async (section: SectionType, source: PagedSource): Promise<unknown> => {
     if (source.exporting.value) return undefined
     try {
-      return await source.readAll()
+      const whole = await source.readAll()
+      return whole === null ? undefined : whole
     } catch (e) {
       logger.error(`Export of ${section} stopped:`, e)
       const error = e instanceof Error ? e.message : String(e)

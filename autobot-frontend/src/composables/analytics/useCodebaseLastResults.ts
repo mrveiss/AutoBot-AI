@@ -74,7 +74,7 @@ function findingsEntries({ intel }: CodebaseLastResultsDeps): LastResultEntry[] 
     section: `${list}_findings`,
     current: () => data.value,
     busy: () => loading.value || intel.codeIntelLoading.value || intel.fileScanRunning.value,
-    apply: (result) => intel.takeStoredFindings(list, result as unknown as Stored),
+    apply: (result, force) => intel.takeStoredFindings(list, result as unknown as Stored, force),
   })
   return [
     of('security', intel.securityFindings, intel.loadingSecurityFindings),
@@ -121,7 +121,7 @@ export function useCodebaseLastResults(deps: CodebaseLastResultsDeps) {
   provide(RESULT_TIMES_KEY, (key: ResultKey) => results.time(key as AnalysisSection))
   return {
     loadLastResults: () => results.load(),
-    rereadFindings: () => results.load(FINDINGS_SECTIONS),
+    rereadFindings: () => results.load(FINDINGS_SECTIONS, true),
     rereadingFindings: computed(() => results.isReading(FINDINGS_SECTIONS)),
   }
 }

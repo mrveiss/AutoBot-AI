@@ -10,7 +10,11 @@
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
     />
-    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="total > 0" @retry="pages.retry()" />
+    <SectionStatus v-if="busy || error" :loading="busy" :error="error" :has-content="total > 0" @retry="pages.retry()" />
+    <SectionStatus
+      v-if="pages.changing.value"
+      :error="$t('analytics.declarations.listChanging')" :has-content="total > 0" verbatim @retry="pages.retry()"
+    />
     <div v-if="total > 0" class="section-content">
       <!-- Type Summary Cards -->
       <div class="summary-cards">
@@ -65,7 +69,7 @@
       </div>
     </div>
     <EmptyState
-      v-else-if="!loading && !error"
+      v-else-if="!busy && !error && !pages.changing.value"
       icon="code"
       :message="$t('analytics.declarations.emptyMessage')"
     />
@@ -118,6 +122,7 @@ const emit = defineEmits<{
 }>()
 
 const total = computed(() => props.pages.totals.value?.total || 0)
+const busy = computed(() => props.loading || DECLARATION_TYPES.some((type) => props.pages.groups[type].loading))
 const types = computed(() => DECLARATION_TYPES.filter((type) => props.pages.countOf(type) > 0))
 const exportReason = computed(() => {
   if (props.pages.exporting.value) return t('analytics.declarations.exporting')

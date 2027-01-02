@@ -216,17 +216,22 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     findingsRuns.value = { ...findingsRuns.value, [list]: { ...findingsRuns.value[list], file } }
   }
 
+  const isFindingsRunFailed = (list: FindingsList) => !!findingsRuns.value[list]?.failed
+
   // #20491: the stored findings of a finished run take the place of that list's rows.
-  const takeStoredFindings = (list: FindingsList, raw: StoredFindings) => {
+  // A failed live run stays said: its rows are replaced only into an empty list, or when asked by name.
+  const takeStoredFindings = (list: FindingsList, raw: StoredFindings, force = false) => {
     const lists = { security: securityFindingsEndpoint, performance: performanceFindingsEndpoint, redis: redisOptimizationsEndpoint }
     const target = lists[list] as unknown as { data: Ref<unknown>; reset: () => void }
-    target.reset()
+    const failed = isFindingsRunFailed(list)
+    if (failed && !force && (target.data.value as unknown[] | null)?.length) return
+    if (!failed) target.reset()
     target.data.value = findingRows(raw.status, list === 'redis' ? raw.optimizations : raw.findings)
     const found = list === 'redis' ? raw.summary?.total_optimizations : raw.total_findings
     recordRun(list, raw, found, raw.summary?.files_analyzed)
+    if (failed) recordFailure(list)
   }
 
-  const isFindingsRunFailed = (list: FindingsList) => !!findingsRuns.value[list]?.failed
   /** The lists that hold one file's findings, and that file. */
   const findingsFileScopes = computed(() => {
     const scopes: Partial<Record<FindingsList, string>> = {}

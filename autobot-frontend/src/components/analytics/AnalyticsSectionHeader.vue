@@ -32,7 +32,7 @@
       <SectionExportButtons v-if="exportable" :reason="exportReason" @export="(fmt) => emit('export', fmt)" />
     </div>
   </div>
-  <SectionStatus v-if="runNote" :error="runNote" has-content verbatim :retryable="false" />
+  <SectionStatus v-if="runNote" :error="runNote" has-content verbatim :retryable="false" :note="isRunning" />
 </template>
 
 <script setup lang="ts">
@@ -84,19 +84,26 @@ const times = computed(() =>
     .filter((time): time is ResultTime => !!time),
 )
 
-// A section with several results names the oldest.
+// A section with several results names the oldest, and only when each list with rows has a time.
 const resultText = computed(() => {
-  const completedAt = props.completedAt ?? times.value.map((time) => time.completedAt).filter(Boolean).sort()[0]
+  const oldest = times.value.some((time) => time.untimed) ? undefined : times.value.map((time) => time.completedAt).filter(Boolean).sort()[0]
+  const completedAt = props.completedAt ?? oldest
   const parts: string[] = []
   if (completedAt) parts.push(t('analytics.codebase.lastResult.resultOf', { time: formatTime(completedAt) }))
   if (props.stale || times.value.some((time) => time.stale)) parts.push(t('analytics.codebase.lastResult.stale'))
-  if (times.value.some((time) => time.tooLarge)) parts.push(t('analytics.codebase.lastResult.tooLarge'))
+  const tooLarge = times.value.filter((time) => time.tooLarge)
+  if (tooLarge.length) {
+    const key = tooLarge.some((time) => time.overShown) ? 'tooLargeEarlier' : 'tooLarge'
+    parts.push(t(`analytics.codebase.lastResult.${key}`))
+  }
   if (times.value.some((time) => time.error)) parts.push(t('analytics.codebase.lastResult.unreadable'))
   return parts.join(' · ')
 })
 
+const latest = computed(() => props.latestRun ?? times.value.find((time) => time.latestRun)?.latestRun)
+const isRunning = computed(() => latest.value === 'running')
 const runNote = computed(() => {
-  const run = props.latestRun ?? times.value.find((time) => time.latestRun)?.latestRun
+  const run = latest.value
   if (!run) return ''
   return t(run === 'running' ? 'analytics.codebase.lastResult.newerRunning' : 'analytics.codebase.lastResult.latestFailed')
 })

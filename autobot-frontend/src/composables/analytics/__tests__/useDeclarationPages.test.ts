@@ -152,4 +152,35 @@ describe('useDeclarationPages', () => {
     call.mockImplementation(changing(2))
     await expect(pages.readAll()).rejects.toThrow('changed while they were read')
   })
+
+  it('starts again once for one action, then says that the list is changing', async () => {
+    const { pages } = setup()
+    await pages.toggle('class')
+    await pages.load()
+    let reads = 0
+    call.mockImplementation(async (_m: string, _p: string, init: { query: Query }) => ({
+      ...answer(init.query),
+      run_marker: `moving-${(reads += 1)}`,
+    }))
+    await pages.load()
+
+    expect(reads).toBeLessThanOrEqual(4)
+    expect(pages.changing.value).toBe(true)
+
+    call.mockImplementation(serve)
+    await pages.retry()
+    expect(pages.changing.value).toBe(false)
+  })
+
+  it('stops an export when the page is left', async () => {
+    const scope = effectScope()
+    const pages = scope.run(() => useDeclarationPages(() => 'src'))!
+    call.mockImplementation(async (_m: string, _p: string, init: { query: Query }) => {
+      scope.stop()
+      return { ...answer(init.query), next_offset: 1000 }
+    })
+
+    await expect(pages.readAll()).resolves.toBeNull()
+    expect(call).toHaveBeenCalledTimes(1)
+  })
 })

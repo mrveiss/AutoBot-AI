@@ -18,6 +18,8 @@ vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
 
 const call = vi.mocked(apiClient.call) as unknown as ReturnType<typeof vi.fn>
 const COMPLETED = '2027-01-02T13:05:00Z'
+/** Finished before anything the test puts on screen. */
+const EARLIER = '2000-01-01T00:00:00Z'
 const answer = (extra: Record<string, unknown> = {}) => ({
   status: 'success',
   section: 'ownership',
@@ -68,6 +70,44 @@ describe('useLastResults (#20491)', () => {
     expect(results.time('ownership')).toMatchObject({ completedAt: COMPLETED, stale: false })
   })
 
+  it.each([
+    ['a filtered run that is not stored', EARLIER],
+    ['a scanned file', EARLIER],
+    ['a run whose result was not kept', undefined],
+  ])('leaves a newer result of this page when read again: %s', async (_case, completedAt) => {
+    const { data, results } = setup()
+    await flushPromises()
+    data.value = ['from this page']
+    call.mockResolvedValue(answer({ completed_at: completedAt }))
+    await results.load()
+
+    expect(data.value).toEqual(['from this page'])
+    expect(results.time('ownership')?.completedAt).toBeUndefined()
+  })
+
+  it('replaces it with a result that finished later, or when asked by name', async () => {
+    const { data, results } = setup()
+    await flushPromises()
+    data.value = { value: 'from this page' }
+    call.mockResolvedValue(answer({ completed_at: '2999-01-01T00:00:00Z' }))
+    await results.load()
+    expect(data.value).toEqual({ value: 'stored' })
+
+    data.value = { value: 'from this page' }
+    call.mockResolvedValue(answer({ completed_at: EARLIER }))
+    await results.load(['ownership'], true)
+    expect(data.value).toEqual({ value: 'stored' })
+  })
+
+  it('keeps the time of a shown result when a later read finds one too large', async () => {
+    const { results } = setup()
+    await flushPromises()
+    call.mockResolvedValue(answer({ status: 'too_large', result: undefined }))
+    await results.load()
+
+    expect(results.time('ownership')).toMatchObject({ completedAt: COMPLETED, tooLarge: true, overShown: true })
+  })
+
   it('drops the time once the section holds another result', async () => {
     const { data, results } = setup()
     await flushPromises()
@@ -99,9 +139,8 @@ describe('useLastResults (#20491)', () => {
 
   it('applies nothing for another source than the chosen one', async () => {
     const release = held()
-    call.mockResolvedValueOnce(answer({ status: 'no_data', result: undefined }))
     const { data, source } = setup()
-    source.value = 'two'
+    source.value = '' // no newer read starts, so only the source check stands in the way
     await nextTick()
     release(answer())
     await flushPromises()
@@ -146,5 +185,48 @@ describe('the list of stored sections (#20491)', () => {
     const listed = lastResultEntries(deps).map((e) => e.section)
 
     expect([...listed, ...Object.keys(READ_ELSEWHERE)].sort()).toEqual(sections.sort())
+  })
+})
+
+describe('how the custom entries apply a stored result (#20491)', () => {
+  const page = () => {
+    const intel = {
+      environmentAnalysis: ref<unknown>(null),
+      loadingEnvAnalysis: ref(false),
+      llmFilteringResult: ref<unknown>(null),
+      securityFindings: ref<unknown>(null),
+      loadingSecurityFindings: ref(false),
+      takeStoredFindings: vi.fn(),
+    }
+    const callGraph = { data: ref<unknown>({ nodes: [] }), summary: ref<unknown>(null), orphaned: ref<unknown>([]), loading: ref(false) }
+    const deps = { intel, callGraph, sourceId: () => 'src' } as unknown as CodebaseLastResultsDeps
+    const entries = lastResultEntries(deps)
+    return { intel, callGraph, of: (section: string) => entries.find((e) => e.section === section)! }
+  }
+
+  it('puts the call graph, its summary and its unconnected functions in place', () => {
+    const { callGraph, of } = page()
+    of('call_graph').apply({ status: 'success', call_graph: { nodes: [{ id: 'a' }], edges: [] }, summary: { total: 1 }, orphaned_functions: ['a'] })
+
+    expect(callGraph.data.value).toEqual({ nodes: [{ id: 'a' }], edges: [] })
+    expect(callGraph.summary.value).toEqual({ total: 1 })
+    expect(callGraph.orphaned.value).toEqual(['a'])
+  })
+
+  it('hands stored findings over, with whether they were asked for by name', () => {
+    const { intel, of } = page()
+    const stored = { status: 'success', findings: [{ title: 't' }], total_findings: 1 }
+    of('security_findings').apply(stored, true)
+
+    expect(intel.takeStoredFindings).toHaveBeenCalledWith('security', stored, true)
+  })
+
+  it('maps the environment result and its filtering note', () => {
+    const { intel, of } = page()
+    const filtering = { enabled: true, model: 'm', original_count: 2, filtered_count: 1, reduction_percent: 50, filter_priority: null }
+    of('environment').apply({ status: 'success', total_hardcoded_values: 1, llm_filtering: filtering })
+
+    expect(intel.environmentAnalysis.value).toMatchObject({ total_hardcoded_values: 1 })
+    expect(intel.llmFilteringResult.value).toEqual(filtering)
   })
 })

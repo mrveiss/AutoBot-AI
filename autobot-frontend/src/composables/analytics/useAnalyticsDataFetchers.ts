@@ -137,7 +137,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const loadingProgress = reactive({ declarations: false, duplicates: false, hardcodes: false, problems: false })
 
   const showAllProblems = ref(false)
-  const showAllDeclarations = ref(false)
   const showAllDuplicates = ref(false)
   const progressPercent = ref(0)
   const progressStatus = ref('Ready')
@@ -597,7 +596,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     callGraphError: callGraphEndpoint.error,
     loadingProgress,
     showAllProblems,
-    showAllDeclarations,
     showAllDuplicates,
     progressPercent,
     progressStatus,

@@ -20,6 +20,10 @@ export interface ResultTime {
   completedAt?: string | null
   stale?: boolean
   tooLarge?: boolean
+  /** The too-large result is newer than the one on screen. */
+  overShown?: boolean
+  /** Rows are on screen whose time is not known. */
+  untimed?: boolean
   error?: string
   latestRun?: LatestRun
 }

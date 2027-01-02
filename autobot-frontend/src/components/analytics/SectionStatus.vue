@@ -9,8 +9,14 @@
 -->
 <template>
   <template v-if="hasContent">
-    <div v-if="error && !loading" class="section-status-compact" role="alert" data-testid="section-failed">
-      <Icon name="exclamation-triangle" />
+    <div
+      v-if="error && !loading"
+      class="section-status-compact"
+      :class="{ 'section-status-compact--note': note }"
+      :role="note ? 'status' : 'alert'"
+      :data-testid="note ? 'section-note' : 'section-failed'"
+    >
+      <Icon :name="note ? 'info-circle' : 'exclamation-triangle'" />
       <span>{{ message }}</span>
       <BaseButton v-if="retryable" variant="link" size="sm" data-testid="section-retry" @click="emit('retry')">
         {{ $t('analytics.codebase.actions.retry') }}
@@ -47,8 +53,10 @@ const props = withDefaults(
     verbatim?: boolean
     /** Off for a note beside a result that has nothing to retry. */
     retryable?: boolean
+    /** Something to know about the result, not a failure. */
+    note?: boolean
   }>(),
-  { loading: false, error: '', hasContent: false, verbatim: false, retryable: true },
+  { loading: false, error: '', hasContent: false, verbatim: false, retryable: true, note: false },
 )
 const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()

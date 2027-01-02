@@ -62,7 +62,7 @@
 
     <!-- Results (shown alongside progress bar when partial results arrive) -->
     <div v-if="hasResults" class="section-content">
-      <SectionStatus v-for="note in skippedStepSentences(analysisReport?.skipped_steps)" :key="note" :error="note" has-content verbatim :retryable="false" />
+      <SectionStatus v-for="(text, index) in skippedStepSentences(analysisReport?.skipped_steps)" :key="index" :error="text" has-content verbatim :retryable="false" note />
       <div class="pattern-summary-cards">
         <div class="summary-card">
           <div class="summary-value">{{ analysisReport?.analysis_summary?.files_analyzed || 0 }}</div>

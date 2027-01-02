@@ -10,7 +10,7 @@
  * source's totals, as every answer carries them. Rows of two `run_marker`s are never mixed.
  */
 
-import { computed, reactive, ref, watch, type Ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch, type Ref } from 'vue'
 import i18n from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -70,9 +70,19 @@ interface Pages {
   totals: Ref<DeclarationTotals | null>
   groups: Record<DeclarationType, DeclarationGroup>
   runMarker: Ref<string | null | undefined>
+  /** The rows changed again right after a restart. */
+  changing: Ref<boolean>
+  /** The page was left. */
+  left: boolean
   /** The newest request of each type; an answer of an older one is dropped. */
   tickets: Map<DeclarationType, number>
 }
+
+/** One user action starts the list again at most once. */
+interface Action {
+  restarted: boolean
+}
+const newAction = (): Action => ({ restarted: false })
 
 const emptyGroup = (open = false): DeclarationGroup => ({
   rows: [], nextOffset: null, shown: DECLARATION_PAGE, loaded: false, loading: false, error: '', failed: null, open,
@@ -112,14 +122,20 @@ function keep(group: DeclarationGroup, offset: number, answer: DeclarationsAnswe
 }
 
 /** Read the first page again for `function` and for every open type but `done`. */
-const readAgain = (pages: Pages, done: DeclarationType | null) =>
+const readAgain = (pages: Pages, done: DeclarationType | null, action: Action) =>
   Promise.all(
     DECLARATION_TYPES.filter((t) => t !== done && (t === 'function' || pages.groups[t].open)).map((t) =>
-      fetchPage(pages, t, FIRST),
+      fetchPage(pages, t, FIRST, action),
     ),
   )
 
-async function take(pages: Pages, type: DeclarationType, offset: number, answer: DeclarationsAnswer): Promise<void> {
+async function take(
+  pages: Pages,
+  type: DeclarationType,
+  offset: number,
+  answer: DeclarationsAnswer,
+  action: Action,
+): Promise<void> {
   if (!usable(answer)) return
   const changed = pages.runMarker.value !== null && answer.run_marker !== pages.runMarker.value
   pages.runMarker.value = answer.run_marker
@@ -133,24 +149,34 @@ async function take(pages: Pages, type: DeclarationType, offset: number, answer:
   // A later page of another marker is not kept: its type starts at offset 0 again.
   const first = offset === 0
   if (!changed || first) keep(pages.groups[type], offset, answer)
-  if (changed) await readAgain(pages, first ? type : null)
+  if (!changed) return
+  if (action.restarted) {
+    pages.changing.value = true
+    return
+  }
+  action.restarted = true
+  await readAgain(pages, first ? type : null, action)
 }
 
-async function fetchPage(pages: Pages, type: DeclarationType, request: PageRequest): Promise<void> {
+/** `true` when this request's own answer was the current one and was taken. */
+async function fetchPage(pages: Pages, type: DeclarationType, request: PageRequest, action: Action): Promise<boolean> {
   const source = pages.sourceId()
-  if (!source) return
+  if (!source) return false
   const ticket = issue(pages, type)
   const current = () => source === pages.sourceId() && ticket === pages.tickets.get(type)
   Object.assign(pages.groups[type], { loading: true, error: '', failed: null })
   try {
     const answer = await readDeclarations(source, { declaration_type: type, ...request })
-    if (!current()) return
+    if (!current()) return false
     pages.groups[type].loading = false
-    await take(pages, type, request.offset, answer)
+    await take(pages, type, request.offset, answer, action)
+    return true
   } catch (err) {
     logger.error('Declarations could not be read:', err)
-    if (!current()) return
-    Object.assign(pages.groups[type], { loading: false, error: extractErrorMessage(err, 'Request failed'), failed: request })
+    if (current()) {
+      Object.assign(pages.groups[type], { loading: false, error: extractErrorMessage(err, 'Request failed'), failed: request })
+    }
+    return false
   }
 }
 
@@ -159,15 +185,17 @@ const countOf = (pages: Pages, type: DeclarationType): number =>
 
 /** Page open and refresh: one request, unless types are open or there is no function at all. */
 async function load(pages: Pages): Promise<void> {
-  await readAgain(pages, null)
+  const action = newAction()
+  pages.changing.value = false
+  await readAgain(pages, null, action)
   const other = DECLARATION_TYPES.find((t) => countOf(pages, t) > 0)
-  if (other && !countOf(pages, 'function') && !pages.groups[other].loaded) await fetchPage(pages, other, FIRST)
+  if (other && !countOf(pages, 'function') && !pages.groups[other].loaded) await fetchPage(pages, other, FIRST, action)
 }
 
 async function toggle(pages: Pages, type: DeclarationType): Promise<void> {
   const group = pages.groups[type]
   group.open = !group.open
-  if (group.open && !group.loaded && !group.loading) await fetchPage(pages, type, FIRST)
+  if (group.open && !group.loaded && !group.loading) await fetchPage(pages, type, FIRST, newAction())
 }
 
 /** Show held rows, asking for the next page when all of them are shown. */
@@ -175,11 +203,22 @@ async function showMore(pages: Pages, type: DeclarationType): Promise<void> {
   const group = pages.groups[type]
   if (group.shown >= group.rows.length) {
     if (group.loading || group.nextOffset === null) return
-    await fetchPage(pages, type, { offset: group.nextOffset, limit: NEXT_PAGE })
-    const replaced = group !== pages.groups[type]
-    if (replaced || group.error) return
+    const taken = await fetchPage(pages, type, { offset: group.nextOffset, limit: NEXT_PAGE }, newAction())
+    if (!taken || group !== pages.groups[type]) return
   }
   group.shown += DECLARATION_PAGE
+}
+
+/** Ask for each failed page again; a list that kept changing is loaded anew. */
+async function retry(pages: Pages): Promise<void> {
+  if (pages.changing.value) return load(pages)
+  const action = newAction()
+  await Promise.all(
+    DECLARATION_TYPES.map(async (t) => {
+      const failed = pages.groups[t].failed
+      if (failed) await fetchPage(pages, t, failed, action)
+    }),
+  )
 }
 
 /** Every row of the source, or `null` when the rows changed between two pages. */
@@ -187,7 +226,7 @@ async function readWhole(pages: Pages, source: string): Promise<Declaration[] | 
   const rows: Declaration[] = []
   let marker: string | undefined
   let offset: number | null = 0
-  while (offset !== null) {
+  while (offset !== null && !pages.left) {
     const answer: DeclarationsAnswer = await readDeclarations(source, { offset, limit: EXPORT_PAGE })
     if (source !== pages.sourceId()) throw new Error(i18n.global.t('analytics.declarations.exportSourceChanged'))
     if (!usable(answer)) throw new Error(i18n.global.t('analytics.declarations.exportUnavailable'))
@@ -199,14 +238,18 @@ async function readWhole(pages: Pages, source: string): Promise<Declaration[] | 
   return rows
 }
 
-/** The complete list for an export: started again once when the rows change, else nothing. */
-async function readAll(pages: Pages, exporting: Ref<boolean>): Promise<Declaration[]> {
+/** The complete list for an export: started again once when the rows change; `null` once the page is left. */
+async function readAll(pages: Pages, exporting: Ref<boolean>): Promise<Declaration[] | null> {
   const source = pages.sourceId()
   exporting.value = true
   try {
     const rows = (await readWhole(pages, source)) || (await readWhole(pages, source))
+    if (pages.left) return null
     if (!rows) throw new Error(i18n.global.t('analytics.declarations.exportChanged'))
     return rows
+  } catch (err) {
+    if (pages.left) return null
+    throw err
   } finally {
     exporting.value = false
   }
@@ -219,12 +262,16 @@ export function useDeclarationPages(sourceId: () => string) {
     groups: reactive({ function: emptyGroup(), class: emptyGroup(), variable: emptyGroup() }),
     runMarker: ref(null),
     tickets: new Map(),
+    changing: ref(false),
+    left: false,
   }
+  if (getCurrentScope()) onScopeDispose(() => (pages.left = true))
   const exporting = ref(false)
   const reset = (keepOpen = true) => {
     dropRows(pages, keepOpen)
     pages.totals.value = null
     pages.runMarker.value = null
+    pages.changing.value = false
   }
   watch(sourceId, () => reset(false), { flush: 'sync' })
 
@@ -233,18 +280,13 @@ export function useDeclarationPages(sourceId: () => string) {
     groups: pages.groups,
     runMarker: pages.runMarker,
     exporting,
+    changing: pages.changing,
     error: computed(() => DECLARATION_TYPES.map((t) => pages.groups[t].error).find(Boolean) || ''),
     countOf: (type: DeclarationType) => countOf(pages, type),
     load: () => load(pages),
     toggle: (type: DeclarationType) => toggle(pages, type),
     showMore: (type: DeclarationType) => showMore(pages, type),
-    retry: () =>
-      Promise.all(
-        DECLARATION_TYPES.map(async (t) => {
-          const failed = pages.groups[t].failed
-          if (failed) await fetchPage(pages, t, failed)
-        }),
-      ),
+    retry: () => retry(pages),
     readAll: () => readAll(pages, exporting),
     reset: () => reset(),
   }
