@@ -775,10 +775,7 @@ route:autobot-backend/api/ai_stack_integration.py:GET /agents	#20970
 route:autobot-backend/api/ai_stack_integration.py:POST /chat	#20970
 route:autobot-backend/api/analytics.py:GET /status	#20972
 route:autobot-backend/api/analytics_agents.py:GET /comparison	#20972
-route:autobot-backend/api/analytics_agents.py:GET /performance	#20972
 route:autobot-backend/api/analytics_agents.py:GET /performance/{agent_id}	#20972
-route:autobot-backend/api/analytics_agents.py:GET /recommendations	#20972
-route:autobot-backend/api/analytics_agents.py:GET /tasks/recent	#20972
 route:autobot-backend/api/analytics_agents.py:GET /trends	#20972
 route:autobot-backend/api/analytics_agents.py:GET /types	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /consistency	#20972
@@ -787,9 +784,6 @@ route:autobot-backend/api/analytics_architecture.py:GET /layers	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /patterns	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /quick-scan	#20972
 route:autobot-backend/api/analytics_architecture.py:POST /analyze	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /engagement	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /features	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /stats/heatmap	#20972
 route:autobot-backend/api/analytics_behavior.py:GET /summary	#20972
 route:autobot-backend/api/analytics_behavior.py:POST /track	#20972
 route:autobot-backend/api/analytics_bug_prediction.py:GET /analyze	#20972
@@ -827,16 +821,10 @@ route:autobot-backend/api/analytics_conversation.py:GET /intents	#20972
 route:autobot-backend/api/analytics_conversation.py:POST /detect-intent	#20972
 route:autobot-backend/api/analytics_cost.py:GET /budget-alerts	#20972
 route:autobot-backend/api/analytics_cost.py:GET /budget-status	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-agent	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-agent/{agent_id}/budget	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-model	#20972
 route:autobot-backend/api/analytics_cost.py:GET /estimate	#20972
 route:autobot-backend/api/analytics_cost.py:GET /forecast	#20972
 route:autobot-backend/api/analytics_cost.py:GET /pricing	#20972
-route:autobot-backend/api/analytics_cost.py:GET /summary	#20972
-route:autobot-backend/api/analytics_cost.py:GET /trends	#20972
 route:autobot-backend/api/analytics_cost.py:POST /budget-alert	#20972
-route:autobot-backend/api/analytics_cost.py:PUT /by-agent/{agent_id}/budget	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sanitizers	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sinks	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sources	#20972
@@ -850,7 +838,6 @@ route:autobot-backend/api/analytics_embedding_patterns.py:GET /stats	#20972
 route:autobot-backend/api/analytics_embedding_patterns.py:POST /record	#20972
 route:autobot-backend/api/analytics_evolution.py:POST /pattern-snapshot	#20972
 route:autobot-backend/api/analytics_evolution.py:POST /snapshot	#20972
-route:autobot-backend/api/analytics_export.py:GET /formats	#20972
 route:autobot-backend/api/analytics_export.py:GET /grafana-dashboard	#20972
 route:autobot-backend/api/analytics_export.py:GET /prometheus	#20972
 route:autobot-backend/api/analytics_llm_patterns.py:GET /cost-breakdown	#20972
