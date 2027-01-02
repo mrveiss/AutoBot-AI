@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { HttpError } from '@autobot/ui'
-import i18n from '@/i18n'
+import i18n, { loadLocaleMessages } from '@/i18n'
 
 const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
@@ -48,7 +48,8 @@ async function mountAndCheck() {
 }
 
 describe('DevSpeedupView search index status', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await loadLocaleMessages('en')
     get.mockReset()
     post.mockReset()
     readStatus.mockReset()

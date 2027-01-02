@@ -32,7 +32,7 @@ def require_folder(path: str) -> str:
     if path and not os.path.isabs(path):
         path = os.path.join(str(path_validator.project_root()), path)
     checked = require_project_path(path)
-    if not os.path.isdir(checked):
+    if not path_validator.validate_project_path(checked).is_dir():  # the real path, as it was validated
         raise HTTPException(status_code=400, detail="There is no such folder")
     return checked
 
