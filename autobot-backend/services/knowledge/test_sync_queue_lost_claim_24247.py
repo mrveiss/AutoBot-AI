@@ -101,7 +101,7 @@ async def test_the_indexer_writes_no_further_chunk_and_drops_none(queue, monkeyp
 
     def _store(batch) -> set:
         written.extend(piece.chunk_id for piece in batch)
-        return {piece.base for piece in batch}
+        return {piece.chunk_id for piece in batch}
 
     async def _index() -> None:
         reindex = doc_index_orphans.reindex_file.__wrapped__  # without the cache invalidation around it
@@ -224,16 +224,16 @@ async def test_an_embedding_that_outlives_the_time_of_its_entry_is_not_written(q
 
 
 async def test_rows_are_not_dropped_once_another_worker_may_have_written_them(queue, monkeypatch) -> None:
-    """The look at what the run wrote takes long; by its end an old ID may be a row of the other worker's."""
+    """The delete starts late; by then an old ID may be a row of the other worker's."""
     cut, collection = _CutOff(queue, monkeypatch), MagicMock()
+    delete_rows = doc_index_orphans._delete_rows
 
-    def _ids_for(_collection, _path, run_token=None) -> set:
-        if run_token is None:
-            return {"old"}
+    def _late(rows_of, ids) -> None:
         cut.stand_still()
-        return set()
+        delete_rows(rows_of, ids)
 
-    monkeypatch.setattr(doc_index_orphans, "_ids_for", _ids_for)
+    monkeypatch.setattr(doc_index_orphans, "existing_ids", lambda *_: {"old"})
+    monkeypatch.setattr(doc_index_orphans, "_delete_rows", _late)
     reindex = doc_index_orphans.reindex_file.__wrapped__  # without the cache invalidation around it
     await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
 

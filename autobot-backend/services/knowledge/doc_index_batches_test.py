@@ -163,37 +163,58 @@ def test_halves_that_are_empty_are_not_embedded() -> None:
     assert model.calls == [["   "]]
 
 
-def test_another_error_drops_only_the_piece_it_belongs_to(caplog) -> None:
-    model, store = _Model(lambda text: ConnectionError("no") if text == "bad" else None), _Store()
+@pytest.mark.parametrize("size", [8, 32])
+def test_a_model_that_is_away_costs_one_halving_and_then_raises(size: int) -> None:
+    model, store = _Model(lambda _: ConnectionError("no")), _Store()
 
-    with caplog.at_level(logging.WARNING, logger=batching.logger.name):
-        stored = _stored(model, store, "a", "b", "bad", "d")
+    with pytest.raises(ConnectionError):
+        _stored(model, store, *[f"t{n}" for n in range(size)])
 
-    assert len(stored) == len(store.rows) == 3
-    assert _pieces("a", "b", "bad", "d")[2].base not in stored
-    assert "Dropping chunk" in caplog.text
-
-
-def test_a_store_error_costs_only_the_refused_row_and_embeds_nothing_again() -> None:
-    bad = _pieces("a", "b", "c", "d")[1].chunk_id
-    model, store = _Model(), _Store(refused={bad})
-    indexer = _indexer(model, store)
-
-    stored = batching.store_batch(indexer, REL, _pieces("a", "b", "c", "d"))
-
-    assert len(stored) == 3 and bad not in stored and bad not in store.rows
-    assert indexer._embed_progress.count == 3
-    assert len(model.calls) == 1
+    assert len(model.calls) == int(math.log2(size)) + 1 and store.upserts == []
 
 
-async def test_old_rows_of_a_refused_piece_are_spared_and_the_rest_dropped() -> None:
-    kept, _ = (p.chunk_id for p in _pieces("a", "b"))
-    store = _Store(refused={kept})
-    store.rows = {i: {"file_path": REL, "index_run": "old"} for i in (kept, "f" * len(kept))}
+def test_a_store_that_is_away_costs_one_halving_and_then_raises() -> None:
+    model, store = _Model(), _Store(refused={p.chunk_id for p in _pieces(*"abcdefgh")})
 
-    assert await _index(_Model(), store, "a", "b") == 1
+    with pytest.raises(RuntimeError):
+        batching.store_batch(_indexer(model, store), REL, _pieces(*"abcdefgh"))
 
-    assert store.deleted == ["f" * len(kept)]
+    assert len(store.upserts) == 4 and len(model.calls) == 1
+
+
+async def test_a_refused_row_fails_the_document_and_keeps_its_old_rows() -> None:
+    first = _pieces("a", "b")[0].chunk_id
+    store = _Store(refused={first})
+    store.rows = {i: {"file_path": REL} for i in (first, "f" * len(first))}
+
+    with pytest.raises(RuntimeError):
+        await _index(_Model(), store, "a", "b")
+
+    assert store.deleted == [] and set(store.rows) >= {first, "f" * len(first)}
+
+
+async def test_old_rows_of_a_piece_too_long_are_spared_and_the_rest_dropped() -> None:
+    long_one = _pieces("a" * 64, "b")[0].chunk_id
+    store = _Store()
+    store.rows = {i: {"file_path": REL} for i in (long_one, "f" * len(long_one))}
+    model = _Model(lambda text: ValueError("input too long") if "a" in text else None)
+
+    assert await _index(model, store, "a" * 64, "b") == 1
+
+    assert store.deleted == ["f" * len(long_one)]
+
+
+async def test_rows_another_writer_marked_in_the_meantime_are_not_dropped() -> None:
+    class _Overwritten(_Store):
+        def upsert(self, ids, embeddings, documents, metadatas) -> None:
+            super().upsert(ids, embeddings, documents, [{**m, "index_run": "another"} for m in metadatas])
+
+    store = _Overwritten()
+    await _index(_Model(), store, "a", "b")
+
+    assert await _index(_Model(), store, "a", "b") == 2
+
+    assert store.deleted == [] and len(store.rows) == 2
 
 
 async def test_old_rows_are_dropped_only_after_the_new_ones_are_stored() -> None:

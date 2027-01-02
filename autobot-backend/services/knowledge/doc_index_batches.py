@@ -4,8 +4,9 @@
 # Author: mrveiss
 """The pieces of one document are embedded together and stored with one call per batch (#24626).
 
-A refused call is halved until the piece that causes it is alone. Only that piece is then split
-(too long for the model) or dropped, and its neighbours go through in a batch again.
+A refused call is halved until the piece that causes it is alone. A piece too long for the model is
+then split, and dropped if that does not help, and its neighbours go through in a batch again. Any
+other refusal of a single piece is raised, so the document fails and nothing further is halved.
 """
 
 from datetime import datetime, timezone
@@ -94,7 +95,9 @@ def batches(items: list) -> List[list]:
 
 
 def _halving(items: list, attempt: Callable[[list], list], refused: Callable[[Any, Exception], list]) -> list:
-    """``attempt(items)``; a refused list is halved until the item that causes it is alone."""
+    """``attempt(items)``; a refused list is halved until the item that causes it is alone.
+
+    What *refused* raises for that item ends the whole call."""
     try:
         return attempt(items)
     except Exception as e:  # a lost claim is a CancelledError and passes
@@ -119,8 +122,12 @@ def _split(piece: Piece, depth: int) -> List[Piece]:
 
 
 def _split_or_drop(model: Any, rel_path: str, depth: int, piece: Piece, error: Exception) -> List[Tuple[Piece, list]]:
-    """A piece the model refuses alone: split while it is too long (#4702), else dropped with a warning (#4665)."""
-    if not is_length_error(error) or depth >= MAX_SPLIT_DEPTH:
+    """A piece the model refuses alone: split while too long (#4702), then dropped with a warning (#4665).
+
+    Any other error is raised."""
+    if not is_length_error(error):
+        raise error
+    if depth >= MAX_SPLIT_DEPTH:
         logger.warning("Dropping chunk %s (depth=%d, chars=%d): %s", piece.chunk_id, depth, len(piece.content), error)
         return []
     logger.warning(
@@ -134,7 +141,7 @@ def _split_or_drop(model: Any, rel_path: str, depth: int, piece: Piece, error: E
 
 
 def embed_rows(model: Any, pieces: List[Piece], rel_path: str, depth: int = 0) -> List[Tuple[Piece, list]]:
-    """(piece, vector) for every piece the model took, split where it had to be."""
+    """(piece, vector) for every piece short enough for the model, split where it had to be."""
     pieces = [piece for piece in pieces if piece.content]
     if not pieces:
         return []
@@ -142,7 +149,7 @@ def embed_rows(model: Any, pieces: List[Piece], rel_path: str, depth: int = 0) -
 
 
 def _upsert_rows(collection: Any, progress: Any, rows: List[Tuple[Piece, list]]) -> List[str]:
-    """One store call; returns the chunk ids the stored rows came from."""
+    """One store call; returns the ids of the rows it stored."""
     ids = [piece.chunk_id for piece, _ in rows]
     with writing_under_claim():  # this runs in a thread, which the cancel of a lost claim does not end (#24247)
         collection.upsert(
@@ -154,16 +161,18 @@ def _upsert_rows(collection: Any, progress: Any, rows: List[Tuple[Piece, list]])
         )
     for _ in rows:
         progress.tick()
-    return [piece.base for piece, _ in rows]
+    return ids
 
 
 def _not_stored(row: Tuple[Piece, list], error: Exception) -> List[str]:
-    logger.warning("Dropping chunk %s: the store refused it: %s", row[0].chunk_id, error)
-    return []
+    logger.warning("The store refused chunk %s", row[0].chunk_id)
+    raise error
 
 
 def store_batch(indexer: Any, rel_path: str, pieces: List[Piece]) -> Set[str]:
-    """Embed and store one batch; returns the chunk ids of which at least one row is stored. Blocking."""
+    """Embed and store one batch; returns the ids of the stored rows. Blocking.
+
+    Raises what the model or the store says of a single piece, except that it is too long."""
     rows = embed_rows(indexer._embed_model, pieces, rel_path)
     upsert = partial(_upsert_rows, indexer._collection, indexer._embed_progress)
     stored: Set[str] = set()
