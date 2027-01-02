@@ -74,7 +74,12 @@ HELPER_HOME = "autobot-backend/knowledge/search_filters.py"
 #: records and uses the write check (`authorize_fact_write`), so it is not a read caller.
 #: knowledge_similar_source.py (#18751) is the only module of the similar-documents route that reads the source
 #: document through ``authorize_fact_read``; it passes no ``is_admin`` itself, so it is not in EXPLICIT_READ_APIS.
-HELPER_CALLERS = EXPLICIT_READ_APIS | {"autobot-backend/api/knowledge_similar_source.py"}
+#: change_events.py (#23560) tells a signed-in person's open page which entries changed: ids only, no content, and
+#: no chat or model reads it. An administrator's role is read again from the account at each event.
+HELPER_CALLERS = EXPLICIT_READ_APIS | {
+    "autobot-backend/api/knowledge_similar_source.py",
+    "autobot-backend/knowledge/change_events.py",
+}
 
 
 def _is_production(rel: str) -> bool:

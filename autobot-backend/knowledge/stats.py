@@ -550,7 +550,7 @@ class StatsMixin:
                 "recommendations": [],
             }
 
-            facts = await self.get_all_facts()
+            facts = await self.get_all_facts(raise_on_error=True)
             if not facts:
                 metrics["overall_score"] = 100.0
                 metrics["message"] = "No facts to analyze"
@@ -571,7 +571,7 @@ class StatsMixin:
             logger.error("Error calculating data quality metrics: %s", e)
             return {
                 "status": "error",
-                "message": str(e),
+                "message": "Data quality metrics are unavailable",
                 "generated_at": datetime.now(tz=timezone.utc).isoformat(),
             }
 

@@ -2700,6 +2700,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Parcourir et rechercher des collections de vecteurs"
+    },
+    "healthSummary": {
+      "qualityScore": "Score de qualité",
+      "warnings": "Avertissements",
+      "unavailable": "Indisponible",
+      "notAssessed": "Non évalué",
+      "warningsTip": "Faits qui demandent attention : non servis, non vectorisés, périmés, source disparue ou en double. Chacun compte une fois.",
+      "quarantinedTip": "En quarantaine, comptés à part : {count}."
+    },
+    "qualityScore": {
+      "title": "Score de qualité : {score}%",
+      "notAssessed": "Non évalué"
     }
   },
   "workflow": {

@@ -3937,12 +3937,27 @@
       "retry": "Retry",
       "sourcesUnreadable": "Knowledge Graph Could Not Be Read",
       "sourcesUnreadableHint": "Nothing is shown because the stores below did not answer — not because the graph is empty.",
+      "selectEntity": "Select entity",
+      "noSelection": "None selected",
+      "moreExtracted": "Only the first {count} extracted entities are shown. More exist.",
+      "panel": {
+        "loadingRelations": "Loading relationships...",
+        "relationsUnreadable": "The relationships could not be read.",
+        "noRelations": "No relationships are stored for this entity.",
+        "summaries": "Summaries",
+        "loadingSummaries": "Loading summaries...",
+        "summariesUnreadable": "The summaries could not be read.",
+        "noSummaries": "No summaries are stored for the source of this entity.",
+        "noChildren": "No finer summaries are stored under this one.",
+        "back": "Back"
+      },
       "sourceHeld": "{source}: {held} entities",
       "sourceFailed": "{source}: could not be read — {reason}",
       "partialGraph": "This graph is incomplete: {sources} could not be read.",
       "source": {
         "unified": "Knowledge base graph",
-        "memory": "Memory entities"
+        "memory": "Memory entities",
+        "extracted": "Extracted entities"
       },
       "reasonUnknown": "reason not reported"
     },
@@ -4666,7 +4681,8 @@
       "scanError": "Scan failed"
     },
     "qualityScore": {
-      "title": "Title"
+      "title": "Quality score: {score}%",
+      "notAssessed": "Not assessed"
     },
     "research": {
       "accept": "Accept",
@@ -4990,7 +5006,35 @@
     "chromaExplorer": {
       "documentCount": "{count} documents",
       "includeEmpty": "Include empty collections ({count})",
-      "subtitle": "Browse and search vector collections"
+      "subtitle": "Browse and search vector collections",
+      "map": {
+        "title": "Map of this collection",
+        "method": "How to draw the map",
+        "pca": "Overall shape",
+        "tsne": "Close groups",
+        "pcaHelp": "Overall shape (PCA) shows the biggest differences in the collection. It is fast, and gives the same picture every time.",
+        "tsneHelp": "Close groups (t-SNE) puts similar documents together. It is slower, and the space between two groups says little about how different they are.",
+        "show": "Draw the map",
+        "computing": "Calculating the map…",
+        "drawing": "Loading the chart…",
+        "drawFailed": "The chart could not be loaded. The list of documents still works.",
+        "retry": "Try again",
+        "failed": "The map could not be calculated.",
+        "emptyCollection": "This collection is empty, so there is nothing to draw.",
+        "tooFew": "A map needs at least {min} documents. You can see {count} here.",
+        "sample": "Showing {shown} of {total} documents (a map holds at most {cap}).",
+        "colourBy": "Colour the points by",
+        "noColour": "One colour",
+        "noValue": "No value",
+        "other": "Other values",
+        "documents": "Documents on the map",
+        "nearest": "Most similar to {id}",
+        "searching": "Looking for similar documents…",
+        "nearFailed": "Similar documents could not be loaded for this one.",
+        "noNeighbours": "No similar documents found.",
+        "distanceHelp": "The number is the distance: the smaller it is, the more alike the two documents are.",
+        "showSimilar": "Show similar documents"
+      }
     },
     "manSection": {
       "format": "{name}, section {section}: {sectionName}",
@@ -5018,7 +5062,13 @@
       "ragAvailable": "RAG Available",
       "ragUnavailable": "RAG Unavailable",
       "ragTipOn": "Retrieval-augmented generation is on: chat answers can cite this knowledge",
-      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
+      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet",
+      "qualityScore": "Quality Score",
+      "warnings": "Warnings",
+      "unavailable": "Unavailable",
+      "notAssessed": "Not assessed",
+      "warningsTip": "Facts that need attention: not served, not vectorized, out of date, source gone, or a duplicate. Each counts once.",
+      "quarantinedTip": "Quarantined, counted apart: {count}."
     },
     "searchPanel": {
       "alsoIn": "Also in: {titles}",

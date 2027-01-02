@@ -3209,6 +3209,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Vektorsammlungen durchsuchen und erkunden"
+    },
+    "healthSummary": {
+      "qualityScore": "Qualitätswert",
+      "warnings": "Warnungen",
+      "unavailable": "Nicht verfügbar",
+      "notAssessed": "Nicht bewertet",
+      "warningsTip": "Fakten, die Aufmerksamkeit brauchen: nicht ausgeliefert, nicht vektorisiert, veraltet, Quelle weg oder doppelt. Jeder zählt einmal.",
+      "quarantinedTip": "In Quarantäne, getrennt gezählt: {count}."
+    },
+    "qualityScore": {
+      "title": "Qualitätswert: {score}%",
+      "notAssessed": "Nicht bewertet"
     }
   },
   "workflow": {

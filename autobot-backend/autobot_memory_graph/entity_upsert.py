@@ -20,6 +20,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value, delete_if_value
+from knowledge.change_events import ADDED, note_graph_change
 
 from .core import AutoBotMemoryGraphCore
 from .owner_scope import (
@@ -129,6 +130,7 @@ async def get_or_create(
             raise RuntimeError(f"Entity {name!r} changed while being created; retry")
         _require_readable(winner, owner)
         return winner, False
+    note_graph_change("entity", entity_id, ADDED)
     if graph.knowledge_base:
         await graph._generate_entity_embedding(entity_id, entity)
     logger.info("Created entity of type %s with ID %s", entity_type, entity_id[:8] + "...")

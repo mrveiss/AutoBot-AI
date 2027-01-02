@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING
 from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.logging_manager import get_logger
 from knowledge import fact_store
+from knowledge.change_events import note_unlisted_change
 from models.approval import Approval, ApprovalComment, ApprovalType
 from services.approval_execution import context_change_violation, register_post_approval_action, verified_decider
 from services.approval_four_eyes import REFRESHED_BY_KEY, is_self_approval, proposer_ids
@@ -342,6 +343,8 @@ async def _wipe(approval: "Approval", scope: dict, self_approval: bool, record: 
     except asyncio.CancelledError:
         stop.set()  # its outcome row is written by ``run_audited_delete``, linked to the attempt (#22410)
         raise
+    finally:
+        note_unlisted_change()  # stored knowledge went in bulk: open views read again, no ids listed (#22027)
     return record
 
 

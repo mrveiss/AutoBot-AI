@@ -225,6 +225,12 @@ export interface KnowledgeStats {
   initialized?: boolean | null;
   rag_available?: boolean | null;
   vectorization_stats?: Record<string, unknown> | null;
+  /** `ok` or `unavailable`. A caller who is not an administrator gets only this and the next two. */
+  quality_status?: string | null;
+  quality_score?: number | null;
+  warnings_count?: number | null;
+  /** Administrators only. */
+  quarantined_count?: number | null;
   doc_index_run?: KnowledgeIndexRunStatus | null;
 }
 

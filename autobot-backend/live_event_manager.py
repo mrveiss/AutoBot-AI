@@ -8,10 +8,12 @@ Live Event Manager - Scoped Real-Time Events (#1408)
 In-memory channel router for WebSocket-based entity-scoped event streaming.
 Subscribers are this process's own; events reach the other processes' subscribers through
 ``events/live_relay.py`` (#24508).
-Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:{id}, mcp:resource:{hash}, global
+Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:{id}, mcp:resource:{hash},
+knowledge:changes, global
 """
 
 import asyncio
+from functools import partial
 from typing import Awaitable, Callable, Dict, Set
 
 from fastapi import WebSocket
@@ -80,6 +82,8 @@ _VALID_PREFIXES = {
     # `/api/canvas/{id}/ws` that the backend never served, and serving it would
     # have made a third parallel delivery system of the kind principle 1 names.
     "canvas",
+    # #23560: knowledge-change events, filtered per subscriber (`_cut_for_reader`).
+    "knowledge",
     # #24551: ``mcp:resource:{hash}``, a followed MCP resource (services/mcp_resource_channels.py).
     "mcp",
 }
@@ -91,6 +95,20 @@ def _is_valid_channel(channel: str) -> bool:
         return True
     parts = channel.split(":", 1)
     return len(parts) == 2 and parts[0] in _VALID_PREFIXES and bool(parts[1])
+
+
+async def _cut_for_reader(ws: WebSocket, message: dict) -> dict | None:
+    """One queued message as this socket's user gets it: a knowledge change is cut to what they may read (#23560)."""
+    # Only events carry knowledge; a control frame (`resync`) has nothing to cut and must arrive.
+    if message.get("type") == "live_event" and message.get("channel", "").startswith("knowledge:"):
+        from knowledge.change_events import for_subscriber  # lazy: the knowledge layer imports this module
+
+        return await for_subscriber(ws, message)
+    return message
+
+
+async def _send_json(ws: WebSocket, message: dict) -> None:
+    await ws.send_json(message)
 
 
 class LiveEventManager:
@@ -159,7 +177,8 @@ class LiveEventManager:
                 await self._drop_client(ws)
 
             self._senders[key] = ClientSender(
-                ws.send_json,
+                partial(_send_json, ws),
+                prepare=partial(_cut_for_reader, ws),
                 namespace=DROP_NS_LIVE_EVENTS,
                 failure_reason=DROP_REASON_CLIENT_SEND_FAILED,
                 on_drop=on_drop,
@@ -327,6 +346,8 @@ class LiveEventManager:
         if not _is_valid_channel(channel):
             logger.warning("Publish to invalid channel ignored: %s", channel)
             return 0
+        # A replay is sent as it was recorded, so what is cut for each reader is never recorded (#23560).
+        durable = durable and not channel.startswith("knowledge:")
         draft = {"type": "live_event", "channel": channel, "event_type": event_type, "payload": payload}
         relayed = await self.relay.publish_event(channel, draft, durable)
         if relayed is None:  # Redis wrote nothing: this process's clients only, as without a relay

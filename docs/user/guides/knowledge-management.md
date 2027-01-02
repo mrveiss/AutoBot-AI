@@ -67,6 +67,12 @@ shows how your documents, topics, and entities relate to each other.
 - Click a node to see its details.
 - Zoom in and out to explore large graphs.
 
+An open graph follows changes: when knowledge you may read is added, changed or removed, the nodes and links are
+updated in place, and your selection, zoom and node positions stay as they were. A new fact appears even when it
+is not among the pages you have loaded. It reads at most every ten seconds, waits while the tab is hidden, and keeps
+what it shows when something cannot be read. After a lost connection, or more than 200 changes at once, a new fact
+outside the loaded pages shows after "Load more" or a refresh.
+
 Sub-sections within the Knowledge Graph:
 
 | Sub-section | Path | Purpose |
@@ -107,6 +113,40 @@ automatically. To set up a connector:
 - **Maintenance** — the Tools tab of the Health view
   (`/knowledge/health?tab=tools`) provides tools to re-index documents, clean
   up orphaned entries, and optimize storage.
+
+### Quality score and warnings
+
+The health strip of the Browser shows two figures to everyone who is signed in:
+
+- **Quality score** (0 to 100) — the weighted score of completeness, consistency, freshness, uniqueness and
+  validity over the stored facts. The quality report and the health dashboard use the same score.
+- **Warnings** — how many facts need attention: not served (rejected, replaced or outside its validity), not
+  vectorized, more than a year old, its source gone, or an extra copy of another fact. A fact counts once,
+  however many of these apply. Administrators see in the tooltip how many facts are quarantined; those are not
+  counted as warnings.
+
+The strip gives counts only: nothing lists the facts behind the warnings. The quality report, for administrators,
+names problems that its own checks find (such as missing tags or short content) for a limited number of facts, and
+leaves quarantined and replaced facts out.
+
+The figures are kept for five minutes (`AUTOBOT_KB_QUALITY_TTL_SECONDS`), so a change shows after that at the
+latest. A figure that could not be read says **Unavailable**, and is tried again after half a minute
+(`AUTOBOT_KB_QUALITY_RETRY_SECONDS`); an empty knowledge base says **Not assessed**.
+
+A fact opened in the Browser shows its own quality. **Not assessed** means nothing has rated it yet.
+
+## Map of a collection (administrators)
+
+Open a collection in the ChromaDB Explorer and choose **Draw the map**. **Overall shape** (PCA) shows the biggest
+differences in the collection and looks the same every time; **Close groups** (t-SNE) puts similar documents
+together, and the space between two groups says little. Points can be coloured by a metadata field.
+
+Choose a point, a document in the list beside the map, or **Show similar documents** on a search result, to see the
+ten most similar documents with their distances (smaller is more alike).
+
+A map is calculated from at most 500 documents (`AUTOBOT_KB_PROJECTION_SAMPLE_CAP`), taken from across a larger
+collection, and says how many it shows. It needs at least three. Research-quarantined facts are left out, and a
+document without metadata is not shown. Nothing is kept: each map is calculated when asked for.
 
 ## Tips
 

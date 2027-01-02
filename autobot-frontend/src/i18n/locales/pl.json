@@ -2350,6 +2350,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów"
+    },
+    "healthSummary": {
+      "qualityScore": "Ocena jakości",
+      "warnings": "Ostrzeżenia",
+      "unavailable": "Niedostępne",
+      "notAssessed": "Nie oceniono",
+      "warningsTip": "Fakty wymagające uwagi: nieudostępniane, bez wektorów, nieaktualne, bez źródła lub zduplikowane. Każdy liczony jest raz.",
+      "quarantinedTip": "W kwarantannie, liczone osobno: {count}."
+    },
+    "qualityScore": {
+      "title": "Ocena jakości: {score}%",
+      "notAssessed": "Nie oceniono"
     }
   },
   "workflow": {

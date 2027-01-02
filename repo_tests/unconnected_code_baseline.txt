@@ -422,10 +422,7 @@ route:autobot-backend/api/knowledge_collections.py:PUT /collections/{collection_
 route:autobot-backend/api/knowledge_connectors.py:GET /knowledge_base/connector_types	#10603
 route:autobot-backend/api/knowledge_eval.py:GET /test/fresh_stats	#10603
 route:autobot-backend/api/knowledge_eval.py:POST /test/rebuild_index	#10603
-route:autobot-backend/api/knowledge_graph_routes.py:GET /documents/{document_id}/overview	#10603
-route:autobot-backend/api/knowledge_graph_routes.py:GET /entities/{entity_id}/relationships	#10603
 route:autobot-backend/api/knowledge_graph_routes.py:GET /events/{entity_name}/timeline	#10603
-route:autobot-backend/api/knowledge_graph_routes.py:GET /summaries/{summary_id}/drill-down	#10603
 route:autobot-backend/api/knowledge_grounding.py:POST /kb-conflicts/{conflict_id}/resolve	#10603
 route:autobot-backend/api/knowledge_maintenance.py:GET /lint/report	#10603
 route:autobot-backend/api/knowledge_maintenance.py:GET /synthesis/log	#10603

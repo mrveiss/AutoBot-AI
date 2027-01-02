@@ -319,7 +319,7 @@ def _determine_health_status(stats: dict, quality: dict) -> str:
     if stats.get("status") == "error":
         return "error"
 
-    overall_score = quality.get("overall_score", 100)
+    overall_score = quality.get("overall_score", 0)  # none when the read failed
     if overall_score < 50:
         return "degraded"
     if overall_score < 70:
@@ -407,7 +407,7 @@ async def get_health_dashboard(
         "status": _determine_health_status(stats, quality),
         "last_updated": datetime.now(tz=timezone.utc).isoformat(),
         "stats": _build_stats_summary(stats),
-        "quality": _build_quality_summary(quality),
+        "quality": _build_quality_summary(quality) if quality.get("status") != "error" else None,
         "top_recommendations": quality.get("recommendations", [])[:3],
     }
 

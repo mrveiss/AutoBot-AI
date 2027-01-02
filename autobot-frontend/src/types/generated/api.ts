@@ -4564,6 +4564,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/chroma/collections/{name}/projection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["project_chroma_collection_api_knowledge_chroma_collections__name__projection_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/chroma/collections/{name}/documents/{doc_id}/neighbours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_chroma_neighbours_api_knowledge_chroma_collections__name__documents__doc_id__neighbours_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/search": {
         parameters: {
             query?: never;
@@ -45911,6 +45943,41 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CollectionProjectionRequest */
+        CollectionProjectionRequest: {
+            /**
+             * Method
+             * @default pca
+             * @enum {string}
+             */
+            method: "pca" | "tsne";
+        } & {
+            [key: string]: unknown;
+        };
+        /** CollectionProjectionResponse */
+        CollectionProjectionResponse: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            /** Method */
+            method: string;
+            /** Points */
+            points: components["schemas"]["ProjectionPoint"][];
+            /** Sample Size */
+            sample_size: number;
+            /** Sample Cap */
+            sample_cap: number;
+            /** Total */
+            total: number;
+            /** Min Points */
+            min_points: number;
+            /** Error */
+            error?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** CommProviderInfo */
         CommProviderInfo: {
             /** Name */
@@ -56980,6 +57047,8 @@ export interface components {
             offset: number;
             /** Cursor */
             cursor?: string | null;
+            /** Fact Ids */
+            fact_ids?: string[] | null;
             /**
              * Include Buckets
              * @default true
@@ -60224,6 +60293,17 @@ export interface components {
         };
         /** KnowledgeStatsResponse */
         KnowledgeStatsResponse: {
+            /**
+             * Quality Status
+             * @default unavailable
+             */
+            quality_status: string;
+            /** Quality Score */
+            quality_score?: number | null;
+            /** Warnings Count */
+            warnings_count?: number | null;
+            /** Quarantined Count */
+            quarantined_count?: number | null;
             /**
              * Status
              * @default unknown
@@ -64944,6 +65024,40 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** NeighbourListResponse */
+        NeighbourListResponse: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            /** Id */
+            id: string;
+            /** Neighbours */
+            neighbours: components["schemas"]["NeighbourRow"][];
+            /** Error */
+            error?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NeighbourRow */
+        NeighbourRow: {
+            /** Id */
+            id: string;
+            /**
+             * Preview
+             * @default
+             */
+            preview: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Distance */
+            distance: number;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * NodeKind
          * @enum {string}
@@ -68444,6 +68558,26 @@ export interface components {
          * @enum {string}
          */
         ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
+        /** ProjectionPoint */
+        ProjectionPoint: {
+            /** Id */
+            id: string;
+            /**
+             * Preview
+             * @default
+             */
+            preview: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** ProjectionRepairRequest */
         ProjectionRepairRequest: {
             /** Confirm Restore */
@@ -90591,6 +90725,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChromaSearchResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_chroma_collection_api_knowledge_chroma_collections__name__projection_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionProjectionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionProjectionResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chroma_neighbours_api_knowledge_chroma_collections__name__documents__doc_id__neighbours_get: {
+        parameters: {
+            query?: {
+                k?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeighbourListResponse"];
                 };
             };
             422: {

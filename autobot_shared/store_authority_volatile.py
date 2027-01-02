@@ -178,6 +178,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "Lifecycle state is not a cache: a lookup refuses a service the running shutdown has begun to close. "
         "Process-local because the instances are live objects of this process.",
     ),
+    "knowledge_change_notes": Concept(
+        name="knowledge_change_notes",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/knowledge/change_events.py",),
+        rebuilt_by="Nothing rebuilds it. A note not yet published is lost with the process; the facts and relations "
+        "themselves are stored before they are noted, and a view reads them again when it reconnects.",
+        note="Committed knowledge changes waiting for the next coalesced live event (#23560). "
+        "Process-local because the process that wrote the change publishes it.",
+    ),
     "shared_collection_reads": Concept(
         name="shared_collection_reads",
         system_of_record=Store.PROCESS,

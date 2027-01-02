@@ -530,6 +530,18 @@
     },
     "chromaExplorer": {
       "subtitle": "עיון וחיפוש באוספי וקטורים"
+    },
+    "healthSummary": {
+      "qualityScore": "ציון איכות",
+      "warnings": "אזהרות",
+      "unavailable": "לא זמין",
+      "notAssessed": "לא הוערך",
+      "warningsTip": "עובדות שדורשות תשומת לב: לא מוגשות, ללא וקטורים, מיושנות, המקור נעלם, או כפולות. כל אחת נספרת פעם אחת.",
+      "quarantinedTip": "בהסגר, נספרות בנפרד: {count}."
+    },
+    "qualityScore": {
+      "title": "ציון איכות: {score}%",
+      "notAssessed": "לא הוערך"
     }
   },
   "workflow": {
