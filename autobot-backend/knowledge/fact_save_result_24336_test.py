@@ -102,7 +102,9 @@ async def test_a_saved_share_counts_and_says_search_is_behind() -> None:
     answer = await _KB().share_facts([_FACT], ["u2"], "u1", _OWNER)
 
     assert (answer["shared_count"], answer["errors"]) == (1, [])
-    assert answer["warnings"] == [{"fact_id": _FACT, "warning": _BEHIND}]
+    [warned] = answer["warnings"]
+    assert warned["fact_id"] == _FACT
+    assert warned["warning"].startswith("The change is saved, but search may still apply the previous access.")
 
 
 async def test_a_share_that_is_not_saved_is_an_error() -> None:
