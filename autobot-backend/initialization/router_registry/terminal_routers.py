@@ -16,7 +16,7 @@ from .loader import load_router_group
 TERMINAL_ROUTER_CONFIGS = [
     ("api.terminal", "/terminal", ["terminal"], "terminal"),
     ("api.agent_terminal", "", ["agent-terminal"], "agent_terminal"),
-    ("api.terminal_tools", "", ["terminal-tools"], "terminal_tools"),
+    ("api.terminal_tools", "", ["terminal-tools"], "terminal_tools"),  # its one mount (#24397)
 ]
 
 # NOTE: remote_terminal and base_terminal were archived and deleted in Issue #567

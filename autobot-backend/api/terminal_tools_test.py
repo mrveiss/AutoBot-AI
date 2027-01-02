@@ -5,14 +5,13 @@
 """Route-level admin gate tests for api/terminal_tools.py (#15084).
 
 Before this fix, ``api.terminal_tools.router`` declared no dependency of its
-own. It is mounted at two independent points:
+own. It was then mounted at two independent points; #24397 left the second one below:
 
-- ``api/terminal.py`` includes it onto ``admin_router``
+- ``api/terminal.py`` included it onto ``admin_router``
   (``Depends(check_admin_permission)`` at construction), so requests routed
   through ``/terminal/...`` were gated -- but only because of *where*
-  ``terminal.py`` happened to include it, proved by
-  ``terminal_websocket_route_test.py::TestTerminalToolRoutesKeepTheirGate``.
-- ``initialization/router_registry/terminal_routers.py`` separately registers
+  ``terminal.py`` happened to include it.
+- ``initialization/router_registry/terminal_routers.py`` separately registered
   the same router object as its own top-level entry with an empty prefix,
   mounted by ``app_factory.py`` via a bare ``app.include_router(router,
   prefix=f"/api{prefix}", tags=tags)`` -- no ``dependencies=`` passed. That

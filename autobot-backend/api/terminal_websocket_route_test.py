@@ -23,8 +23,8 @@ Covers:
   unauthenticated caller is refused before ``accept()``.
 - The HTTP routes on the same router still reject a non-admin caller
   (dependency_overrides, in-process -- this needs object identity with the
-  live app/router, so it cannot move to a subprocess), including the
-  tool-execution routes (#15084).
+  live app/router, so it cannot move to a subprocess). The tool-execution
+  routes are not among them (#24397).
 - Contrast mutation: an isolated router shaped exactly like the reported bug
   (router-level ``Depends`` of a ``Request``-typed callable, owning a
   ``@router.websocket`` route) fails the handshake with the same ``TypeError``
@@ -116,60 +116,28 @@ def _request(client, method: str, path: str):
     return getattr(client, method)(path, json={})
 
 
-class TestTerminalToolRoutesKeepTheirGate:
-    """`api/terminal_tools.py` declares no dependency of its own (#15084):
-    those four routes install packages and run system commands, and have only
-    ever been protected by inheriting the parent router's admin check.
-    Splitting that parent for the WebSocket fix moved every HTTP route onto
-    `admin_router` -- and would have handed these to anonymous callers had the
-    include site not moved with them.
-
-    Proved through the real ASGI request path, not by introspection. Under
-    fastapi 0.141.1 a dependency inherited via ``include_router(dependencies=)``
-    is **not** visible on the route object: CI job 98114928835 read an empty
-    dependency list for routes that are in fact gated, because the merge happens
-    at request-routing time. The prefix is invisible the same way. Asking the
-    application what it *serves* is the only question that survives the version
-    difference -- and it is the better question anyway.
+class TestTerminalToolRoutesAreNotServedHere:
+    """``api/terminal_tools.py`` has one mount, the registry's (#24397). The gate it carries there is driven by
+    ``terminal_tools_test.py``; this router must not serve the four routes a second time.
     """
 
-    #: Full paths as the mounted app serves them. Introspection cannot supply
-    #: these under 0.141.1, but a request can, and a wrong path fails loudly as
-    #: a 404 rather than silently matching nothing.
-    _TOOL_ROUTES = (
-        ("post", "/terminal/install-tool"),
-        ("post", "/terminal/check-tool"),
-        ("post", "/terminal/validate-command"),
-        ("get", "/terminal/package-managers"),
+    @pytest.mark.parametrize(
+        "method,path",
+        (
+            ("post", "/terminal/install-tool"),
+            ("post", "/terminal/check-tool"),
+            ("post", "/terminal/validate-command"),
+            ("get", "/terminal/package-managers"),
+        ),
     )
-
-    @pytest.mark.parametrize("method,path", _TOOL_ROUTES)
-    def test_tool_route_refuses_a_non_admin(self, terminal_app, terminal_client, method, path):
-        def _deny():
-            raise HTTPException(status_code=403, detail="Admin permission required for this operation")
-
-        terminal_app.dependency_overrides[check_admin_permission] = _deny
-        try:
-            response = _request(terminal_client, method, path)
-        finally:
-            terminal_app.dependency_overrides.pop(check_admin_permission, None)
-
-        assert response.status_code == 403, (
-            f"{path} runs system commands and has no dependency of its own -- "
-            f"it must stay on a router that carries the admin check, got {response.status_code}"
-        )
-
-    @pytest.mark.parametrize("method,path", _TOOL_ROUTES)
-    def test_tool_route_is_actually_served(self, terminal_app, terminal_client, method, path):
-        """Non-vacuity: a 404 would make the refusal test above pass for the
-        wrong reason, since an unrouted path never reaches a dependency."""
+    def test_tool_route_is_gone(self, terminal_app, terminal_client, method, path):
         terminal_app.dependency_overrides[check_admin_permission] = lambda: True
         try:
             response = _request(terminal_client, method, path)
         finally:
             terminal_app.dependency_overrides.pop(check_admin_permission, None)
 
-        assert response.status_code != 404, f"{path} is not served at all -- the gate test above proves nothing"
+        assert response.status_code == 404, f"{path} is still served by api.terminal's router"
 
 
 class TestTerminalWebsocketRouteHandshake:

@@ -408,10 +408,10 @@ async def test_run_adapter_applies_backoff_for_registry_rate_limit():
     session_mock = AsyncMock()
     # Execute calls, in order (#19582): SELECT retry_count + agent_id, the per-agent row
     # lock, then the UPDATE that claims RUNNING -- reported as one row claimed, so the
-    # run is not superseded.
+    # run is not superseded -- and the UPDATE of its wakeup request (#24484).
     retry_count_result = MagicMock()
     retry_count_result.first.return_value = MagicMock(retry_count=0, agent_id=_AGENT_ID)
-    session_mock.execute = AsyncMock(side_effect=[retry_count_result, MagicMock(), MagicMock(rowcount=1)])
+    session_mock.execute = AsyncMock(side_effect=[retry_count_result, MagicMock(), MagicMock(rowcount=1), MagicMock()])
     session_mock.commit = AsyncMock()
     ctx_mgr_running = MagicMock()
     ctx_mgr_running.__aenter__ = AsyncMock(return_value=session_mock)

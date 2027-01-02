@@ -45,7 +45,7 @@ from typing import List
 
 import sqlalchemy as sa
 from sqlalchemy import ColumnDefault
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import TextClause
@@ -58,6 +58,11 @@ from sqlalchemy.sql.elements import TextClause
 
 @compiles(JSONB, "sqlite")
 def _jsonb_sqlite(type_, compiler, **kw):  # noqa: ANN001, ANN202
+    return "JSON"
+
+
+@compiles(ARRAY, "sqlite")
+def _text_array_sqlite(type_, compiler, **kw):  # noqa: ANN001, ANN202
     return "JSON"
 
 
@@ -93,7 +98,9 @@ from llc.models.work_item import (  # noqa: E402
     LLCWorkItemRelation,
 )
 from llc.models.work_product import LLCWorkProduct  # noqa: E402
+from llc.models.workspace_lease import LLCWorkspaceLease  # noqa: E402
 from models.agent_org import AgentOrgNode  # noqa: E402
+from models.heartbeat import AgentRuntimeState, AgentWakeupRequest  # noqa: E402
 from user_management.models.base import Base  # noqa: E402
 
 # Organization IS the company in the LLC layer (org_id == company_id).
@@ -118,6 +125,7 @@ _LOOP_MODELS = [
     LLCAgentBudget,
     CompanyOsCostEvent,  # #16016: every ingest writes a per-event row
     LLCHeartbeatRun,
+    LLCWorkspaceLease,  # #24484: a recovered run hands its workspace back
     LLCReviewGatePolicy,
     LLCCompanyMembership,
     # #15763: the org chart reads reporting lines to place people and agents in
@@ -131,6 +139,8 @@ _LOOP_MODELS = [
     LLCLabel,
     LLCWorkItemLabel,
     AgentOrgNode,
+    AgentRuntimeState,  # #24484: the dispatch gate reads it before every run
+    AgentWakeupRequest,  # #24484: the claim of a run marks the request it was started for
     LLCContact,  # #13969/#15907: a company delete purges its contacts beside the heartbeat stop
     User,
 ]
@@ -138,7 +148,7 @@ _LOOP_MODELS = [
 # Raw-text server defaults that SQLite cannot evaluate. Matched only against
 # TextClause defaults so ``func.now()`` (a SQL Function, renders as
 # CURRENT_TIMESTAMP) is left alone.
-_DROP_DEFAULT_MARKERS = ("gen_random_uuid", "::jsonb")
+_DROP_DEFAULT_MARKERS = ("gen_random_uuid", "::jsonb", "::text[]")
 
 
 def _scrub_pg_server_defaults(table) -> None:  # noqa: ANN001
