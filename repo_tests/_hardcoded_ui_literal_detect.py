@@ -6,7 +6,7 @@
 
 The detectors are `repo_tests/_ui_literal_scan.py`, shared with the SLM console's
 zero-baseline guard (#15665); this module adds only what the ratchet owns: the
-filesystem walk over both apps, the boundary predicate, and the reach
+walk of both apps' tracked files, the boundary predicate, and the reach
 declaration. `hardcoded_ui_literal_ratchet_12732_test.py` re-derives the
 template and attribute kinds with `repo_tests/_ui_literal_rederive.py` -- a
 different enumeration (`git ls-files`) and a different matcher (regex). The
@@ -21,6 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 from repo_tests._ui_literal_scan import literals_in, ts_literals
 
 APP_TREES: tuple[Path, ...] = (
@@ -44,7 +45,7 @@ def scanned_files(root: Path) -> list[str]:
         base = root / tree
         if not base.is_dir():
             continue
-        for path in base.rglob("*.vue"):
+        for path in tracked_paths_under(base, "*.vue"):
             rel = path.relative_to(root).as_posix()
             if "node_modules" not in path.parts and is_scanned_path(rel):
                 out.append(rel)

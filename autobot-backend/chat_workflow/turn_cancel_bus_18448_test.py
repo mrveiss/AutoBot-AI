@@ -70,6 +70,17 @@ async def test_a_cancel_for_a_session_nobody_runs_is_confirmed_empty(redis):
 
 
 @pytest.mark.asyncio
+async def test_two_subscriptions_of_one_worker_are_two_answers(redis, monkeypatch):
+    monkeypatch.setattr(bus, "CHAT_TURN_CANCEL_ACK_TIMEOUT_SECONDS", 0.5)
+    stopped = AsyncMock(side_effect=[1, 0])
+
+    async with bus.listening("s-two", stopped), bus.listening("s-two", stopped):
+        outcome = await bus.request_cancel("s-two", "client_cancel", _no_local_turn, worker_id="worker-b")
+
+    assert outcome == bus.CancelOutcome(cancelled=1, confirmed=True)
+
+
+@pytest.mark.asyncio
 async def test_a_cancel_never_touches_another_sessions_turn(redis, monkeypatch):
     fake, stream = await _running_turn(monkeypatch, "s-mine")
 

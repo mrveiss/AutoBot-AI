@@ -170,3 +170,30 @@ class TestGenerateLlmStreamWiring:
         assert seen == [context]
         assert any('"type": "end"' in e for e in events)
         assert not any('"type": "error"' in e for e in events)
+
+
+def test_the_reason_a_reply_ended_is_not_stored_among_its_token_counts():
+    class _Cut(_FakeLLMService):
+        async def stream(self, messages, **kwargs):
+            yield "Hel"
+            kwargs["usage_sink"].update({"model": "llama-test", "done_reason": "length", **_USAGE})
+
+    events, stored = _post(_Cut([]))
+
+    assert events[-1]["type"] == "end"
+    assert stored[0]["metadata"]["usage"] == _USAGE
+
+
+def test_text_sent_before_an_error_is_stored_marked_and_the_stream_says_so():
+    """#24603: the half answer stays in the history, marked as incomplete."""
+
+    class _Breaking(_FakeLLMService):
+        async def stream(self, messages, **kwargs):
+            yield "Hel"
+            raise RuntimeError("model runner stopped")
+
+    events, stored = _post(_Breaking([]))
+
+    assert [e["type"] for e in events][-2:] == ["chunk", "error"]
+    assert "incomplete" in events[-1]["content"] and events[-1]["metadata"]["finish_reason"] == "incomplete"
+    assert [(m["content"], m["metadata"]["finish_reason"]) for m in stored] == [("Hel", "incomplete")]

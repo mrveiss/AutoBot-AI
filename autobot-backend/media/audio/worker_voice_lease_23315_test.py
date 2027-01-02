@@ -222,11 +222,11 @@ async def test_the_client_raises_voice_in_use_on_a_409_and_keeps_its_bool_otherw
 
 @pytest.mark.asyncio
 async def test_the_api_answers_a_held_voice_with_a_coded_409_not_a_404():
-    from api.voice import voice_delete_api
+    from api.voice_synthesis import voice_delete_api
     from services.tts_client import VOICE_IN_USE_CODE, TTSVoiceInUse
 
     tts = types.SimpleNamespace(delete_voice=AsyncMock(side_effect=TTSVoiceInUse(_VOICE)))
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         with pytest.raises(HTTPException) as caught:
             await voice_delete_api(_VOICE)
     assert caught.value.status_code == 409 and caught.value.detail["code"] == VOICE_IN_USE_CODE

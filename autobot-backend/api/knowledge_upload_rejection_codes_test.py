@@ -15,17 +15,17 @@ from knowledge.upload_rejections import UploadRejection, UploadRejectionCode, up
 
 _API = Path(__file__).parent
 _UPLOAD_PATH = {
-    "knowledge.py": {
-        "_validate_file_upload",
+    "knowledge.py": {"upload_file_to_knowledge"},
+    "../knowledge/upload_content.py": {
+        "validate_file_upload",
         "require_safe_kb_name",
         "_extract_pdf_document",
         "_extract_docx_document",
-        "_extract_file_content",
-        "upload_file_to_knowledge",
+        "extract_file_content",
     },
     "../knowledge/kb_ingest_result.py": {"ingest_in_kb", "_incomplete"},
     "../knowledge/upload_rejections.py": {"no_text_rejection", "extract_within_deadline"},
-    "knowledge_office_upload.py": {"extract_office_upload", "verified_upload_extension"},
+    "../knowledge/upload_office.py": {"extract_office_upload", "verified_upload_extension"},
 }
 
 
@@ -90,11 +90,11 @@ def test_response_carries_code_params_and_the_legacy_english_detail():
 
 
 def test_validation_sites_emit_their_codes():
-    from api.knowledge import MAX_FILE_SIZE_BYTES, _validate_file_upload
+    from knowledge.upload_content import MAX_FILE_SIZE_BYTES, validate_file_upload
 
     with pytest.raises(UploadRejection) as big:
-        _validate_file_upload("a.txt", MAX_FILE_SIZE_BYTES + 1)
+        validate_file_upload("a.txt", MAX_FILE_SIZE_BYTES + 1)
     assert big.value.detail_code == "upload.too_large" and big.value.detail_params == {"max_mb": 10}
     with pytest.raises(UploadRejection) as typ:
-        _validate_file_upload("a.exe", 1)
+        validate_file_upload("a.exe", 1)
     assert typ.value.detail_code == "upload.unsupported_type" and ".txt" in typ.value.detail_params["allowed"]

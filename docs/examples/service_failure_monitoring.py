@@ -81,6 +81,7 @@ async def _send_failure_notification(payload: dict) -> None:
 async def monitor_service_health() -> None:
     """Subscribe to HealthCollector state-change events and react to failures."""
     from autobot_shared.redis_client import get_async_redis_client
+    from autobot_shared.redis_subscription import subscription_messages
 
     redis = await get_async_redis_client(database="main")
     if redis is None:
@@ -91,7 +92,7 @@ async def monitor_service_health() -> None:
     await pubsub.psubscribe(_SUBSCRIPTION_PATTERN)
     logger.info("Subscribed to pattern: %s", _SUBSCRIPTION_PATTERN)
 
-    async for message in pubsub.listen():
+    async for message in subscription_messages(pubsub):
         if message["type"] != "pmessage":
             continue
 

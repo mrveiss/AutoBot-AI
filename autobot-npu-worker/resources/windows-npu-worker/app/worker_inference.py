@@ -30,6 +30,7 @@ from worker_settings import (
     DEFAULT_SEMANTIC_SEARCH_TOP_K,
     EMBEDDING_DIM_DEFAULT,
     EMBEDDING_DIM_NOMIC,
+    TASK_TYPES,
     get_max_concurrent_tasks,
 )
 
@@ -66,7 +67,7 @@ class WorkerInferenceMixin:
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process task"""
-        handlers = {"embedding_generation": self.process_embedding_task, "semantic_search": self.process_search_task}
+        handlers = dict(zip(TASK_TYPES, (self.process_embedding_task, self.process_search_task), strict=True))
         task_type = task_data.get("task_type")
         model_name = task_data.get("model_name")
         input_data = task_data.get("input_data", {})

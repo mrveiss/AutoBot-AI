@@ -26,6 +26,7 @@ from chat_command_gate import commands_refused
 from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
 from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY
+from llm_shared.models import INCOMPLETE_FINISH_REASON
 from services.chat_budget_gate import ChatBudgetExceeded
 from slash_secrets_command import masked_chat_text
 
@@ -297,7 +298,33 @@ async def _stream_turn_text(llm_service, message, turn, request_id: str, usage: 
         yield text
 
 
-async def _end_streamed_turn(chat_api, message, turn, manager, request_id: str, text: str, usage: dict) -> dict:
+async def _relay_chunks(llm_service, message, turn, request_id: str, usage: dict, parts: list, failures: list):
+    """A ``chunk`` event per text chunk, kept in ``parts``.
+
+    A failure after some text is put in ``failures``, so the caller can keep that text (#24603); one before any
+    text raises.
+    """
+    try:
+        async for text in _stream_turn_text(llm_service, message, turn, request_id, usage):
+            parts.append(text)
+            chunk = {"type": "chunk", "content": text, "session_id": message.session_id, "timestamp": utc_timestamp()}
+            yield _sse(chunk)
+    except Exception as exc:
+        if not "".join(parts).strip():
+            raise
+        logger.error("[%s] Streaming error after part of the answer: %s", request_id, exc)
+        failures.append(exc)
+
+
+def _incomplete_event(end: dict) -> dict:
+    """The ``error`` event that closes a turn whose partial text was stored, in place of its ``end`` event."""
+    content = "The answer is incomplete: it stopped with an error. The text received so far is kept."
+    return {**end, "type": "error", "content": content, "timestamp": utc_timestamp()}
+
+
+async def _end_streamed_turn(
+    chat_api, message, turn, manager, request_id: str, text: str, usage: dict, finish_reason: str = "stop"
+) -> dict:
     """Store the streamed reply as ``/chat`` stores its reply and return the ``end`` event.
 
     Model and usage are the stream's own report (``usage`` as the provider filled it), stamped by the same
@@ -305,7 +332,7 @@ async def _end_streamed_turn(chat_api, message, turn, manager, request_id: str, 
     """
     if not text.strip():
         raise RuntimeError("the model returned no answer text")
-    reported = SimpleNamespace(model=usage.pop("model", None), usage=usage)
+    reported = SimpleNamespace(model=usage.pop("model", None), usage=usage, finish_reason=finish_reason)
     reply = {"content": text, "role": CategoryDefaults.ROLE_ASSISTANT, "metadata": reply_metadata_of(reported)}
     message_id = await chat_api._store_and_log_ai_response(reply, message.session_id, request_id, manager)
     overflow = await chat_api._apply_context_overflow(
@@ -330,12 +357,15 @@ async def _generate_llm_stream(message, chat_history_manager, llm_service, reque
         yield _sse({"type": "start", "session_id": message.session_id})
         parts: list[str] = []
         usage: dict = {}
-        async for text in _stream_turn_text(llm_service, message, turn, request_id, usage):
-            parts.append(text)
-            chunk = {"type": "chunk", "content": text, "session_id": message.session_id, "timestamp": utc_timestamp()}
-            yield _sse(chunk)
-        end = await _end_streamed_turn(chat_api, message, turn, chat_history_manager, request_id, "".join(parts), usage)
-        yield _sse(end)
+        failures: list = []
+        async for event in _relay_chunks(llm_service, message, turn, request_id, usage, parts, failures):
+            yield event
+        done_reason = usage.pop("done_reason", "stop")  # the provider's own word, and no token count
+        finish_reason = INCOMPLETE_FINISH_REASON if failures else done_reason
+        end = await _end_streamed_turn(
+            chat_api, message, turn, chat_history_manager, request_id, "".join(parts), usage, finish_reason
+        )
+        yield _sse(_incomplete_event(end) if failures else end)
     except ChatBudgetExceeded as exc:  # the user reads why, as on /chat (#16845)
         yield _sse({"type": "error", "content": exc.message, "timestamp": utc_timestamp()})
     except Exception as e:

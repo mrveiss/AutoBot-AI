@@ -44,6 +44,7 @@ from typing import Any, Dict, Optional
 from autobot_shared.doc_chunking import estimate_tokens
 from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_text, image_tokens
 from autobot_shared.singleton_factory import lazy_singleton
 
 from .models import LLMRequest, LLMResponse
@@ -94,9 +95,9 @@ _KEY_PREFIX = "autobot:llm:token_budget"
 
 
 def _estimate_request_tokens(request: LLMRequest) -> int:
-    """Estimate this request's token cost: input messages + requested output budget."""
-    input_text = "".join(str(m.get("content", "")) for m in request.messages)
-    return estimate_tokens(input_text) + (request.max_tokens or 0)
+    """Estimate this request's token cost: input text, a fixed cost per image, and the requested output budget."""
+    input_text = "".join(content_text(m.get("content")) for m in request.messages)
+    return estimate_tokens(input_text) + image_tokens(request.messages) + (request.max_tokens or 0)
 
 
 def _estimate_response_tokens(response: LLMResponse) -> int:

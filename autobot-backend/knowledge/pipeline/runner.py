@@ -52,18 +52,22 @@ class PipelineRunner:
         start_time = now_utc()
         result = PipelineResult(document_id=context.document_id, started_at=start_time)
 
+        stage = "extract"
         try:
             extracted_data = await self._run_extract_stage(input_data, context)
             result.chunks_processed = len(extracted_data)
 
+            stage = "cognify"
             cognified_data = await self._run_cognify_stage(extracted_data, context)
             self._update_result_counts(result, cognified_data)
 
+            stage = "load"
             await self._run_load_stage(cognified_data, context)
 
         except Exception as e:
-            logger.error("Pipeline error for doc %s: %s", context.document_id, e)
-            result.errors.append(str(e))
+            logger.error("Pipeline error for doc %s in the %s stage: %s", context.document_id, stage, e)
+            # #17274: the run endpoint answers with this list, so it names the stage and not the exception's text.
+            result.errors.append(f"The {stage} stage failed; the server log has the cause.")
 
         end_time = now_utc()
         result.completed_at = end_time

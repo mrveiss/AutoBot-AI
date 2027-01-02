@@ -32,6 +32,9 @@ class _Embedder:
         self.calls += 1
         return [0.1] * 8
 
+    def get_text_embedding_batch(self, texts: list[str]) -> list[list[float]]:
+        return [self.get_text_embedding(text) for text in texts]
+
 
 class _BrokenCount:
     def count(self) -> int:

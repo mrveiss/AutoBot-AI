@@ -4,5 +4,6 @@
 
 from repo_tests._reach_roots_record_0 import REACH_ROOTS as _S0
 from repo_tests._reach_roots_record_1 import REACH_ROOTS as _S1
+from repo_tests._reach_roots_record_2 import REACH_ROOTS as _S2
 
-REACH_ROOTS = {**_S0, **_S1}
+REACH_ROOTS = {**_S0, **_S1, **_S2}

@@ -86,6 +86,7 @@ from chat_history.session_merge import dropped_keys
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, effort_context, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
 from chat_workflow.stall_pending import guarded_resume
+from chat_workflow.turn_marks import claim_turn
 from constants.threshold_constants import TimingConstants
 
 # Import dependencies and utilities - Using available dependencies
@@ -529,7 +530,7 @@ async def _generate_ai_response(
         )
         if (refusal := budget_refusal_reply(response)) is not None:  # the user sees why (#16845)
             return refusal, None
-        if response.error:
+        if response.error and not (response.content and "finish_reason" in reply_metadata_of(response)):  # #24603
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
             return {"content": user_error_text(response.error), "role": CategoryDefaults.ROLE_ASSISTANT}, None
         metadata = reply_metadata_of(response)
@@ -1334,8 +1335,7 @@ async def send_chat_message_by_id(
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_chat_services(chat_history_manager, chat_workflow_manager)
 
-    # Issue #1325: Inject language into context for system prompt resolution
-    # Issue #8993: Inject thinking mode parameters into context
+    # #1325: language for system prompt resolution; #8993: thinking mode parameters
     context = request_data.get("context", {})
     language = request_data.get("language")
     if language:
@@ -1352,8 +1352,7 @@ async def send_chat_message_by_id(
     if reasoning_effort is not None:
         context["reasoning_effort"] = reasoning_effort
 
-    # #11585: per-request model/provider override — validate the provider (422 on unknown) and pin it to this
-    # conversation; the model rides in context so the workflow's request-scoped model resolution picks it up.
+    # #11585: a known provider is pinned to this conversation (unknown: 422); the model rides in context.
     model_override = request_data.get("model") or context.get("model")
     provider_override = request_data.get("provider") or context.get("provider")
     _validate_and_pin_provider(provider_override, chat_id)
@@ -1363,6 +1362,7 @@ async def send_chat_message_by_id(
     stream_format = parse_stream_format(request_data)  # #23257: "delta" opts in; default is cumulative
     auth_scope = await attach_scope(current_user, chat_id, request, context)  # #18430/#20195: verified
     await record_new_chat_owner(chat_id, request, ownership)  # after every refusal, before the turn stores
+    await claim_turn(chat_id, current_user)  # #16805: supersedes the sender's earlier turns, so after every refusal
     return _create_streaming_response(
         _stream_chat_workflow_messages(
             chat_workflow_manager,
@@ -1370,10 +1370,7 @@ async def send_chat_message_by_id(
             message,
             context,
             request_id,
-            # #13821: the RBAC role from the authenticated session, NOT from
-            # request_data — `context` above is the caller's own bag and is
-            # explicitly not trusted for this.
-            auth_role=(current_user or {}).get("role"),
+            auth_role=(current_user or {}).get("role"),  # #13821: the session's; `context` is the caller's own bag
             auth_scope=auth_scope,
             stream_format=stream_format,
         )
@@ -1412,6 +1409,7 @@ async def resume_chat_graph(
     strict = await resume_attachment_verdict(chat_workflow_manager, chat_id, current_user, request)  # #21939
 
     async def _open():  # #21022
+        await claim_turn(chat_id, current_user, new_message=False)  # a later message may supersede it
         # auth_scope: the budget gate names this user (#16845, #19241)
         return _stream_graph_resume(
             chat_workflow_manager, chat_id, decision, request_id, strict, auth_scope=principal_scope(current_user)

@@ -346,3 +346,88 @@ async def test_ollama_chat_completion_passes_through_without_template():
     # Response content must be forwarded
     assert response.content == "Hi from delegate"
     assert response.error is None
+
+
+def _generate_reply(body: dict, lines: tuple = ()):
+    """A stand-in ``/api/generate`` response: ``body`` as JSON, ``lines`` as the stream."""
+
+    async def _content():
+        for line in lines:
+            yield line
+
+    ctx = MagicMock(status=200, content=_content(), json=AsyncMock(return_value=body))
+    ctx.__aenter__ = AsyncMock(return_value=ctx)
+    ctx.__aexit__ = AsyncMock(return_value=False)
+    return MagicMock(post=AsyncMock(return_value=ctx))
+
+
+def _templated_request():
+    from llm_shared.models import LLMRequest
+
+    messages = [{"role": "user", "content": "Hi"}]
+    return LLMRequest(messages=messages, model_name="llama3", metadata={"chat_template": "chatml"})
+
+
+@pytest.mark.asyncio
+async def test_a_templated_answer_carries_ollamas_done_reason():
+    """#24603: a templated answer cut by its token limit was reported as ``stop``."""
+    from llm_shared.providers.ollama_provider import OllamaProvider
+
+    provider = OllamaProvider(settings={"base_url": "http://ollama.test"})
+    client = _generate_reply({"response": "half", "done": True, "done_reason": "length"})
+
+    with patch("llm_shared.providers.ollama_provider.get_http_client", return_value=client):
+        response = await provider.chat_completion(_templated_request())
+
+    assert (response.content, response.finish_reason) == ("half", "length")
+
+
+@pytest.mark.asyncio
+async def test_a_templated_stream_that_reports_an_error_raises_after_its_text():
+    """#24603: the error chunk was ignored and the half answer ended as a complete one."""
+    from llm_shared.providers.ollama_provider import OllamaProvider
+
+    provider = OllamaProvider(settings={"base_url": "http://ollama.test"})
+    client = _generate_reply({}, (b'{"response": "Hel"}', b'{"error": "model runner stopped"}'))
+    chunks: list = []
+
+    with patch("llm_shared.providers.ollama_provider.get_http_client", return_value=client):
+        with pytest.raises(RuntimeError, match="incomplete.*model runner stopped"):
+            async for chunk in provider.stream_completion(_templated_request()):
+                chunks.append(chunk)
+
+    assert chunks == ["Hel"]
+
+
+@pytest.mark.asyncio
+async def test_a_templated_stream_that_just_ends_raises_after_its_text():
+    """#24603: a connection that closes before the final line is not the end of the answer."""
+    from llm_shared.providers.ollama_provider import OllamaProvider
+
+    provider = OllamaProvider(settings={"base_url": "http://ollama.test"})
+    client = _generate_reply({}, (b'{"response": "Hel", "done": false}',))
+    chunks: list = []
+
+    with patch("llm_shared.providers.ollama_provider.get_http_client", return_value=client):
+        with pytest.raises(RuntimeError, match="incomplete.*connection"):
+            async for chunk in provider.stream_completion(_templated_request()):
+                chunks.append(chunk)
+
+    assert chunks == ["Hel"]
+
+
+@pytest.mark.asyncio
+async def test_a_templated_stream_reports_its_done_reason_counts_and_model():
+    """#24603: a templated stream cut by its token limit said nothing about why it ended."""
+    from llm_shared.providers.ollama_provider import OllamaProvider
+
+    provider = OllamaProvider(settings={"base_url": "http://ollama.test"})
+    last = b'{"response": "last", "done": true, "done_reason": "length", "prompt_eval_count": 4, "eval_count": 2}'
+    request = _templated_request()
+    request.usage_sink = {}
+
+    with patch("llm_shared.providers.ollama_provider.get_http_client", return_value=_generate_reply({}, (last,))):
+        assert [chunk async for chunk in provider.stream_completion(request)] == ["last"]
+
+    counts = {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
+    assert request.usage_sink == {"model": "llama3", "done_reason": "length", **counts}

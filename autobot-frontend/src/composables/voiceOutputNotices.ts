@@ -26,6 +26,7 @@ let _voiceListFailures = 0
 let _voiceListFailedAt = 0
 let _tapHintNotifiedAt = 0
 let _voiceNotOfferedAt = 0
+let _textTooLongAt = 0
 
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
 // concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
@@ -55,6 +56,19 @@ export function notifyVoiceNotOffered(): void {
   if (now - _voiceNotOfferedAt < NOTICE_COOLDOWN) return
   _voiceNotOfferedAt = now
   useToast().showToast(i18n.global.t('voice.voiceNotOffered'), 'info')
+}
+
+/** #24405: the server refused a text as longer than one request may speak; a burst says so once. */
+export function notifyTextTooLong(): void {
+  const now = Date.now()
+  if (now - _textTooLongAt < NOTICE_COOLDOWN) return
+  _textTooLongAt = now
+  useToast().showToast(i18n.global.t('voice.textTooLong'), 'warning')
+}
+
+/** #24405: only the beginning of a long reply is spoken; said for each reply it happens to. */
+export function notifyReplyShortened(): void {
+  useToast().showToast(i18n.global.t('voice.replyShortened'), 'info')
 }
 
 /** #24385: the voice connection refused this person; the caller asks no more, so this is said once. */

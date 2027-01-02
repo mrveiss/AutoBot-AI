@@ -57,7 +57,7 @@ EXCLUDED: dict[str, str] = {
     f"{_BACKEND}orchestration/agent_registry.py::AgentCapabilityRegistry": (
         "static profiles of the orchestrator's own agents; agents are not in the first set of points"
     ),
-    f"{_BACKEND}chat_workflow/turn_control.py::_Registry": _STATE,
+    f"{_BACKEND}chat_workflow/turn_registry.py::_Registry": _STATE,
     f"{_BACKEND}skills/pending_skills.py::PendingSkillsRegistry": _STATE,
     f"{_BACKEND}services/execution/container_pool.py::ContainerPoolRegistry": _STATE,
     f"{_BACKEND}services/mcp_isolated_runtime.py::IsolatedBridgeRegistry": _STATE,

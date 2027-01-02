@@ -54,7 +54,6 @@ autobot-backend/chat_workflow/code_exec/ast_guard.py	env-read-outside-ssot	2
 autobot-backend/chat_workflow/code_exec/tool_policy.py	env-read-outside-ssot	1
 autobot-backend/chat_workflow/reasoning_kwargs.py	imports-api	1
 autobot-backend/chat_workflow/tool_handler.py	imports-api	3
-autobot-backend/chat_workflow/vision_capability.py	env-read-outside-ssot	1
 autobot-backend/chat_workflow/web_search_results.py	imports-api	1
 autobot-backend/cli/agent_wiki.py	env-read-outside-ssot	1
 autobot-backend/cli/doctor.py	env-read-outside-ssot	4
@@ -147,7 +146,6 @@ autobot-backend/services/github_service_credential.py	imports-api	1
 autobot-backend/services/grounded_agent.py	imports-api	1
 autobot-backend/services/grounded_agent_models.py	imports-api	1
 autobot-backend/services/heartbeat_scheduler.py	imports-module	1
-autobot-backend/services/kb_folder_watcher.py	imports-api	1
 autobot-backend/services/knowledge/code_graph_provenance.py	imports-api	1
 autobot-backend/services/knowledge/code_graph_prune.py	imports-module	1
 autobot-backend/services/knowledge/code_graph_scope.py	imports-api	1

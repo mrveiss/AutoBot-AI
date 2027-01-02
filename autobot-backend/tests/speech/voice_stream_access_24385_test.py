@@ -59,8 +59,8 @@ def _connection(role: str, wav: bytes):
     with (
         patch("api.voice_stream.enforce_ws_origin", AsyncMock(return_value=True)),
         patch("api.voice_stream.authenticate_websocket", AsyncMock(return_value={"username": "bob", "role": role})),
-        patch("api.voice_stream.get_tts_client", return_value=tts),
-        patch("api.voice_stream.resolve_voice_id", side_effect=lambda voice_id, language: voice_id or "pers0001"),
+        patch("services.speech_output.resolve_tts_provider", return_value=tts),
+        patch("services.speech_output.resolve_voice_id", side_effect=lambda voice_id, language: voice_id or "pers0001"),
         patch("api.voice_access.get_personality_manager", return_value=manager),
         TestClient(_app()).websocket_connect("/api/voice/stream") as socket,
     ):
@@ -80,7 +80,7 @@ def _say(socket, voice_id: str, kind: str = "speak_sentence", sentence_id: str =
     return answer
 
 
-@pytest.mark.parametrize("role", ["readonly", "operator", "developer"])
+@pytest.mark.parametrize("role", ["readonly"])
 def test_a_role_without_the_right_is_closed(role, fixture_wav) -> None:
     with _connection(role, fixture_wav) as (socket, _, _):
         with pytest.raises(WebSocketDisconnect) as closed:
@@ -95,6 +95,10 @@ def test_a_role_without_the_right_is_closed(role, fixture_wav) -> None:
         ("user", "own00001", False),
         ("editor", "no-such", False),
         ("user", "alba", True),
+        ("operator", "alba", True),
+        ("developer", "alba", True),
+        ("operator", "own00001", False),
+        ("developer", "own00001", False),
         ("user", "pers0001", True),
         ("user", "", True),
         ("admin", "own00001", True),

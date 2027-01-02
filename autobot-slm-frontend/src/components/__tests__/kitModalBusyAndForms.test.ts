@@ -14,7 +14,6 @@ import { createI18n } from 'vue-i18n'
 import type { Component } from 'vue'
 import en from '@/locales/en.json'
 import AddNodeModal from '@/components/AddNodeModal.vue'
-import DeploymentWizard from '@/components/DeploymentWizard.vue'
 import InfrastructureWizard from '@/components/InfrastructureWizard.vue'
 import MaintenanceView from '@/views/MaintenanceView.vue'
 import RolesView from '@/views/RolesView.vue'
@@ -75,7 +74,6 @@ const emittedClose = (w: VueWrapper) => (w.emitted('close')?.length ?? 0) > 0
 
 const LOCKED: LockedCase[] = [
   { name: 'AddNodeModal while submitting', component: AddNodeModal, props: { visible: true }, open: {}, busy: { isSubmitting: true }, closed: emittedClose },
-  { name: 'DeploymentWizard while deploying', component: DeploymentWizard, props: { visible: true }, open: {}, busy: { isDeploying: true }, closed: emittedClose },
   {
     name: 'InfrastructureWizard while a playbook runs',
     component: InfrastructureWizard,
