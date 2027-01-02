@@ -39,6 +39,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_files import YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_10_MINUTES
 from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker
@@ -231,7 +232,7 @@ async def _listen(redis: Any, outage: _Outage, catch_up: _CatchUp) -> None:
         if outage.over():
             catch_up.request()
         confirmed = False
-        async for message in pubsub.listen():
+        async for message in subscription_messages(pubsub):
             # redis-py reconnects and subscribes again by itself; only a second confirmation shows it.
             if message.get("type") == "subscribe":
                 if confirmed:

@@ -10,6 +10,7 @@ import json
 import pytest
 
 from autobot_shared.eventually import eventually
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.worker_ask import LISTENER_FIELD, WorkerReplies, ask_every_worker
 from tests.helpers._fake_pubsub_redis import FakePubSub, FakeRedis
 
@@ -18,16 +19,14 @@ _REPLY = "test:ask-ack:"
 
 
 class _PubSub(FakePubSub):
-    """Like redis-py, the asker's subscription yields a confirmation before any message."""
+    """The stand-in, with the faults a test asks for."""
 
     _closing = False
 
     async def subscribe(self, channel):
         await super().subscribe(channel)
-        if channel.startswith(_REPLY):
-            self._queue.put_nowait({"type": "subscribe", "channel": channel, "data": 1})
-            if self._redis.fail_subscribe:
-                raise ConnectionError("subscribe failed")
+        if channel.startswith(_REPLY) and self._redis.fail_subscribe:
+            raise ConnectionError("subscribe failed")
 
     async def unsubscribe(self, channel):
         if not self._closing:
@@ -66,7 +65,9 @@ async def _worker(redis, answer, times):
     await pubsub.subscribe(_CHANNEL)
 
     async def _serve():
-        async for message in pubsub.listen():
+        async for message in subscription_messages(pubsub):
+            if message["type"] != "message":
+                continue
             request = json.loads(message["data"])
             if answer is not None:
                 reply = {**answer, "asked": request}
@@ -141,8 +142,9 @@ async def test_an_answer_that_is_not_json_is_raised_and_leaves_no_listener():
     await worker.subscribe(_CHANNEL)
 
     async def _answer():
-        async for message in worker.listen():
-            await redis.publish(_REPLY + json.loads(message["data"])["request_id"], "not json")
+        async for message in subscription_messages(worker):
+            if message["type"] == "message":
+                await redis.publish(_REPLY + json.loads(message["data"])["request_id"], "not json")
 
     task = asyncio.create_task(_answer())
     try:
