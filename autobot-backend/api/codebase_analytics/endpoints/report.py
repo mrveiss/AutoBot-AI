@@ -38,7 +38,6 @@ from utils.cancel_tokens import (
     run_cancellable,
     signal_cancel_token,
 )
-from utils.chroma_shared_read import read_rows_shared
 from utils.file_categorization import (
     FILE_CATEGORY_ARCHIVE,
     FILE_CATEGORY_ASSETS,
@@ -62,6 +61,7 @@ from ..duplicate_detector import (  # noqa: F401
 )
 from ..models import APIEndpointAnalysis
 from ..problem_dedup import dedupe_same_location_problems
+from ..run_marker import read_rows_as_seen
 from ..run_status import report_response, run_response_fields
 from ..storage import get_code_collection
 from .duplicates import _run_standard_analysis
@@ -1267,7 +1267,7 @@ async def _fetch_problems_from_chromadb(source_id: str, source_root: Path) -> Li
         return []
 
     try:
-        results = await read_rows_shared(code_collection, where_filter)
+        results = await read_rows_as_seen(code_collection, where_filter)
         return await run_in_analytics_executor(_report_problems, results.get("metadatas", []), source_root)
     except Exception as e:
         logger.error("Failed to fetch problems from ChromaDB: %s", e)
@@ -2177,6 +2177,8 @@ async def generate_analysis_report(
     # #20513: a source with no checkout is a 404, never AutoBot's own tree.
     source_root = await resolve_scan_root(source_id)
 
+    # #21003: a report from an interrupted run says so. Read before the problems, as ``with_run_state`` does.
+    run_fields = await run_response_fields(source_id)
     problems = await _fetch_problems_from_chromadb(source_id, source_root)
     analyses = await _resolve_analyses(
         quick=quick,
@@ -2189,5 +2191,4 @@ async def generate_analysis_report(
         source_id=source_id,
         scan_root=source_root,
     )
-    # #21003: a report built from an interrupted run says so, in its body and its headers.
-    return report_response(_render_report(problems, analyses), await run_response_fields(source_id), source_id)
+    return report_response(_render_report(problems, analyses), run_fields, source_id)

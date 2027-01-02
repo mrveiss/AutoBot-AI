@@ -14,9 +14,9 @@ from pathlib import Path
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
-from utils.chroma_shared_read import read_rows_shared
 from utils.io_executor import run_in_analytics_executor
 
+from ..run_marker import read_rows_as_seen
 from ..storage import get_code_collection
 
 logger = get_logger(__name__)
@@ -102,7 +102,7 @@ async def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
 
     try:
         where_filter = {"$and": [{"type": "duplicate"}, {"source_id": source_id}]}
-        results = await read_rows_shared(code_collection, where_filter)
+        results = await read_rows_as_seen(code_collection, where_filter)
 
         all_duplicates = await run_in_analytics_executor(_duplicates_from_rows, results.get("metadatas", []))
 

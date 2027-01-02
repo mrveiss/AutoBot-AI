@@ -30,10 +30,10 @@ from autobot_shared.release_info import describe_analyzed_tree
 from tasks.analytics_tasks import run_dependency_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
-from utils.chroma_shared_read import read_rows_shared
 from utils.io_executor import run_in_analytics_executor
 
 from ..import_graph import find_import_loops, iter_import_statements, read_source_tree
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .shared import COMMON_THIRD_PARTY, STDLIB_MODULES, resolve_scan_root, source_python_files
@@ -401,7 +401,7 @@ async def _load_modules_from_chromadb(
     try:
         type_filter = {"type": {"$in": ["function", "class"]}}
         where = {"$and": [type_filter, {"source_id": source_id}]}
-        results = await read_rows_shared(code_collection, where)
+        results = await read_rows_as_seen(code_collection, where)
         # #24541: the pass over every row blocks too, so it does not run on the event loop.
         await run_in_analytics_executor(_modules_from_rows, results.get("metadatas", []), modules)
         logger.info("Found %s modules in ChromaDB", len(modules))

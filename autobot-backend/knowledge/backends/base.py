@@ -60,6 +60,9 @@ class BaseCollection(ABC):
     """
 
     name: str
+    #: The store's stable id of the collection, the same on every handle to it (#24586).
+    #: None where the store has none; a caller then knows the collection only by its handle.
+    id: Any = None
 
     @abstractmethod
     def add(

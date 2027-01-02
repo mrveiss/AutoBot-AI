@@ -17,9 +17,9 @@ from api.codebase_analytics.problem_severity import PROBLEM_SEVERITY_ORDER
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from utils.chroma_shared_read import read_rows_shared
 from utils.io_executor import run_in_analytics_executor
 
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection, get_redis_connection
 from ..type_coverage import problem_type_coverage
@@ -66,7 +66,7 @@ async def _try_chromadb_aggregation(
                 {"source_id": require_source_id(source_id, "chart where-filter")},
             ]
         }
-        results = await read_rows_shared(code_collection, where_filter)
+        results = await read_rows_as_seen(code_collection, where_filter)
         tallies = (problem_types, severity_counts, race_conditions, file_problems)
         total = await run_in_analytics_executor(_aggregate_rows, results.get("metadatas", []), *tallies)
         logger.info("Aggregated chart data for %s problems", total)
