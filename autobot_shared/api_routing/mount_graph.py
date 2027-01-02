@@ -338,6 +338,7 @@ class ModuleScan:
         self.tree = tree
         self.backend = backend
         self.local: Dict[str, str] = {}
+        self.modules: Dict[str, str] = {}
         self.defs: List[RouterDef] = []
         self.edges: List[Mount] = []
         self.unresolved: List[str] = []
@@ -347,7 +348,7 @@ class ModuleScan:
         self._nodes = _Buckets()
 
     def run(self) -> None:
-        """One ``ast.walk``, then five passes over what it bucketed.
+        """One ``ast.walk``, then five passes over what it bucketed; imports first binds ``router as y``.
 
         Walking the tree once per pass was five full traversals of every module
         in the repo — around four minutes for the trees this scans. The passes
@@ -412,22 +413,21 @@ class ModuleScan:
                 if isinstance(target, ast.Name):
                     self.loop_targets.add(target.id)
 
-    # imports first: `from api.x import router as y` binds y -> api.x:router.
     def _collect_imports(self) -> None:
+        is_package = self.backend.joinpath(*self.module.split("."), "__init__.py").is_file()
         for node in self._nodes.imports:
-            if node.module is None:
-                continue
-            source = node.module
-            if node.level:  # relative import, resolve against this package
-                package = self.module.rsplit(".", node.level)[0]
-                source = f"{package}.{node.module}" if package else node.module
+            source = node.module or ""
+            if node.level:  # relative: level 1 inside a package's __init__ is that package
+                parts = self.module.split(".")
+                parts = parts[: len(parts) - node.level + is_package]
+                source = ".".join([*parts, source]).rstrip(".")
             for alias in node.names:
-                if "router" not in alias.name.lower():
-                    continue
-                self.local[alias.asname or alias.name] = f"{source}:{alias.name}"
+                name = alias.asname or alias.name
+                self.modules[name] = f"{source}.{alias.name}"  # `from api import x` then `x.router` (#24382)
+                if "router" in alias.name.lower():
+                    self.local[name] = f"{source}:{alias.name}"
 
-    # definitions second, so a module-local `router = APIRouter()` wins over an
-    # imported name of the same spelling.
+    # definitions second: a module-local `router = APIRouter()` wins over an imported name.
     def _collect_definitions(self) -> None:
         for node in self._nodes.assigns:
             if not isinstance(node.value, ast.Call):
@@ -450,23 +450,21 @@ class ModuleScan:
             return self.local[rendered]
         if "." in rendered:  # `api.terminal.router` style reference
             module, _, attr = rendered.rpartition(".")
-            return f"{module}:{attr}"
+            return f"{self.modules.get(module, module)}:{attr}"
         return None
 
     def _collect_include_calls(self) -> None:
         for node in self._nodes.calls:
-            if not isinstance(node.func, ast.Attribute):
-                continue
-            if node.func.attr != "include_router" or not node.args:
+            if not isinstance(node.func, ast.Attribute) or node.func.attr != "include_router":
                 continue
             site = f"{self.module}:{node.lineno}"
-            child_expr = _dotted(node.args[0])
-            if child_expr in self.loop_targets:
+            target = node.args[0] if node.args else _call_kwarg(node, "router") or ast.Name("<none>")
+            if _dotted(target) in self.loop_targets:
                 self.dynamic.append(site)
                 continue
-            child = self._resolve(node.args[0])
+            child = self._resolve(target)
             if child is None:
-                self.unresolved.append(f"{site} child={ast.dump(node.args[0])[:60]}")
+                self.unresolved.append(f"{site} child={ast.dump(target)[:60]}")
                 continue
             parent_expr = _dotted(node.func.value) or ""
             parent = self._resolve(node.func.value)

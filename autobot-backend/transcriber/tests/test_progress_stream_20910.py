@@ -18,12 +18,29 @@ import pytest_asyncio
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
+from transcriber import run_progress
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.models import RecordingStatus
 from transcriber.routes import recordings as rec_routes
 
 USER_HEADER = "x-test-user"
+
+
+@pytest.fixture(autouse=True)
+def entries(monkeypatch):
+    """The progress entries the runs would keep in Redis, by key."""
+    held = {}
+
+    class _Redis:
+        async def get(self, key):
+            return held.get(key)
+
+    async def client(**_kwargs):
+        return _Redis()
+
+    monkeypatch.setattr(run_progress, "get_async_redis_client", client)
+    return held
 
 
 @pytest_asyncio.fixture
@@ -97,8 +114,8 @@ async def test_owner_streams_until_complete(client, db, rec_id, monkeypatch):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
     assert _events(r.text) == [
-        {"percent": 0, "step": "pending"},
-        {"percent": 0, "step": "processing"},
+        {"step": "pending"},
+        {"step": "processing"},
         {"percent": 100, "step": "complete"},
     ]
 
@@ -140,7 +157,7 @@ async def test_the_stream_outlives_the_old_maximum(client, db, rec_id, monkeypat
     monkeypatch.setattr(rec_routes, "_sleep", fake_sleep)
     events = _events((await _stream(client, rec_id)).text)
     assert len(ticks) == 4001
-    assert events == [{"percent": 0, "step": "pending"}, {"percent": 100, "step": "complete"}]
+    assert events == [{"step": "pending"}, {"percent": 100, "step": "complete"}]
 
 
 @pytest.mark.asyncio
@@ -148,7 +165,7 @@ async def test_an_abandoned_run_ends_the_stream(client, db, rec_id):
     await db.update_recording_status(rec_id, RecordingStatus.PROCESSING.value)
     await _beat(db, rec_id, time.time() - 86400)
     events = _events((await _stream(client, rec_id)).text)
-    assert events == [{"percent": 0, "step": "processing"}, {"error": True, "step": "abandoned"}]
+    assert events == [{"step": "processing"}, {"error": True, "step": "abandoned"}]
 
 
 @pytest.mark.asyncio
@@ -160,7 +177,7 @@ async def test_a_client_that_leaves_ends_the_stream_without_an_error(db, rec_id,
             return len(ticks) >= 3
 
     body = "".join([chunk async for chunk in rec_routes._progress_stream(rec_id, db, _Leaves())])
-    assert _events(body) == [{"percent": 0, "step": "pending"}]
+    assert _events(body) == [{"step": "pending"}]
     assert body.count(": keepalive") == 2
 
 
@@ -173,6 +190,62 @@ async def test_recording_deleted_mid_stream_reports_missing(client, db, rec_id, 
     monkeypatch.setattr(rec_routes, "_sleep", fake_sleep)
     events = _events((await _stream(client, rec_id)).text)
     assert events[-1] == {"error": True, "step": "missing"}
+
+
+async def _claimed_then_complete(db, rid, monkeypatch, entries, ticks):
+    """A claimed run whose entries change on each poll, as its worker would write them, then completes."""
+    run_id = await db.claim_run(rid, time.time())
+    script = list(ticks)
+
+    async def fake_sleep(_delay):
+        if not script:
+            await db.update_recording_status(rid, RecordingStatus.COMPLETE.value)
+            return
+        of_run, value = script.pop(0)
+        entries[run_progress._key(rid, run_id + of_run)] = value
+
+    monkeypatch.setattr(rec_routes, "_sleep", fake_sleep)
+
+
+@pytest.mark.asyncio
+async def test_a_run_under_way_streams_its_stage_and_share(client, db, rec_id, monkeypatch, entries):
+    ticks = [
+        (0, '{"stage": "separating"}'),
+        (0, '{"stage": "transcribing", "percent": 40}'),
+        (0, '{"stage": "transcribing", "percent": 40}'),
+    ]
+    await _claimed_then_complete(db, rec_id, monkeypatch, entries, ticks)
+    body = (await _stream(client, rec_id)).text
+    assert _events(body) == [
+        {"step": "processing"},
+        {"step": "processing", "stage": "separating"},
+        {"step": "processing", "stage": "transcribing", "percent": 40},
+        {"percent": 100, "step": "complete"},
+    ]
+    assert body.count(": keepalive") == 1
+
+
+@pytest.mark.asyncio
+async def test_the_entry_of_an_earlier_run_is_not_shown(client, db, rec_id, monkeypatch, entries):
+    ticks = [(-1, '{"stage": "transcribing", "percent": 90}')]
+    await _claimed_then_complete(db, rec_id, monkeypatch, entries, ticks)
+    assert _events((await _stream(client, rec_id)).text) == [
+        {"step": "processing"},
+        {"percent": 100, "step": "complete"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_stream_works_without_a_number_when_redis_cannot_be_reached(client, db, rec_id, monkeypatch):
+    async def down(**_kwargs):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(run_progress, "get_async_redis_client", down)
+    await _claimed_then_complete(db, rec_id, monkeypatch, {}, [])
+    assert _events((await _stream(client, rec_id)).text) == [
+        {"step": "processing"},
+        {"percent": 100, "step": "complete"},
+    ]
 
 
 @pytest.mark.parametrize("raw", ["abc", "0", "-5", "nan"])

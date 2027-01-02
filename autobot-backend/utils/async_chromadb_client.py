@@ -20,7 +20,7 @@ from autobot_shared.logging_manager import get_logger
     )
 
     # Get async client
-    client = await get_async_chromadb_client(db_path="data/chromadb")
+    client = await get_async_chromadb_client()
 
     # Get async collection wrapper
     collection = await client.get_or_create_collection("my_collection")
@@ -33,6 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
@@ -390,21 +391,27 @@ class AsyncChromaClient:
         Collapsing a connection error into ``None`` would make an unreachable
         ChromaDB look exactly like an empty one, and callers here treat ``None``
         as "no results" — the outage would surface as silently empty answers.
+
+        Always looked up again: a cached handle outlives a collection removed elsewhere (#24541).
         """
         # Local import: chromadb is deliberately lazy here (#3016, ~1s to import).
         # By the time this runs the client exists, so the module is already
         # loaded and this costs a dict lookup.
         from chromadb.errors import NotFoundError  # noqa: PLC0415
 
-        if name in self._collection_cache:
-            return self._collection_cache[name]
-
         try:
-            return await self.get_collection(name, embedding_function=embedding_function)
+            collection = await asyncio.to_thread(
+                self._client.get_collection, name=name, embedding_function=embedding_function
+            )
         except NotFoundError:
-            # Raised both when the collection never existed and when it was
-            # dropped between the lookup and this call; either way it is absent.
+            # Never existed, or dropped since it was cached; either way it is absent.
+            self._collection_cache.pop(name, None)
             return None
+        cached = self._collection_cache.get(name)
+        if cached is not None and cached._collection.id == collection.id:
+            return cached  # it may hold the embedding function of an earlier caller
+        handle = self._collection_cache[name] = AsyncChromaCollection(collection)
+        return handle
 
     async def get_or_create_collection(
         self,
@@ -504,6 +511,39 @@ class AsyncChromaClient:
 _async_client_cache: Dict[Tuple[str, bool, bool, bool], AsyncChromaClient] = {}
 
 
+_client_build_lock = threading.Lock()  # not an asyncio.Lock, which belongs to one event loop
+
+
+def _open_http_client(anonymized_telemetry: bool) -> Any:
+    """A client of the ChromaDB server; it connects on construction."""
+    # Issue #3016: lazy import — chromadb is heavy (~1s import)
+    import chromadb  # noqa: F811
+    from chromadb.config import Settings as ChromaSettings
+
+    settings = ChromaSettings(anonymized_telemetry=anonymized_telemetry, **chroma_client_auth_kwargs())
+    client = chromadb.HttpClient(host=_CHROMADB_HOST, port=_CHROMADB_PORT, settings=settings)
+    logger.info("Async ChromaDB HTTP client connected to %s:%s", _CHROMADB_HOST, _CHROMADB_PORT)
+    return lease_client(client)
+
+
+def _open_client(cache_key: tuple, db_path: str, allow_reset: bool, telemetry: bool) -> AsyncChromaClient:
+    """Build and cache the client, off the event loop (#24364); a second first caller waits for that one."""
+    with _client_build_lock:
+        if cache_key not in _async_client_cache:
+            if _CHROMADB_HOST:
+                sync_client = _open_http_client(telemetry)
+            else:
+                # Local store. #18789: reuse the sync client's single local open (repairs once per path + one
+                # PersistentClient per path), at the folder the sync client resolves.
+                from utils.chromadb_client import chromadb_endpoint, get_chromadb_client
+
+                chroma_path = Path(chromadb_endpoint(db_path))
+                sync_client = get_chromadb_client(str(chroma_path), allow_reset, telemetry)
+                logger.info("Async ChromaDB persistent client at: %s", chroma_path)
+            _async_client_cache[cache_key] = AsyncChromaClient(sync_client)
+        return _async_client_cache[cache_key]
+
+
 async def get_async_chromadb_client(
     db_path: str = "",
     allow_reset: bool = False,
@@ -523,50 +563,17 @@ async def get_async_chromadb_client(
     Returns:
         AsyncChromaClient wrapper for async operations
     """
-    # Issue #3016: lazy import — chromadb is heavy (~1s import)
-    import chromadb  # noqa: F811
-    from chromadb.config import Settings as ChromaSettings
-
     cache_key = (
         f"http://{_CHROMADB_HOST}:{_CHROMADB_PORT}" if _CHROMADB_HOST else db_path,
         allow_reset,
         anonymized_telemetry,
         _CHROMADB_AUTH_ENABLED,
     )
-
     if cache_key in _async_client_cache:
         return _async_client_cache[cache_key]
 
     try:
-        if _CHROMADB_HOST:
-            sync_client = chromadb.HttpClient(
-                host=_CHROMADB_HOST,
-                port=_CHROMADB_PORT,
-                settings=ChromaSettings(
-                    anonymized_telemetry=anonymized_telemetry,
-                    **chroma_client_auth_kwargs(),
-                ),
-            )
-            async_client = AsyncChromaClient(lease_client(sync_client))
-            _async_client_cache[cache_key] = async_client
-            logger.info(
-                "Async ChromaDB HTTP client connected to %s:%s",
-                _CHROMADB_HOST,
-                _CHROMADB_PORT,
-            )
-            return async_client
-
-        # Fallback: local store. #18789: reuse the sync client's single local open
-        # (repairs once per path + one PersistentClient per path), off the event loop.
-        from utils.chromadb_client import get_chromadb_client
-
-        chroma_path = Path(db_path or "data/chromadb")
-        sync_client = await asyncio.to_thread(get_chromadb_client, str(chroma_path), allow_reset, anonymized_telemetry)
-        async_client = AsyncChromaClient(sync_client)
-        _async_client_cache[cache_key] = async_client
-        logger.info("Async ChromaDB persistent client at: %s", chroma_path)
-        return async_client
-
+        return await asyncio.to_thread(_open_client, cache_key, db_path, allow_reset, anonymized_telemetry)
     except Exception as e:
         logger.error("Failed to initialize async ChromaDB client: %s", e)
         raise

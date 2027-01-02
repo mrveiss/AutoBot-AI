@@ -78,11 +78,9 @@ class TestConnectionTesterConfigCallSites:
         assert isinstance(model, str)
 
     def test_get_redis_config_values(self):
-        host, port, error = ConnectionTester._get_redis_config_values()
-        assert error is None or isinstance(error, dict)
-        if error is None:
-            assert host is not None
-            assert port is not None
+        host, port = ConnectionTester._get_redis_config_values()
+        assert host is not None
+        assert port is not None
 
 
 @pytest.mark.asyncio

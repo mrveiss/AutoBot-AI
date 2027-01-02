@@ -84,6 +84,7 @@ from autobot_shared.time_utils import parse_utc_iso
 from knowledge.code_generations import is_nameable, pointer_id, pointer_of
 
 from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT, _SUBPROCESS_PROGRESS_TIMEOUT
+from .run_marker import note_seen_run
 from .storage import get_run_collection_async
 
 logger = get_logger(__name__)
@@ -113,9 +114,13 @@ MAX_SEEN_RUN_IDS = 8
 _SEEN_KEY = "seen_run_ids"
 _RECORD_TYPE = "run_status"
 _OWNER_KEY = "owner_source"
+#: Set while an incremental run writes into the shown index, until a run completes (#24541).
+_WRITING_KEY = "incremental_unfinished"
+#: The newest completed run that wrote a whole index, which is what a live pointer can name (#24541).
+_FULL_RUN_KEY = "last_completed_full_run_id"
 #: Serialises read-modify-write inside one process.  Two processes (the worker and
 #: its supervisor) can still interleave; terminal precedence is what keeps that safe.
-_UPDATE_LOCK = asyncio.Lock()
+RECORD_LOCK = asyncio.Lock()
 
 
 class RunKilled(RuntimeError):
@@ -174,8 +179,10 @@ async def _source_exists(source_id: str) -> bool:
     return await get_source(source_id) is not None
 
 
-async def _update(source_id: str | None, change) -> bool:
+async def _update(source_id: str | None, change, strict: bool = False) -> bool:
     """Apply ``change(old_record) -> new_record | None``; True only if a record was written.
+
+    ``strict`` raises when the store cannot be read or written, where the default logs it (#24541).
 
     A run with no source (the dev ``root_path`` mode) has no record: there is no
     source for a reader to ask about.  A record is never CREATED for a source that no longer exists
@@ -186,10 +193,12 @@ async def _update(source_id: str | None, change) -> bool:
         return False
     collection = await get_run_collection_async()
     if collection is None:
+        if strict:
+            raise RuntimeError("code collection unavailable")
         logger.warning("Run status not recorded for %s: code collection unavailable (#21003)", source_id)
         return False
     try:
-        async with _UPDATE_LOCK:
+        async with RECORD_LOCK:
             old = await _read(collection, source_id)
             if not old and not await _source_exists(source_id):
                 logger.warning("Run status not recorded for %s: the source no longer exists (#21417)", source_id)
@@ -202,6 +211,8 @@ async def _update(source_id: str | None, change) -> bool:
         return new is not None
     except Exception as exc:
         logger.warning("Run status not recorded for %s (#21003): %s", source_id, exc)
+        if strict:
+            raise
         return False
 
 
@@ -228,6 +239,7 @@ async def record_run_started(source_id: str | None, run_id: str) -> bool:
 
     Whatever the previous run's status, it is replaced; the completed pointer is kept.
     """
+    incremental = truthy(config.codebase_index_incremental)
     return await _update(
         source_id,
         lambda old: {
@@ -235,7 +247,8 @@ async def record_run_started(source_id: str | None, run_id: str) -> bool:
             "latest_run_id": run_id,
             _SEEN_KEY: _with_seen(old, run_id),
             "latest_status": STATUS_RUNNING,
-            "latest_mode": "incremental" if truthy(config.codebase_index_incremental) else "full",  # #24434
+            "latest_mode": "incremental" if incremental else "full",  # #24434
+            _WRITING_KEY: incremental or bool(old.get(_WRITING_KEY)),
             "latest_reason": "",
             "latest_started_at": _now().isoformat(),
             "latest_finished_at": "",
@@ -268,15 +281,21 @@ def _finish(old: dict, run_id: str, status: str, reason: str, gone: bool) -> dic
     if status == STATUS_COMPLETED:
         new["last_completed_run_id"] = run_id
         new["last_completed_at"] = finished
+        new[_WRITING_KEY] = False
+        if new.get("latest_mode") != "incremental":
+            new[_FULL_RUN_KEY] = run_id
     return new
 
 
-async def record_run_finished(source_id: str | None, run_id: str, status: str, reason: str = "") -> bool:
+async def record_run_finished(
+    source_id: str | None, run_id: str, status: str, reason: str = "", strict: bool = False
+) -> bool:
     """Record how ``run_id`` ended.  Only ``completed`` advances the last-completed pointer.
 
     The first terminal status of a run is final: a supervisor reporting a crash
     after the worker wrote ``completed`` (or the reverse) changes nothing.  True
-    if the record was written.
+    if the record was written.  ``strict`` raises when the store fails, for the run that must not
+    report success without its record (#24541).
     """
     if status not in TERMINAL_STATUSES:
         raise ValueError(f"not a terminal run status: {status!r}")
@@ -284,7 +303,7 @@ async def record_run_finished(source_id: str | None, run_id: str, status: str, r
     async def change(old: dict) -> dict | None:
         return _finish(old, run_id, status, reason, await _is_gone(old, _SUBPROCESS_HARD_TIMEOUT, _now()))
 
-    return await _update(source_id, change)
+    return await _update(source_id, change, strict)
 
 
 def _is_overdue(meta: dict, hard_timeout: float, now: datetime) -> bool:
@@ -396,28 +415,39 @@ async def describe_run_state(
         return None
     at = _as_utc(now) if now else _now()
     state = _present(meta, await _is_gone(meta, hard_timeout, at))
-    return await _say_what_is_shown(collection, source_id, state, meta.get("latest_mode"))
+    return await _say_what_is_shown(collection, source_id, state, meta)
 
 
-async def _say_what_is_shown(collection, source_id: str, state: dict, mode: str | None) -> dict:
+def _noted(state: dict, note: str) -> dict:
+    return {**state, "reason": f"{state['reason']}; {note}" if state["reason"] else note}
+
+
+async def _say_what_is_shown(collection, source_id: str, state: dict, meta: dict) -> dict:
     """#24434: with a live generation, an unfinished full run changed none of the stored findings readers see.
 
+    Unless it had already switched to its own (#24541): then the findings are its own. Nothing is claimed
+    for an index an unfinished incremental run wrote into, or one whose run was never recorded completed.
     Hardcoded values are in Redis, which a run clears at its start, so they are named as the exception. An
     incremental run writes into the live generation, so nothing is claimed for it, nor for a run whose
     mode was not recorded.
     """
-    if not state["partial"] or mode != "full" or not is_nameable(source_id):
+    if not state["partial"] or meta.get("latest_mode") != "full" or not is_nameable(source_id):
         return state
     try:
         got = await collection.get(ids=[pointer_id(source_id)], include=["metadatas"])
     except Exception as exc:
         logger.warning("Live pointer of %s unreadable, nothing claimed about its findings: %s", source_id, exc)
         return state
-    if not pointer_of(got).get("live"):
+    pointer = pointer_of(got)
+    if not pointer.get("live"):
+        return state
+    switched_by = pointer.get("run_id")  # absent on a pointer written before #24541
+    if switched_by == state["run_id"]:
+        return _noted(state, "the findings shown are this run's own, which was not recorded as completed")
+    if meta.get(_WRITING_KEY) or (switched_by and switched_by != meta.get(_FULL_RUN_KEY)):
         return state
     note = "the findings shown are from the last completed run, hardcoded values excepted"
-    reason = f"{state['reason']}; {note}" if state["reason"] else note
-    return {**state, "reason": reason, "shows_last_complete": True}
+    return {**_noted(state, note), "shows_last_complete": True}
 
 
 def _belongs_to(meta: dict, source_id: str) -> bool:
@@ -436,7 +466,7 @@ async def delete_run_record(source_id: str) -> bool:
     collection = await get_run_collection_async()
     if collection is None:
         raise RuntimeError("code collection unavailable")
-    async with _UPDATE_LOCK:
+    async with RECORD_LOCK:
         meta = await _read(collection, source_id)
         if not meta or not _belongs_to(meta, source_id):
             return False
@@ -452,12 +482,14 @@ async def run_response_fields(source_id: str | None) -> dict:
     incomplete, so none is claimed.  A record that cannot be read is reported
     the same way and logged; it must not fail the findings it only labels.
     The run-state route, which serves nothing else, reads strictly instead.
+    What is answered is noted for the caller's shared read of the findings (#24586).
     """
     try:
         run = await describe_run_state(source_id)
     except Exception as exc:
         logger.warning("Run state unreadable for %s (#21003): %s", source_id, exc)
         run = None
+    note_seen_run(run)
     return run_fields(run)
 
 

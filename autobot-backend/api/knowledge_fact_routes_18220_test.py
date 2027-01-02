@@ -14,6 +14,7 @@ from api import knowledge_collaboration as collab
 from api import knowledge_ownership as own
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 ALICE = {"user_id": "alice", "role": "user"}
 ADMIN = {"user_id": "root", "role": "admin"}
@@ -103,7 +104,8 @@ async def test_non_object_metadata_is_the_404_never_a_500(route, raw):
 
 def _own_kb(metadata):
     kb = MagicMock()
-    kb.get_fact = MagicMock(return_value={"fact_id": "f1", "content": "c", "metadata": metadata})
+    # a new dict per read, like the store: a route that normalises its copy leaves the next read as stored
+    kb.get_fact = MagicMock(side_effect=lambda *_a, **_k: {"fact_id": "f1", "content": "c", "metadata": metadata})
     kb.ownership_manager.check_access = AsyncMock(return_value=True)
     kb.ownership_manager.drop_lists_not_in_force = AsyncMock()
     kb.ownership_manager.share_fact = AsyncMock(return_value={"shared_with": ["u2"], "visibility": "shared"})
@@ -113,9 +115,15 @@ def _own_kb(metadata):
 
 
 def _own_request():
-    request = MagicMock()
-    request.state.user = {"user_id": "root"}
-    return request
+    return MagicMock()
+
+
+def _own_patches(kb):
+    """The ownership route's knowledge base, with the real signature, and its signed-in caller."""
+    return (
+        patch.object(own, "get_or_create_knowledge_base", autospec=True, return_value=kb),
+        patch.object(own, "resolve_human_user", autospec=True, return_value={"user_id": "root"}),
+    )
 
 
 async def _own_call(name, kb):
@@ -125,7 +133,8 @@ async def _own_call(name, kb):
                 return await collab.share_knowledge("f1", _share_req(), MagicMock(), ADMIN)
             return await collab.unshare_knowledge("f1", "u2", MagicMock(), ADMIN, entity_type="user")
     request = _own_request()
-    with patch.object(own, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+    knowledge, caller = _own_patches(kb)
+    with knowledge, caller:
         return await own.update_fact_visibility("f1", SimpleNamespace(visibility="private"), request, ADMIN)
 
 
@@ -164,7 +173,9 @@ async def test_the_ownership_admin_routes_give_503_for_missing_and_existing_alik
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["share", "unshare", "visibility"])
-async def test_a_bad_fact_logs_one_warning_per_ownership_route(name, caplog):
+async def test_a_bad_fact_logs_one_warning_per_read_on_the_ownership_routes(name, caplog):
+    kb = _own_kb(["a"])
     with caplog.at_level("WARNING"):
-        await _own_call(name, _own_kb(["a"]))
-    assert len([r for r in caplog.records if "non-object metadata" in r.getMessage()]) == 1
+        await _own_call(name, kb)
+    assert kb.get_fact.call_count == 2  # before the claim and again inside it (#24316)
+    assert len([r for r in caplog.records if "non-object metadata" in r.getMessage()]) == kb.get_fact.call_count

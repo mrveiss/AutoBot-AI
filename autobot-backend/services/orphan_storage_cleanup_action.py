@@ -12,6 +12,8 @@ job. A proposal is an ordinary approval-gate request
 
     {"action": "orphan_storage_delete", "provider": "...", "candidate_id": "..."}
 
+Only an administrator may approve it, and it is listed for administrators only (#17040, #17161).
+
 Approving it runs ``execute_orphan_storage_delete`` via the generic
 ``services.approval_execution`` registry -- ``delete_candidate()`` re-checks
 orphan status and the grace period at THIS point, not at proposal time, so a
@@ -85,8 +87,8 @@ PROPOSED_BY = "api.admin_orphan_storage"
 
 
 def register_cleanup_action() -> None:
-    """Idempotent: re-registering just replaces the same key with an equal handler."""
-    register_post_approval_action(ACTION, execute_orphan_storage_delete, proposed_by=PROPOSED_BY)
+    """Idempotent. Admin-only rather than server-only: the Data hygiene page creates it through the public route."""
+    register_post_approval_action(ACTION, execute_orphan_storage_delete, proposed_by=PROPOSED_BY, admin_only=True)
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_orphan_storage_delete", "register_cleanup_action"]

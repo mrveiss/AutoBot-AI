@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import importlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import services.npu_client as npu_client_module
+from autobot_shared import async_compat
 from autobot_shared.embedding_model import EmbeddingUnavailableError
 from autobot_shared.logging_once import reset_log_once
 from knowledge.index_embedding_space import PATTERN_INDEXES, index_embedding_space
@@ -89,6 +92,9 @@ def test_the_doc_searcher_takes_the_space_the_collection_records(active_changed)
     assert (space.model_name, space.dim) == ("mxbai-embed-large", 1024)
 
 
+_PROPOSAL = "services.knowledge.collection_space_proposal"
+
+
 def _unrecorded(stored_dim: int | None, probe_dim: int):
     """A searcher whose collection records no space, stores ``stored_dim``-d vectors, active model gives probe_dim."""
     import sys
@@ -97,6 +103,8 @@ def _unrecorded(stored_dim: int | None, probe_dim: int):
     searcher = _searcher({"hnsw:space": "cosine"})
     embs = None if stored_dim is None else [[0.0] * stored_dim]
     searcher._collection.peek.return_value = {"embeddings": embs}
+    # Imported before ``patch.dict``, which on leaving drops every module first imported under it from sys.modules.
+    importlib.import_module(_PROPOSAL)
     fake = types.ModuleType("llama_index.embeddings.ollama")
     fake.OllamaEmbedding = lambda **kw: MagicMock(get_text_embedding=lambda t: [0.0] * probe_dim)
     reset_log_once()
@@ -133,6 +141,43 @@ async def test_the_stamp_proposal_is_reused_when_one_is_pending_and_never_writes
     ):
         assert await csp.propose_stamp("autobot_docs", "m", 768) is True
     service.return_value.create_approval.assert_not_called()
+
+
+@pytest.fixture
+def proposed_on():
+    """The loop each proposal ran on, with what it proposed."""
+    ran: list = []
+
+    async def _propose(*what):
+        ran.append((asyncio.get_running_loop(), what))
+
+    with patch(f"{_PROPOSAL}.propose_stamp", _propose):
+        yield ran
+
+
+async def test_a_proposal_raised_in_a_thread_runs_on_the_loop_that_serves_the_application(monkeypatch, proposed_on):
+    from services.knowledge.collection_space_proposal import schedule_stamp_proposal
+
+    serving = asyncio.get_running_loop()
+    monkeypatch.setattr(async_compat, "_MAIN_LOOP", serving)
+    others = async_compat.pending_threadsafe_dispatches()
+
+    await asyncio.to_thread(schedule_stamp_proposal, "autobot_docs", "m", 768)
+    async with asyncio.timeout(5):
+        while not proposed_on or async_compat.pending_threadsafe_dispatches() - others:
+            await asyncio.sleep(0)
+
+    assert proposed_on == [(serving, ("autobot_docs", "m", 768))]
+
+
+def test_a_proposal_is_raised_although_no_loop_serves_the_process(monkeypatch, proposed_on):
+    from services.knowledge.collection_space_proposal import schedule_stamp_proposal
+
+    monkeypatch.setattr(async_compat, "_MAIN_LOOP", None)
+
+    schedule_stamp_proposal("autobot_docs", "m", 768)
+
+    assert [what for _loop, what in proposed_on] == [("autobot_docs", "m", 768)]
 
 
 def test_the_cognition_seeder_refuses_a_collection_recorded_in_another_space() -> None:

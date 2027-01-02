@@ -405,6 +405,48 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description=(
+            "How long a prompt reload waits for the other backend workers to confirm they reloaded, "
+            "and how long a lost reload listener waits before it subscribes again (prompt_reload.py, "
+            "#24380). A worker that does not answer in time makes the reload answer as a failure. "
+            "Must be positive and finite."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NL_SEARCH_EXPLAIN_LIMIT",
+        type=int,
+        default=3,
+        description=(
+            "How many results of one plain-language code search are sent to the language model when the "
+            "request asks for explanations (api/nl_code_explainer.py, #24381). The others say they were "
+            "not explained."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NL_SEARCH_EXPLAIN_BUDGET_SECONDS",
+        type=float,
+        default=20.0,
+        description=(
+            "Time for all the explanations of one plain-language code search together; the results come "
+            "back when it is used up (api/nl_code_explainer.py, #24381). Must be positive and finite."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_UPLOAD_DIR",
         type=str,
         default="",

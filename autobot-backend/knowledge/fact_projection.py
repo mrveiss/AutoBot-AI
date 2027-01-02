@@ -575,7 +575,7 @@ class FactProjectionMixin:
         current = await self._read_fact_for_write(fact_id)
         if current is None or system_backfill_class(current[1]) != kind:
             return "skipped", kind
-        result = await self.update_fact(fact_id, metadata=dict(BACKFILL_MARK))
+        result = await self.update_fact(fact_id, metadata=dict(BACKFILL_MARK), touch=False)  # no edit
         if result.get("search_stale"):
             logger.warning("Fact %s needs a metadata resync: backfill saved, vector rows not written", fact_id)
         return ("updated" if result.get("status") == "success" else "failed"), kind
@@ -588,13 +588,13 @@ def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
     return all(existing.get(key) == new.get(key) for key in ("owner_id", "visibility", "organization_id"))
 
 
-async def project_again_if_stored(kb: Any, fact_id: str) -> bool:
-    """Project the row of *fact_id* again, under its lock, and queue it to be embedded; ``False`` without a row."""
+async def project_again_if_stored(kb: Any, fact_id: str, kept: Dict[str, Any] | None = None) -> bool:
+    """Project the row of *fact_id*, with *kept* over its metadata, under its lock, and queue it; ``False``: no row."""
     from background_vectorization import PENDING_SET_KEY
     from knowledge import fact_store
 
     async def _project_stored_row(content: str, metadata: Dict[str, Any]) -> None:
-        await kb._project_fact_to_redis(fact_id, content, metadata)
+        await kb._project_fact_to_redis(fact_id, content, {**metadata, **(kept or {})})
         await asyncio.to_thread(kb.redis_client.sadd, PENDING_SET_KEY, fact_id)
 
     return await fact_store.while_stored(fact_id, _project_stored_row)

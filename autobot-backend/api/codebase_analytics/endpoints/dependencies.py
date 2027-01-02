@@ -30,9 +30,10 @@ from autobot_shared.release_info import describe_analyzed_tree
 from tasks.analytics_tasks import run_dependency_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
-from utils.chromadb_client import get_all_paginated
+from utils.io_executor import run_in_analytics_executor
 
 from ..import_graph import find_import_loops, iter_import_statements, read_source_tree
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .shared import COMMON_THIRD_PARTY, STDLIB_MODULES, resolve_scan_root, source_python_files
@@ -52,6 +53,18 @@ def _importer_module_path(rel_path: str) -> str:
     return module_path_from_rel_path(rel_path).replace("-", "_")
 
 
+def _reaches_top(node: ast.ImportFrom, module_path: str | None) -> bool:
+    """A relative import that reaches exactly the top of the source, which the shared resolver refuses (#24541)."""
+    return bool(node.level and module_path) and node.level == len(module_path.split("."))
+
+
+def _from_targets(node: ast.ImportFrom, module_path: str | None) -> List[str]:
+    """``import_from_targets``, also for a relative import that reaches the top of the source."""
+    if not _reaches_top(node, module_path):
+        return import_from_targets(node, module_path)
+    return [node.module] if node.module else [a.name for a in node.names if a.name != "*"]
+
+
 def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: str | None = None) -> tuple:
     """Extract import names and external dependencies from AST (Issue #315).
 
@@ -69,7 +82,7 @@ def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: s
                 if module_name not in stdlib_modules:
                     external_deps[module_name] = external_deps.get(module_name, 0) + 1
         else:
-            for target in import_from_targets(node, module_path):
+            for target in _from_targets(node, module_path):
                 module_name = target.split(".")[0]
                 file_imports.append(target)
                 if not node.level and module_name not in stdlib_modules:
@@ -97,11 +110,13 @@ def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> L
         if isinstance(node, ast.Import):
             imports.update((a.name, False) for a in node.names if a.name.split(".")[0] not in _EXTERNAL_MODULES)
             continue
-        base = resolve_import_from_module(node, module_path)
+        top = _reaches_top(node, module_path)
+        base = (node.module or "") if top else resolve_import_from_module(node, module_path)
         if base is None or (not node.level and base.split(".")[0] in _EXTERNAL_MODULES):
             continue
         names = [a.name for a in node.names if a.name != "*"]
-        imports.update([(f"{base}.{n}", True) for n in names] or [(base, False)])
+        targets = [(f"{base}.{n}" if base else n, True) for n in names]
+        imports.update(targets or ([(base, False)] if base else []))
     return list(imports)
 
 
@@ -350,6 +365,21 @@ def _build_visualization_graph(
     }
 
 
+def _graph_of_scan(
+    runtime_rels: List[Dict],
+    modules: Dict[str, Dict],
+    import_relationships: List[Dict],
+    external_deps: Dict[str, int],
+    analyzed_tree: Dict[str, str | None],
+    file_counts: Dict[str, int],
+) -> Dict:
+    """The answer built from a finished scan: the module index, the loops in it (#1197) and the graph."""
+    circular = _detect_circular_deps(runtime_rels, _build_module_index(modules))
+    return _build_visualization_graph(
+        modules, import_relationships, external_deps, circular, analyzed_tree, file_counts
+    )
+
+
 async def _load_modules_from_chromadb(
     code_collection,
     modules: Dict[str, Dict],
@@ -371,17 +401,19 @@ async def _load_modules_from_chromadb(
     try:
         type_filter = {"type": {"$in": ["function", "class"]}}
         where = {"$and": [type_filter, {"source_id": source_id}]}
-        results = get_all_paginated(
-            code_collection,
-            where=where,
-            include=["metadatas"],
-        )
-        seen_files: set = set()
-        for metadata in results.get("metadatas", []):
-            _process_chromadb_metadata(metadata, modules, seen_files)
+        results = await read_rows_as_seen(code_collection, where)
+        # #24541: the pass over every row blocks too, so it does not run on the event loop.
+        await run_in_analytics_executor(_modules_from_rows, results.get("metadatas", []), modules)
         logger.info("Found %s modules in ChromaDB", len(modules))
     except Exception as chroma_error:
         logger.warning("ChromaDB query failed: %s", chroma_error)
+
+
+def _modules_from_rows(rows, modules: Dict[str, Dict]) -> None:
+    """Add the module of every stored row to *modules*."""
+    seen_files: set = set()
+    for metadata in rows:
+        _process_chromadb_metadata(metadata, modules, seen_files)
 
 
 async def _scan_filesystem_imports(
@@ -461,11 +493,9 @@ async def get_dependencies(
         runtime_rels,
     )
 
-    # Build module index and detect circular imports (#1197)
-    module_index = _build_module_index(modules)
-    circular = await asyncio.to_thread(_detect_circular_deps, runtime_rels, module_index)
-    graph = _build_visualization_graph(
-        modules, import_relationships, external_deps, circular, analyzed_tree, file_counts
+    # #24541: index, loop search and graph are all CPU work over every file.
+    graph = await asyncio.to_thread(
+        _graph_of_scan, runtime_rels, modules, import_relationships, external_deps, analyzed_tree, file_counts
     )
     return {**graph, "source_id": source_id}
 

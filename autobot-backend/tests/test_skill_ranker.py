@@ -8,31 +8,14 @@ Tests for SkillRanker
 Issue #4337: Tests for skill relevance ranking and LRU caching.
 """
 
-import asyncio
-import time
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from knowledge.embedding_cache import EmbeddingCache
 from services.skill_management.skill_ranker import SkillRanker, get_skill_ranker
-
-
-def _fake_http_client(response=None, side_effect=None):
-    """Build a mock pooled HTTP client whose ``tracked_request()`` returns
-    *response* (or raises *side_effect*).
-
-    #12979: SkillRanker now issues requests via
-    ``get_http_client().tracked_request(...)`` instead of a raw
-    ``aiohttp.ClientSession()`` — patching ``aiohttp.ClientSession.get``/
-    ``.post`` no longer intercepts anything, since the shared client calls
-    ``session.request()`` internally.
-    """
-    client = MagicMock()
-    if side_effect is not None:
-        client.tracked_request = MagicMock(side_effect=side_effect)
-    else:
-        client.tracked_request = MagicMock(return_value=response)
-    return client
+from skills.base_skill import BaseSkill, SkillManifest
 
 
 class TestSkillRanker:
@@ -41,7 +24,7 @@ class TestSkillRanker:
     @pytest.fixture
     def ranker(self):
         """Create a fresh SkillRanker instance for each test."""
-        return SkillRanker(max_cache_size=5, cache_ttl_seconds=60)
+        return SkillRanker(default_top_k=5)
 
     @pytest.fixture
     def sample_skills(self):
@@ -122,87 +105,64 @@ class TestSkillRanker:
         filtered = ranker._filter_by_platform(sample_skills, platform="discord")
         assert len(filtered) == 0
 
-    def test_is_cache_valid_empty(self, ranker):
-        """Test cache validity check with empty cache."""
-        assert not ranker._is_cache_valid()
-
-    def test_is_cache_valid_fresh(self, ranker):
-        """Test cache validity check with fresh cache."""
-        ranker.skill_cache["test"] = {"name": "test"}
-        ranker.cache_timestamp = time.time()
-        assert ranker._is_cache_valid()
-
-    def test_is_cache_valid_expired(self, ranker):
-        """Test cache validity check with expired cache."""
-        ranker.skill_cache["test"] = {"name": "test"}
-        ranker.cache_timestamp = time.time() - 100  # Expired (TTL=60)
-        assert not ranker._is_cache_valid()
-
-    def test_clear_cache(self, ranker):
-        """Test cache clearing."""
-        ranker.skill_cache["test"] = {"name": "test"}
-        ranker.cache_timestamp = time.time()
-        assert len(ranker.skill_cache) > 0
-
-        ranker.clear_cache()
-        assert len(ranker.skill_cache) == 0
-        assert ranker.cache_timestamp == 0
-
     @pytest.mark.asyncio
-    async def test_fetch_active_skills_success(self, ranker, sample_skills):
-        """Test successful skill fetch from SLM."""
-        mock_resp = AsyncMock()
-        mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={"skills": sample_skills})
-        mock_resp.__aenter__.return_value = mock_resp
-        client = _fake_http_client(response=mock_resp)
-        with patch("services.skill_management.skill_ranker.get_http_client", return_value=client):
+    async def test_fetch_active_skills_returns_only_enabled_registry_skills(self, ranker):
+        registry = MagicMock()
+        registry.list_skills.return_value = [
+            {"name": "on", "description": "d", "enabled": True},
+            {"name": "off", "description": "d", "enabled": False},
+        ]
+        with patch("services.skill_management.skill_ranker.get_skill_registry", return_value=registry):
             skills = await ranker._fetch_active_skills()
-            assert len(skills) == 3
-            assert skills[0]["name"] == "WebSearch"
+
+        assert skills == [{"id": "on", "name": "on", "description": "d"}]
 
     @pytest.mark.asyncio
-    async def test_fetch_active_skills_timeout(self, ranker):
-        """Test skill fetch timeout."""
-        client = _fake_http_client(side_effect=asyncio.TimeoutError())
-        with patch("services.skill_management.skill_ranker.get_http_client", return_value=client):
-            skills = await ranker._fetch_active_skills()
-            assert skills == []
+    async def test_an_unreadable_registry_and_an_empty_one_are_logged_apart(self, ranker, caplog):
+        path = "services.skill_management.skill_ranker.get_skill_registry"
+        empty = MagicMock()
+        empty.list_skills.return_value = []
+        with caplog.at_level(logging.INFO):
+            with patch(path, return_value=empty):
+                assert await ranker.rank_skills("anything") == []
+            assert "no enabled skill" in caplog.text
+            assert "Could not read" not in caplog.text
+            caplog.clear()
+            with patch(path, side_effect=RuntimeError("registry broken")):
+                assert await ranker.rank_skills("anything") == []
+        assert "Could not read the skill registry" in caplog.text
+        assert "no enabled skill" not in caplog.text
 
     @pytest.mark.asyncio
-    async def test_fetch_active_skills_error(self, ranker):
-        """Test skill fetch with error."""
-        client = _fake_http_client(side_effect=Exception("Connection error"))
-        with patch("services.skill_management.skill_ranker.get_http_client", return_value=client):
-            skills = await ranker._fetch_active_skills()
-            assert skills == []
+    async def test_skills_are_embedded_in_one_batch_and_reused_until_text_or_model_changes(self, ranker, monkeypatch):
+        module = "services.skill_management.skill_ranker"
+        batch = AsyncMock(side_effect=lambda texts, model_name: [[1.0, 0.0] for _ in texts])
+        cache = EmbeddingCache(maxsize=50)
+        monkeypatch.setattr(f"{module}.generate_embeddings_batch_with_fallback", batch)
+        monkeypatch.setattr(f"{module}.get_embedding_cache", lambda: cache)
+        monkeypatch.setattr(f"{module}.active_embedding_model", lambda: "model-a")
+
+        await ranker._embed(["ctx", "one", "two"])
+        await ranker._embed(["other ctx", "one", "two changed"])
+        monkeypatch.setattr(f"{module}.active_embedding_model", lambda: "model-b")
+        await ranker._embed(["one"])
+
+        assert [c.args[0] for c in batch.await_args_list] == [
+            ["ctx", "one", "two"],
+            ["other ctx", "two changed"],
+            ["one"],
+        ]
 
     @pytest.mark.asyncio
-    async def test_get_embedding_success(self, ranker):
-        """Test successful embedding fetch."""
-        expected_embedding = [0.1, 0.2, 0.3]
-        mock_resp = AsyncMock()
-        mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={"data": [{"embedding": expected_embedding}]})
-        mock_resp.__aenter__.return_value = mock_resp
-        client = _fake_http_client(response=mock_resp)
-        with patch("services.skill_management.skill_ranker.get_http_client", return_value=client):
-            embedding = await ranker._get_embedding("test query")
-            assert embedding == expected_embedding
+    async def test_a_failing_embedding_call_gives_no_vectors(self, ranker, monkeypatch):
+        module = "services.skill_management.skill_ranker"
+        monkeypatch.setattr(
+            f"{module}.generate_embeddings_batch_with_fallback", AsyncMock(side_effect=ConnectionError("down"))
+        )
+        monkeypatch.setattr(f"{module}.get_embedding_cache", lambda: EmbeddingCache(maxsize=5))
+        monkeypatch.setattr(f"{module}.active_embedding_model", lambda: "model-a")
 
-    @pytest.mark.asyncio
-    async def test_get_embedding_empty_text(self, ranker):
-        """Test embedding fetch with empty text."""
-        embedding = await ranker._get_embedding("")
-        assert embedding is None
-
-    @pytest.mark.asyncio
-    async def test_get_embedding_timeout(self, ranker):
-        """Test embedding fetch timeout."""
-        client = _fake_http_client(side_effect=asyncio.TimeoutError())
-        with patch("services.skill_management.skill_ranker.get_http_client", return_value=client):
-            embedding = await ranker._get_embedding("test query")
-            assert embedding is None
+        assert await ranker._embed(["a", "b"]) == [None, None]
 
     @pytest.mark.asyncio
     async def test_rank_skills_empty_context(self, ranker):
@@ -212,7 +172,7 @@ class TestSkillRanker:
 
     @pytest.mark.asyncio
     async def test_rank_skills_no_skills(self, ranker):
-        """Test rank_skills when SLM returns no skills."""
+        """Test rank_skills when there are no skills."""
         with patch.object(ranker, "_fetch_active_skills", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = []
 
@@ -220,29 +180,13 @@ class TestSkillRanker:
             assert result == []
 
     @pytest.mark.asyncio
-    async def test_rank_skills_with_cache(self, ranker, sample_skills):
-        """Test rank_skills uses cache when valid."""
-        # Pre-populate cache
-        ranker.skill_cache["skill-1"] = sample_skills[0]
-        ranker.cache_timestamp = time.time()
-
-        with patch.object(ranker, "_fetch_active_skills", new_callable=AsyncMock) as mock_fetch:
-            with patch.object(ranker, "_get_embedding") as mock_embed:
-                mock_embed.return_value = [0.1, 0.2, 0.3]
-
-                await ranker.rank_skills("search query")
-
-                # Should not call fetch because cache is valid
-                mock_fetch.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_rank_skills_performance(self, ranker, sample_skills):
         """Test rank_skills completes within performance target."""
         with patch.object(ranker, "_fetch_active_skills", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = sample_skills
 
-            with patch.object(ranker, "_get_embedding") as mock_embed:
-                mock_embed.return_value = [0.1, 0.2, 0.3]
+            with patch.object(ranker, "_embed") as mock_embed:
+                mock_embed.side_effect = lambda texts: [[0.1, 0.2, 0.3] for _ in texts]
 
                 result = await ranker.rank_skills("web search query")
 
@@ -255,8 +199,8 @@ class TestSkillRanker:
         with patch.object(ranker, "_fetch_active_skills", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = sample_skills
 
-            with patch.object(ranker, "_get_embedding") as mock_embed:
-                mock_embed.return_value = [0.1, 0.2, 0.3]
+            with patch.object(ranker, "_embed") as mock_embed:
+                mock_embed.side_effect = lambda texts: [[0.1, 0.2, 0.3] for _ in texts]
 
                 result = await ranker.rank_skills("send notification", platform="telegram")
 
@@ -270,13 +214,12 @@ class TestSkillRanker:
         with patch.object(ranker, "_fetch_active_skills", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = sample_skills
 
-            with patch.object(ranker, "_get_embedding") as mock_embed:
-                # First call (context embedding) returns None, subsequent calls also None
-                mock_embed.return_value = None
+            with patch.object(ranker, "_embed") as mock_embed:
+                mock_embed.side_effect = lambda texts: [None for _ in texts]
 
                 result = await ranker.rank_skills("search query")
 
-                # Should fallback and return unranked skills from cache
+                # Should fallback and return unranked skills
                 assert len(result) > 0
 
     @pytest.mark.asyncio
@@ -285,8 +228,8 @@ class TestSkillRanker:
         with patch.object(ranker, "_fetch_active_skills", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = sample_skills
 
-            with patch.object(ranker, "_get_embedding") as mock_embed:
-                mock_embed.return_value = [0.1, 0.2, 0.3]
+            with patch.object(ranker, "_embed") as mock_embed:
+                mock_embed.side_effect = lambda texts: [[0.1, 0.2, 0.3] for _ in texts]
 
                 result = await ranker.rank_skills("query", top_k=2)
 
@@ -351,6 +294,40 @@ class TestSkillContextBuilding:
 
         assert "WebSearch" in context
         assert "1." in context
+
+
+class TestRegistrySkillsReachThePrompt:
+    """#24214: the prompt's skill block is built from the backend's own registry."""
+
+    @pytest.mark.asyncio
+    async def test_an_enabled_skill_is_named_and_a_disabled_one_is_not(self, monkeypatch):
+        from prompt_manager import build_skill_clause
+        from skills.registry import SkillRegistry
+
+        def _skill(name):
+            class _Skill(BaseSkill):
+                @staticmethod
+                def get_manifest() -> SkillManifest:
+                    return SkillManifest(name=name, description=f"{name} description")
+
+                async def execute(self, action, params):
+                    return {}
+
+            return _Skill
+
+        registry = SkillRegistry()
+        registry.register(_skill("switched-on"))
+        registry.register(_skill("switched-off"))
+        registry.enable_skill("switched-on")
+        module = "services.skill_management.skill_ranker"
+        monkeypatch.setattr(f"{module}.get_skill_registry", lambda: registry)
+        monkeypatch.setattr(f"{module}._skill_ranker", None)
+        monkeypatch.setattr(f"{module}.SkillRanker._embed", AsyncMock(side_effect=lambda texts: [None] * len(texts)))
+
+        clause = await build_skill_clause("switch it on")
+
+        assert "switched-on description" in clause
+        assert "switched-off" not in clause
 
 
 class TestSkillClauseWiring:

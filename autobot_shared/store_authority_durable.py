@@ -61,9 +61,11 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
             "autobot-backend/llc/services/goal.py",
             "autobot-backend/llc/scheduler/heartbeat_scheduler.py",
             "autobot-backend/llc/scheduler/session_checkpointer.py",
+            "autobot-backend/llc/scheduler/run_resume.py",
         ),
         rebuilt_by="SessionCheckpointer re-adds due agents to the heartbeat sorted set from the "
         "run rows; the checkout keys are NX locks with a TTL and the H2A brief is a TTL cache. "
+        "A provider's wait is the run's retry_after, read again before a resume; its score only says when to look. "
         "GoalService.upsert re-embeds a goal row, so the collection is rebuildable from Postgres.",
     ),
     "company_os_model": Concept(
@@ -174,6 +176,23 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
         note="The repository source files are the record; the code-graph collection is derived from them "
         "(owner decision 2026-12-23, #23514). Pruning records a re-index no longer produces is projection "
         "maintenance and needs no #17038 approval.",
+    ),
+    "code_search_index": Concept(
+        name="code_search_index",
+        system_of_record=Store.DISK,
+        projections=(Store.REDIS,),
+        write_sites=(
+            "autobot-backend/agents/npu_code_search_agent.py",
+            "autobot-backend/agents/npu_code_search_store.py",
+            "autobot-backend/agents/npu_code_search_reader.py",
+        ),
+        rebuilt_by="NPUCodeSearchAgent.index_codebase(root, force_reindex=True, source_id=...) reads the files "
+        "again (POST /api/code-search/index); a cached search is made again by the next search.",
+        note="The files of the indexed folder are the record. One source's index record, file entries, "
+        "language and element sets are derived from them, and cached searches from those (a semantic one may "
+        "instead hold knowledge base results); each has a TTL (#24409). "
+        "The agent also keeps, in process memory, whether a source's last search used the NPU: a restart "
+        "forgets it until that source is searched again.",
     ),
     "codebase_analytics": Concept(
         name="codebase_analytics",

@@ -42,10 +42,10 @@ class LLCWebSocketPublisher:
     Uses the LiveEventManager channel ``company:{company_id}`` so only clients
     subscribed to that company receive the event (multi-tenant isolation).
 
-    Deliberately NOT published to ``EventManager``: its broadcast callbacks reach
-    every connected client regardless of company, and nothing consumes the
-    ``llc:*`` copy (no listener, and the chat-history persistence hook has no
-    formatter for these types) (#22564).
+    Deliberately NOT published to ``EventManager``: it only persists an event and
+    notifies in-process listeners, and nothing consumes the ``llc:*`` copy (no
+    listener, and the chat-history persistence hook has no formatter for these
+    types) (#22564).
     Never raises — failures are logged but must not break the caller.
     """
 

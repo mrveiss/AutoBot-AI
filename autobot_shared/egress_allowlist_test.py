@@ -102,7 +102,7 @@ def test_cdp_and_websocket_origins_are_dropped_with_distinct_ports(monkeypatch):
         chrome_cdp_url="http://10.0.0.1:9222",
         vnc_url="http://10.0.0.1:6080/vnc.html",
         frontend_url="http://10.0.0.1:5173",
-        websocket_url="ws://10.0.0.1:8001/api/ws",
+        websocket_url="ws://10.0.0.1:8001/api/ws/live",
         vm=SimpleNamespace(chromadb="10.0.0.1", main="10.0.0.1", browser="10.0.0.2"),
         port=SimpleNamespace(chromadb=8100, vnc=6080),
         llm=SimpleNamespace(lmstudio_host="http://10.0.0.9:1234", ollama_gpu_endpoint=""),
@@ -165,7 +165,7 @@ async def test_server_called_origin_is_internal_exactly(server_called, origin):
 @pytest.mark.asyncio
 async def test_chrome_cdp_and_vnc_link_stay_out(server_called):
     assert not await al.is_internal_origin("http://10.0.0.1:9222/json")
-    assert not await al.is_internal_origin("ws://10.0.0.1:8001/api/ws")
+    assert not await al.is_internal_origin("ws://10.0.0.1:8001/api/ws/live")
 
 
 def test_redis_url_is_not_an_http_origin():

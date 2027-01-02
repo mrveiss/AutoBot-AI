@@ -1366,6 +1366,12 @@
         "maintainability": "Łatwość utrzymania",
         "documentation": "Dokumentacja"
       }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła.",
+        "saveFailed": "Zapisywanie nie powiodło się: {error}"
+      }
     }
   },
   "knowledge": {
@@ -4479,6 +4485,9 @@
       "severity": "Powaga",
       "unavailable": "Zasady ustaleń niedostępne — skanowanie nie może zostać udostępnione.",
       "forbidden": "Nie masz uprawnień do skanowania tego projektu."
+    },
+    "repo": {
+      "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
     }
   },
   "admin": {
@@ -5107,6 +5116,15 @@
       "empty": "Nie ma jeszcze nagrań.",
       "emptyHint": "Prześlij plik audio lub wideo, aby rozpocząć transkrypcję.",
       "viewTranscript": "Zobacz transkrypcję",
+      "progress": {
+        "label": "Postęp przetwarzania",
+        "stage": {
+          "reading": "Odczytywanie dźwięku",
+          "separating": "Rozdzielanie mówców",
+          "transcribing": "Transkrybowanie",
+          "saving": "Zapisywanie"
+        }
+      },
       "status": {
         "pending": "Oczekuje",
         "processing": "W toku",

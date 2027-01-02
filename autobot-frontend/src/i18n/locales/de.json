@@ -1536,7 +1536,9 @@
         "cancel": "Abbrechen",
         "saving": "Speichere...",
         "namePlaceholder": "Quellname eingeben",
-        "branchPlaceholder": "Branch eingeben"
+        "branchPlaceholder": "Branch eingeben",
+        "credentialRefused": "Die ausgewählten Zugangsdaten können für diese Quelle nicht verwendet werden.",
+        "saveFailed": "Speichern fehlgeschlagen: {error}"
       }
     },
     "codeGeneration": {
@@ -5625,7 +5627,8 @@
       "detachError": "Repository konnte nicht getrennt werden.",
       "syncError": "Synchronisierung konnte nicht ausgelöst werden.",
       "syncSuccess": "Synchronisierung gestartet.",
-      "copyClonePath": "Arbeitsbereich-Pfad kopieren"
+      "copyClonePath": "Arbeitsbereich-Pfad kopieren",
+      "credentialRefused": "Die ausgewählten Zugangsdaten können für diese Quelle nicht verwendet werden."
     },
     "lifecycle": {
       "active": "Aktiv",
@@ -6263,6 +6266,16 @@
       "empty": "Noch keine Aufnahmen.",
       "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
       "viewTranscript": "Transkript ansehen",
+      "progress": {
+        "label": "Verarbeitungsfortschritt",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Audio wird gelesen",
+          "separating": "Sprecher werden getrennt",
+          "transcribing": "Wird transkribiert",
+          "saving": "Wird gespeichert"
+        }
+      },
       "status": {
         "pending": "Wartend",
         "processing": "In Bearbeitung",

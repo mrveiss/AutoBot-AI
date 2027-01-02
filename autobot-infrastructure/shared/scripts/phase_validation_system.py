@@ -31,8 +31,6 @@ from autobot_shared.network_constants import NetworkConfig, ServiceURLs
 from autobot_shared.ollama_urls import ollama_tags_url
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client  # noqa: F401
 
-# Setup logging
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -1040,6 +1038,7 @@ def _output_summary_results(results: Dict[str, Any]):
 
 def main() -> None:
     """Main entry point for CLI phase validation system."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")  # CLI only (#17629)
     parser = argparse.ArgumentParser(description="AutoBot Phase Validation System")
     parser.add_argument(
         "--output-format",

@@ -40,3 +40,15 @@ silero-vad[onnx-cpu]  # version from constraints/shared.txt
 # Offline speech synthesis: services/offline_speech.py (#24150). MPL-2.0, pure Python; on Linux it brings no other
 # package and loads the espeak-ng system library, listed in media/audio/system-packages.txt.
 pyttsx3>=2.99
+
+# The Generic and Sphinx speech providers (voice_processing/) and microphone phrase capture (media/audio/
+# microphone.py), each of which imports it only when used (#24379). BSD-3-Clause. No extra is asked for, so no
+# outside service's client comes with it; audio leaves the host only for a provider an administrator chose. The
+# wheel also carries an English CMU Sphinx model (BSD) and FLAC encoder binaries (GPL-2.0, run as separate
+# programs, and only when no `flac` is installed: media/audio/system-packages.txt installs one).
+SpeechRecognition  # version from constraints/shared.txt
+
+# pocketsphinx, which local Sphinx recognition needs, is left out on purpose (#24379): its latest release,
+# 5.1.1, has no wheel for Python 3.14, which this product runs, so pip would compile it from source inside the
+# one step that installs this file. Without it the Sphinx provider answers "not available". It is BSD-licensed,
+# and so is the English model inside it. Declare it here once a release has cp314 wheels.
