@@ -37,11 +37,6 @@ autobot-backend/chat_workflow/manager.py: f"\n**[SYSTEM] TOOL NAME CORRECTION RE
 autobot-backend/cli/doctor.py: with urllib.request.urlopen(url, timeout=2) as resp:  # nosec B310
 autobot-backend/code_analysis/src/env_analyzer.py: if value in ["localhost", "127.0.0.1", "0.0.0.0"]:  # nosec B104
 autobot-backend/code_analysis/src/env_analyzer.py: value in ["localhost", "127.0.0.1", "0.0.0.0"],  # nosec B104
-autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/")  # nosec B113
-autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/streaming/capabilities")  # nosec B113
-autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/system/health")  # nosec B113
-autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/system/status")  # nosec B113
-autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/takeover/status")  # nosec B113
 autobot-backend/conversation_file_quota.py: "INSERT INTO conversation_files (file_id, session_id, original_filename, stored_filename, "  # nosec B608
 autobot-backend/conversation_file_quota.py: "SELECT COALESCE(SUM(CASE WHEN is_deleted = 0 THEN file_size END), 0), "  # nosec B608
 autobot-backend/conversation_file_quota.py: "UPDATE conversation_files SET file_size = ?, file_hash = ? WHERE file_id = ? AND "  # nosec B608
