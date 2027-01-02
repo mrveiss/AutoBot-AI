@@ -13,6 +13,7 @@ import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { useApprovalGatesStore } from '@/stores/useApprovalGatesStore'
 import { createLogger } from '@/utils/debugUtils'
+import { formatDateTime } from '@/utils/formatHelpers'
 
 interface FailedOutcome {
   approval_id: string
@@ -22,7 +23,7 @@ interface FailedOutcome {
 }
 
 const logger = createLogger('ApprovalFailedOutcomes')
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const store = useApprovalGatesStore()
 const outcomes = ref<FailedOutcome[]>([])
 const open = ref(new Set<string>())
@@ -40,8 +41,6 @@ async function load(): Promise<void> {
   }
 }
 
-const decidedAt = (value: string | null): string => (value ? new Date(value).toLocaleString(locale.value) : '')
-
 onMounted(load)
 watch(() => store.pending, load)
 </script>
@@ -55,7 +54,7 @@ watch(() => store.pending, load)
         <BaseButton variant="secondary" size="sm" :aria-expanded="open.has(row.approval_id)" @click="toggle(row.approval_id)">
           {{ row.title }}
         </BaseButton>
-        <span class="text-sm text-autobot-text-secondary">{{ decidedAt(row.decided_at) }}</span>
+        <span class="text-sm text-autobot-text-secondary">{{ formatDateTime(row.decided_at) }}</span>
         <p v-if="open.has(row.approval_id)" class="w-full text-sm text-autobot-text-primary" data-testid="outcome-reason">
           {{ t(`approvals.outcomes.reasons.${row.outcome}`) }}
         </p>
