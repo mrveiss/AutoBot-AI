@@ -45,11 +45,30 @@ def _run(fake: _Gh, **kwargs):  # type: ignore[no-untyped-def]
 
 def test_the_pattern_is_read_from_retry_sh_and_matches_what_the_shell_matches() -> None:
     assert gh_retry.RETRY_LIB.name == "retry.sh"
-    transient = (_TRANSIENT, "HTTP 429", "rate limit exceeded", "dial tcp: no such host", "connection reset by peer")
+    transient = (
+        _TRANSIENT,
+        "HTTP 429",
+        "You have exceeded a secondary rate limit",
+        "dial tcp: no such host",
+        "connection reset by peer",
+    )
     for text in transient:
         assert is_transient_gh_failure(text), text
     for text in (_PERMANENT, "HTTP 403: Forbidden", "could not find issue"):
         assert not is_transient_gh_failure(text), text
+
+
+def test_issue_22968_a_spent_primary_quota_is_not_transient_and_is_not_retried(capsys) -> None:  # type: ignore[no-untyped-def]
+    quota = "gh: API rate limit exceeded for installation"
+    assert not is_transient_gh_failure(quota)
+    assert gh_retry.is_rate_limited_gh_failure(quota)
+    assert gh_retry.is_rate_limited_gh_failure("GraphQL: API rate limit already exceeded for user ID 1.")
+    assert not gh_retry.is_rate_limited_gh_failure(_TRANSIENT)
+    fake = _Gh(quota, None)
+    with pytest.raises(subprocess.CalledProcessError):
+        _run(fake)
+    assert len(fake.calls) == 1
+    assert "::error title=rate limited::" in capsys.readouterr().err
 
 
 def test_a_transient_failure_is_retried_until_it_succeeds() -> None:
@@ -151,6 +170,7 @@ def test_a_failed_existence_check_stops_the_create(monkeypatch: pytest.MonkeyPat
 def test_a_missing_pattern_file_surfaces_the_original_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(gh_retry, "RETRY_LIB", tmp_path / "absent.sh")
     gh_retry.transient_pattern.cache_clear()
+    gh_retry.rate_limited_pattern.cache_clear()
     try:
         fake = _Gh(_TRANSIENT, None)
         with pytest.raises(subprocess.CalledProcessError) as raised:
@@ -159,6 +179,7 @@ def test_a_missing_pattern_file_surfaces_the_original_failure(monkeypatch: pytes
         assert _TRANSIENT in raised.value.stderr
     finally:
         gh_retry.transient_pattern.cache_clear()
+        gh_retry.rate_limited_pattern.cache_clear()
 
 
 def test_the_retry_variables_are_read_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
