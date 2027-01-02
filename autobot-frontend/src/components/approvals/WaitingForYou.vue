@@ -69,6 +69,7 @@ function command(row: (typeof rows.value)[number]): string | null {
         class="mt-2"
         :open="details.isOpen(row)"
         :content="{ approval_type: row.approval_type, risk_tier: row.risk_tier, context: row.context }"
+        :comments="row.comments"
         @toggle="details.toggle(row.id)"
       />
       <p v-if="approveBlocked(row)" :id="`waiting-reason-${row.id}`" class="mt-1 text-sm text-autobot-text-secondary">{{ t('approvals.details.openToApprove') }}</p>

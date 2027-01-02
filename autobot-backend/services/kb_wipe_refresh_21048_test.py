@@ -69,6 +69,19 @@ async def test_a_refresh_is_recorded_in_a_comment_and_a_durable_audit_entry_nami
 
 
 @pytest.mark.asyncio
+async def test_a_refresh_says_in_its_comment_what_the_plan_deletes_and_leaves_the_text_of_the_request(monkeypatch):
+    monkeypatch.setattr(action, "audit_log", AsyncMock(return_value=True))
+    pending = _pending(str(uuid.uuid4()), action.CHANNEL_API)
+    pending.description = "the text it was raised with"
+    session = _session(pending)
+
+    await action.propose_kb_wipe(session, str(uuid.uuid4()), {"total_keys": 9})
+
+    assert pending.description == "the text it was raised with"
+    assert action.PROPOSAL_DESCRIPTION in session.add.call_args.args[0].body
+
+
+@pytest.mark.asyncio
 async def test_a_refresh_keeps_the_original_requester_and_channel(monkeypatch):
     monkeypatch.setattr(action, "audit_log", AsyncMock(return_value=True))
     pending = _pending("operator", action.CHANNEL_OPERATOR)

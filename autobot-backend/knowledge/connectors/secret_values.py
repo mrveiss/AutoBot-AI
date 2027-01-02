@@ -28,10 +28,8 @@ from autobot_shared.secret_redaction_vocabulary import name_tokens
 
 _NAMED_LENGTH = 4
 _OTHER_LENGTH = 8
-#: Last words that name a credential beside those of the PRECISE policy.
-_MORE_SECRET_WORDS = frozenset(
-    ("pwd", "jwt", "cookie", "cookies", "auth", "authorization", "bearer", "apikey", "apikeys", "privatekey")
-)
+#: The shared vocabulary read twice: by the last word of a name (``pwd``, ``x-auth``), and with ``cookies`` in it.
+_NAME_POLICIES = (MatchPolicy.SOURCE_LITERAL, MatchPolicy.AUDIT_DETAIL)
 #: ``<word>_key`` names an identifier here, not a secret.
 _PLAIN_KEY_WORDS = frozenset(
     ("project", "primary", "sort", "partition", "issue", "space", "state", "cursor", "foreign", "object", "order")
@@ -66,7 +64,7 @@ def _names_a_secret(key: str, value: Any) -> bool:
         return False
     if is_quantity_field(name) and type(value) in (int, float):
         return False
-    return words[-1] in _MORE_SECRET_WORDS or is_credential_entry(name, value, MatchPolicy.PRECISE)
+    return any(is_credential_entry(name, value, policy) for policy in _NAME_POLICIES)
 
 
 def _leaves(node: Any, named: bool, field: str = "") -> Iterator[Tuple[str, bool, str]]:

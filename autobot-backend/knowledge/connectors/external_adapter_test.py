@@ -513,7 +513,11 @@ def test_settings_that_name_no_secret_stay_readable() -> None:
     assert known_value_mask({"source_config": plain})(text) == text
 
 
-@pytest.mark.parametrize("name", ["apiKey", "x-api-key", "client_secret", "access_tokens", "Authorization", "pwd"])
+@pytest.mark.parametrize(
+    "name",
+    ["apiKey", "apikeys", "x-api-key", "client_secret", "access_tokens", "Authorization", "x-auth", "bearer", "pwd"]
+    + ["jwt", "cookie", "session_cookies", "privatekey"],
+)
 def test_a_short_value_under_a_secret_name_is_masked(name) -> None:
     assert _PIN[:5] not in known_value_mask({"source_config": {name: _PIN[:5]}})("was %s" % _PIN[:5])
 
