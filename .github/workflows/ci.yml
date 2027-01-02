@@ -564,9 +564,15 @@ jobs:
         id: sat
         env:
           MATCHED: ${{ steps.sat_paths.outputs.changes || '[]' }}
+          # #19353: the built-glob guards cover what does not start the python suite; when the suite runs, it runs
+          # them. The same expression as this job's `run_python_suite` output, so python-paths.yml stays the source.
+          SUITE_RUNS: ${{ inputs.nightly == true || steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
         run: |
           set -euo pipefail
-          echo "satellites=$(jq -cn --argjson a "${MATCHED}" '$a | unique')" >> "$GITHUB_OUTPUT"
+          # $a and $suite are jq's variables, not the shell's.
+          # shellcheck disable=SC2016
+          keys='$a | unique | if $suite then . - ["built-glob-guards"] else . end'
+          echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson suite "${SUITE_RUNS}" "${keys}")" >> "$GITHUB_OUTPUT"
 
       # #22586/#22584: the guard subjects of this pull request's changed paths. Its one gating output is
       # `frontend_only`; a failure of either step is advisory and leaves it false (the full suite runs).

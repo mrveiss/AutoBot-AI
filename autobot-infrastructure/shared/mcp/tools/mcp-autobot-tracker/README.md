@@ -38,7 +38,7 @@ An advanced MCP (Model Context Protocol) server that tracks Claude chat conversa
 
 ### Prerequisites
 - Node.js 18+ with npm
-- Redis server (AutoBot's Redis instance at 172.16.168.23:6379)
+- Redis server (AutoBot's Redis instance, named by `AUTOBOT_REDIS_HOST` and `AUTOBOT_REDIS_PORT`)
 - Claude Desktop application
 - AutoBot system running
 
@@ -220,8 +220,8 @@ System Logs → Background Monitor → Redis Storage → MCP Resources
 
 ### Manual Testing
 ```bash
-# Test Redis connection
-redis-cli -h 172.16.168.23 -p 6379 ping
+# Test Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 
 # Test service
 systemctl status autobot-mcp-tracker.service
@@ -239,8 +239,8 @@ systemctl status autobot-mcp-tracker.service
 # Check logs
 journalctl -u autobot-mcp-tracker.service -f
 
-# Check Redis connection
-redis-cli -h 172.16.168.23 -p 6379 ping
+# Check Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 ```
 
 **Claude Desktop not seeing MCP server**
