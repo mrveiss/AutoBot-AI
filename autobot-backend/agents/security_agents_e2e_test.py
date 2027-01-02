@@ -61,15 +61,30 @@ async def test_security_scanner_refuses_external_targets():
     scan.assert_not_awaited()
 
 
+_SWEEP_OUTPUT = """Starting Nmap
+Nmap scan report for localhost (127.0.0.1)
+Host is up.
+Nmap scan report for 127.0.0.2
+Host is up.
+Nmap done: 256 IP addresses (2 hosts up)
+"""
+
+
 async def test_network_discovery_host_discovery():
-    """Host discovery on the loopback range returns its hosts on success."""
-    result = await network_discovery_agent.execute(
-        "Discover hosts on local network",
-        {"task_type": "host_discovery", "network": "127.0.0.0/24", "methods": ["ping"]},
-    )
-    _assert_outcome(result, ("hosts", "hosts_found"))
-    if result["status"] == "success":
-        assert result["hosts_found"] == len(result["hosts"])
+    """Host discovery returns exactly the hosts the ping sweep printed."""
+    sweep = AsyncMock(return_value={"status": "success", "output": _SWEEP_OUTPUT})
+    with patch("agents.network_discovery_agent.run_agent_command", sweep):
+        result = await network_discovery_agent.execute(
+            "Discover hosts on local network",
+            {"task_type": "host_discovery", "network": "127.0.0.0/24", "methods": ["ping"]},
+        )
+
+    sweep.assert_awaited_once_with(["nmap", "-sn", "-PE", "127.0.0.0/24"])
+    assert (result["status"], result["hosts_found"]) == ("success", 2)
+    assert result["hosts"] == [
+        {"ip": "127.0.0.1", "hostname": "localhost", "status": "up"},
+        {"ip": "127.0.0.2", "hostname": None, "status": "up"},
+    ]
 
 
 async def test_network_discovery_network_map():

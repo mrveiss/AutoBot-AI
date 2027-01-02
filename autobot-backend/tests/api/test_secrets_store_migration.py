@@ -167,11 +167,11 @@ class TestMigrationRunsAtStartupNotImport:
 
         ``reload`` re-runs every module-level statement, exactly reproducing
         what a fresh process import does, without needing to stub
-        ``ssot_config``.
+        ``ssot_config``. ``reloaded`` puts the module's own objects back, so a
+        later test patches the manager the code asks.
         """
-        import importlib
-
         import api.secrets as secrets_api
+        from testkit.module_snapshot import reloaded
 
         legacy_root = tmp_path / "legacy_cwd"
         legacy_root.mkdir()
@@ -183,12 +183,12 @@ class TestMigrationRunsAtStartupNotImport:
         canonical_dir = _real_ssot_config.path.data_path
         pre_existing_canonical = {p.name for p in canonical_dir.iterdir()} if canonical_dir.exists() else set()
 
-        importlib.reload(secrets_api)
+        with reloaded(secrets_api):
+            assert secrets_api.get_secrets_manager.peek() is None, "importing api.secrets built the manager"
 
         new_canonical_files = (
             {p.name for p in canonical_dir.iterdir()} - pre_existing_canonical if canonical_dir.exists() else set()
         )
-        assert secrets_api.get_secrets_manager.peek() is None, "importing api.secrets built the manager"
         assert new_canonical_files == set(), "importing api.secrets wrote to the canonical data dir"
         assert (legacy_data_dir / "secrets.key").exists(), "importing api.secrets moved the legacy store"
 
