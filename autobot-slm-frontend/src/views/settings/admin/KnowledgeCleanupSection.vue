@@ -24,7 +24,7 @@ import {
   type EmptyCollectionsReport,
   type UnscopedCodeGraphReport,
 } from '@/composables/useKnowledgeCleanupApi'
-import { BaseAlert, BaseButton, BaseTable, type BaseTableColumn, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseTable, type BaseTableColumn, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('KnowledgeCleanupSection')
 const api = useKnowledgeCleanupApi()
@@ -233,14 +233,14 @@ onMounted(refresh)
           <BaseButton
             v-if="row.has_secrets_store_copy"
             size="sm"
-            :loading="credentialProposing[String(row.connector_id)]"
+            :loading="ownValue(credentialProposing, String(row.connector_id), false)"
             @click="proposeStrip(String(row.connector_id))"
           >
             {{ $t('dataHygiene.knowledge.propose') }}
           </BaseButton>
           <span v-else class="text-xs text-autobot-warning">{{ $t('dataHygiene.knowledge.credentials.noStoreCopy') }}</span>
           <p
-            v-if="credentialResults[String(row.connector_id)]"
+            v-if="ownValue(credentialResults, String(row.connector_id), null)"
             class="text-xs mt-1"
             :class="credentialResults[String(row.connector_id)].ok ? 'text-autobot-success' : 'text-autobot-error'"
           >
@@ -289,11 +289,11 @@ onMounted(refresh)
         :actions-label="$t('dataHygiene.knowledge.collections.action')"
       >
         <template #actions="{ row }">
-          <BaseButton size="sm" :loading="collectionProposing[String(row.name)]" @click="proposeDelete(String(row.name))">
+          <BaseButton size="sm" :loading="ownValue(collectionProposing, String(row.name), false)" @click="proposeDelete(String(row.name))">
             {{ $t('dataHygiene.knowledge.propose') }}
           </BaseButton>
           <p
-            v-if="collectionResults[String(row.name)]"
+            v-if="ownValue(collectionResults, String(row.name), null)"
             class="text-xs mt-1"
             :class="collectionResults[String(row.name)].ok ? 'text-autobot-success' : 'text-autobot-error'"
           >

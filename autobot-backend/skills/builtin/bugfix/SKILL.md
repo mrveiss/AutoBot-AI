@@ -269,16 +269,23 @@ Suggested Next Steps:
 After tests pass locally, verify the fix works on remote server:
 
 ```bash
-# Deploy the fix from main through your normal deployment process
+# Deploy the fix from main through your normal deployment process.
+# AUTOBOT_BACKEND_HOST comes from the installation's configuration; if it is unset, ask the user for the host.
+
+# ssh takes an IPv6 address without brackets, so strip any
+host="${AUTOBOT_BACKEND_HOST:?not set}"
+host="${host#\[}"; host="${host%\]}"
 
 # Verify the original error is gone
-ssh autobot@172.16.168.20 "journalctl -u autobot-backend --since '1 hour ago' | grep 'ConnectionRefusedError' || echo 'Error is gone'"
+ssh "autobot@${host}" "journalctl -u autobot-backend --since '1 hour ago' | grep 'ConnectionRefusedError' || echo 'Error is gone'"
 
-# Hit the affected endpoint
-curl -s http://172.16.168.20:8001/api/health | jq
+# Hit the affected endpoint (an IPv6 address needs brackets in a URL)
+url_host="$host"
+case "$host" in *:*) url_host="[$host]" ;; esac
+curl -s "http://${url_host}:8001/api/health" | jq
 
 # Check for new errors
-ssh autobot@172.16.168.20 "journalctl -u autobot-backend --since '1 minute ago' | grep -i error || echo 'No new errors'"
+ssh "autobot@${host}" "journalctl -u autobot-backend --since '1 minute ago' | grep -i error || echo 'No new errors'"
 ```
 
 ## Guardrails

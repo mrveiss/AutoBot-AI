@@ -1,5 +1,5 @@
 # AutoBot NPU Worker - Systemd Service Unit
-# Deploys to: 172.16.168.22 (NPU VM)
+# Deploys to: the NPU worker node
 # Runs Intel NPU acceleration service natively
 #
 # Installation:

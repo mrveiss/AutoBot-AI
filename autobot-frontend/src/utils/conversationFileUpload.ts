@@ -13,6 +13,7 @@
  * progress (for ETA), the response's `file_info`/`upload_id`, and an exact `200` success check,
  * none of which the kit method exposes.
  */
+import { ownValue } from '@autobot/ui'
 import { getApiBase } from '@/config/ssot-config'
 import type { components } from '@/types/generated/api'
 import { readStoredAuthToken } from '@/utils/authToken'
@@ -100,7 +101,7 @@ export function describeUploadError(error: unknown, t: Translate): string {
 /** The typed rejection for a recognised server reason (`detail.code` on a 413); undefined for anything else. */
 function refusalFor(status: number | undefined, detail: unknown): ConversationUploadError | undefined {
   if (status !== 413 || !detail || typeof detail !== 'object') return undefined
-  const code = SERVER_REFUSALS[(detail as { code?: string }).code ?? '']
+  const code = ownValue(SERVER_REFUSALS, (detail as { code?: string }).code, undefined)
   return code ? new ConversationUploadError(code, status, detail as UploadRefusal) : undefined
 }
 

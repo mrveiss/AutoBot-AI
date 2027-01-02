@@ -96,9 +96,9 @@ def test_documentation_is_silenced_and_real_calls_survive(rel: str, doc_lines: l
 def test_the_one_real_finding_is_named_and_kept() -> None:
     """The fourth finding, by path and line, not by proxy.
 
-    `POST /api/themes` at `ThemeManagerView.vue:35` is a theme upload with no
-    matching backend route — the only true positive of the four. Naming it here is
-    what makes "3 of 4 were false" checkable by hand rather than a claim.
+    `POST /api/themes` at `ThemeManagerView.vue:35` is a real call, so blanking
+    comments must keep it. Its route exists, declared with the empty path; the
+    missing-endpoint finding on it was false (`empty_route_path_12745_test.py`).
     """
     after = _scan_production("autobot-frontend/src/views/slm/ThemeManagerView.vue")
     assert after.get(35) == "/api/themes"
