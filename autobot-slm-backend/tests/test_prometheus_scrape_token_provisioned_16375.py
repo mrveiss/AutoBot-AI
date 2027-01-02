@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import logging
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -44,6 +45,7 @@ _TOKEN = "0123456789abcdef-scrape-token-under-test"  # nosec B105  # test fixtur
 def _env() -> "jinja2.Environment":
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, undefined=jinja2.ChainableUndefined)
     env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in {"true", "yes", "1"}
+    env.filters["to_json"] = json.dumps  # Ansible's filter (#24628)
     return env
 
 
