@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -96,13 +97,13 @@ def test_what_is_copied_uncompressed_and_does_not_fit_is_refused(
     assert "copied without compression" in capsys.readouterr().out
 
 
-def test_databases_of_one_name_or_another_steps_are_not_added_up(tmp_path: Path) -> None:
+def test_databases_of_one_name_are_each_counted_and_another_steps_are_not(tmp_path: Path) -> None:
     for name, size in [("one/app.db", 100), ("two/app.db", 70), ("one/other.db", 50), ("one/transcriber.db", 900)]:
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_bytes(b"x" * size)
     roots = [tmp_path / "one", tmp_path / "two"]
-    assert _retention()._flat_copy_bytes(roots, [], []) == 150
-    assert _retention()._flat_copy_bytes(roots, [], [str(tmp_path / "one" / "other.db")]) == 100
+    assert _retention()._flat_copy_bytes(roots, [], []) == 220
+    assert _retention()._flat_copy_bytes(roots, [], [str(tmp_path / "one" / "other.db")]) == 170
 
 
 def test_the_playbook_names_what_is_uncompressed_and_says_a_warning_as_one_message() -> None:
@@ -166,19 +167,21 @@ def test_verification_fails_on_a_suspect_or_silent_backup() -> None:
     assert suspect["when"] == "transcriber_part.results[3].stat.exists"
 
 
-def test_the_services_come_back_unless_the_store_is_half_swapped() -> None:
+def test_the_services_come_back_only_when_the_store_is_whole() -> None:
     playbook = tasks("restore-transcriber-store.yml")
     order = names("restore-transcriber-store.yml")
     checked = order.index("Check the backup and the destinations before anything is stopped")
     assert checked < order.index("Stop the services that use the store")
-    start = playbook["Start the services again, unless the store is half swapped"]
-    assert "'HALF-SWAPPED' not in transcriber_state.stdout" in start["when"]
+    start = playbook["Start the services again, only when the store is whole"]
+    assert start["when"][0] == "transcriber_state.stdout == 'WHOLE'"  # a state that cannot be read starts nothing
+    closed = playbook["Close the record when no staged copy is waiting"]
+    assert closed["when"] == "transcriber_state.stdout == 'WHOLE'"
     assert playbook["See whether the store is whole"]["failed_when"] is False
 
 
 def test_the_record_is_deleted_only_after_the_services_started() -> None:
     order = names("restore-transcriber-store.yml")
-    started = order.index("Start the services again, unless the store is half swapped")
+    started = order.index("Start the services again, only when the store is whole")
     assert order.index("See whether the store is whole") < started
     assert started < order.index("Close the record when no staged copy is waiting")
     playbook = tasks("restore-transcriber-store.yml")
@@ -314,3 +317,59 @@ def test_verification_says_when_the_completeness_mark_is_absent() -> None:
     playbook = tasks("verify-backup-restore.yml")
     assert playbook["Look for the completeness mark"]["ansible.builtin.stat"]["path"].endswith("/BACKUP.COMPLETE")
     assert "ABSENT" in playbook["Restore-verification summary"]["ansible.builtin.debug"]["msg"]
+
+
+def _listed(folder: Path, held: list[str], lacking: list[str]) -> None:
+    part = {"source": "/store", "files": {name: {} for name in held}}
+    (folder / "transcriber").mkdir()
+    listing = {"parts": [part], "missing_recordings": [f"/store/{name}" for name in lacking]}
+    (folder / "transcriber" / "store.json").write_text(json.dumps(listing), encoding="utf-8")
+    os.utime(folder, (_OLD, _OLD))
+
+
+def test_a_backup_that_holds_what_newer_ones_lack_is_kept_and_named(tmp_path: Path) -> None:
+    node_backups = _folders(tmp_path, *[(f"web-{number}", True) for number in range(1, 7)])
+    for number in (1, 2, 3):
+        _listed(node_backups / f"web-{number}", ["a.wav", "b.wav"], [])
+    for number in (4, 5, 6):
+        _listed(node_backups / f"web-{number}", ["b.wav"], ["a.wav"])
+    message = _retention().prune_node_backups(node_backups, "web", 30, 2)
+    # web-1 is covered by web-2 and web-3; web-4 by the two after it, which hold no less.
+    assert entries(node_backups) == ["web-2", "web-3", "web-5", "web-6"]
+    assert "WARNING: kept past retention: web-3, web-2" in message
+
+
+def test_the_last_backup_with_every_recording_is_never_pruned(tmp_path: Path) -> None:
+    node_backups = _folders(tmp_path, ("web-1", True), ("web-2", True), ("web-3", True))
+    _listed(node_backups / "web-1", ["a.wav"], [])
+    for number in (2, 3):
+        _listed(node_backups / f"web-{number}", ["a.wav"], ["new.wav"])
+    _retention().prune_node_backups(node_backups, "web", 30, 2)
+    assert entries(node_backups) == ["web-1", "web-2", "web-3"]
+
+
+def test_a_folder_with_both_marks_is_not_complete(tmp_path: Path) -> None:
+    node_backups = _folders(tmp_path, ("web-1", True), ("web-2", True), ("web-3", True))
+    (node_backups / "web-3" / "BACKUP.INCOMPLETE").write_text("redis save", encoding="utf-8")
+    os.utime(node_backups / "web-3", (_OLD, _OLD))
+    _retention().prune_node_backups(node_backups, "web", 30, 2)
+    assert entries(node_backups) == ["web-1", "web-2", "web-3"]
+
+
+def test_a_run_has_a_folder_of_its_own_and_a_database_keeps_its_place() -> None:
+    playbook = tasks("backup-node-data.yml")
+    made = playbook["Create backup directory"]["ansible.builtin.command"]["argv"]
+    assert made == ["mkdir", "-m", "0750", "{{ backup_path }}"]
+    dest = playbook["Backup SQLite databases"]["ansible.builtin.copy"]["dest"]
+    assert dest == "{{ backup_path }}/sqlite/{{ item.path | relpath(autobot.base_dir) }}"
+
+
+def test_a_backend_that_cannot_be_asked_is_not_a_host_without_one() -> None:
+    locate = tasks("_shared/tasks/transcriber_store_locate.yml")
+    looked = locate["Transcriber store | Look for a backend on a host without its code"]["loop"]
+    for trace in ("/.env", "/venv", "autobot-backend.service"):
+        assert any(path.endswith(trace) for path in looked)
+    assert (
+        "could not be located"
+        in locate["Transcriber store | Fail when the store cannot be located"]["ansible.builtin.fail"]["msg"]
+    )

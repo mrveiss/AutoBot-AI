@@ -26,4 +26,5 @@
     - transcriber_store_archive.py
     - transcriber_store_restore.py
     - transcriber_store_units.py
+    - transcriber_store_named.py
     - transcriber_store_snapshot.py

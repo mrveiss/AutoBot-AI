@@ -216,7 +216,7 @@
             msg: |
               ✅ Backup restore-verification PASSED — {{ backup_path }}
                 - checksums.sha256 ......... verified
-                - BACKUP.COMPLETE .......... {{ 'present' if completeness.stat.exists else 'ABSENT: a part of that run did not succeed, or it was made before the mark' }}
+                - BACKUP.COMPLETE .......... {{ 'present' if completeness.stat.exists and not incomplete_mark.stat.exists else 'ABSENT: a part of that run did not succeed, or it was made before the mark' }}
                 - postgres dump ............ {{ 'restored to scratch, role/database DDL present' if pg_dump.stat.exists else 'not present' }}
                 - redis rdb ................ {{ 'loadable (redis-check-rdb)' if redis_rdb.stat.exists else 'not present' }}
                 - tar artifacts restored ... {{ tar_artifacts.files | length }}

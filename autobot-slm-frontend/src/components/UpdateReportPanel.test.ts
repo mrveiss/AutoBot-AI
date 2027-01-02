@@ -95,6 +95,25 @@ describe('UpdateReportPanel', () => {
     expect(wrapper.text()).not.toContain(text.succeeded)
   })
 
+  it.each([
+    ['the job has no end', { completed_at: null }, {}],
+    ['the start does not read as a time', {}, { run_started_at: 'unknown' }],
+  ])('shows no report as this update\'s when %s', async (_why, jobOver, reportOver) => {
+    get.mockResolvedValue(report({ ...reportOver, warnings: [] }))
+    const wrapper = await shownFor({ ...job(), ...jobOver } as UpdateAllJob)
+
+    expect(wrapper.text()).toContain(text.unattributed)
+    expect(wrapper.text()).not.toContain(text.succeeded)
+  })
+
+  it('keeps a later run\'s warnings apart from those of this Update All', async () => {
+    get.mockResolvedValue(report({ run_started_at: '2026-01-01T00:20:00+00:00', warnings: ['WARNING: later'] }))
+    const wrapper = await shownFor(job('success', [WARNING]))
+
+    expect(wrapper.get('[data-testid="update-report-warnings"]').text()).toBe('WARNING: later')
+    expect(wrapper.get('[data-testid="update-report-jobWarnings"]').text()).toBe(WARNING)
+  })
+
   it('keeps the other nodes\' warnings when the SLM server was not updated', async () => {
     get.mockResolvedValue(report({ run_started_at: '2025-12-31T00:00:00+00:00' }))
     const wrapper = await shownFor(job('current', [WARNING]))

@@ -24,23 +24,27 @@
     - "{{ transcriber_backend_dir }}/transcriber/upload_security.py"
   register: transcriber_code
 
-# A store on a host whose backend cannot be asked must not pass for "no transcriber here".
-- name: "Transcriber store | Look for a store on a host without the backend code"
+# A host whose backend is or was set up, but cannot be asked, must not pass for "no transcriber here".
+- name: "Transcriber store | Look for a backend on a host without its code"
   ansible.builtin.stat:
-    path: "{{ item }}/transcriber/transcriber.db"
+    path: "{{ item }}"
   loop:
-    - "{{ transcriber_default_data_dir }}"
-    - "{{ transcriber_backend_dir }}/data"
-  register: transcriber_orphans
+    - "{{ transcriber_backend_dir }}/.env"
+    - "{{ transcriber_backend_dir }}/venv"
+    - "{{ transcriber_backend_dir }}/data/transcriber"
+    - "{{ transcriber_default_data_dir }}/transcriber"
+    - /etc/systemd/system/autobot-backend.service
+  register: transcriber_traces
   when: transcriber_code.results | rejectattr('stat.exists') | list | length > 0
 
-- name: "Transcriber store | Fail on a store the backend cannot be asked about"
+- name: "Transcriber store | Fail when the store cannot be located"
   ansible.builtin.fail:
     msg: >-
-      A transcriber database is on this host, but the backend code and its interpreter are not at
-      {{ transcriber_backend_dir }}, so the store in use cannot be told.
+      The transcriber's store could not be located: a backend is or was set up on this host, but its code and
+      interpreter are not at {{ transcriber_backend_dir }}. Deploy the backend again, or name its folder with
+      backend_code_dir.
   when: >-
-    transcriber_orphans.results | default([]) | selectattr('stat', 'defined')
+    transcriber_traces.results | default([]) | selectattr('stat', 'defined')
     | selectattr('stat.exists') | list | length > 0
 
 - name: "Transcriber store | A host without the backend has no store"

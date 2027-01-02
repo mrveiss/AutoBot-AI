@@ -170,6 +170,57 @@ def test_lost_recordings_come_back_and_the_intact_database_stays(tmp_path: Path)
     assert rows(store / "transcriber.db") == ["a.wav", "newer.wav"]
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_one_lost_recording_comes_back_beside_those_that_are_there(tmp_path: Path, separate: bool) -> None:
+    store = tmp_path / "data" / "transcriber"
+    uploads = tmp_path / "data" / "uploads" if separate else store / "uploads"
+    with contextlib.closing(make_store(store)) as db:
+        uploads.mkdir(parents=True, exist_ok=True)
+        for name in ("a.wav", "b.wav"):
+            (uploads / name).write_bytes(name.encode())
+            db.execute("INSERT INTO recordings (filepath) VALUES (?)", (str(uploads / name),))
+        db.commit()
+        where = places(store, uploads=str(uploads) if separate else None)
+        dest, _ = back_up(tmp_path, where)
+    (uploads / "a.wav").unlink()
+    (uploads / "b.wav").write_bytes(b"since")
+    where["stores"][0].update(holds_data=True, unused=False)
+    assert str(uploads / "a.wav") in _restore(where, dest, tmp_path)
+    assert (uploads / "a.wav").read_bytes() == b"a.wav"
+    assert (uploads / "b.wav").read_bytes() == b"since"
+    assert entries(uploads) == ["a.wav", "b.wav"]
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+def test_a_recording_a_person_deleted_stays_away(tmp_path: Path, emptied: bool) -> None:
+    store = tmp_path / "data" / "transcriber"
+    with contextlib.closing(make_store(store, "a.wav", *([] if emptied else ["b.wav"]))):
+        (store / "keep.txt").write_bytes(b"x")
+        dest, _ = back_up(tmp_path, places(store))
+    with contextlib.closing(sqlite3.connect(store / "transcriber.db")) as db:
+        db.execute("DELETE FROM recordings WHERE filepath = ?", (str(store / "uploads" / "a.wav"),))
+        db.commit()
+    (store / "uploads" / "a.wav").unlink()
+    with pytest.raises(tool("restore").StoreError, match="1 backed-up files are not there and no database names"):
+        _restore(places(store, holds_data=True), dest, tmp_path)
+    assert not (store / "uploads" / "a.wav").exists()
+
+
+def test_no_single_file_goes_back_when_the_database_in_use_cannot_be_read(tmp_path: Path, monkeypatch) -> None:
+    store = tmp_path / "data" / "transcriber"
+    with contextlib.closing(make_store(store, "a.wav", "b.wav")):
+        dest, _ = back_up(tmp_path, places(store))
+    (store / "uploads" / "a.wav").unlink()
+
+    def unreadable(*args):
+        raise tool("common").StoreError("locked")
+
+    monkeypatch.setattr(tool("common"), "copy_database", unreadable)
+    with pytest.raises(tool("restore").StoreError, match="cannot be read, so no single missing file is put back"):
+        _restore(places(store, holds_data=True), dest, tmp_path)
+    assert not (store / "uploads" / "a.wav").exists()
+
+
 def test_a_corrupt_database_is_set_aside_by_date_and_the_recordings_stay(tmp_path: Path) -> None:
     store, dest = _damaged(tmp_path)
     (store / "transcriber.db").write_bytes(b"damaged")

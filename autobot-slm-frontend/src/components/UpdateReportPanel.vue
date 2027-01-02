@@ -29,10 +29,20 @@ const shown = computed(() => {
   const current = view.value
   return current.kind === 'result' || current.kind === 'lastRun' ? current.report : null
 })
-const warnings = computed(() => {
+// One list for one update. A last run shown beside an ended job is another update, so each keeps its own list.
+const warningLists = computed(() => {
   const ofStages = jobEnded(props.job) ? (props.job?.stages ?? []).flatMap((stage) => stage.warnings ?? []) : []
-  return [...ofStages, ...(shown.value?.warnings ?? [])]
+  const ofReport = shown.value?.warnings ?? []
+  const apart = view.value.kind === 'lastRun' && jobEnded(props.job)
+  const lists = apart
+    ? [
+        { label: 'warnings', items: ofReport },
+        { label: 'jobWarnings', items: ofStages },
+      ]
+    : [{ label: 'warnings', items: [...ofStages, ...ofReport] }]
+  return lists.filter((list) => list.items.length > 0)
 })
+const warnings = computed(() => warningLists.value.flatMap((list) => list.items))
 const visible = computed(() => view.value.kind !== 'none' || warnings.value.length > 0)
 const clean = computed(
   () => view.value.kind === 'result' && !!shown.value && outcomeOf(shown.value) === 'succeeded' && !warnings.value.length,
@@ -100,10 +110,10 @@ onBeforeUnmount(stop)
       <p v-if="shown.failed_task">{{ t('updateReportPanel.failedTask', { task: shown.failed_task }) }}</p>
       <pre v-if="shown.error" class="whitespace-pre-wrap break-words text-xs">{{ shown.error }}</pre>
     </template>
-    <template v-if="warnings.length">
-      <p class="mt-2">{{ t('updateReportPanel.warnings') }}</p>
-      <ul class="list-disc pl-5">
-        <li v-for="(warning, index) in warnings" :key="index" class="break-words" data-testid="update-report-warning">
+    <template v-for="list in warningLists" :key="list.label">
+      <p class="mt-2">{{ t(`updateReportPanel.${list.label}`) }}</p>
+      <ul class="list-disc pl-5" :data-testid="`update-report-${list.label}`">
+        <li v-for="(warning, index) in list.items" :key="index" class="break-words" data-testid="update-report-warning">
           {{ warning }}
         </li>
       </ul>

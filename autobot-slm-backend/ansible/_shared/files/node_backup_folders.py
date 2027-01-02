@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -20,6 +21,8 @@ from pathlib import Path
 #: Written by the playbook when every part of that run succeeded, and otherwise the parts that did not.
 COMPLETE_MARKER = "BACKUP.COMPLETE"
 INCOMPLETE_MARKER = "BACKUP.INCOMPLETE"
+#: The list of what a folder holds of the transcriber (``transcriber_store_archive``).
+_TRANSCRIBER_LIST = "transcriber/store.json"
 GIB = 1024**3
 _DAY = 86400
 SPACE_SETTING = "backup_space_estimate_percent"
@@ -40,11 +43,43 @@ def siblings(backup_dir: Path, node: str) -> list[tuple[int, Path]]:
     return sorted(found, reverse=True)
 
 
+def is_complete(folder: Path) -> bool:
+    """Marked complete, and not marked otherwise too."""
+    return (folder / COMPLETE_MARKER).is_file() and not (folder / INCOMPLETE_MARKER).exists()
+
+
+def _recordings(folder: Path) -> tuple[set[str], set[str]] | None:
+    """``(files held, recordings lacking)`` of the transcriber in *folder*; None when its list cannot be read."""
+    try:
+        listing = json.loads((folder / _TRANSCRIBER_LIST).read_text(encoding="utf-8"))
+        held = {os.path.realpath(Path(part["source"]) / name) for part in listing["parts"] for name in part["files"]}
+        lacking = listing["missing_recordings"]
+        if not all(map(os.path.isabs, lacking)):
+            return None  # a relative name cannot be matched with a file that is held
+        return held, set(map(os.path.realpath, lacking))
+    except FileNotFoundError:
+        return set(), set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _still_needed(folder: Path, newer: list[set[str] | None], keep: int) -> bool:
+    """True while fewer than *keep* of the *newer* complete backups cover *folder*, or it is the last whole one.
+
+    One covers it when no recording it lacks is among the files *folder* holds. *newer* is what each of them lacks.
+    """
+    listed = _recordings(folder)
+    held, lacking = listed if listed else (None, None)
+    covering = sum(1 for lacks in newer if lacks is not None and (not lacks or (held is not None and not lacks & held)))
+    last_whole = bool(held) and not lacking and is_complete(folder) and set() not in newer
+    return covering < keep or last_whole
+
+
 def prune_node_backups(backup_dir: Path, node: str, days: int, keep: int) -> str:
-    """Remove a folder past *days* only when at least *keep* newer complete backups exist."""
+    """Remove a folder past *days* only when *keep* newer complete backups cover what it holds."""
     if keep < 1:
         raise ValueError("at least one complete backup has to be kept")
-    removed, held, newer_complete = [], 0, 0
+    removed, held, needed, newer = [], 0, [], []
     found = siblings(backup_dir, node) if days > 0 else []
     stuck = _why_not_complete(found[0][1]) if found else ""
     for _, folder in found:
@@ -52,24 +87,42 @@ def prune_node_backups(backup_dir: Path, node: str, days: int, keep: int) -> str
             age = time.time() - folder.stat().st_mtime
         except FileNotFoundError:
             continue  # removed since it was listed
-        if age >= days * _DAY and newer_complete >= keep:
-            shutil.rmtree(folder)
-            removed.append(folder.name)
-            continue
-        held += age >= days * _DAY
-        newer_complete += (folder / COMPLETE_MARKER).is_file()
+        expired = age >= days * _DAY
+        if expired and len(newer) >= keep:
+            if not _still_needed(folder, newer, keep):
+                shutil.rmtree(folder)
+                removed.append(folder.name)
+                continue
+            needed.append(folder.name)
+        elif expired:
+            held += 1
+        if is_complete(folder):
+            listed = _recordings(folder)
+            newer.append(listed[1] if listed else None)
     message = f"PRUNED {len(removed)} expired backup(s) of {node}: {', '.join(removed)}"
+    return message + _not_pruned(held, stuck, needed, keep)
+
+
+def _not_pruned(held: int, stuck: str, needed: list[str], keep: int) -> str:
+    """What the run says about folders past retention that stay."""
+    message = ""
     if held and stuck:
         message += (
             f"\nNOT PRUNED: {held} backup(s) past retention stay, as fewer than {keep} newer ones are complete; "
             f"the disk fills until runs are complete again. {stuck}"
+        )
+    if needed:
+        message += (
+            f"\nWARNING: kept past retention: {', '.join(needed)}. Newer backups lack recordings these hold, or "
+            "none newer has every recording its database names. Restore the missing recordings, or remove these "
+            "folders by hand once they are not wanted"
         )
     return message
 
 
 def _why_not_complete(last: Path) -> str:
     """What kept the last run from being complete; empty when it was."""
-    if (last / COMPLETE_MARKER).is_file():
+    if is_complete(last):
         return ""
     try:
         return f"{last.name} failed in: {(last / INCOMPLETE_MARKER).read_text(encoding='utf-8').strip()}"
@@ -114,22 +167,15 @@ def _store_bytes(stores: list[Path]) -> int:
 
 
 def _flat_copy_bytes(database_roots: list[Path], files: list[Path], not_copied: list[str]) -> int:
-    """What the playbook copies as it is into the backup's folder: ``*.db`` under *database_roots*, and *files*.
-
-    Each lands under its own name, so of several with one name only the largest is sure to need its space.
-    """
-    found = [str(path) for path in files if path.is_file()]
+    """What the playbook copies as it is into the backup's folder: ``*.db`` under *database_roots*, and *files*."""
+    found = {str(path) for path in files if path.is_file()}
     for name in (name for root in database_roots for name in _files(root)):
         leaf = os.path.basename(name)
         # As the playbook's `find` and its loop pick them; a transcriber.db is the transcriber tool's to copy.
         if leaf.endswith(".db") and not leaf.startswith(".") and leaf != "transcriber.db":
             if name not in not_copied and not os.path.islink(name):
-                found.append(name)
-    largest: dict[str, int] = {}
-    for name in found:
-        leaf = os.path.basename(name)
-        largest[leaf] = max(largest.get(leaf, 0), _file_size(name))
-    return sum(largest.values())
+                found.add(name)
+    return sum(map(_file_size, found))
 
 
 def _free(folder: Path) -> tuple[int, int]:

@@ -5,8 +5,8 @@
 #
 # Restore the transcriber's database and recordings from a node backup (#24151).
 #
-# It writes only where nothing is stored (#17038): a database with rows or a folder with files is
-# kept as it is, and only what was lost is put back; with nothing lost the restore is refused. The
+# It writes only where nothing is stored (#17038): a database with rows and every file that is there
+# are kept as they are, and only what was lost is put back; with nothing lost the restore is refused. The
 # empty store the backend creates at startup is renamed to `<name>.before-restore` and a corrupt
 # database to `<name>.corrupt-<date>`, never removed. Everything that can refuse the restore is
 # checked before the backend and its worker are stopped.
@@ -101,6 +101,8 @@
               - python3
               - -B
               - "{{ transcriber_tool.path }}/transcriber_store_restore.py"
+              # Names this run: the tool's folder is its own. A later run takes the record over from it.
+              - "--run={{ transcriber_tool.path }}"
 
         - name: Ask systemd about the services that use the store
           ansible.builtin.command:
@@ -132,9 +134,15 @@
                 argv: >-
                   {{ transcriber_restore_tool + ['check-restore', '--record=' ~ transcriber_record,
                   '--places=' ~ (transcriber_places | to_json | b64encode), '--backup=' ~ backup_path,
+                  '--owner=' ~ transcriber_service_user, '--handover-dir=' ~ transcriber_handover_dir,
                   '--min-free-gb=' ~ transcriber_min_free_gb,
                   '--buffer-percent=' ~ transcriber_buffer_percent] }}
+              register: transcriber_checked
               changed_when: false
+
+            - name: Say what would be restored
+              ansible.builtin.debug:
+                msg: "{{ transcriber_checked.stdout_lines }}"
 
             - name: Say what to do if this run stops part way
               ansible.builtin.debug:
@@ -162,7 +170,7 @@
                 argv: >-
                   {{ transcriber_restore_tool + ['restore', '--record=' ~ transcriber_record,
                   '--places=' ~ (transcriber_places | to_json | b64encode), '--backup=' ~ backup_path,
-                  '--owner=' ~ transcriber_service_user,
+                  '--owner=' ~ transcriber_service_user, '--handover-dir=' ~ transcriber_handover_dir,
                   '--min-free-gb=' ~ transcriber_min_free_gb,
                   '--buffer-percent=' ~ transcriber_buffer_percent] }}
               register: transcriber_restore
@@ -183,31 +191,34 @@
               failed_when: false  # the services come first; a later task fails on it
 
             # Nothing was stopped when the restore was refused, unless an earlier run had stopped them.
-            - name: Start the services again, unless the store is half swapped
+            # Only a positive answer starts them: a state that could not be read is not a whole store.
+            - name: Start the services again, only when the store is whole
               ansible.builtin.systemd:
                 name: "{{ item }}"
                 state: started
               loop: "{{ (transcriber_plan | default({})).start | default([]) }}"
               when:
+                - transcriber_state.stdout == 'WHOLE'
                 - transcriber_stopping | default(false) or transcriber_plan.earlier
-                - "'HALF-SWAPPED' not in transcriber_state.stdout"
 
             - name: Close the record when no staged copy is waiting
               ansible.builtin.command:
                 argv: "{{ transcriber_restore_tool + ['close', '--record=' ~ transcriber_record] }}"
               register: transcriber_closed
               changed_when: false
-              when: "'HALF-SWAPPED' not in transcriber_state.stdout"
+              when: transcriber_state.stdout == 'WHOLE'
 
             - name: Report what is left
               ansible.builtin.debug:
                 msg: >-
-                  {{ transcriber_state.stdout_lines if 'HALF-SWAPPED' in transcriber_state.stdout
-                  else transcriber_closed.stdout_lines }}
+                  {{ transcriber_closed.stdout_lines if transcriber_state.stdout == 'WHOLE'
+                  else transcriber_state.stdout_lines }}
 
             - name: Fail when the state of the store could not be read
               ansible.builtin.fail:
-                msg: "{{ transcriber_state.stdout_lines }}"
+                msg: >-
+                  The services were not started, as the state of the store is not known. Run the restore again with
+                  backup_path={{ backup_path }}. {{ transcriber_state.stdout }}
               when: transcriber_state.rc != 0
 
       always:

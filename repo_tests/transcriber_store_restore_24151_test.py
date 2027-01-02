@@ -227,12 +227,13 @@ def test_every_unit_that_runs_restarts_or_is_enabled_is_stopped(tmp_path: Path) 
             _unit("starting", "activating", "disabled"),
             _unit("failed-but-enabled", "failed", "enabled"),
             _unit("off", "inactive", "disabled"),
+            _unit("stopped-by-hand", "inactive", "enabled"),
             _unit("absent", "inactive", "", load="not-found"),
         ]
     )
     stop, start = tool("restore").planned_services(show)
-    assert stop == ["running", "restarting", "starting", "failed-but-enabled"]
-    assert start == ["running", "restarting", "failed-but-enabled"]
+    assert stop == ["running", "restarting", "starting", "failed-but-enabled", "stopped-by-hand"]
+    assert start == ["running", "restarting", "starting", "failed-but-enabled"]
 
 
 def test_services_an_earlier_run_stopped_are_started_again(tmp_path: Path) -> None:
@@ -241,3 +242,18 @@ def test_services_an_earlier_run_stopped_are_started_again(tmp_path: Path) -> No
     assert first == {"stop": ["autobot-backend"], "start": ["autobot-backend"], "earlier": False}
     again = json.loads(helper.note_services(record, _unit("autobot-backend", "inactive", "disabled")))
     assert again == {"stop": ["autobot-backend"], "start": ["autobot-backend"], "earlier": True}
+
+
+def test_a_run_that_another_has_taken_over_moves_and_starts_nothing(tmp_path: Path) -> None:
+    store, dest, record = _backed_up(tmp_path)
+    helper = tool("restore")
+    helper.note_services(record, _unit("autobot-backend", "active", "enabled"), "first")
+    helper.note_services(record, _unit("autobot-backend", "inactive", "enabled"), "second")
+    _empty_store(store)
+    with pytest.raises(helper.StoreError, match="taken over"):
+        helper.restore(places(store), dest, record, _OWNER, 0, 0, run="first")
+    assert (store / "exports").is_dir() and not store.with_name("transcriber.before-restore").exists()
+    assert helper.status(record, "first").startswith("SUPERSEDED")
+    assert helper.close(record, "first").startswith("KEPT") and record.exists()
+    assert helper.restore(places(store), dest, record, _OWNER, 0, 0, run="second").startswith("RESTORED:")
+    assert helper.status(record, "second") == "WHOLE"

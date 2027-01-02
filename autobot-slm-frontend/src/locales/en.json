@@ -306,6 +306,7 @@
   "updateReportPanel": {
     "failed": "The SLM server's own update failed: {failed} failed and {unreachable} unreachable host(s).",
     "failedTask": "Failed task: {task}",
+    "jobWarnings": "Steps left undone by this Update All on other nodes:",
     "lastRun": "Left undone by the last update run of the SLM server, started {time}:",
     "noOwnRun": "This update did not run the SLM server's own update, so it has no report of its own.",
     "otherRun": "No report of this update was found. The one on file is of a run started {time}, so it is not shown.",

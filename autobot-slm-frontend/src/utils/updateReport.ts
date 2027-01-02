@@ -57,7 +57,9 @@ function viewForEndedJob(job: UpdateAllJob, report: UpdateReport | null, readFai
   if (!report) return { kind: 'none' } // not asked yet
   if (!report.log_present) return { kind: 'unreadable' }
   const startedAt = report.run_started_at
-  if (!startedAt) return { kind: 'unattributed' }
+  // Without both ends of the job and a start that reads as a time, nothing says the report is this job's.
+  const times = [startedAt, job.created_at, job.completed_at].map((time) => Date.parse(time ?? ''))
+  if (!startedAt || times.some(Number.isNaN)) return { kind: 'unattributed' }
   if (Date.parse(startedAt) < Date.parse(job.created_at) || startedAfterJob(job, report)) {
     return { kind: 'otherRun', startedAt }
   }

@@ -25,12 +25,14 @@ import shutil
 import sqlite3
 import stat
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import transcriber_store_archive as archive
 import transcriber_store_common as common
+import transcriber_store_named as named
 import transcriber_store_units as units
 from transcriber_store_common import BACKUP_SUBDIR, StoreError
 
@@ -59,28 +61,37 @@ def _destination(unit: dict, places: dict) -> Path | None:
     return Path(source)
 
 
-def _refuse_restore(manifest: dict, places: dict) -> tuple[list[tuple[dict, Path]], list[str]]:
-    """``(unit, destination)`` for each lost unit and the places kept, or the reason nothing may be restored."""
+def _refuse_restore(
+    manifest: dict, places: dict, backup_path: Path, reader: tuple
+) -> tuple[list[tuple[dict, Path]], list[str], str]:
+    """``(unit, destination)`` for each lost unit, the places kept and what stays away; or why nothing is restored."""
     targets, kept = [], []
     for unit in [unit for part in manifest["parts"] for unit in units.units_of(part, places)]:
         if destination := _destination(unit, places):
             targets.append((unit, destination))
         else:
             kept.append(unit["source"])
+    targets, told = named.only_wanted(targets, manifest, places, backup_path, reader)
     if not targets:
-        raise StoreError(f"{', '.join(kept)} already holds data; a restore never overwrites it (#17038)")
-    return targets, kept
+        held = f"{', '.join(kept)} already holds data; a restore never overwrites it (#17038)"
+        raise StoreError(f"{held}. {told}" if told else held)
+    return targets, kept, told
+
+
+def _reader(owner: tuple[int, int] | None, handover: Path | None) -> tuple[tuple[int, int], Path]:
+    """The account that copies a database in use, and where it hands the copy over."""
+    return owner or (os.geteuid(), os.getegid()), handover or Path(tempfile.gettempdir())
 
 
 def _existing_parent(path: Path) -> Path:
     return next(parent for parent in path.parents if parent.is_dir())
 
 
-def check_restore(places: dict, backup_path: Path, min_free_gb: float, buffer_percent: float) -> tuple:
+def check_restore(places: dict, backup_path: Path, min_free_gb: float, buffer_percent: float, reader: tuple) -> tuple:
     """Everything that can refuse a fresh restore, before anything is written or stopped."""
     # The missing recordings are reported, so a backup that lacks some is still verified.
     archive.verify_store_backup(backup_path, min_free_gb, buffer_percent, allow_missing=True)
-    targets, kept = _refuse_restore(archive.read_manifest(backup_path), places)
+    targets, kept, told = _refuse_restore(archive.read_manifest(backup_path), places, backup_path, reader)
     needed: dict[int, tuple[Path, int]] = {}
     for unit, destination in targets:
         parent = _existing_parent(destination)
@@ -89,7 +100,7 @@ def check_restore(places: dict, backup_path: Path, min_free_gb: float, buffer_pe
         needed[parent.stat().st_dev] = (parent, total)
     for folder, total in needed.values():
         common.require_space(folder, total, min_free_gb, buffer_percent)
-    return targets, kept
+    return targets, kept, told
 
 
 def _read_record(record: Path) -> dict:
@@ -171,6 +182,16 @@ def _manual(record: Path, entry: dict) -> str:
 def _refuse_other_backup(entry: dict, backup_path: Path) -> None:
     if entry["backup"] != str(backup_path):
         raise StoreError(f"an interrupted restore of {entry['backup']} has to be finished first; nothing is done")
+
+
+def _superseded(entry: dict, run: str) -> bool:
+    """True when a later run noted its services: what this run located may be out of date."""
+    return entry.get("run", run) != run
+
+
+def _refuse_superseded(entry: dict, run: str) -> None:
+    if _superseded(entry, run):
+        raise StoreError("another restore run has taken over; this one does nothing more")
 
 
 def _hold_stores(places: dict) -> list[int]:
@@ -293,22 +314,24 @@ def _refuse_leftover(planned: list[dict]) -> None:
             raise StoreError(f"{part['staging']} is already there, left by an earlier restore; resolve it first")
 
 
-def _restored_message(backup_path: Path, planned: list[dict], kept: list[str]) -> str:
+def _restored_message(backup_path: Path, planned: list[dict], kept: list[str], told: str) -> str:
     message = f"RESTORED: {', '.join(part['destination'] for part in planned)}"
     if kept:
         message += f". Kept as it is: {', '.join(kept)}"
     if gone := archive.read_manifest(backup_path)["missing_recordings"]:
         message += f". WARNING: the backup lacked {len(gone)} recording(s)"
-    return message
+    return f"{message}. {told}" if told else message
 
 
-def _restore_fresh(places: dict, backup_path: Path, record: Path, owner: tuple, space: tuple) -> str:
+def _restore_fresh(
+    places: dict, backup_path: Path, record: Path, owner: tuple, space: tuple, handover: Path | None
+) -> str:
     """Stage every part, note that the swap begins, then swap."""
-    targets, kept = check_restore(places, backup_path, *space)
+    targets, kept, told = check_restore(places, backup_path, *space, _reader(owner, handover))
     planned = [_planned(unit, destination, places) for unit, destination in targets]
     _refuse_leftover(planned)
-    services = _read_record(record).get("services", [])
-    entry = {"services": services, "backup": str(backup_path), "phase": _STAGING, "parts": planned}
+    noted = {key: value for key, value in _read_record(record).items() if key in ("services", "run")}
+    entry = {"services": [], **noted, "backup": str(backup_path), "phase": _STAGING, "parts": planned}
     _write_record(record, entry)
     try:
         for (unit, destination), one in zip(targets, planned):
@@ -324,14 +347,22 @@ def _restore_fresh(places: dict, backup_path: Path, record: Path, owner: tuple, 
         if len(_staged_left(entry)) == len(planned):  # the undo went through: all of them are copies again
             _discard(planned)
         raise
-    return _restored_message(backup_path, planned, kept)
+    return _restored_message(backup_path, planned, kept, told)
 
 
 def restore(
-    places: dict, backup_path: Path, record: Path, owner: tuple[int, int], min_free_gb: float, buffer_percent: float
+    places: dict,
+    backup_path: Path,
+    record: Path,
+    owner: tuple[int, int],
+    min_free_gb: float,
+    buffer_percent: float,
+    run: str = "",
+    handover: Path | None = None,
 ) -> str:
     """Restore, or finish the run that was stopped part way."""
     with _run_lock(record):
+        _refuse_superseded(_read_record(record), run)  # under the lock, before *places* is relied on
         held = _hold_stores(places)
         try:
             entry = _read_record(record)
@@ -342,16 +373,26 @@ def restore(
                 return f"RESTORED (already in place): {', '.join(p['destination'] for p in entry['parts'])}"
             if entry.get("phase") == _STAGING:
                 _discard(entry["parts"])  # copies of a run that renamed nothing
-            return _restore_fresh(places, backup_path, record, owner, (min_free_gb, buffer_percent))
+            return _restore_fresh(places, backup_path, record, owner, (min_free_gb, buffer_percent), handover)
         finally:
             for descriptor in held:
                 os.close(descriptor)
 
 
-def may_restore(places: dict, backup_path: Path, record: Path, min_free_gb: float, buffer_percent: float) -> str:
+def may_restore(
+    places: dict,
+    backup_path: Path,
+    record: Path,
+    min_free_gb: float,
+    buffer_percent: float,
+    run: str = "",
+    owner: tuple[int, int] | None = None,
+    handover: Path | None = None,
+) -> str:
     """What ``restore`` would do, asked before the services are stopped."""
     with _run_lock(record):
         entry = _read_record(record)
+        _refuse_superseded(entry, run)
         if entry.get("phase") == _STAGING:
             _discard(entry["parts"])  # copies of a run that renamed nothing, which would count against the space
     if _pending(entry):
@@ -359,51 +400,60 @@ def may_restore(places: dict, backup_path: Path, record: Path, min_free_gb: floa
         return f"MAY RESTORE: finishes the interrupted restore of {backup_path}"
     if _done(entry, backup_path, places):
         return f"MAY RESTORE: {backup_path} is already in place"
-    targets, _ = check_restore(places, backup_path, min_free_gb, buffer_percent)
-    return f"MAY RESTORE: {', '.join(str(destination) for _, destination in targets)}"
+    targets, _, told = check_restore(places, backup_path, min_free_gb, buffer_percent, _reader(owner, handover))
+    listed = f"MAY RESTORE: {', '.join(str(destination) for _, destination in targets)}"
+    return f"{listed}. {told}" if told else listed
 
 
 def planned_services(show: str) -> tuple[list[str], list[str]]:
-    """``(stop, start)`` from ``systemctl show``: every installed unit that runs, is about to, or is enabled."""
+    """``(stop, start)`` from ``systemctl show``.
+
+    Stopped: every installed unit that runs, is about to, or is enabled. Started: those that run, are about to, or
+    are enabled and failed. One that is enabled and inactive was stopped by somebody, and stays so.
+    """
     stop, start = [], []
     for block in show.strip().split("\n\n"):
         unit = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
         if unit.get("LoadState") != "loaded":
             continue
         name = unit["Id"].removesuffix(".service")
-        active = unit.get("ActiveState") in ("active", "reloading")
+        running = unit.get("ActiveState") in ("active", "reloading", "activating")
         enabled = unit.get("UnitFileState") in ("enabled", "enabled-runtime")
-        if active or enabled or unit.get("ActiveState") == "activating":
+        if running or enabled:
             stop.append(name)
-        if active or enabled:
+        if running or (enabled and unit.get("ActiveState") == "failed"):
             start.append(name)
     return stop, start
 
 
-def note_services(record: Path, show: str) -> str:
+def note_services(record: Path, show: str, run: str = "") -> str:
     """Record what is to be started again, with what an earlier run stopped; prints what to stop and start."""
     with _run_lock(record):
         entry = _read_record(record)
         earlier = entry.get("services", [])
         stop, start = planned_services(show)
         names = sorted(set(earlier) | set(start))
-        _write_record(record, {**entry, "services": names})
+        _write_record(record, {**entry, "services": names, "run": run})
         return json.dumps({"stop": sorted(set(stop) | set(earlier)), "start": names, "earlier": bool(earlier)})
 
 
-def status(record: Path) -> str:
+def status(record: Path, run: str = "") -> str:
     """Whether the services may be started: not while the store is half swapped. The record is left as it is."""
     with _run_lock(record):
         entry = _read_record(record)
+        if _superseded(entry, run):
+            return "SUPERSEDED: a later restore run has the record and starts the services"
         if _pending(entry):
             return f"HALF-SWAPPED: the services stay stopped until this is finished. {_manual(record, entry)}"
         return "WHOLE"
 
 
-def close(record: Path) -> str:
+def close(record: Path, run: str = "") -> str:
     """Remove the record, unless a staged copy is still waiting."""
     with _run_lock(record):
         entry = _read_record(record)
+        if _superseded(entry, run):
+            return f"KEPT: {record} is a later restore run's"
         if _staged_left(entry):
             return f"KEPT: {record}. {_manual(record, entry)}"
         record.unlink(missing_ok=True)
@@ -414,29 +464,35 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["note-services", "check-restore", "restore", "status", "close"])
     parser.add_argument("--record", type=Path, required=True, help="what a run is doing, in a root-only folder")
+    parser.add_argument("--run", default="", help="what names this run among those that share the record")
     parser.add_argument("--unit-states", help="what systemctl show printed of the services, base64")
     parser.add_argument("--places", help="what the locator printed, base64")
     parser.add_argument("--backup", type=Path, help="one node backup's folder")
-    parser.add_argument("--owner", help="the account that owns restored files")
+    parser.add_argument("--owner", help="the account that owns restored files and reads the database in use")
+    parser.add_argument("--handover-dir", type=Path, help="where that account hands its database copy over")
     parser.add_argument("--min-free-gb", type=float)
     parser.add_argument("--buffer-percent", type=float)
     args = parser.parse_args(argv)
     if args.command in ("check-restore", "restore") and None in (args.min_free_gb, args.buffer_percent):
         parser.error("--min-free-gb and --buffer-percent are required")
+    if args.command in ("check-restore", "restore") and not args.owner:
+        parser.error("--owner is required")
     return args
 
 
 def _dispatch(args: argparse.Namespace) -> str:
     if args.command == "note-services":
-        return note_services(args.record, base64.b64decode(args.unit_states).decode("utf-8"))
+        return note_services(args.record, base64.b64decode(args.unit_states).decode("utf-8"), args.run)
     if args.command in ("status", "close"):
-        return status(args.record) if args.command == "status" else close(args.record)
+        return (status if args.command == "status" else close)(args.record, args.run)
     places = json.loads(base64.b64decode(args.places))
     folder, space = args.backup.resolve(), (args.min_free_gb, args.buffer_percent)
-    if args.command == "check-restore":
-        return may_restore(places, folder, args.record, *space)
     account = pwd.getpwnam(args.owner)
-    return restore(places, folder, args.record, (account.pw_uid, account.pw_gid), *space)
+    owner = (account.pw_uid, account.pw_gid)
+    handover = args.handover_dir.resolve() if args.handover_dir else None
+    if args.command == "check-restore":
+        return may_restore(places, folder, args.record, *space, run=args.run, owner=owner, handover=handover)
+    return restore(places, folder, args.record, owner, *space, run=args.run, handover=handover)
 
 
 def _run(args: argparse.Namespace) -> str:

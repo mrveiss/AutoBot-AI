@@ -5,8 +5,10 @@
 """What a restore can put back on its own (#24151).
 
 A store that holds nothing is restored whole. One that holds something is taken apart: its database, each of its
-folders and each other file, so that a lost or corrupt one is put back while an intact one stays. A destination
-that is, or holds, a mount point is refused before anything is stopped: it cannot be renamed.
+folders and each other file, so that a lost or corrupt one is put back while an intact one stays. In a folder that
+holds files, and in a separate upload folder that does, each backed-up file that is not there is put back on its
+own, and no file that is there is touched. A destination that is, or holds, a mount point is refused before
+anything is stopped: it cannot be renamed.
 """
 
 from __future__ import annotations
@@ -38,7 +40,8 @@ def unused(kind: str, destination: str, places: dict) -> bool | None:
         return None if destination != places["uploads"] else not common.has_files(Path(destination))
     configured = kind == "database" and destination == places["database"]
     parent = str(Path(destination).parent)
-    if not configured and not any(Path(destination).is_relative_to(path) for path in stores):
+    roots = [*stores, places["uploads"]] if kind == "file" and places["uploads"] else list(stores)
+    if not configured and not any(Path(destination).is_relative_to(path) for path in roots):
         return None
     if destination in places.get("corrupt", []):
         return True
@@ -64,6 +67,17 @@ def _folder_unit(part: dict, top: str) -> dict:
     }
 
 
+def _lost_files(part: dict, names: list[str]) -> list[dict]:
+    """Each of *names* that is not there. A database is left out: it cannot go back without its side files."""
+    found = []
+    for name in names:
+        source, entry = f"{part['source']}/{name}", part["files"][name]
+        if "rows" not in entry and not os.path.lexists(source):
+            one = {"kind": "file", "source": source, "from": part["name"], "files": {name: entry}, "folders": {}}
+            found.append(one)
+    return found
+
+
 def _split(part: dict, db_name: str) -> list[dict]:
     """The database, each folder with files and each other file of a store."""
     loose = [name for name in part["files"] if "/" not in name]
@@ -78,15 +92,21 @@ def _split(part: dict, db_name: str) -> list[dict]:
         for name in loose
     ]
     tops = sorted({name.split("/", 1)[0] for name in part["files"] if "/" in name})
-    return found + [_folder_unit(part, top) for top in tops]
+    for top in tops:
+        found.append(_folder_unit(part, top))
+        if common.has_files(Path(found[-1]["source"])):
+            found += _lost_files(part, [name for name in part["files"] if name.startswith(f"{top}/")])
+    return found
 
 
 def units_of(part: dict, places: dict) -> list[dict]:
     """The units of one backed-up *part*, as this host is now."""
     source = part["source"]
     empty = unused(part["kind"], source, places)
-    if part["kind"] != "store" or empty is None or empty or not os.path.isdir(source):
+    if part["kind"] == "database" or empty is None or empty or not os.path.isdir(source):
         return [{**part, "from": part["name"]}]
+    if part["kind"] == "uploads":
+        return [{**part, "from": part["name"]}, *_lost_files(part, list(part["files"]))]
     return _split(part, places["db_name"])
 
 

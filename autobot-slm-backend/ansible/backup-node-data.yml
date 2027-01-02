@@ -34,7 +34,7 @@
     backup_chromadb_dir: "{{ chromadb_data_dir | default(autobot.base_dir ~ '/autobot-db-stack/chromadb/data') }}"
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
     # Retention (#24151): a backup folder of this host older than backup_retention_days (0 disables) is
-    # removed only when at least this many newer complete ones exist, whether it is complete or not.
+    # removed only when at least this many newer complete ones cover its recordings, whether it is complete or not.
     backup_keep: "{{ backup_keep_complete | default(2) }}"
     transcriber_backup_failed: false
     transcriber_suspect: false
@@ -105,11 +105,17 @@
     # =========================================================================
     # BACKUP DIRECTORY SETUP
     # =========================================================================
-    - name: Create backup directory
+    - name: Create the folder the backups are kept in
       ansible.builtin.file:
-        path: "{{ backup_path }}"
+        path: "{{ backup_dir }}"
         state: directory
         mode: '0750'
+
+    # Each run writes a folder of its own: mkdir refuses one that is there, as a run started in the same second has.
+    - name: Create backup directory
+      ansible.builtin.command:
+        argv: [mkdir, -m, '0750', "{{ backup_path }}"]
+      changed_when: true
 
     - name: Create manifest file
       ansible.builtin.copy:
@@ -239,10 +245,18 @@
         recurse: true
       register: sqlite_dbs
 
+    # Each copy keeps its place below the install root: two databases may have one file name.
+    - name: Create the folders of the SQLite copies
+      ansible.builtin.file:
+        path: "{{ backup_path }}/sqlite/{{ item | relpath(autobot.base_dir) }}"
+        state: directory
+        mode: '0750'
+      loop: "{{ sqlite_dbs.files | map(attribute='path') | map('dirname') | unique }}"
+
     - name: Backup SQLite databases
       ansible.builtin.copy:
         src: "{{ item.path }}"
-        dest: "{{ backup_path }}/{{ item.path | basename }}"
+        dest: "{{ backup_path }}/sqlite/{{ item.path | relpath(autobot.base_dir) }}"
         remote_src: true
       # The transcriber's databases are copied above, through the backup API, never as plain files (#24151).
       # When the store could not be located, a transcriber.db is told by its path instead.

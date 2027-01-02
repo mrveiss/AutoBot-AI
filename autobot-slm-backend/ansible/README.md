@@ -299,7 +299,9 @@ All logs are centralized on the backend role's machine:
 ### Node backup
 
 `backup-node-data.yml` (the SLM's infrastructure playbook `backup-node-data`) backs up one host into
-`<install root>/backups/<node>-<epoch>`. It includes the transcriber's database, taken with SQLite's backup API by
+`<install root>/backups/<node>-<epoch>`. Each run makes that folder itself and refuses one that is there. A copy of
+another SQLite database is under `sqlite/` at its place below the install root; folders made before that layout hold
+such copies at their top. It includes the transcriber's database, taken with SQLite's backup API by
 the service user, and its recordings (`transcriber/`, readable by their owner only), from the store the backend uses
 and from every other place that still has a store's files. All databases are copied first and the files after them,
 so an upload during the run is included. A handed-over link that was not fetched yet has no file and is counted apart.
@@ -317,8 +319,15 @@ move backups elsewhere (those without `BACKUP.COMPLETE` first), or point `backup
 
 **Complete and pruning.** A run in which every part succeeded writes `BACKUP.COMPLETE`. A folder older than
 `backup_retention_days` (default 30, 0 disables) is removed, at the start of a run, only when at least
-`backup_keep_complete` (default 2) newer complete backups of the same node exist. A run that is not complete writes `BACKUP.INCOMPLETE`
+`backup_keep_complete` (default 2) newer complete backups of the same node cover it: none of them lacks a recording
+that it holds. The newest complete backup with every recording its database names stays too. Such folders are named in
+a `WARNING:` line; restore the missing recordings, or remove the folders by hand once they are not wanted. A folder
+with `BACKUP.INCOMPLETE` is never complete. A run that is not complete writes `BACKUP.INCOMPLETE`
 naming the parts; while that holds back pruning, the next run says so and names them.
+
+**Locating the store.** The deployed backend code says where it is. On a host where a backend is or was set up (its
+`.env`, virtual environment, service unit or a transcriber data folder is there) but that code or its interpreter is
+not, the store could not be located and the run fails.
 
 **Transcriber markers.** `transcriber.FAILED`: its data is not in the folder, and the play fails.
 `transcriber.SUSPECT`: the data is kept but holds less than expected (a configured folder or database is not there; a
@@ -333,12 +342,17 @@ and on a folder that says nothing about the transcriber; a backup
 made before it had a transcriber part needs `allow_no_transcriber_part=true`.
 
 The infrastructure playbook `restore-transcriber-store` (`target_host`, `backup_path`) puts that data back. It
-restores only what was lost: a database with rows and a folder with files are kept as they are, and with nothing lost
-it is refused. It stops the backend and its worker while it does and starts those that were running or enabled. What
+restores only what was lost: a database with rows and every file that is there are kept as they are, and with nothing
+lost it is refused. A single file missing beside others is put back only when a database names it: the one in use where
+it stays, the backed-up one where that is restored. In a folder restored as a whole, a recording the backed-up database
+names and no database names now stays out. The run counts what it left out; when the database in use cannot be read,
+no single file is put back and the run says so. It stops the backend and its worker while it does and starts those that were running, or were enabled and
+failed; one that was stopped stays stopped. What
 was there is renamed to `<name>.before-restore`, a corrupt database to `<name>.corrupt-<date>`. A destination that is
 a mount point is refused before anything is stopped. When a run stops part way, also by being cancelled, run it again
-with the same `backup_path`: it finishes and starts the services. When the store is left half swapped the services
-stay stopped. `/var/lib/autobot-transcriber-restore/record.json` on the node lists each staged copy and destination.
+with the same `backup_path`: it finishes and starts the services. The services are started only when the store is confirmed
+whole: they stay stopped when it is half swapped or its state cannot be read. A restore started later takes over from
+an earlier one, which then moves nothing. `/var/lib/autobot-transcriber-restore/record.json` on the node lists each staged copy and destination.
 
 ### Hand-run backup tool
 
