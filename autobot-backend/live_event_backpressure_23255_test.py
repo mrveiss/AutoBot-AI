@@ -489,7 +489,8 @@ async def test_closing_the_fan_out_awaits_the_nested_recording_stream_cleanup():
         patch.object(chat_compare, "_build_compare_request", return_value=object()),
         patch("llm_shared.get_provider_registry", return_value=registry),
     ):
-        fan_out = chat_compare._fan_out_stream(["p/m"], [{"role": "user", "content": "hi"}])
+        # a provider's name before the "/", so the spec names a provider and no default route is looked up (#23844)
+        fan_out = chat_compare._fan_out_stream(["ollama/m"], [{"role": "user", "content": "hi"}])
         await fan_out.__anext__()
         await _until(lambda: produced["n"] >= 3)  # one consumed, one queued at the bound, the third parks the drain
         await fan_out.aclose()

@@ -12,7 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 from autobot_shared.fake_credentials import pem_marker
+from services import ansible_utils
 
 
 def _load_report():
@@ -218,3 +221,75 @@ def test_a_warning_is_shown_without_its_json_escapes(tmp_path):
     log = tmp_path / "update.log"
     log.write_text('ok: [node] => {\n    "msg": "WARNING: pip said \\"no\\"\\nretry"\n}\n', encoding="utf-8")
     assert build_update_report(log, None, [])["warnings"] == ['WARNING: pip said "no"\nretry']
+
+
+def _bad(host: str, msg: str = "boom", verdict: str = "FAILED") -> str:
+    return f'fatal: [{host}]: {verdict}! => {{"msg": "{msg}"}}'
+
+
+def _ran(host: str, failed: int = 0, unreachable: int = 0) -> str:
+    return f"{host} : ok=3 changed=1 unreachable={unreachable} failed={failed} skipped=0 rescued=1 ignored=0"
+
+
+def _log(*lines: str) -> str:
+    return "\n".join(lines) + "\n"
+
+
+_ITEMS = [f'failed: [a] (item={name}) => {{"msg": "bad {name}"}}' for name in ("x", "y (z)")]
+_HANDLER = "RUNNING HANDLER [role : restart [main] service] ****"
+
+#: (log, the summary both pages show, the task the update report names) -- one rule of the reader each (#24416).
+_SAMPLES = {
+    "ignored": (
+        _log("TASK [probe] ***", _bad("a", "no marker"), "...ignoring", "TASK [install] ***", _bad("a")),
+        '1 host failed \u2014 a failed at "install": boom',
+        "install",
+    ),
+    "rescued": (
+        _log("TASK [try] ***", _bad("a"), "TASK [verify] ***", _bad("a", "real"), "PLAY RECAP ***", _ran("a", 1)),
+        '1 host failed \u2014 a failed at "verify": real',
+        "verify",
+    ),
+    "loop-items": (
+        _log("TASK [loop] ***", *_ITEMS, "PLAY RECAP ***", _ran("a", 1)),
+        '1 host failed \u2014 a failed at "loop": bad x',
+        "loop",
+    ),
+    "unreachable": (
+        _log("TASK [facts] ***", _bad("a", "no route", "UNREACHABLE"), "PLAY RECAP ***", _ran("a", unreachable=1)),
+        '1 host failed \u2014 a unreachable at "facts": no route',
+        "facts",
+    ),
+    "handler": (
+        _log("TASK [copy] ***", "changed: [a]", _HANDLER, _bad("a")),
+        '1 host failed \u2014 a failed at "role : restart [main] service": boom',
+        "role : restart [main] service",
+    ),
+    "several-hosts": (
+        _log("TASK [try] ***", _bad("a"), "TASK [end] ***", _bad("b -> c"), "PLAY RECAP ***", _ran("a"), _ran("b", 1)),
+        '1 host failed \u2014 b -> c failed at "end": boom',
+        "end",
+    ),
+    "cut-before-the-recap": (
+        _log("TASK [try] ***", _bad("a"), "TASK [verify] ***", _bad("a"), "PLAY RECAP ***", "a : ok=3 changed=1 unre"),
+        '2 failures on 1 host \u2014 a failed at "try": boom; a failed at "verify": boom',
+        "try",
+    ),
+    "every-failure-handled": (
+        _log("TASK [try] ***", *_ITEMS, "ok: [a] => (item=w)", "...ignoring", _bad("b"), "PLAY RECAP ***", _ran("b")),
+        "",
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("log, summary, task", _SAMPLES.values(), ids=list(_SAMPLES))
+def test_the_summary_and_the_report_read_the_same_failures(log, summary, task):
+    assert ansible_utils._extract_failure_summary(log) == summary
+    named = first_failure(log)
+    assert (named and named["task"]) == task
+
+
+def test_an_ignored_unreachable_host_is_not_listed():
+    ignored = _log("TASK [probe] ***", _bad("a", "x", "UNREACHABLE"), "...ignoring")
+    assert ansible_utils.parse_unreachable_hosts(ignored + _log(_bad("b", "x", "UNREACHABLE"))) == ["b"]

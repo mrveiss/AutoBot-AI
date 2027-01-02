@@ -220,3 +220,17 @@ def test_submodule_at_path_no_is_not_populated(tmp_path: Path, flag, populated):
     subprocess.run(cmd, check=True, capture_output=True, env=isolated_git_env())
     assert (dest / ".gitmodules").exists(), "the fixture must declare the submodule, or 'not populated' proves nothing"
     assert (dest / "no" / "f.txt").exists() is populated
+
+
+@pytest.mark.parametrize(
+    ("extra", "why"),
+    [
+        ({"provides": {"chat.tool_prompt": {"target": "p:V", "contract": "1.0"}}}, "declares connection points"),
+        ({"entry_point": ""}, "entry_point is required"),
+    ],
+)
+def test_read_manifest_refuses_what_could_never_load(tmp_path: Path, extra: dict, why: str):
+    _write_manifest(tmp_path, {**_BASE_MANIFEST, "version": "1.0.0", **extra})
+    with pytest.raises(HTTPException) as exc:
+        _read_manifest(tmp_path)
+    assert exc.value.status_code == 400 and why in exc.value.detail

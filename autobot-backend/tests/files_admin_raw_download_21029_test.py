@@ -14,7 +14,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import auth_revocation
 from api import files_admin_paths, files_admin_raw
+from autobot_shared.auth.jwt_core import encode_jwt
 
 PAYLOAD = bytes([0xFF, 0xD8, 0x00, 0x80, 0x89, 0x50, 0x4E, 0x47])
 
@@ -280,3 +282,38 @@ def test_content_length_matches_and_large_file_is_exact(admin, root):
     response = _get(admin, root / "big.bin")
     assert response.content == data
     assert response.headers["content-length"] == str(len(data))
+
+
+_SHARED_KEY = "test-key-shared-by-slm-and-backend-0123456789"  # pragma: allowlist secret
+
+
+@pytest.fixture
+def verifying_app(app, real_auth_middleware, monkeypatch):
+    """The real token verification and user resolution; only the password-epoch store is stood in for."""
+    middleware = real_auth_middleware.AuthenticationMiddleware.__new__(real_auth_middleware.AuthenticationMiddleware)
+    middleware.enable_auth, middleware.jwt_secret, middleware.jwt_public_key = True, _SHARED_KEY, ""
+    monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
+    monkeypatch.setattr(auth_revocation, "is_token_revoked_by_password_change", AsyncMock(return_value=False))
+    return app
+
+
+def _get_with_slm_token(app, path, signed_with):
+    """A token with the claims ``AuthService.create_token_response`` of the SLM mints (#21140)."""
+    claims = {"sub": "root", "admin": True, "role": "admin", "jti": "t-1"}
+    token = encode_jwt(claims, secret=signed_with, expiry_hours=1)
+    client = TestClient(app, raise_server_exceptions=False)
+    return client.get("/files/raw", params={"path": str(path)}, headers={"Authorization": f"Bearer {token}"})
+
+
+def test_an_slm_issued_admin_token_downloads_the_file(verifying_app, root):
+    (root / "a.bin").write_bytes(PAYLOAD)
+    response = _get_with_slm_token(verifying_app, root / "a.bin", _SHARED_KEY)
+    assert response.status_code == 200
+    assert response.content == PAYLOAD
+
+
+def test_a_token_signed_with_another_key_is_refused(verifying_app, root):
+    (root / "a.bin").write_bytes(PAYLOAD)
+    response = _get_with_slm_token(verifying_app, root / "a.bin", "another-key-0123456789-0123456789")
+    assert response.status_code == 401
+    assert response.content != PAYLOAD
