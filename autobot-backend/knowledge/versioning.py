@@ -22,9 +22,9 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
-from knowledge.fact_claim import FactNotWritten, fact_claim, fact_refusal
+from knowledge.fact_claim import FactNotWritten, fact_claim, fact_refusal, raise_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
-from knowledge.fact_entries import is_saved
+from knowledge.fact_entries import file_under_tags, is_saved
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import STATE_MARK_FIELDS
 
@@ -228,8 +228,11 @@ class VersioningMixin:
                     kept[key] = current[key]
             # #24338: through update_fact, so the row holds the revert too, and search is embedded again.
             result = await self.update_fact(fact_id, content=target_version["content"], metadata=reverted)
+            raise_refusal(result)
             if not is_saved(result):
                 raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+            if "tags" in reverted:  # a version without tags leaves the entry's own
+                await file_under_tags(self.redis_client, fact_id, current.get("tags") or (), reverted["tags"] or ())
         target_version["metadata"] = {**reverted, **kept}  # revert_to_version records this as the new version
         target_version["search_stale"] = bool(result.get("search_stale"))
         return True
