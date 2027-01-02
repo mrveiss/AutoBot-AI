@@ -171,6 +171,12 @@ def test_mistral_payload(messages, tools) -> None:
     assert params.get("tool_choice") == (choice if tools else None)
 
 
+def _as_ollama_takes_them(messages: list) -> list:
+    """``/api/chat`` takes text content with the images beside it; every other message goes out unchanged."""
+    with_image = {"role": "user", "content": "what is this?", "images": ["iVBORw0="]}
+    return [with_image if msg.get("content") is _IMAGE else msg for msg in messages]
+
+
 @pytest.mark.parametrize(("messages", "tools"), _PARAMS)
 def test_ollama_payload(messages, tools) -> None:
     tools, choice = tools
@@ -178,6 +184,6 @@ def test_ollama_payload(messages, tools) -> None:
     manager.should_use_streaming.return_value = False
     provider = OllamaRequestExecutor(settings=LLMSettings(_env_file=None), streaming_manager=manager)
     data = provider.build_request_data(_request(messages, tools, choice), "llama3.1:8b", use_streaming=False)
-    assert _j(data["messages"]) == _j(messages)
+    assert _j(data["messages"]) == _j(_as_ollama_takes_them(messages))
     assert _j(data.get("tools")) == _j(_legacy_openai_tools(tools) if tools else None)
     assert data.get("tool_choice") == (choice if tools else None)

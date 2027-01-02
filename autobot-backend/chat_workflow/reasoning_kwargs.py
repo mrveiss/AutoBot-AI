@@ -15,10 +15,10 @@ from typing import Any, Dict
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.chat_model_context import chat_think_field, note_chat_turn_think, note_session_thinking
 from autobot_shared.logging_manager import get_logger
-from chat_workflow.vision_capability import resolve_model_supports_thinking
 from llm_shared.providers.anthropic_request import thinking_request_kwargs
 from llm_shared.providers.reasoning_effort import map_effort_to_provider_params
 from llm_shared.types import LLMType
+from llm_shared.vision_capability import resolve_model_supports_thinking
 
 logger = get_logger(__name__)
 

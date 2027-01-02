@@ -12,6 +12,10 @@ address judged is the one the provider's resolver returns, which is the one it c
 provider does not send to is never read here (#23874). A health check passes the same gate, and so does a model
 listing that asks the provider: neither reaches a refused host. The switch reader is
 :func:`autobot_shared.http_egress_guard.external_apis_disabled`, the only one.
+
+The same two places hold the rule for images (:func:`assert_images_allowed`): a request that carries one goes to a
+local model, or to the one hosted provider the caller named with ``allowed_providers.only_external``, and only to a
+model that reads images. It holds for every caller, whether or not the caller thought of it.
 """
 
 from __future__ import annotations
@@ -23,11 +27,20 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 from autobot_shared.egress_allowlist import is_internal_origin
 from autobot_shared.http_egress_guard import EgressBlockedError, external_apis_disabled
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import image_count
 from autobot_shared.url_safety import PUBLIC, url_locality_async
 
-from .failover_policy import is_external_provider
+from .allowed_providers import allowed_external
+from .failover_policy import is_external_provider, is_local_provider
 
 logger = get_logger(__name__)
+
+#: On an error response's metadata: the request's image was refused, and the error text is written for the user.
+IMAGE_REFUSED_KEY = "image_refused"
+
+
+class ImageInputRefused(EgressBlockedError):
+    """A request with an image was not sent: this provider may not get it, or its model cannot read it."""
 
 
 def provider_base_url(provider: Any) -> str | None:
@@ -77,6 +90,31 @@ async def assert_provider_call_allowed(provider: Any) -> None:
     """:func:`assert_provider_egress_allowed` for a call *provider* is about to make, whatever the call is."""
     if external_apis_disabled():
         await assert_provider_egress_allowed(provider.provider_name, provider_base_url(provider))
+
+
+async def assert_images_allowed(provider: Any, request: Any) -> None:
+    """Raise :class:`ImageInputRefused` when *request* carries an image *provider* must not get or cannot read."""
+    if not image_count(request.messages):
+        return
+    name = provider.provider_name
+    if not is_local_provider(name) and allowed_external() != name:
+        raise ImageInputRefused(
+            f"The image was not sent: {name} is an external service and was not selected for images. "
+            "An image goes to a local model or to the selected provider only."
+        )
+    if not provider.image_input:
+        raise ImageInputRefused(f"The image was not sent: {name} takes text only. Select a model that reads images.")
+    if not await provider.reads_images(request):
+        raise ImageInputRefused(
+            f"The image was not sent: the model {provider.model_sent_for(request)!r} of {name} is not known to read "
+            "images. Select a model that does."
+        )
+
+
+async def assert_request_allowed(provider: Any, request: Any) -> None:
+    """Every rule a completion passes before *provider* touches its SDK or HTTP client."""
+    await assert_provider_egress_allowed(provider.provider_name, provider_base_url(provider))
+    await assert_images_allowed(provider, request)
 
 
 async def switch_refusal(
@@ -137,7 +175,7 @@ def guard_stream(stream: Callable[..., AsyncIterator[str]]) -> Callable[..., Asy
 
     @functools.wraps(stream)
     async def guarded(self: Any, request: Any) -> AsyncIterator[str]:
-        await assert_provider_egress_allowed(self.provider_name, provider_base_url(self))
+        await assert_request_allowed(self, request)
         inner = stream(self, request)
         try:
             async for chunk in inner:

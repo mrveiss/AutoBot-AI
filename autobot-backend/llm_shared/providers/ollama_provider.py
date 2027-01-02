@@ -38,6 +38,7 @@ from llm_shared.types import ProviderType
 
 from ..base_provider import BaseProvider
 from ..provider_egress import assert_provider_call_allowed
+from ..vision_capability import resolve_model_supports_vision
 from .chat_template_loader import render_chat_template
 
 logger = get_logger(__name__)
@@ -60,6 +61,13 @@ class OllamaProvider(BaseProvider):
     # every structured Ollama call and record `structured_output_mode_applied:
     # none`, both false: the inverse of the AC4 gap this PR exists to surface.
     structured_output_mode = StructuredOutputMode.JSON_OBJECT
+    image_input = True  # a message's ``images`` list: providers/ollama.py
+
+    async def reads_images(self, request: LLMRequest) -> bool:
+        """The runtime's own answer for the model; never for a ``chat_template`` request, which is sent as text."""
+        if request.metadata.get("chat_template"):
+            return False
+        return await resolve_model_supports_vision(self._model_for(request), self._resolve_base_url())
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)

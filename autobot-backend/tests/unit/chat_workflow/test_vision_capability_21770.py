@@ -12,8 +12,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from autobot_shared.ssot_constants import PATH_OLLAMA_GENERATE
-from chat_workflow import vision_capability as vc
+from autobot_shared.ssot_hosted_models import hosted_default_model
 from chat_workflow.manager import ChatWorkflowManager
+from llm_shared import vision_capability as vc
 
 _ENDPOINT = f"http://ollama.test:11434{PATH_OLLAMA_GENERATE}"
 
@@ -109,3 +110,14 @@ def test_payload_honours_resolved_capability_over_name() -> None:
     without = mgr._get_llm_request_payload("llava:13b", "p", vision_capable=False, **kwargs)
     assert with_cap["images"] == ["aGVsbG8="]
     assert "images" not in without
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "mistral", "vertexai", "openrouter", "bedrock"])
+def test_a_hosted_default_model_that_reads_images_is_known_by_name(provider: str) -> None:
+    """A hosted API reports no capabilities, so a default left out of the patterns would be refused every image."""
+    assert vc.model_name_suggests_vision(hosted_default_model(provider))
+
+
+@pytest.mark.parametrize("provider", ["groq", "huggingface"])
+def test_a_hosted_default_model_that_takes_text_only_is_not(provider: str) -> None:
+    assert not vc.model_name_suggests_vision(hosted_default_model(provider))

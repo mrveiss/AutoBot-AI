@@ -25,6 +25,7 @@ import time
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_text, image_data, is_image_part
 from autobot_shared.security.redaction import redact_provider_error
 from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, strip_bedrock_profile_prefix
 from autobot_shared.ssot_config import config
@@ -47,6 +48,16 @@ from .message_formatting import anthropic_tool_schemas
 
 logger = get_logger(__name__)
 
+_IMAGE_FAMILIES = ("anthropic.claude", "amazon.nova")
+
+
+def _nova_block(part: Any) -> Dict[str, Any]:
+    """One content part as a Nova block: an image as base64 bytes, anything else as its text."""
+    if not is_image_part(part):
+        return {"text": content_text([part])}
+    media_type, data = image_data(part)
+    return {"image": {"format": media_type.split("/")[1], "source": {"bytes": data}}}
+
 
 class BedrockProvider(BaseProvider):
     """
@@ -60,6 +71,13 @@ class BedrockProvider(BaseProvider):
     """
 
     provider_name = ProviderType.BEDROCK.value
+    image_input = True  # Claude and Nova bodies; the other families are sent one text prompt
+
+    async def reads_images(self, request: LLMRequest) -> bool:
+        """Only the families whose body carries an image, and only a model of them that reads one."""
+        model = self.model_sent_for(request)
+        family_id = strip_bedrock_profile_prefix(CLAUDE_BEDROCK_IDS.get(model, model))
+        return family_id.startswith(_IMAGE_FAMILIES) and await super().reads_images(request)
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
@@ -249,15 +267,14 @@ class BedrockProvider(BaseProvider):
     def _build_nova_request(self, request: LLMRequest) -> Dict[str, Any]:
         """Build request body for Amazon Nova models."""
         # Nova uses a messages-based format similar to Claude
-        chat_messages = []
+        chat_messages, system_messages = [], []
         for msg in request.messages:
-            if msg.get("role") != "system":
-                chat_messages.append({"role": msg.get("role", "user"), "content": [{"text": msg.get("content", "")}]})
-
-        system_messages = []
-        for msg in request.messages:
+            content = msg.get("content", "")
             if msg.get("role") == "system":
-                system_messages.append({"text": msg.get("content", "")})
+                system_messages.append({"text": content})
+            else:
+                blocks = [_nova_block(part) for part in content] if isinstance(content, list) else [{"text": content}]
+                chat_messages.append({"role": msg.get("role", "user"), "content": blocks})
 
         body: Dict[str, Any] = {
             "messages": chat_messages,

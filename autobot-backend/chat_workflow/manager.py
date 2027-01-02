@@ -25,6 +25,7 @@ from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import IMAGE_TOKEN_ESTIMATE, image_part
 from autobot_shared.prompt_rules import framed_tool_output
 from browser_tool_prompt import render_tool_name_reminder_lines
 from chat_history.conversation_tombstone import get_chat_async_redis
@@ -63,6 +64,7 @@ from chat_workflow.typed_values import mask_replies
 from constants.api_constants import PATH_OLLAMA_GENERATE
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
+from llm_shared.vision_capability import model_name_suggests_vision, resolve_model_supports_vision
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
 
@@ -83,7 +85,7 @@ from .models import (
 )
 from .output_offload import offload_oversized_output
 from .plan_runner import open_for_ctx
-from .prompt_window import chat_request_options, note_prompt_eval
+from .prompt_window import chat_request_options, image_fits_budget, note_prompt_eval
 from .reasoning_kwargs import build_reasoning_api_kwargs
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
@@ -91,7 +93,6 @@ from .thought_markers import detect_content_type, find_last_tag_positions, find_
 from .tool_handler import ToolHandlerMixin
 from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
 from .turn_identity import start_pre_compact_hook, start_stop_hook
-from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
 
@@ -129,13 +130,11 @@ _TOOL_CALL_OPENING_RE = TOOL_CALL_OPENING_RE
 # browser/VNC action instead of driving blind.
 VISION_TOOL_LOOKBACK_MESSAGES = env_int("CHAT_VISION_TOOL_LOOKBACK_MESSAGES", default=3)
 
-# Fixed per-image token cost used to gate attachment against the context
-# budget (OpenAI's high-detail image estimate is ~765-1105 tokens; picked a
-# representative default, env-overridable — never hardcode a tunable).
-VISION_IMAGE_TOKEN_ESTIMATE = env_int("CHAT_VISION_IMAGE_TOKEN_ESTIMATE", default=1100)
+# The one fixed per-image token cost, used here to gate attachment against the context budget.
+VISION_IMAGE_TOKEN_ESTIMATE = IMAGE_TOKEN_ESTIMATE
 
 # Vision gate (#21770): the runtime's reported capabilities decide; the name patterns are only the
-# fallback. Both live in vision_capability.py; this alias keeps the historical import name.
+# fallback. Both live in llm_shared/vision_capability.py; this alias keeps the historical import name.
 _model_supports_vision = model_name_suggests_vision
 
 
@@ -1888,16 +1887,12 @@ before summarizing.
         """Build the OpenAI-style image content block for an OpenAI-compatible
         /chat/completions payload. Issue #11538.
 
-        Reuses OpenAIGPT4VProvider._build_openai_image_content — the existing
-        content-block builder — rather than inventing a second one. Only used
+        The image is the canonical image_part every provider reads. Only used
         when _resolve_vision_payload_shape() says the target endpoint is
         "openai_chat" — the continuation loop today always targets Ollama's
         /api/generate instead (see _attach_vision_payload).
         """
-        from modern_ai_integration import OpenAIGPT4VProvider
-
-        content = OpenAIGPT4VProvider._build_openai_image_content(current_prompt, [image_b64])
-        return [{"role": "user", "content": content}]
+        return [{"role": "user", "content": [{"type": "text", "text": current_prompt}, image_part(image_b64)]}]
 
     def _attach_vision_payload(self, payload: dict, ollama_endpoint: str, current_prompt: str, image_b64: str) -> None:
         """Attach *image_b64* to *payload* in the shape the target endpoint reads. Issue #11538.
