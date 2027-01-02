@@ -3,13 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Advanced control system: desktop streaming, takeover management and the control API (#23563).
 
-Every check asserts on the result it gets. The streaming-session test runs an X virtual framebuffer and a VNC
-server and is skipped, visibly and by name, on a host that lacks either. The control API needs an administrator login.
+Every check asserts on the result it gets. The streaming-session test starts real processes from stand-ins for the
+X virtual framebuffer and the VNC server, so it needs neither installed. The control API needs an administrator login.
 """
 
-import shutil
+import asyncio
+import os
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import requests
@@ -17,7 +19,7 @@ import requests
 # Add project root to Python path
 sys.path.append(str(Path(__file__).parent))
 
-from desktop_streaming_manager import VNCServerManager, get_desktop_streaming
+from desktop_streaming_manager import DesktopStreamingManager, VNCServerManager, get_desktop_streaming
 from memory import TaskPriority
 from takeover_manager import TakeoverTrigger, get_takeover_manager
 from tests.test_helpers import live_auth_headers, live_backend_url
@@ -55,14 +57,39 @@ async def test_stale_session_cleanup():
     assert await VNCServerManager().cleanup_stale_sessions() >= 0
 
 
-@pytest.mark.skipif(not (shutil.which("Xvfb") and shutil.which("x11vnc")), reason="needs both Xvfb and x11vnc")
-async def test_streaming_session_lifecycle():
-    """A streaming session is created with an id and terminates successfully."""
-    session_info = await desktop_streaming.create_streaming_session(
-        user_id="test_user_control", session_config={"resolution": "800x600", "depth": 16}
-    )
-    assert session_info["session_id"]
-    assert await desktop_streaming.terminate_streaming_session(session_info["session_id"]) is True
+def _stand_in_display_programs(directory: Path, monkeypatch) -> None:
+    """Xvfb and x11vnc stand-ins, first on PATH; each stays up until it is stopped."""
+    for name in ("Xvfb", "x11vnc"):
+        program = directory / name
+        program.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+        program.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+
+
+async def test_streaming_session_lifecycle(tmp_path, monkeypatch):
+    """A session starts its display and VNC server processes under an id, and terminating it stops both."""
+    _stand_in_display_programs(tmp_path, monkeypatch)
+    streaming = DesktopStreamingManager()
+    streaming.vnc_manager.novnc_available = False
+    streaming._redis_available = False  # local only: no session record or event leaves this process
+    monkeypatch.setattr(streaming, "start", AsyncMock())  # and no relay subscription
+    spawn = AsyncMock(wraps=asyncio.create_subprocess_exec)
+
+    with patch("desktop_streaming_manager.asyncio.create_subprocess_exec", spawn):
+        session_info = await streaming.create_streaming_session(
+            user_id="test_user_control", session_config={"resolution": "800x600", "depth": 16}
+        )
+    session_id = session_info["session_id"]
+    try:
+        session = streaming.vnc_manager.active_sessions[session_id]
+        processes = [session["xvfb_process"], session["vnc_process"]]
+        assert [call.args[0] for call in spawn.call_args_list] == ["Xvfb", "x11vnc"]
+        assert [process.returncode for process in processes] == [None, None], "a started process is not running"
+
+        assert await streaming.terminate_streaming_session(session_id) is True
+        assert all(process.returncode is not None for process in processes), "a process outlived its session"
+    finally:
+        await streaming.vnc_manager.terminate_session(session_id)
 
 
 async def test_takeover_manager():
