@@ -109,13 +109,19 @@ def trend_data_points(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def comparable_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The entries made from the same files as the newest one, which are the ones a trend can compare.
+def _is_partial(entry: dict[str, Any]) -> bool:
+    return "analyzed_files" in entry and entry["analyzed_files"] < entry.get("total_files", 0)
 
-    An entry from before ``file_set`` was stored says nothing about its files, so it is compared
-    only with other such entries.
+
+def comparable_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The entries a trend can compare: complete runs over the same files as the newest complete one.
+
+    A run that stopped at a limit, or lost a file, says nothing about the source as a whole.  An
+    entry from before ``file_set`` was stored says nothing about its files, so it is compared only
+    with other such entries.
     """
-    if not history:
-        return history
-    newest = history[-1].get("file_set")
-    return [entry for entry in history if entry.get("file_set") == newest]
+    complete = [entry for entry in history if not _is_partial(entry)]
+    if not complete:
+        return complete
+    newest = complete[-1].get("file_set")
+    return [entry for entry in complete if entry.get("file_set") == newest]

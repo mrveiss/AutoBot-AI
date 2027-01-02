@@ -12,6 +12,7 @@ and targeted testing suggestions.
 
 import asyncio
 import json
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -54,7 +55,7 @@ from api.schemas_analytics import (
     BugRiskFactor,
     RiskLevel,
 )
-from api.source_scope import SourceIdQuery, cached_task_result, source_scoped_prefix
+from api.source_scope import SourceIdQuery, cached_task_result, predates_last_sync, source_scoped_prefix
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.git_probe import start_git
@@ -65,8 +66,7 @@ from autobot_shared.subprocess_reap import kill_and_reap
 from code_intelligence.shared.scoring import get_bug_risk_level, get_bug_risk_recommendation
 from constants.threshold_constants import TimingConstants
 from tasks.analytics_tasks import run_bug_prediction_analysis
-from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
-from utils.file_categorization import is_code_file
+from utils.celery_task_status import get_latest_task_result, known_task_status_or_404, store_latest_task_id
 from utils.io_executor import run_in_analytics_executor
 
 logger = get_logger(__name__)
@@ -89,25 +89,6 @@ CONTROL_FLOW_KEYWORDS = {"if ", "elif ", "else:", "try:", "except:", "for ", "wh
 
 # Issue #380: Module-level tuple for function definition prefixes
 _FUNCTION_DEF_PREFIXES = ("def ", "async def ")
-
-
-def _parse_git_bug_history_lines(lines: list[str]) -> dict[str, int]:
-    """Parse git log output to count bug fixes per file. (Issue #315 - extracted)"""
-    file_bug_counts: dict[str, int] = {}
-    current_files: list[str] = []
-
-    for line in lines:
-        if not line or line.startswith(" "):
-            continue
-        # This is either a commit hash or a file
-        if "/" in line or is_code_file(Path(line)):
-            for f in current_files:
-                file_bug_counts[f] = file_bug_counts.get(f, 0) + 1
-            current_files = [line]
-        else:
-            current_files = []
-
-    return file_bug_counts
 
 
 def _build_file_risk_dict(
@@ -244,67 +225,40 @@ def get_suggested_tests(file_path: str, factors: dict[str, float]) -> list[str]:
     return suggestions[:4]
 
 
-async def get_git_bug_history(root: Path) -> dict[str, Any]:
-    """Analyze git history for bug fixes in the clone at ``root`` (#18030)."""
+async def _git_file_counts(root: Path, what: str, *log_args: str) -> dict[str, int]:
+    """How many of the commits that ``git log <log_args>`` selects name each file, in the clone at ``root``."""
     try:
-        # Get commits with bug-related keywords using async subprocess
+        # quotepath off: a name outside ASCII is printed as it is, so it matches the file on disk.
         proc = await start_git(
-            "log",
-            "--oneline",
-            "--since=1 year ago",
-            "--grep=fix",
-            "--grep=bug",
-            "--grep=error",
-            "--grep=issue",
-            "--all-match",
-            "--name-only",
-            cwd=root,
+            "-c", "core.quotepath=off", "log", *log_args, "--name-only", "--pretty=format:", cwd=root
         )
 
         try:
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=TimingConstants.SHORT_TIMEOUT)
         except asyncio.TimeoutError:
             await kill_and_reap(proc, bounded=True)
-            logger.warning("Git bug history command timed out")
+            logger.warning("Git %s command timed out", what)
             return {}
 
         if proc.returncode != 0:
             return {}
 
-        # Parse output to count bug fixes per file (Issue #315 - uses helper)
-        lines = stdout.decode("utf-8").strip().split("\n")
-        return _parse_git_bug_history_lines(lines)
+        return dict(Counter(line for line in stdout.decode("utf-8", errors="replace").split("\n") if line))
 
     except Exception as e:
-        logger.warning("Failed to get git bug history: %s", e)
+        logger.warning("Failed to get git %s: %s", what, e)
         return {}
+
+
+async def get_git_bug_history(root: Path) -> dict[str, int]:
+    """Per file, the commits of the last year whose message names a fix, bug, error or issue (#18030)."""
+    words = ("--grep=fix", "--grep=bug", "--grep=error", "--grep=issue")
+    return await _git_file_counts(root, "bug history", "--since=1 year ago", "--regexp-ignore-case", *words)
 
 
 async def get_file_change_frequency(root: Path) -> dict[str, int]:
     """Get change frequency for files in the last 90 days, in the clone at ``root``."""
-    try:
-        proc = await start_git("log", "--since=90 days ago", "--name-only", "--pretty=format:", cwd=root)
-
-        try:
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=TimingConstants.SHORT_TIMEOUT)
-        except asyncio.TimeoutError:
-            await kill_and_reap(proc, bounded=True)
-            logger.warning("Git change frequency command timed out")
-            return {}
-
-        if proc.returncode != 0:
-            return {}
-
-        change_counts: dict[str, int] = {}
-        for line in stdout.decode("utf-8").strip().split("\n"):
-            if line:
-                change_counts[line] = change_counts.get(line, 0) + 1
-
-        return change_counts
-
-    except Exception as e:
-        logger.warning("Failed to get change frequency: %s", e)
-        return {}
+    return await _git_file_counts(root, "change frequency", "--since=90 days ago")
 
 
 def _score_from_thresholds(
@@ -550,8 +504,9 @@ def _calculate_trend_metrics(history: List[Dict[str, Any]]) -> Dict[str, Any]:
     compared = comparable_history(history)
     avg_risk_scores = [h.get("average_risk_score", 0) for h in compared]
     high_risk_counts = [h.get("high_risk_count", 0) for h in compared]
-    overall_avg = sum(avg_risk_scores) / len(avg_risk_scores) if avg_risk_scores else 0
-    avg_high_risk = sum(high_risk_counts) / len(high_risk_counts) if high_risk_counts else 0
+    # None, not zero, when no entry can be compared.
+    overall_avg = round(sum(avg_risk_scores) / len(compared), 2) if compared else None
+    avg_high_risk = round(sum(high_risk_counts) / len(compared), 1) if compared else None
 
     # Calculate trend direction using extracted helper
     trend_direction, risk_change_pct = _calculate_trend_direction(avg_risk_scores)
@@ -559,13 +514,13 @@ def _calculate_trend_metrics(history: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
         "data_points": trend_data_points(history),
         "summary": {
-            "overall_average_risk": round(overall_avg, 2),
-            "average_high_risk_files": round(avg_high_risk, 1),
+            "overall_average_risk": overall_avg,
+            "average_high_risk_files": avg_high_risk,
             "trend_direction": trend_direction,
             "risk_change_percentage": round(risk_change_pct, 1),
             "data_point_count": len(compared),
-            "period_start": compared[0].get("timestamp"),
-            "period_end": compared[-1].get("timestamp"),
+            "period_start": compared[0].get("timestamp") if compared else None,
+            "period_end": compared[-1].get("timestamp") if compared else None,
         },
         "risk_level_trends": _calculate_risk_level_trends(compared),
     }
@@ -615,7 +570,8 @@ _ANALYSIS_CHUNK_FILES = 200
 def _analyze_chunk(
     files: List[Path], root: Path, change_freq: Dict[str, int], bug_history: Dict[str, int]
 ) -> List[Dict[str, Any]]:
-    return [_analyze_single_file(path, root, change_freq, bug_history) for path in files]
+    judged = (_analyze_single_file(path, root, change_freq, bug_history) for path in files)
+    return [result for result in judged if result is not None]
 
 
 async def _analyze_files_parallel(
@@ -642,15 +598,19 @@ def _analyze_single_file(
     root: Path,
     change_freq: Dict[str, int],
     bug_history: Dict[str, int],
-) -> Dict[str, Any]:
-    """Analyze a single file for bug risk (Issue #398: extracted); blocking."""
+) -> Dict[str, Any] | None:
+    """Analyze a single file for bug risk (Issue #398: extracted); blocking. ``None``: it cannot be read."""
     rel_path = source_relative_path(file_path, root)
 
     complexity = _complexity_of(file_path)
     change_count = change_freq.get(rel_path, 0)
     bug_count = bug_history.get(rel_path, 0)
 
-    file_stat = file_path.stat()
+    try:
+        file_stat = file_path.stat()
+    except OSError as e:  # gone since the walk: counted as not analyzed, the scan goes on
+        logger.warning("Failed to read %s, left out of the analysis: %s", rel_path, e)
+        return None
     factors = {
         "complexity": complexity,
         "change_frequency": min(100, change_count * 10),
@@ -677,11 +637,22 @@ async def _judge_files(source_id: str, include_pattern: str | None, limit: int |
     return await _analyze_files_parallel(files, root, change_freq, bug_history), total_files
 
 
+async def _queued_full_result(source_id: str) -> dict | None:
+    """The newest queued run's result, if it covered the whole source and no sync has come after it."""
+    latest = await get_latest_task_result(source_scoped_prefix(_REDIS_PREFIX, source_id)) or {}
+    result = latest.get("result")
+    if not result or not result.get("whole_source"):
+        return None
+    return None if await predates_last_sync(source_id, latest.get("completed_at")) else result
+
+
 async def _all_files_judged(source_id: str, include_pattern: str | None) -> tuple[list, int]:
-    """All matching files judged: from the stored result of a full ``/analyze`` while there is one, else now."""
-    cached = await get_cached_prediction(source_id, include_pattern, None)
-    if cached:
-        return cached["files"], cached["total_files"]
+    """All matching files judged: from a stored result of all of them while there is one, else now."""
+    stored = await get_cached_prediction(source_id, include_pattern, None)
+    if not stored and include_pattern is None:
+        stored = await _queued_full_result(source_id)
+    if stored:
+        return stored["files"], stored["total_files"]
     return await _judge_files(source_id, include_pattern, None)
 
 
@@ -750,6 +721,7 @@ async def _run_bug_analysis(
         "high_risk_count": high_risk,
         "files": analyzed_files[:limit],
         "from_cache": False,
+        "whole_source": include_pattern is None and limit is None,
     }
 
 

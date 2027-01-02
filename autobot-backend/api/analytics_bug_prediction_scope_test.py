@@ -11,6 +11,7 @@ had selected. Each test names one way that could come back.
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,6 +24,7 @@ from api.analytics_bug_prediction_coverage import find_files, prediction_snapsho
 from api.analytics_bug_prediction_scope import scan_root, scoped_key
 from api.codebase_analytics.endpoints import shared
 from api.source_scope import source_scoped_prefix
+from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.status_enums import Severity
 
 #: Routes that are not about one source: a task id, the static factor list, the stuck-task reset.
@@ -343,6 +345,7 @@ async def test_high_risk_and_heatmap_judge_every_file_before_they_cut(tmp_path):
     with (
         patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_cached_prediction", AsyncMock(return_value=None)),
+        patch.object(mod, "get_latest_task_result", AsyncMock(return_value=None)),
     ):
         high = await mod.get_high_risk_files(
             source_id="src-1", admin_check=True, threshold=0, limit=1, include_pattern=None
@@ -382,3 +385,73 @@ def test_a_trend_compares_only_entries_made_from_the_same_files():
     assert [point["file_set"] for point in metrics["data_points"]] == [None, "code"]
     assert metrics["summary"]["data_point_count"] == 1
     assert metrics["summary"]["risk_change_percentage"] == 0
+
+
+def test_a_run_that_stopped_at_a_limit_is_a_point_and_no_part_of_the_trend():
+    at = datetime(2027, 1, 2, tzinfo=timezone.utc)
+    full = prediction_snapshot(at, 9, 9, 0, {}, 20.0)
+    limited = prediction_snapshot(at, 9, 2, 0, {}, 80.0)
+
+    metrics = mod._calculate_trend_metrics([full, limited])
+
+    assert [point["analyzed_files"] for point in metrics["data_points"]] == [9, 2]
+    assert metrics["summary"]["data_point_count"] == 1
+    assert metrics["summary"]["overall_average_risk"] == 20.0
+    assert mod._calculate_trend_metrics([limited])["summary"]["overall_average_risk"] is None
+
+
+def _git(root, *args):
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=root,
+        env=scrubbed_git_env(),
+        check=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_bug_history_counts_every_file_of_every_commit_that_names_one_word(tmp_path):
+    def commit(message, *names):
+        for name in names:
+            path = tmp_path / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(message, encoding="utf-8")
+        _git(tmp_path, "add", "-A")
+        _git(tmp_path, "commit", "-q", "-m", message)
+
+    def history():
+        _git(tmp_path, "init", "-q")
+        commit("Fix the parser", "a.py", "web/b.ts", "\u0101.py")
+        commit("BUG in a/b", "a.py")
+        commit("add a feature", "c.py")
+
+    await asyncio.to_thread(history)
+
+    assert await mod.get_git_bug_history(tmp_path) == {"a.py": 2, "web/b.ts": 1, "\u0101.py": 1}
+    assert (await mod.get_file_change_frequency(tmp_path))["c.py"] == 1
+
+
+def test_a_file_that_is_gone_when_it_is_judged_is_left_out_and_the_rest_is_judged(tmp_path):
+    (tmp_path / "here.py").write_text("x = 1\n", encoding="utf-8")
+
+    judged = mod._analyze_chunk([tmp_path / "gone.py", tmp_path / "here.py"], tmp_path, {}, {})
+
+    assert [f["file_path"] for f in judged] == ["here.py"]
+
+
+@pytest.mark.asyncio
+async def test_high_risk_takes_a_queued_run_of_the_whole_source(large_source):
+    stored = {"files": [{"file_path": "queued.py", "risk_score": 90}], "total_files": 1, "whole_source": True}
+    latest = {"result": stored, "completed_at": "2027-01-02T00:00:00+00:00"}
+    with (
+        patch.object(mod, "get_latest_task_result", AsyncMock(return_value=latest)),
+        patch.object(mod, "predates_last_sync", AsyncMock(return_value=False)),
+        patch.object(mod, "_judge_files", AsyncMock(return_value=([], 0))) as judge,
+    ):
+        taken = await mod._all_files_judged("src-1", None)
+        judge.assert_not_awaited()
+        stored["whole_source"] = False
+        await mod._all_files_judged("src-1", None)
+
+    assert taken == (stored["files"], 1)
+    judge.assert_awaited_once()
