@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
+from pathlib import Path
 
 from repo_tests._paths import repo_root
 
@@ -147,3 +149,69 @@ def test_a_long_assertion_diff_cannot_crowd_out_the_failing_test_name() -> None:
     output = f"{diff}=========================== short test summary info ============================\nFAILED repo_tests/x_test.py::test_y - AssertionError: scopes\n"
     out = _excerpt(output)
     assert out.splitlines()[0].startswith("FAILED repo_tests/x_test.py::test_y")
+
+
+#: pytest dying outside any test (#19536): a traceback, and no test named.
+_DIED = (
+    "collected 40 items\n"
+    "repo_tests/x_test.py::test_y PASSED\n"
+    "Traceback (most recent call last):\n"
+    '  File "/home/user/site-packages/_pytest/terminal.py", line 1, in write\n'
+    "    self._file.write(msg)\n"
+    "BlockingIOError: [Errno 11] write could not complete without blocking\n"
+)
+
+
+def test_an_error_outside_a_test_shows_its_traceback() -> None:
+    out = _excerpt(_DIED)
+    assert "Traceback (most recent call last):" in out
+    assert "self._file.write(msg)" in out
+    assert "BlockingIOError: [Errno 11]" in out
+
+
+def test_an_error_with_no_traceback_shows_how_the_output_ended() -> None:
+    out = _excerpt("repo_tests/x_test.py::test_y PASSED\nOSError: [Errno 28] No space left on device\n")
+    assert "test_y PASSED" in out
+
+
+def test_a_named_failure_gets_no_end_of_output_block() -> None:
+    """Contrast: the end of the output is added only when nothing else says what failed."""
+    assert "--- end of the output ---" not in _excerpt(_PYTEST_FAILURE)
+
+
+#: The lines of the hook that run one pytest group and read its output back.
+_RUN = re.compile(r'^ +group_log=\$\(mktemp\)\n(?:.*\n)*? +rm -f "\$group_log"$', re.MULTILINE)
+
+#: A stand-in pytest: it leaves O_NONBLOCK on its own output, then prints more than a pipe holds.
+_NONBLOCKING_PRINTER = (
+    f"#!{sys.executable}\n"
+    "import fcntl, os, sys\n"
+    "fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_NONBLOCK)\n"
+    "sys.stdout.write('x' * 2_000_000 + '\\nEND-OF-RUN\\n')\n"
+)
+
+
+def _printer(tmp_path: Path) -> Path:
+    stand_in = tmp_path / "printer"
+    stand_in.write_text(_NONBLOCKING_PRINTER, encoding="utf-8")
+    stand_in.chmod(0o700)
+    return stand_in
+
+
+def test_the_hook_reads_all_of_a_non_blocking_runs_output(tmp_path: Path) -> None:
+    match = _RUN.search(_HOOK.read_text(encoding="utf-8"))
+    assert match, "the hook no longer runs a pytest group through group_log -- move this test with it"
+    script = (
+        f'PYTEST_PYTHON="{_printer(tmp_path)}" PYTEST_TIMEOUT=60 PYTEST_XDIST_ARGS="" group=x group_exit=0\n'
+        f'{match.group(0)}\nprintf "rc=%s\\n" "$group_exit"; printf "%s\\n" "$group_output" | tail -1\n'
+    )
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    assert done.stdout.splitlines() == ["rc=0", "END-OF-RUN"]
+
+
+def test_the_same_run_into_a_pipe_nobody_drains_raises(tmp_path: Path) -> None:
+    """Contrast: the stand-in really does raise on a full pipe, so the test above is not vacuous."""
+    with subprocess.Popen([str(_printer(tmp_path))], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        assert child.wait(timeout=60) != 0
+        assert child.stderr is not None
+        assert b"BlockingIOError" in child.stderr.read()

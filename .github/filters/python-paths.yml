@@ -350,6 +350,7 @@ python:
   # git_repo_root's failure mode -- returns 1 with NO stdout -- is the whole subject.
   - 'scripts/lib/git-root.sh'
   - 'scripts/lib/git-scope.sh'
+  - 'scripts/lib/preflight-precommit.sh'  # #19468: repo_tests/preflight_precommit_checks_19468_test.py sources it
   - 'scripts/lib/hardcoded-value-rules.sh'
   - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
   - 'scripts/lib/hook-python.sh'  # #22937: repo_tests/hook_pinned_python_22937_test.py sources it
