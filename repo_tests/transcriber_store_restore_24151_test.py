@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from repo_tests._transcriber_store_24151 import back_up, make_store, places, rows, tool
+from repo_tests._transcriber_store_24151 import back_up, below, entries, make_store, places, rows, tool
 
 _OWNER = (os.getuid(), os.getgid())
 
@@ -98,11 +98,11 @@ def test_a_restore_never_writes_over_a_store(tmp_path: Path, used: str) -> None:
     where = places(store, holds_data=used == "rows")
     if used == "other-place":
         where = places(tmp_path / "another" / "transcriber")
-    before = sorted((path, path.stat().st_mtime_ns) for path in store.rglob("*"))
+    before = [(path, path.stat().st_mtime_ns) for path in below(store)]
     helper = tool("restore")
     with pytest.raises(helper.StoreError):
         helper.restore(where, dest, record, _OWNER, 0, 0)
-    assert sorted((path, path.stat().st_mtime_ns) for path in store.rglob("*")) == before
+    assert [(path, path.stat().st_mtime_ns) for path in below(store)] == before
     assert not store.with_name("transcriber.restoring").exists()
 
 
@@ -111,7 +111,7 @@ def test_the_relocation_set_aside_name_is_left_free(tmp_path: Path) -> None:
     _empty_store(store)
     store.with_name("transcriber.unused-store").mkdir()
     assert _restore(store, dest, record).startswith("RESTORED:")
-    assert list(store.with_name("transcriber.unused-store").iterdir()) == []
+    assert entries(store.with_name("transcriber.unused-store")) == []
 
 
 @pytest.mark.parametrize("name", ["transcriber.before-restore", "transcriber.restoring"])

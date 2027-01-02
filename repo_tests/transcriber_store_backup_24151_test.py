@@ -22,6 +22,8 @@ from repo_tests._transcriber_store_24151 import (
     FILES,
     add_recording,
     back_up,
+    below,
+    entries,
     make_store,
     places,
     rows,
@@ -40,7 +42,7 @@ def test_rows_in_the_wal_and_the_recordings_are_copied_for_the_owner_only(tmp_pa
     assert rows(part / "transcriber.db") == ["a.wav"]
     assert (part / "uploads" / "a.wav").read_bytes() == b"a.wav" * 100
     assert not (part / "transcriber.db-wal").exists()
-    for path in [dest / "transcriber", *(dest / "transcriber").rglob("*")]:
+    for path in [dest / "transcriber", *below(dest / "transcriber")]:
         assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
 
 
@@ -48,7 +50,7 @@ def test_the_old_and_the_new_store_are_both_copied(tmp_path: Path) -> None:
     new, old = tmp_path / "data" / "transcriber", tmp_path / "code" / "data" / "transcriber"
     with contextlib.closing(make_store(new, "new.wav")), contextlib.closing(make_store(old, "old.wav")):
         dest, _ = back_up(tmp_path, places(new, old))
-    copied = sorted(path.name for path in (dest / "transcriber").rglob("*.wav"))
+    copied = [path.name for path in below(dest / "transcriber") if path.suffix == ".wav"]
     assert copied == ["new.wav", "old.wav"]
 
 
@@ -88,7 +90,7 @@ def test_a_deletion_during_the_run_is_a_warning(tmp_path: Path, monkeypatch) -> 
 def test_a_node_without_a_store_is_recorded_as_such(tmp_path: Path) -> None:
     dest, message = back_up(tmp_path, places(tmp_path / "nothing"))
     assert message.startswith("SKIPPED:")
-    assert [path.name for path in dest.iterdir()] == ["transcriber.NONE"]
+    assert entries(dest) == ["transcriber.NONE"]
 
 
 def test_a_skipped_run_is_suspect_when_an_older_backup_holds_the_store(tmp_path: Path) -> None:
@@ -97,7 +99,7 @@ def test_a_skipped_run_is_suspect_when_an_older_backup_holds_the_store(tmp_path:
         back_up(tmp_path, places(store), "node-1")
     dest, message = back_up(tmp_path, places(tmp_path / "not-mounted"), "node-2")
     assert message.startswith("SUSPECT:") and "SKIPPED:" in message
-    assert [path.name for path in dest.iterdir()] == ["transcriber.SUSPECT"]  # not a node without a store
+    assert entries(dest) == ["transcriber.SUSPECT"]  # not a node without a store
 
 
 def test_a_configured_folder_that_is_not_there_is_reported(tmp_path: Path) -> None:
@@ -114,7 +116,7 @@ def test_short_space_fails_and_writes_nothing(tmp_path: Path) -> None:
     with contextlib.closing(make_store(store, "a.wav")):
         with pytest.raises(helper.StoreError, match="not enough space"):
             helper.backup(places(store), dest, 10**9, 20)
-    assert list(dest.iterdir()) == []
+    assert entries(dest) == []
 
 
 @pytest.mark.parametrize("fault", ["corrupt-database", "link", "recording-elsewhere"])
@@ -133,7 +135,7 @@ def test_a_copy_that_would_be_partial_fails_and_leaves_nothing(tmp_path: Path, f
         (store / "transcriber.db").write_bytes(b"not a database at all")
     with pytest.raises(helper.StoreError):
         helper.backup(places(store), dest, 0, 0)
-    assert list(dest.iterdir()) == []
+    assert entries(dest) == []
 
 
 def test_a_linked_folder_is_not_followed(tmp_path: Path) -> None:
@@ -152,7 +154,7 @@ def test_verification_shows_rows_and_sees_a_changed_file(tmp_path: Path) -> None
     message = helper.verify_store_backup(dest, 0, 0)
     assert message.startswith("VERIFIED: 1 database(s)") and "recordings=1" in message
     assert "Missing recordings: 0" in message
-    assert [path.name for path in dest.parent.iterdir()] == [dest.name]  # the copies are gone again
+    assert entries(dest.parent) == [dest.name]  # the copies are gone again
     with pytest.raises(helper.StoreError, match="not enough space"):
         helper.verify_store_backup(dest, 10**9, 20)
     (dest / "transcriber" / "store-0" / "uploads" / "a.wav").write_bytes(b"changed")
@@ -220,9 +222,9 @@ def test_the_root_parts_never_import_backend_code() -> None:
         source = (FILES / name).read_text(encoding="utf-8")
         assert "autobot_shared" not in source and "from transcriber." not in source and "from services" not in source
     assert "transcriber_store_locate.py" not in sent
-    assert set(sent) == {p.name for p in FILES.glob("*.py") if p.name.startswith(("transcriber_store_", "node_"))} - {
-        "transcriber_store_locate.py"
-    }
+    assert set(sent) == {
+        n for n in os.listdir(FILES) if n.startswith(("transcriber_store_", "node_")) and n.endswith(".py")
+    } - {"transcriber_store_locate.py"}
 
 
 def test_the_hand_run_tool_is_documented_as_one() -> None:

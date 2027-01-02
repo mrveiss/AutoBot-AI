@@ -47,6 +47,16 @@ def names(name: str) -> list[str]:
     return list(tasks(name))
 
 
+def entries(folder: Path, prefix: str = "") -> list[str]:
+    """The names in a folder a test made, sorted."""
+    return sorted(path.name for path in folder.iterdir() if path.name.startswith(prefix))
+
+
+def below(folder: Path) -> list[Path]:
+    """Everything under a folder a test made, sorted."""
+    return sorted(folder.rglob("*"))
+
+
 def make_store(folder: Path, *recordings: str) -> sqlite3.Connection:
     """A store whose rows are still only in the WAL; the open connection is returned so that they stay there."""
     (folder / "uploads").mkdir(parents=True)

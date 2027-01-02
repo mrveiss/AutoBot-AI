@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from repo_tests._transcriber_store_24151 import add_recording, back_up, make_store, places, rows, tool
+from repo_tests._transcriber_store_24151 import add_recording, back_up, entries, make_store, places, rows, tool
 
 _OWNER = (os.getuid(), os.getgid())
 
@@ -59,8 +59,8 @@ def test_a_link_fetched_during_the_run_does_not_fail_it(tmp_path: Path, monkeypa
 def _lose(store: Path, what: str) -> None:
     if what in ("database-gone", "no-database"):
         (store / "transcriber.db").unlink()
-        for side in store.glob("transcriber.db-*"):
-            side.unlink()
+        for side in entries(store, "transcriber.db-"):
+            (store / side).unlink()
         if what == "database-gone":
             shutil.rmtree(store / "uploads")
             (store / "uploads").mkdir()
@@ -137,7 +137,7 @@ def test_root_never_opens_the_database_in_use(tmp_path: Path, monkeypatch) -> No
     entry = common.copy_database(store / "transcriber.db", tmp_path / "copy.db", _OWNER, tmp_path)
     assert entry["rows"]["recordings"] == 1
     assert opened and not any(str(store) in target for target in opened)
-    assert not list(tmp_path.glob(".transcriber-handover-*"))
+    assert not entries(tmp_path, ".transcriber-handover-")
 
 
 def test_a_hand_over_that_is_not_the_users_own_file_is_refused(tmp_path: Path) -> None:
@@ -178,8 +178,8 @@ def test_a_corrupt_database_is_set_aside_by_date_and_the_recordings_stay(tmp_pat
     message = _restore(where, dest, tmp_path)
     assert str(store / "transcriber.db") in message
     assert rows(store / "transcriber.db") == ["a.wav"]
-    (aside,) = store.glob("transcriber.db.corrupt-*")
-    assert aside.read_bytes() == b"damaged"
+    (aside,) = entries(store, "transcriber.db.corrupt-")
+    assert (store / aside).read_bytes() == b"damaged"
 
 
 def test_a_mount_point_is_refused_before_anything_is_written(tmp_path: Path, monkeypatch) -> None:

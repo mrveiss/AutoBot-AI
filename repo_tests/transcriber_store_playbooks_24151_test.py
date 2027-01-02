@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from repo_tests._transcriber_store_24151 import FILES, names, tasks, text, tool
+from repo_tests._transcriber_store_24151 import FILES, entries, names, tasks, text, tool
 
 _OLD = time.time() - 40 * 86400
 
@@ -27,22 +27,18 @@ def _folders(tmp_path: Path, *spec: tuple[str, bool]) -> Path:
     return tmp_path
 
 
-def _left(folder: Path) -> list[str]:
-    return sorted(path.name for path in folder.iterdir())
-
-
 def test_a_folder_goes_only_when_two_newer_complete_ones_exist(tmp_path: Path) -> None:
     spec = [("web-1", True), ("web-2", False), ("web-3", True), ("web-4", False), ("web-5", True), ("web-6", False)]
     node_backups = _folders(tmp_path, *spec)
     tool_ = _retention()
     tool_.prune_node_backups(node_backups, "web", 30, 2)
-    assert _left(node_backups) == ["web-3", "web-4", "web-5", "web-6"]
+    assert entries(node_backups) == ["web-3", "web-4", "web-5", "web-6"]
 
 
 def test_the_last_complete_ones_and_another_node_are_never_removed(tmp_path: Path) -> None:
     node_backups = _folders(tmp_path, ("web-1", True), ("web-2", False), ("web-2-1", True), ("web-2-2", True))
     _retention().prune_node_backups(node_backups, "web", 30, 2)
-    assert _left(node_backups) == ["web-1", "web-2", "web-2-1", "web-2-2"]
+    assert entries(node_backups) == ["web-1", "web-2", "web-2-1", "web-2-2"]
     with pytest.raises(ValueError):
         _retention().prune_node_backups(node_backups, "web", 30, 0)
 

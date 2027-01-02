@@ -231,10 +231,10 @@ def _planned(unit: dict, destination: Path, places: dict) -> dict:
 def _check_staged(part: dict) -> None:
     """The copy an interrupted run left is still what the backup holds."""
     staging = Path(part["staging"])
-    for name, digest in part["files"].items():
+    for name, checksum in part["files"].items():
         path = staging if part["kind"] in ("database", "file") else staging / common.safe_name(name)
         with os.fdopen(common.open_file(path, os.O_RDONLY), "rb") as handle:
-            if common.sha256_of_handle(handle) != digest:
+            if common.sha256_of_handle(handle) != checksum:
                 raise StoreError(f"the staged copy {staging} has changed since it was made; nothing is moved")
 
 

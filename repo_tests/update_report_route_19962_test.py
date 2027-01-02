@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import sys
 import threading
 from types import SimpleNamespace
@@ -65,8 +66,9 @@ async def test_no_logged_start_lists_nothing_without_a_query():
 
 def _report_route(namespace):
     """The shipped route without its decorator and annotations, which need the stubbed import chain."""
-    tree = ast.parse(_SOURCE.read_text(encoding="utf-8"))
-    func = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "get_update_report")
+    tree = parse_cache.parse(_SOURCE.read_text(encoding="utf-8"))
+    shared = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "get_update_report")
+    func = copy.deepcopy(shared)  # the cached tree belongs to every guard of this process
     func.decorator_list, func.returns = [], None
     for arg in func.args.args:
         arg.annotation = None
