@@ -11,12 +11,14 @@ and the lock is released in between. Stretches that yield no text are reported, 
 """
 
 import asyncio
+import contextlib
 import os
 import sys
 import threading
 import wave
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
@@ -38,6 +40,33 @@ _MIN_TAIL_SECONDS = 2.0
 
 #: ``(text, peak_rms) -> text to keep``.
 Keep = Callable[[str, float], str]
+
+
+#: ``(seconds done)``; None: the pass failed and what it reported no longer holds.
+PieceListener = Callable[[float | None], None]
+#: A context variable, so that it reaches a worker thread and no caller sees another's.
+_piece_listener: ContextVar[PieceListener | None] = ContextVar("piece_listener", default=None)
+
+
+@contextlib.contextmanager
+def watching_pieces(listener: PieceListener) -> Iterator[None]:
+    """*listener* hears how far a recording transcribed piece by piece has got (#18746)."""
+    token = _piece_listener.set(listener)
+    try:
+        yield
+    finally:
+        _piece_listener.reset(token)
+
+
+@contextlib.contextmanager
+def piece_reports() -> Iterator[PieceListener]:
+    """What a loop over pieces calls after each one; a loop that raises withdraws its reports."""
+    listener = _piece_listener.get() or (lambda _seconds: None)
+    try:
+        yield listener
+    except BaseException:
+        listener(None)
+        raise
 
 
 class SpeechModelNotLoadedError(RuntimeError):

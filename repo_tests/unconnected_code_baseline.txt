@@ -757,7 +757,6 @@ route:autobot-slm-backend/api/sso.py:POST /{provider_id}/rotate-value	#10603
 route:autobot-slm-backend/api/sso_auth.py:GET /saml/slo	#10603
 route:autobot-slm-backend/api/sso_auth.py:POST /saml/callback	#10603
 route:autobot-slm-backend/api/sso_auth.py:POST /saml/slo	#10603
-route:autobot-slm-backend/api/update_report.py:GET /update-all/report	#10603
 route:autobot-slm-backend/api/updates.py:GET /jobs/{job_id}	#10603
 route:autobot-slm-backend/main.py:GET /	#10603
 route:autobot-backend/api/a2a.py:GET /agent-card	#20970

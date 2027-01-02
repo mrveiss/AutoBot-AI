@@ -313,4 +313,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
         "reversals undo registrations held in this process only. Per worker.",
     ),
+    "transcriber_run_progress": Concept(
+        name="transcriber_run_progress",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/transcriber/run_progress.py",),
+        rebuilt_by="Nothing rebuilds it: a run writes its own entry as it goes, and the progress stream shows the "
+        "recording's status without it.",
+        note="Stage and share done of one transcription run, keyed by recording and run id (#18746). Ephemeral "
+        "by design: it means nothing once the run ends, and expires after "
+        "AUTOBOT_TRANSCRIBER_PROGRESS_TTL_SECONDS.",
+    ),
 }
