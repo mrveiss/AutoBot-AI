@@ -60,6 +60,18 @@
 - name: "Redis | Install the systemd service override"
   ansible.builtin.import_tasks: systemd_override.yml
 
+# The backup script runs this file, so it is installed first: a run that fails here leaves the old script in place
+# (#24401). The one way a Redis dump is taken; the playbooks run it from the checkout.
+- name: "Redis | Install the dump script the backup script runs"
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../_shared/files/redis_dump.sh"
+    dest: /usr/local/bin/redis_dump.sh
+    mode: '0755'
+    owner: root
+    group: root
+  become: true
+  tags: ['redis', 'backup']
+
 # A shell script rendered from a role template — worker code by any other name,
 # and the same shape that left the TTS worker four days stale in #12886.
 # `validate` is defence in depth, not the fix for #17932: the trim_blocks fusion

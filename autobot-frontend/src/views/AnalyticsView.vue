@@ -99,10 +99,10 @@ interface AnalyticsTab {
 
 // Single source of truth for the analytics sub-tabs (TASK 14)
 const allTabs: AnalyticsTab[] = [
-  { to: '/analytics/codebase', icon: 'code', label: 'analytics.views.tabs.codebase', aria: 'analytics.views.tabs.codebaseAria', root: true },
-  { to: '/analytics/bi', icon: 'chart-pie', label: 'analytics.views.tabs.businessIntelligence', aria: 'analytics.views.tabs.businessIntelligenceAria' },
-  { to: '/analytics/security', icon: 'shield-alt', label: 'analytics.views.tabs.security', aria: 'analytics.views.tabs.securityAria' },
-  { to: '/analytics/audit', icon: 'clipboard-check', label: 'analytics.views.tabs.audit', aria: 'analytics.views.tabs.auditAria' },
+  { to: '/analytics/codebase', icon: 'code', label: 'analytics.views.tabs.codebase', aria: 'analytics.views.tabs.codebaseAria', root: true, admin: true },
+  { to: '/analytics/bi', icon: 'chart-pie', label: 'analytics.views.tabs.businessIntelligence', aria: 'analytics.views.tabs.businessIntelligenceAria', admin: true },
+  { to: '/analytics/security', icon: 'shield-alt', label: 'analytics.views.tabs.security', aria: 'analytics.views.tabs.securityAria', admin: true },
+  { to: '/analytics/audit', icon: 'clipboard-check', label: 'analytics.views.tabs.audit', aria: 'analytics.views.tabs.auditAria', admin: true },
   {
     to: '/analytics/dev-tools',
     icon: 'bolt',
@@ -112,7 +112,7 @@ const allTabs: AnalyticsTab[] = [
   },
   { to: '/analytics/usage', icon: 'chart-bar', label: 'analytics.views.tabs.usage', aria: 'analytics.views.tabs.usageAria' },
   { to: '/analytics/operations', icon: 'list-alt', label: 'analytics.views.tabs.operations', aria: 'analytics.views.tabs.operationsAria' },
-  { to: '/analytics/errors', icon: 'exclamation-triangle', label: 'analytics.views.tabs.errors', aria: 'analytics.views.tabs.errorsAria' },
+  { to: '/analytics/errors', icon: 'exclamation-triangle', label: 'analytics.views.tabs.errors', aria: 'analytics.views.tabs.errorsAria', admin: true },
   { to: '/analytics/benchmark', icon: 'chart-bar', label: 'analytics.views.tabs.benchmark', aria: 'analytics.views.tabs.benchmarkAria' },
   { to: '/analytics/diagnostics', icon: 'exclamation-triangle', label: 'analytics.views.tabs.diagnostics', aria: 'analytics.views.tabs.diagnosticsAria' },
 ]

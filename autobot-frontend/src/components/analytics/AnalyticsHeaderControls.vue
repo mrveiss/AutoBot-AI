@@ -8,7 +8,7 @@
     <div class="header-content">
       <h2><Icon name="code" /> {{ $t('analytics.codebase.title') }}</h2>
       <div class="header-controls">
-        <router-link :to="{ name: 'analytics-codebase' }" class="btn-back">
+        <router-link v-if="canListProjects" :to="{ name: 'analytics-codebase' }" class="btn-back">
           <Icon name="arrow-left" />
           {{ $t('analytics.codebase.buttons.backToProjects') }}
         </router-link>
@@ -86,6 +86,8 @@ import type { CodeSource } from '@/types/analytics'
 
 defineProps<{
   analyzing: boolean
+  /** The project list is an administrators' screen, so only they get the way back to it (#24383). */
+  canListProjects?: boolean
   /** Nothing cancellable yet: this source is only queued, and cancel would stop another source's job (#20513). */
   stopDisabled?: boolean
   rootPath: string

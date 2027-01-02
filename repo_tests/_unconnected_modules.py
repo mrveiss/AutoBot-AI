@@ -22,9 +22,12 @@ WHAT A CALLER IS
 * a production non-Python file (shell, YAML, systemd unit, Jinja, TOML, Dockerfile, Makefile)
   that names the dotted module (``python -m a.b``, ``uvicorn a.b:app``, a celery ``include``) or
   its path (``autobot-backend/a/b.py``, ``a/b.py``);
-* a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
+* a package's own ``plugin.json`` ``provides`` (#23842, #23844) that names a member of the module
+  (``"target": "a.b:attr"``),
   when the module lies inside that package and production Python names the point. A declaration of a point nobody
-  asks for, or of another package's module, connects nothing: the loader refuses the second as well.
+  asks for, or of another package's module, connects nothing: the loader refuses the second as well;
+* an Ansible role, for a module in its ``files/``: a task of the role names the file (it copies it to a node) and
+  a ``.py.j2`` template of the same role imports it there by its bare name (#13766). Either one alone connects nothing.
 
 WHAT IS NOT CANDIDATE
 ---------------------
@@ -82,6 +85,7 @@ _FROM_RE = re.compile(r"from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(.*)", re.DOTAL
 _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
 _QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
+_ROLE_FILE_RE = re.compile(r"(.+/roles/[^/]+)/files/(\w+)\.py")
 
 
 def candidate_import_name(rel: str) -> str:
@@ -227,18 +231,35 @@ def _asked_for(tree: Tree, point: str) -> bool:
 
 
 def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
-    """Candidate names their own package's ``connection_points.json`` offers for a point the code asks for (#23842)."""
+    """Candidate names their own package's ``plugin.json`` ``provides`` for a point the code asks for (#23842)."""
     out = set()
     for rel in tree.select(f"/{DECLARATION_FILE}", under=BACKEND_ROOTS):
         package = ".".join(_package_parts(rel))
         try:
-            entries = dict(json.loads(tree.text(rel)))
+            entries = dict(dict(json.loads(tree.text(rel))).get("provides") or {})
         except (ValueError, TypeError):
             continue  # the loader refuses an unreadable file too, so it connects nothing
-        for point, target in entries.items():
+        for point, entry in entries.items():
+            target = entry.get("target") if isinstance(entry, dict) else None
             name = str(target).partition(":")[0]
             if name in wanted and name.startswith(f"{package}.") and _asked_for(tree, point):
                 out.add(name)
+    return out
+
+
+def _deployed_beside_importer(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names in a role's ``files/`` that a task of the role names and a template of the role imports."""
+    out = set()
+    for name, rel in wanted.items():
+        if not (found := _ROLE_FILE_RE.fullmatch(rel)):
+            continue
+        role, stem = found.groups()
+        tasks = tree.select(".yml", under=(f"{role}/tasks",))
+        templates = tree.select(".py.j2", under=(f"{role}/templates",))
+        if any(f"{stem}.py" in _TOKEN_RE.findall(tree.text(t)) for t in tasks) and any(
+            stem in import_refs(t, tree.text(t)) for t in templates
+        ):
+            out.add(name)
     return out
 
 
@@ -251,7 +272,8 @@ def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """
     cands = candidates(tree) if cands is None else cands
     wanted = {candidate_import_name(rel): rel for rel in cands}
-    importers, launched = _importers(tree, wanted), _launched(tree, wanted) | _provided(tree, wanted)
+    importers = _importers(tree, wanted)
+    launched = _launched(tree, wanted) | _provided(tree, wanted) | _deployed_beside_importer(tree, wanted)
     dead = {name for name in wanted if name not in launched and not importers[name]}
     while True:
         dead_rels = {wanted[name] for name in dead}

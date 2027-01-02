@@ -9,7 +9,7 @@ Legend: ✅ implemented (file cited) · ⚠️ partial (gap noted) · ❌ none.
 | Component | Install | Backup | Update | Restore |
 |---|---|---|---|---|
 | **PostgreSQL** | ✅ `ansible/roles/postgresql` | ✅ `backup-node-data.yml` `pg_dumpall --clean --if-exists \| gzip` | ✅ code-sync + `deployment.py` migrations | ✅ `stateful.py POST /backups/{id}/restore`; `disaster-recovery.md` |
-| **Redis** | ✅ `ansible/roles/redis` | ✅ `access_control/tasks/backup.yml` BGSAVE + RDB | ✅ role re-run | ✅ RDB reload; `disaster-recovery.md` Scenario 3 |
+| **Redis** | ✅ `ansible/roles/redis` | ✅ `access_control/tasks/backup.yml` new RDB snapshot (`_shared/files/redis_dump.sh`) | ✅ role re-run | ✅ RDB reload; `disaster-recovery.md` Scenario 3 |
 | **ChromaDB** | ✅ `ansible/roles/redis/tasks/chromadb.yml` (`/opt/autobot/autobot-db-stack/chromadb/data`) | ✅ `backup-node-data.yml` ChromaDB block (**path bug fixed #11098** — had stat'd stale `/var/lib/chromadb` → no-op) | ✅ `chromadb-1x-upgrade.md` | ✅ restorability verified by `verify-backup-restore.yml` (scratch extract + health-check); in-place restore = re-provision |
 | **Backend** | ✅ `ansible/roles/backend` (python3.14 venv, via `roles/python_interpreter` #13843) | n/a (stateless; secrets/.env below) | ⚠️ code-sync rsync+restart; **backend `pip install` on requirements change missing → #11069** | ✅ code-cache rollback (below) |
 | **SLM backend** | ✅ `ansible/roles/slm_manager` | ✅ DB (postgres) + `data/.slm_keys` | ✅ code-sync | ✅ DB restore |

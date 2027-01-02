@@ -309,7 +309,7 @@ def test_the_baseline_states_what_it_cannot_see() -> None:
 
 _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
 #: A package's own declaration that its module fills a connection point (#23842).
-_DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
+_DECLARED = {"autobot-backend/pkg/plugin.json": '{"provides": {"planted.point": {"target": "pkg.planted:VALUE"}}}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
 #: A class that runs one Lua command on the key its method is given.
@@ -389,6 +389,17 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
     assert not {k for k in fired if k.startswith("module:autobot-backend/pkg")}, label
 
 
+def test_a_role_file_needs_both_its_deploying_task_and_its_importing_template(tmp_path: Path) -> None:
+    role = "autobot-slm-backend/ansible/roles/w"
+    module = {f"{role}/files/planted.py": "VALUE = 1\n"}
+    task = {f"{role}/tasks/main.yml": "- copy:\n    src: planted.py\n"}
+    template = {f"{role}/templates/worker.py.j2": "import planted\n"}
+    alone = {f"module:{role}/files/planted.py"}
+    assert _fired(tmp_path, {**module, **task, **template}) == set()
+    assert _fired(tmp_path, {**module, **task}) == alone
+    assert _fired(tmp_path, {**module, **template}) == alone
+
+
 @pytest.mark.parametrize(
     ("label", "files", "decoy", "kind"),
     [
@@ -403,7 +414,7 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a declaration by another package",
             _MODULE,
             {
-                "autobot-backend/other/connection_points.json": _DECLARED["autobot-backend/pkg/connection_points.json"],
+                "autobot-backend/other/plugin.json": _DECLARED["autobot-backend/pkg/plugin.json"],
                 "scripts/use.py": 'P = "planted.point"\n',
             },
             "module:",

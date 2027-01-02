@@ -15,6 +15,7 @@ runs, and the heavy modules a closure touches are handed in as stubs by the call
 from __future__ import annotations
 
 import ast
+from types import ModuleType
 from typing import Any, Callable
 
 import jinja2
@@ -25,6 +26,20 @@ from autobot_shared.paths import project_root
 _ROLE = project_root() / "autobot-slm-backend" / "ansible" / "roles" / "tts-worker"
 _TEMPLATE = _ROLE / "templates" / "tts-worker.py.j2"
 _DEFAULTS = _ROLE / "defaults" / "main.yml"
+_DEVICE_MODULE = _ROLE / "files" / "tts_device.py"
+
+
+def load_tts_device() -> ModuleType:
+    """A fresh copy of the module the role deploys beside the worker; it needs no torch to load (#13766).
+
+    Compiled from its source, not imported: an import writes bytecode into the role's ``files`` directory.
+    """
+    module = ModuleType("tts_device")
+    module.__file__ = str(_DEVICE_MODULE)
+    code = compile(_DEVICE_MODULE.read_text(encoding="utf-8"), str(_DEVICE_MODULE), "exec")
+    # Runs our own repo file, never untrusted input.
+    exec(code, module.__dict__)  # nosec B102
+    return module
 
 
 def render_template(transform: Callable[[str], str] | None = None) -> str:
@@ -90,6 +105,7 @@ def load_tts_worker_template(
     name is never taken from the template, so only EXTERNAL things are faked, never a helper under test.
     """
     provided = dict(provide or {})
+    provided.setdefault("tts_device", load_tts_device())  # the worker's own sibling module, never a fake of it
     tree = ast.parse(render_template(transform))
     body = [n for n in _closure(tree, set(names), set(provided)) if not (_bound_names(n) & set(provided))]
     namespace: dict[str, Any] = {"__name__": "tts_worker_template", **provided}

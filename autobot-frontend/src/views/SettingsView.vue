@@ -85,7 +85,7 @@ Issue #753: User preference management interface
           <Icon name="bookmark" />
           {{ $t('settings.presets.title') }}
         </button>
-        <button
+        <button v-if="userStore.isAdmin"
           @click="activeTab = 'telegram'"
           :class="['settings-tab', { active: activeTab === 'telegram' }]"
         >
@@ -177,10 +177,10 @@ Issue #753: User preference management interface
               <Icon name="key" />
               {{ $t('settings.apiKeys.stepKeys') }}
             </h2>
-            <p class="section-description">{{ $t('settings.apiKeys.configureKeysDescription') }}</p>
+            <p v-if="userStore.isAdmin" class="section-description">{{ $t('settings.apiKeys.configureKeysDescription') }}</p>
           </div>
           <div class="section-content">
-            <button class="open-wizard-btn" @click="showApiKeyWizard = true">
+            <button v-if="userStore.isAdmin" class="open-wizard-btn" @click="showApiKeyWizard = true">
               <Icon name="magic" />
               {{ $t('settings.apiKeys.wizardTitle') }}
             </button>
@@ -202,7 +202,7 @@ Issue #753: User preference management interface
               <Icon name="plug" />
               {{ $t('settings.connection.title') }}
             </h2>
-            <p class="section-description">{{ $t('settings.connection.desc') }}</p>
+            <p v-if="userStore.isAdmin" class="section-description">{{ $t('settings.connection.desc') }}</p>
           </div>
           <div class="section-content">
             <!-- Backend reachability check (#6964 wire-in for apiClient.validateConnection, resolves #6845) -->
@@ -255,7 +255,7 @@ Issue #753: User preference management interface
                 </p>
               </div>
             </div>
-            <ConnectionSettingsPanel />
+            <ConnectionSettingsPanel v-if="userStore.isAdmin" />
           </div>
         </section>
 
@@ -289,7 +289,7 @@ Issue #753: User preference management interface
         </section>
 
         <!-- MVA-2074: Telegram bot configuration -->
-        <section v-if="activeTab === 'telegram'" class="settings-section">
+        <section v-if="activeTab === 'telegram' && userStore.isAdmin" class="settings-section">
           <div class="section-header">
             <h2 class="section-title">
               <Icon name="paper-plane" />
@@ -349,7 +349,7 @@ Issue #753: User preference management interface
         </section>
       </div>
 
-    <ApiKeySetupWizard v-model="showApiKeyWizard" @saved="onApiKeysSaved" />
+    <ApiKeySetupWizard v-if="userStore.isAdmin" v-model="showApiKeyWizard" @saved="onApiKeysSaved" />
     </div>
   </div>
 </template>

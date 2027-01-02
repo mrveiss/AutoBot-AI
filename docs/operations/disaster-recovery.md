@@ -120,18 +120,16 @@ It is not a Vite dev server.
 
 4. **Restore from backup if data lost**
 
-   Ask Redis first how it keeps its data, while it still runs:
+   Use the SLM: **Backups**, then **Restore** on a completed Redis backup (see
+   [What a Redis restore does](#what-a-redis-restore-does)). It works with and without the append-only file.
+
+   By hand, only when the SLM can't do it (it says why), on the Redis node, with a verified snapshot. Ask Redis first
+   how it keeps its data, while it still runs:
    ```bash
    redis-cli CONFIG GET dir
    redis-cli CONFIG GET appendonly
    ```
-   - **`appendonly` is `no`**: use the SLM, **Backups**, then **Restore** on a completed Redis backup
-     (see [What a Redis restore does](#what-a-redis-restore-does)).
-   - **`appendonly` is `yes`** (the redis role's configuration): the SLM refuses the restore. At a start Redis
-     loads its append-only file and not `dump.rdb`, so the restored file would be ignored. Restore by hand, as below.
-
-   By hand, on the Redis node, with a verified snapshot. Replace `<dir>` with the directory from the first command
-   (the redis role configures `/var/lib/redis-stack`):
+   Replace `<dir>` with the directory from the first command (the redis role configures `/var/lib/redis-stack`):
    ```bash
    sudo systemctl stop redis-stack-server
    # Keep the current data aside, never delete it. Redis 7 keeps the append-only data in the directory appendonlydir.
@@ -344,6 +342,10 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
   what it said. A Redis backup is taken only from a save that began after the backup did: a save that is already
   running is waited for, then Redis is asked for another. `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S` (default 300) is the time
   for each of the two. Raise it for a large dataset: a backup whose save takes longer is failed.
+- The scripts and playbooks outside the SLM (`utils/backup.sh`, `backup-node-data.yml`, the data migration and the
+  access control role), the redis role's nightly backup and `deploy-hybrid.sh` take a Redis dump with one script,
+  `ansible/_shared/files/redis_dump.sh` (#24401): a new snapshot for that run or an error. See the Ansible README, "How
+  a Redis dump is taken".
 - Retention (`services/backup.py` `apply_retention`): after each successful `redis` or `postgres`
   backup, older completed backups of that node and type beyond `SLM_BACKUP_RETENTION_COUNT`
   (default 10) or older than `SLM_BACKUP_RETENTION_DAYS` (default 30) are pruned. Secrets backups are
@@ -356,26 +358,45 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
 #### What a Redis restore does
 
 The steps are in `autobot-slm-backend/services/redis_restore.py`, the file names and shell lines in
-`redis_restore_files.py` beside it. Redis keeps running until the backup lies complete
-on the node:
+`redis_restore_files.py` and the making of append-only data in `redis_restore_aof.py` beside it. Redis keeps running
+until everything it needs lies complete on the node. Steps 3a and 3b, and the parts about `appendonlydir`, apply only
+when Redis keeps an append-only file:
 
 | Step | When it fails |
 |---|---|
 | 1. The stored file is there, and its sha256 is the recorded one | Refused, Redis is not touched |
-| 2. Redis says where its data is, that it uses no append-only file, and that it is no replica | Refused, Redis is not touched |
+| 2. Redis says where its data is, whether it keeps an append-only file, and that it is no replica. With the file: also its program, modules and their settings, user, database count, file names and `maxmemory`; no cluster, and Redis 7 or newer. `appendonlydir` is a plain folder (no symbolic link, no mount point), and the SLM's Redis user may read and delete the restore's mark key | Refused, Redis is not touched |
 | 3. The file is copied into Redis's directory as `dump.rdb.restore-<token>`, and its sha256 is compared there | Refused, the copy is removed, Redis is not touched |
+| 3a. The disk has twice the backup's size free, the memory has room for a second copy of the data, and the data is not clearly larger than `maxmemory` | Refused, the copy is removed, Redis is not touched |
+| 3b. A second, temporary `redis-server` loads the copy in `slm-restore-<token>/` and writes an append-only folder from it; it is then stopped | Refused, the temporary server is stopped, its folder is removed, Redis is not touched |
 | 4. Redis saves its data (`BGSAVE`) | Refused, the copy is removed, Redis is not stopped |
 | 5. Redis is stopped | Redis is started again |
-| 6. `dump.rdb` gets the second name `dump.rdb.before-restore-<token>`, and the copy takes its place | The previous file gets its name back, and Redis is started |
+| 6. `dump.rdb` gets the second name `dump.rdb.before-restore-<token>`, and the copy takes its place. `appendonlydir` is renamed to `appendonlydir.before-restore-<token>`, and the made folder takes its place | The previous file gets its name back, and Redis is started |
 | 7. Redis is still off | As in step 8 |
-| 8. Redis is started, has loaded the data, and says that it still keeps it in `dump.rdb` | Redis is stopped, what is in the place of `dump.rdb` becomes `dump.rdb.failed-restore-<token>-<n>`, the previous file gets its name back, and Redis is started |
+| 8. Redis is started, has loaded the data, and says that it still keeps it in `dump.rdb`. With the append-only file: it is on, its last rewrite and write succeeded, and Redis has the mark that was written into the made files | Redis is stopped, what is in the place of `dump.rdb` becomes `dump.rdb.failed-restore-<token>-<n>`, the previous file gets its name back, and Redis is started. An append-only folder made from the backup becomes `appendonlydir.failed-restore-<token>-<n>`, and the previous one gets its name back |
 
+- **The temporary server** (append-only file only) runs the same program, modules, module settings and database count
+  as the service, as the service's user, on a unix socket only, with no TCP port. It gets no configuration file, so it
+  loads no module twice and takes over no replication, cluster, ACL or include setting; it has no password, and its
+  socket is in a folder that only its user and `sudo` can enter. It is a transient systemd unit,
+  `slm-redis-restore-<token>`, which the node stops by itself after three step times, also when the SLM is gone. Nothing
+  in Redis's configuration is changed. Redis before version 7 keeps a single append-only file; a restore there is
+  refused, so restore by hand. So is a module path, argument or setting that holds `$`, which systemd would replace, a
+  module argument that begins with `--`, and a module setting or argument named like a credential, which others on the
+  node could read.
+- **Room.** With the append-only file the node needs, while Redis runs, free memory for a second copy of the data and
+  free disk for a second copy of the backup and for the new append-only files. With too little, nothing is done. The same
+  when the backup says its data took more than `maxmemory` (with an evicting policy, more than 110 percent of it, since
+  the recorded figure includes buffers): Redis would evict keys or refuse writes after the start.
+- **Writes during the restore** are not in the backup and not in the restored data. With an append-only file they are
+  in the previous one up to the stop.
 - **How recent the previous data is.** It is the save of step 4, and the answer gives its time. What was written after it
   is in it only when Redis saves once more as it stops. Redis does so when it has save rules, the disk has room and its
   unit gives it the time. To lose nothing, stop what writes to Redis before you restore.
 - **A replica** takes its master's data again after every start, so a restore there is refused: restore on the master.
   A replica that was made a master only while it ran (`REPLICAOF NO ONE`, not written to its configuration) is a replica
-  again after the restart. The restore then counts as failed, and the previous data is in the `before-restore` file.
+  again after the restart. The restore then counts as failed, and the previous data is in the `before-restore` file. With an
+  append-only file, the `appendonlydir.before-restore-<token>` folder holds it too.
 - **If something else starts Redis in between**, the restore is undone and the answer says so. It may have loaded its old
   data before the swap. Systemd does this when a service that wants Redis starts on the same node, and so can a playbook,
   a person, or the SLM itself when `auto_restart_services` is on and Redis is reported as failed.
@@ -392,7 +413,10 @@ on the node:
 - **What stays on the node.** After a restore the previous data stays as `dump.rdb.before-restore-<token>`. After a failed
   one a `dump.rdb.failed-restore-<token>-<n>` stays for each try that found something in the data file's place. It holds
   the restored data, or data Redis wrote during the restore when something else had started it: compare it before you
-  remove it. Nothing removes these files but you. Each is as large as the data.
+  remove it. With an append-only file the same goes for `appendonlydir.before-restore-<token>` and
+  `appendonlydir.failed-restore-<token>-<n>`. Nothing removes these but you. Each is as large as the data. The working
+  folder `slm-restore-<token>` is removed by the restore; one that stays after the SLM was killed holds only a copy of
+  the backup and what was made from it.
 - **A file system without hard links** can't keep the previous file under a second name, so a restore there fails at
   step 6. Redis is started again on its data, which was never replaced.
 - **A backup without a recorded checksum** is restored, and the answer says that nothing tells whether its file is
@@ -405,8 +429,32 @@ on the node:
   If that is too short, or the SLM is killed, nothing is left to start Redis again: start it on the node. If Redis does
   not run on `dump.rdb`, the previous data is in the `before-restore` file. The Backups page shows such a restore as
   **Interrupted**; when the SLM was killed, it can't say what had been done.
+  With an append-only file, read the next point **before** you start it.
+- **An interrupted restore with an append-only file: put the folder back before any start.** If the SLM, the connection or
+  the node stopped during a restore, and the SLM's log has no "Restore completed on" line for it, the live folder may be
+  missing or may be the restored one. A Redis that starts without the folder begins an empty one and ignores
+  `dump.rdb`, and a node restart starts Redis by itself. Look for the folder of that restore:
+  ```bash
+  sudo ls /var/lib/redis-stack
+  ```
+  Its name is `appendonlydir.before-restore-<token>`, where the token begins with the restore's start time. Folders of
+  earlier, completed restores carry other tokens: leave them. If it is there, set the two variables and paste the whole
+  block. Each step runs only when the one before it worked, so a mistyped name changes nothing, and nothing is deleted:
+  ```bash
+  dir=/var/lib/redis-stack
+  token=REPLACE_WITH_THE_TOKEN
+  sudo test -d "$dir/appendonlydir.before-restore-$token" &&
+    sudo systemctl stop redis-stack-server &&
+    { sudo test ! -e "$dir/appendonlydir" ||
+      sudo mv -T "$dir/appendonlydir" "$dir/appendonlydir.set-aside-$token"; } &&
+    sudo mv -T "$dir/appendonlydir.before-restore-$token" "$dir/appendonlydir" &&
+    sudo test -d "$dir/appendonlydir" &&
+    sudo systemctl start redis-stack-server
+  ```
+  These commands were not tried on an AutoBot node.
 - `AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S` (default 300) is the time for the copy, again for Redis to stop, and again
-  for it to load the data. Raise it for a large dataset: a restore that takes longer there is undone. The save of step 4
+  for it to load the data. With an append-only file the temporary server has the same time to load the backup and again
+  to write the files. Raise it for a large dataset: a restore that takes longer there is undone, or refused. The save of step 4
   has `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S`, as a backup does.
 
 **Restoring a `postgres` backup (operator).** The artifact is a gzipped `pg_dumpall --clean --if-exists`.

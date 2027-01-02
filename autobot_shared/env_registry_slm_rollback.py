@@ -148,7 +148,8 @@ register_env_var(
         default=300,
         description=(
             "Seconds a Redis backup, and a restore before it stops Redis, waits for Redis to save its data, and before "
-            "that for a save that is already running. Too short for the data size, neither is done (#24395)."
+            "that for a save that is already running. utils/backup.sh gives it to Redis for handing over a snapshot. "
+            "Too short for the data size, none of these is done (#24395, #24401)."
         ),
         component="slm",
         range=(10, 7200),

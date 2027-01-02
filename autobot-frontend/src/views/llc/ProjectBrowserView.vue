@@ -92,11 +92,9 @@
             </span>
           </div>
           <div class="repo-actions">
-            <BaseButton
-              variant="secondary"
-              size="sm"
-              :loading="syncingRepo === p.id"
-              :disabled="syncingRepo === p.id"
+            <BaseButton v-if="userStore.isAdmin"
+              variant="secondary" size="sm"
+              :loading="syncingRepo === p.id" :disabled="syncingRepo === p.id"
               @click="syncRepo(p)"
             >
               {{ t('llcBrowser.repo.syncBtn') }}
@@ -426,6 +424,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
+import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { useClipboard } from '@/composables/useClipboard'
@@ -561,6 +560,7 @@ const attachError = ref('')
 const attachForm = ref({ repo: '', credential_id: '', branch: 'main' })
 const detachingRepo = ref<string | null>(null)
 const syncingRepo = ref<string | null>(null)
+const userStore = useUserStore() // #24383: syncing a source is an administrator's action
 
 // GH#11129 repo-link bug 3: credential picker sourced from the existing secrets store.
 interface CredentialOption { id: string; label: string }
@@ -1158,12 +1158,9 @@ onMounted(async () => {
 .action-link {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
-  text-decoration: none;
-}
-
-.action-link:hover {
+  color: var(--text-link);
   text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 .create-form {
@@ -1247,13 +1244,15 @@ onMounted(async () => {
 
 .repo-link {
   font-size: 0.8125rem;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
-  text-decoration: none;
+  color: var(--text-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
   word-break: break-all;
 }
 
+.action-link:hover,
 .repo-link:hover {
-  text-decoration: underline;
+  color: var(--text-link-hover);
 }
 
 .repo-path {

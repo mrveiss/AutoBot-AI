@@ -14,7 +14,6 @@
 
   vars:
     backup_dir: "{{ backup_dir | default(autobot.base_dir ~ '/backups') }}"
-    backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
     backup_name: "{{ target_host }}-{{ backup_timestamp }}"
     backup_path: "{{ backup_dir }}/{{ backup_name }}"
     include_models: "{{ include_models | default(true) }}"
@@ -30,6 +29,12 @@
     backup_retention_days: "{{ backup_retention_days | default(30) }}"
 
   tasks:
+    # Taken now and once: a date from the facts is cached for a day, and a second run would write into the first
+    # one's folder (#24401).
+    - name: Give this backup its time
+      set_fact:
+        backup_timestamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}"
+
     # =========================================================================
     # BACKUP DIRECTORY SETUP
     # =========================================================================
@@ -180,24 +185,15 @@
 
     - name: Backup Redis data
       block:
-        # redis-cli has Redis make a new snapshot, receives it, and ends with an error when it does not get all of
-        # it (#24395). A BGSAVE would only be started here, and the file copied after a pause could be an older one.
-        # The credential is read as the nightly backup reads it (roles/redis/templates/redis-backup.sh.j2, #17932).
+        # The one way a dump is taken (#24395, #24401): a snapshot made for this run, or the step fails and says why.
         - name: Take a new Redis snapshot
-          ansible.builtin.shell: |
-            set -euo pipefail
-            env_file="{{ redis_backup_env_file | default('/etc/autobot/redis-backup.env') }}"
-            user=""
-            if [ -r "$env_file" ]; then
-              password="$(sed -n 's/^REDISCLI_AUTH=//p' "$env_file" | head -n 1)"
-              if [ -n "$password" ]; then
-                export REDISCLI_AUTH="$password"
-                user="$(sed -n 's/^REDIS_USERNAME=//p' "$env_file" | head -n 1)"
-              fi
-            fi
-            redis-cli -p {{ redis_port }} ${user:+--user "$user"} --rdb "{{ backup_path }}/dump.rdb"
+          ansible.builtin.script:
+            cmd: >-
+              {{ playbook_dir }}/_shared/files/redis_dump.sh --port={{ redis_port }}
+              --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+              --out={{ backup_path }}/dump.rdb
           args:
-            executable: /bin/bash
+            executable: /bin/sh
 
         - name: Look for the append-only file of an older Redis
           ansible.builtin.stat:
@@ -209,6 +205,7 @@
             src: /var/lib/redis/appendonly.aof
             dest: "{{ backup_path }}/appendonly.aof"
             remote_src: true
+            mode: '0600'
           when: redis_aof.stat.exists
 
         - name: Update manifest with Redis info

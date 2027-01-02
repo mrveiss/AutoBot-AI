@@ -39,7 +39,7 @@ Ansible's own templar. That is faithful for this template, which uses no Ansible
 filter, lookup or fact; it would not be for one that did. The end-to-end runs replace
 the script's two hardcoded directory assignments with tmpdirs and shadow ``redis-cli``,
 so they prove the script's *control flow and file handling*, not that a real Redis
-BGSAVE lands where the script looks for it.
+snapshot is whole.
 """
 
 from __future__ import annotations

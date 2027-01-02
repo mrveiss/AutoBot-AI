@@ -5029,6 +5029,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sso-providers/config-reseal/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_provider_config_reseal_api_sso_providers_config_reseal_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sso-providers/config-reseal/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_provider_config_reseal_api_sso_providers_config_reseal_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sso-providers/health": {
         parameters: {
             query?: never;
@@ -10974,6 +11006,40 @@ export interface components {
             name?: string | null;
             /** Org Id */
             org_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SSOResealProposalResponse */
+        SSOResealProposalResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SSOResealResponse */
+        SSOResealResponse: {
+            /** Failed */
+            failed: string[];
+            /** Resealed */
+            resealed: number;
+            /** Unchanged */
+            unchanged: number;
+            /** Unrecorded */
+            unrecorded: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SSOResealRunRequest */
+        SSOResealRunRequest: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -24422,6 +24488,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SSOProviderResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_provider_config_reseal_api_sso_providers_config_reseal_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOResealProposalResponse"];
+                };
+            };
+        };
+    };
+    run_provider_config_reseal_api_sso_providers_config_reseal_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSOResealRunRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOResealResponse"];
                 };
             };
             422: {

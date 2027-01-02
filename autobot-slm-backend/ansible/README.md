@@ -218,9 +218,10 @@ install and are never hardcoded):
 
 1. **Export from Docker**:
    ```bash
-   # Redis data export
-   docker exec autobot-redis redis-cli BGSAVE
-   docker cp autobot-redis:/data/dump.rdb ./backup/
+   # Redis data export: a new snapshot, or an error (see "How a Redis dump is taken" below)
+   # The partial name keeps an earlier dump.rdb until the new one is complete
+   (umask 077; docker exec -i autobot-redis sh -s -- --out=- < _shared/files/redis_dump.sh > ./backup/dump.rdb.partial \
+     && mv ./backup/dump.rdb.partial ./backup/dump.rdb)
 
    # Model files export
    docker cp autobot-ai-stack:/app/models ./backup/
@@ -315,6 +316,63 @@ databases. They are in two folders: the data folder, read from the backend's `.e
 code. The keys in them (`service-keys/`, `secrets.key`) are left out on purpose, so this data alone never opens the
 stored secrets. Keep a copy of `secrets.key` somewhere else: without it the secrets in a restored backup cannot be read.
 `--full` and `--configs` also copy `/etc/autobot/`, which holds keys of the services: keep those backups safe.
+
+#### How a Redis dump is taken
+
+`utils/backup.sh`, `backup-node-data.yml`, `playbooks/data-migration.yml`, the access control role, the redis role's
+nightly `redis-backup.sh` and `deploy-hybrid.sh` all use `_shared/files/redis_dump.sh` (#24401). The redis role
+installs it as `/usr/local/bin/redis_dump.sh`, before the backup script that runs it. `redis-cli --rdb` has Redis make a snapshot for that run, so no file of Redis is
+read and no pause is guessed. The step fails, and says why, when Redis is not there, refuses the credential, cannot
+finish the save or takes longer than the limit; a file of the snapshot's name exists only when it is complete, and only
+its owner can read it.
+
+- **Password.** Read from `/etc/autobot/redis-backup.env` on the machine that takes the dump (the redis role writes it),
+  with `sudo -n` when the user may not read it. The data migration reads that file on the machine it runs on. Set
+  `redis_backup_env_file` for another file of the same form.
+- **Time limit.** 300 seconds. Set `redis_dump_timeout_s` for a playbook, `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S` for
+  `utils/backup.sh` and `deploy-hybrid.sh`, `REDIS_BACKUP_BGSAVE_TIMEOUT_SECONDS` for the nightly backup.
+- **`deploy-hybrid.sh --migrate`** only exports, and ends with an error: nothing is imported. Without a local
+  `autobot-redis` container it says there is nothing to migrate and ends well.
+
+#### What the data migration moves
+
+- `deploy-full.yml` moves nothing of an old Docker setup unless `-e migrate_docker_data=true` is passed.
+- A database and its `-wal`, `-shm` and `-journal` files are one group: any of them at the target occupies all, and
+  they move or stay together. The database is moved last, so a stopped run never leaves it without its log. After a
+  stop while replacing, a sidecar may still stand under its own name while its database is already
+  `<name>.before-migration-<run>`: rename it to `<name>.before-migration-<run>-wal` (or `-shm`, `-journal`).
+- A name with a line break, and a file whose folder is taken by a file at the target, are named and left.
+- A file that is already at a target is left as it was and named. `-e migration_replace_target_files=true` replaces
+  files in data, logs and models, keeping the old one as `<name>.before-migration-<run>`. Settings (`/etc/autobot`) and
+  env files are never replaced.
+- Only the files and folders the run puts there change their owner.
+- Files arrive in `<target>.incoming-<run>` beside the target. What was not moved stays there, closed to others.
+- The headline of the summary follows what happened.
+
+#### When the data migration imports Redis data
+
+The migration stops when there is no `autobot-redis` container. Before it stops the database host's Redis it asks it,
+and it imports only when all of these hold:
+
+| Asked | Otherwise |
+|---|---|
+| It answers | Not imported: treated as holding data |
+| It has finished loading | Not imported, whatever was passed |
+| It is a process of the unit that is stopped: `/proc/<process_id>/cgroup` names the unit's `ControlGroup` | Not imported |
+| No database holds a key | Not imported, unless `-e migration_replace_target_data=true` |
+| `appendonly` is `no`, running and in its configuration file | Not imported: Redis would load its append-only file and ignore `dump.rdb` (#17933). Also checked after the start |
+| It is no replica | Not imported: it takes its master's data again |
+| It says its `dir` and `dbfilename` | Not imported |
+
+- A refused import ends the migration: Redis is not stopped, and no models, settings, data or logs are moved. A run of
+  its own fails. With `-e migration_redis_optional=true` (set by `deploy-full.yml`, which never sets
+  `migration_replace_target_data`) it ends without failing, and the summary says so. That variable also lets a run go on
+  without a container.
+- With data replaced on request, a snapshot of it is taken first (`.before-migration-<time>`), and the old `dump.rdb`
+  is copied (`.backup-<time>`). Nothing removes either.
+- After the import the number of keys is compared with what `redis-check-rdb` counts in the dump. The summary says when
+  it was not compared.
+- The old append-only file is copied to the database host's migration folder and is not put into Redis's directory.
 
 ### Recovery Procedures
 

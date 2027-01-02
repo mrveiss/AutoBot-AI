@@ -152,31 +152,42 @@ EOF
     log "INFO" "To use this config, run: export AUTOBOT_ENV_FILE=$env_file"
 }
 
-# Migrate existing data to VMs
+# Export the local Redis data, where there is a local Redis. This script imports nothing: the data-migration
+# playbook does that (#24401). It returns 0 only when there is nothing to migrate.
 migrate_data() {
-    log "INFO" "💾 Migrating data from local Docker to VM Redis..."
-
-    # Export current Redis data
-    local backup_dir="/tmp/autobot-migration"
-    mkdir -p "$backup_dir"
-
-    # Export from local Redis
-    if docker exec autobot-redis redis-cli --rdb "$backup_dir/redis-backup.rdb" save; then
-        log "INFO" "Local Redis data exported"
-    else
-        log "WARN" "Failed to export local Redis data"
+    local found=""
+    if command -v docker >/dev/null 2>&1; then
+        if ! found=$(docker ps -a --filter "name=^autobot-redis$" --format '{{.Names}}'); then
+            log "ERROR" "❌ Docker did not say whether there is a local Redis container"
+            return 1
+        fi
+    fi
+    if [[ -z "$found" ]]; then
+        log "INFO" "No local autobot-redis container: there is nothing to migrate"
+        return 0
     fi
 
-    # Copy backup to VM and import
-    if scp "$backup_dir/redis-backup.rdb" ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST}:/tmp/; then
-        log "INFO" "Backup copied to VM"
+    log "INFO" "💾 Exporting the data of the local Docker Redis..."
 
-        # Import to VM Redis
-        ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST} "docker exec autobot-redis redis-cli --rdb /tmp/redis-backup.rdb restore"
-        success "Data migration completed"
-    else
-        log "WARN" "Data migration failed - you may need to manually transfer data"
+    local backup_dir dump auth
+    backup_dir=$(mktemp -d) || return 1  # readable by its owner only
+    dump="$backup_dir/redis-dump.rdb"
+    auth="${REDIS_BACKUP_ENV_FILE:-/etc/autobot/redis-backup.env}"
+    [[ -r "$auth" ]] || auth=/dev/null
+
+    # The one way a dump is taken, run inside the container; the password file reaches it on stdin.
+    if ! (umask 077 && docker exec -i autobot-redis \
+        sh -c "$(cat "$SCRIPT_DIR/_shared/files/redis_dump.sh")" redis_dump \
+        --env-file=/dev/stdin --timeout="${AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S:-}" --out=- <"$auth" >"$dump.partial") ||
+        ! mv "$dump.partial" "$dump"; then
+        rm -f "$dump.partial"
+        log "ERROR" "❌ The local Redis data could not be exported, and nothing was imported"
+        return 1
     fi
+
+    log "ERROR" "❌ Redis data was NOT imported: the other host's Redis is unchanged. A copy is at $dump."
+    log "ERROR" "playbooks/data-migration.yml migrates it: it makes its own export (not this file) and asks the other Redis first."
+    return 1
 }
 
 # Validate deployment
@@ -272,10 +283,13 @@ Usage: $0 [OPTIONS]
 Options:
     --plan              Show deployment plan
     --deploy            Deploy services to VMs
-    --migrate           Migrate data from local to VMs
+    --migrate           Export the local Redis data, if there is any; imports nothing (see below)
     --validate          Validate deployment
     --full              Complete deployment (deploy + migrate + validate)
     --help              Show this help message
+
+Redis data is imported by playbooks/data-migration.yml, never by this script: with a local autobot-redis
+container, --migrate and --full end with an error after the export.
 
 Examples:
     $0 --plan           # Show what will be deployed
@@ -324,9 +338,13 @@ main() {
             read
             deploy_to_vms
             update_backend_config
-            migrate_data
+            local data_migrated=true
+            migrate_data || data_migrated=false
             validate_deployment
             show_summary
+            if [[ "$data_migrated" != true ]]; then
+                error_exit "The deployment ran, but the Redis data was NOT migrated (see above)"
+            fi
             ;;
         --help|-h)
             show_usage

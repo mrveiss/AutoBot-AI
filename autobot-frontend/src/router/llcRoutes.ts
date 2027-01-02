@@ -138,7 +138,7 @@ export const llcCompanyChildren: RouteRecordRaw[] = [
           title: 'Browser Automation',
           icon: 'fas fa-globe',
           description: 'Control browser workers and automate web tasks',
-          requiresAuth: true
+          requiresAuth: true, admin: true
         }
       },
       // Issue #9890: Vision Automation panel — dedicated component route

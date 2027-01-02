@@ -37,6 +37,11 @@ tuple/list/set), optionally starred or wrapped in `tuple(...)`; one built in a
 function, imported or concatenated is not followed (an AST rule cannot
 evaluate it), and is a second recorded limit.
 
+Also not seen (#21892), because syntax does not give the value: a parameter or `for` target named like a
+path stays exempt (`lambda path:`, `for path in lines`), as does a name bound to anything not provably
+content; a module name rebound later keeps its last literal value; and a function's local shadow of a
+constant is not carried into a function nested in it.
+
 ## The regex shape (#21569)
 
 A comment can also be stripped by a pattern. `_comment_regex_detect` reads `re.compile`, `re.sub`,
@@ -192,11 +197,10 @@ def _is_marker_check(
         return False
     for arg in node.args:
         resolved = _resolve_prefixes(arg, consts)
-        if isinstance(resolved, ast.Constant) and resolved.value in _MARKERS:
+        bare = isinstance(resolved, ast.Constant) and resolved.value in _MARKERS
+        listed = isinstance(resolved, (ast.Tuple, ast.List, ast.Set)) and _tuple_has_marker(resolved, consts)
+        if (bare or listed) and not _is_path_valued(node.func.value, path_vars, content_vars):
             return True
-        if isinstance(resolved, (ast.Tuple, ast.List, ast.Set)) and _tuple_has_marker(resolved):
-            if not _is_url_or_path(node.func.value, path_vars, content_vars):
-                return True
     return False
 
 
@@ -214,8 +218,9 @@ def _strips_comments_by_hand(tree: ast.AST) -> bool:
     for scope in _scopes(tree):
         good, bad, content_vars = _bindings(scope)
         path_vars = good - bad
+        seen = {k: v for k, v in consts.items() if k not in good | bad} if _is_function(scope) else consts
         if any(
-            id(n) not in asserted and _is_marker_check(n, consts, path_vars, content_vars)
+            id(n) not in asserted and _is_marker_check(n, seen, path_vars, content_vars)
             for n in scope_nodes(scope, enter=(ast.Lambda,))
         ):
             return True
@@ -301,6 +306,10 @@ def _is_content_valued(value: ast.AST) -> bool:
             node = node.func.value
         elif isinstance(node, ast.Attribute) and node.attr in _CONTENT_ATTRS:
             return True
+        elif isinstance(node, ast.Subscript) and isinstance(getattr(node.slice, "value", None), int):
+            if set(getattr(node.value, "id", "").split("_")) & _CONTENT_TOKENS:
+                return True  # `lines[0]`: one line of file content
+            node = node.value
         else:
             node = node.value
     return False
@@ -340,19 +349,15 @@ def _is_function(scope: ast.AST) -> bool:
     return isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
 
 
-def _is_url_or_path(receiver: ast.AST, path_vars: set[str], content_vars: set[str] = frozenset()) -> bool:
-    """True if the startswith receiver's own root value is provably a URL or path."""
-    return _is_path_valued(receiver, path_vars, content_vars)
-
-
-def _tuple_has_marker(arg: ast.Tuple | ast.List | ast.Set) -> bool:
-    """A tuple of prefixes that includes a comment marker (`#`, `//`, `/*`...).
+def _tuple_has_marker(arg: ast.Tuple | ast.List | ast.Set, consts: dict[str, ast.expr]) -> bool:
+    """A tuple of prefixes that includes a comment marker (`#`, `//`, `/*`...), literal or module constant.
 
     The default is unsafe-to-ignore: sibling prefixes such as `http` or `/api` do not exempt
     the tuple, because a line filter `("//", "http")` carries them too. Only a receiver that is
-    provably a URL or path is exempt, decided by `_is_url_or_path`.
+    provably a URL or path is exempt, decided by `_is_path_valued`.
     """
-    return any(isinstance(e, ast.Constant) and e.value in _MARKERS for e in arg.elts)
+    elements = (consts.get(e.id, e) if isinstance(e, ast.Name) else e for e in arg.elts)
+    return any(isinstance(e, ast.Constant) and e.value in _MARKERS for e in elements)
 
 
 def _files_with_private_strippers() -> set[str]:
@@ -514,6 +519,10 @@ def test_the_pending_list_only_shrinks() -> None:
             'q = req.path\nf = lambda q: q.startswith(("//", "#"))\n',
             True,
         ),
+        ("one line of a file, path-named", 'path = lines[0]\nif path.startswith(("#",)):\n    pass\n', True),
+        ("a marker named inside a tuple", 'C = "#"\nif line.startswith((C, "x")):\n    pass\n', True),
+        ("a local shadowing a constant", 'P = "//"\ndef f(x):\n    P = x\n    return s.startswith(P)\n', False),
+        ("a bare slash-slash on a url receiver", 'if url.startswith("//"):\n    pass\n', False),
         ("startswith on something else", 'if name.startswith("test_"):\n    pass\n', False),
         ("a comment naming the idiom", '# we used to call line.startswith("#") here\nx = 1\n', False),
         ("a docstring naming the idiom", '"""Avoid line.startswith(\\"#\\") -- use the helper."""\nx = 1\n', False),

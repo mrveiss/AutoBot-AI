@@ -4,61 +4,81 @@
 # Author: mrveiss
 ---
 # Backup Redis before access control changes
+#
+# The tasks after this one write to Redis (session ownership, enforcement mode), so this copies the data (#24401).
+# It runs on the Redis host, where redis-cli and the credential file of the nightly backup are.
 
-- name: Create backup directory
-  file:
-    path: "{{ project_root }}/backups/redis"
-    state: directory
-    owner: "{{ service_user }}"
-    group: "{{ service_group }}"
-    mode: '0750'
+- name: Fail when the inventory names no Redis host
+  ansible.builtin.fail:
+    msg: "No host in the group 'redis': there is no Redis to back up before access control changes"
+  when: groups['redis'] | default([]) | length == 0
 
+# Taken now: a date from the facts is cached for a day, and a second run would replace the first one's copy.
 - name: Get current timestamp
   set_fact:
-    backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
+    backup_timestamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}"
 
-- name: Trigger Redis BGSAVE
-  command: "redis-cli -h {{ hostvars[groups['redis'][0]]['ansible_host'] }} -p {{ redis_port }} BGSAVE"
-  register: bgsave_result
-  changed_when: "'Background saving started' in bgsave_result.stdout"
+- name: Back up Redis on its own host
+  delegate_to: "{{ groups['redis'][0] }}"
+  block:
+    - name: Create backup directory
+      file:
+        path: "{{ project_root }}/backups/redis"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_group }}"
+        mode: '0700'
 
-- name: Wait for Redis BGSAVE to complete
-  command: "redis-cli -h {{ hostvars[groups['redis'][0]]['ansible_host'] }} -p {{ redis_port }} LASTSAVE"
-  register: lastsave
-  until: lastsave.stdout | int > (backup_timestamp | int)
-  retries: 30
-  delay: 2
+    - name: Take a new Redis snapshot
+      ansible.builtin.script:
+        cmd: >-
+          {{ role_path }}/../../_shared/files/redis_dump.sh --port={{ redis_port }}
+          --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+          --out={{ project_root }}/backups/redis/redis_{{ backup_timestamp }}.rdb
+      args:
+        executable: /bin/sh
 
-- name: Create backup metadata
-  copy:
-    content: |
-      Backup created: {{ ansible_facts['date_time'].iso8601 }}
-      Purpose: Access control deployment
-      Redis host: {{ hostvars[groups['redis'][0]]['ansible_host'] }}
-      Retention: {{ redis_backup_retention_days }} days
-    dest: "{{ project_root }}/backups/redis/backup_{{ ansible_facts['date_time'].epoch }}.txt"
-    owner: "{{ service_user }}"
-    group: "{{ service_group }}"
-    mode: '0644'
+    - name: Give the snapshot to the service user
+      file:
+        path: "{{ project_root }}/backups/redis/redis_{{ backup_timestamp }}.rdb"
+        owner: "{{ service_user }}"
+        group: "{{ service_group }}"
+        mode: '0600'
 
-# Enforce the advertised retention — without this the backup_*.txt files
-# under backups/redis accumulate forever (#11133; mirrors #11112 node-data prune).
-- name: Find Redis backups older than retention
-  ansible.builtin.find:
-    paths: "{{ project_root }}/backups/redis"
-    patterns: "backup_*.txt"
-    age: "{{ redis_backup_retention_days }}d"
-    age_stamp: mtime
-  register: expired_redis_backups
+    - name: Create backup metadata
+      copy:
+        content: |
+          Backup created: {{ backup_timestamp }} (UTC)
+          Data: redis_{{ backup_timestamp }}.rdb
+          Purpose: Access control deployment
+          Redis host: {{ groups['redis'][0] }}
+          Retention: {{ redis_backup_retention_days }} days
+        dest: "{{ project_root }}/backups/redis/backup_{{ backup_timestamp }}.txt"
+        owner: "{{ service_user }}"
+        group: "{{ service_group }}"
+        mode: '0600'
 
-- name: Remove expired Redis backups
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: "{{ expired_redis_backups.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path | basename }}"
+    # Enforce the advertised retention — without this the files under backups/redis
+    # accumulate forever (#11133; mirrors #11112 node-data prune). It runs only after
+    # this run's copy is complete.
+    - name: Find Redis backups older than retention
+      ansible.builtin.find:
+        paths: "{{ project_root }}/backups/redis"
+        patterns:
+          - "backup_*.txt"
+          - "redis_*.rdb"
+        age: "{{ redis_backup_retention_days }}d"
+        age_stamp: mtime
+      register: expired_redis_backups
+
+    - name: Remove expired Redis backups
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ expired_redis_backups.files | default([]) }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
 
 - name: Display backup status
   debug:
-    msg: "Redis backup completed: {{ ansible_facts['date_time'].iso8601 }}"
+    msg: "Redis backup completed: redis_{{ backup_timestamp }}.rdb on {{ groups['redis'][0] }}"

@@ -18,6 +18,7 @@ from autobot_shared.slm_credential_actions import (
     INTERNAL_KEY_REALIGN,
     SLM_SECRET_MIGRATE,
     SLM_SECRET_REMOTE_COPY_REMOVE,
+    SLM_SSO_CONFIG_RESEAL,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
 )
@@ -57,10 +58,18 @@ _REMOTE_COPY_DESCRIPTION = (
     "from a node that can reach that vault; nothing is deleted by approving. Rejecting closes this request; the "
     "SLM's own audit log still lists the possible copy (#23199)."
 )
+_SSO_RESEAL_DESCRIPTION = (
+    "After a rotation of the secrets root key, the sealed SSO provider credentials in the SLM's provider config "
+    "do not open. Sign-in reads the stored secrets (the SLM vault first), not these config fields. Approving lets "
+    "an SLM admin re-seal the fields under the current key: nothing changes when you approve, only when the admin "
+    "runs it, and no value passes through the backend. A value that opens under neither key is left as it is and "
+    "recorded in the SLM audit. Rejecting leaves them as they are (#20744)."
+)
 #: How many key names a migration approval's text lists before it says "and N more".
 _LISTED_KEYS = 20
 
 _TEXTS = {
+    SLM_SSO_CONFIG_RESEAL.name: ("Re-seal the SLM's SSO provider credentials", _SSO_RESEAL_DESCRIPTION),
     SLM_SECRET_MIGRATE.name: ("Move {node} SLM secret(s) into the SLM vault", _MIGRATE_DESCRIPTION),
     SLM_SECRET_REMOTE_COPY_REMOVE.name: (
         "Acknowledge a possible main-vault copy of {node} deleted SLM secret(s)",

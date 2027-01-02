@@ -6,6 +6,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { setActivePinia, createPinia } from 'pinia'
+import { useUserStore, type UserProfile } from '@/stores/useUserStore'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
@@ -36,6 +38,9 @@ vi.mock('@autobot/ui', async (importOriginal) => ({
 }))
 
 import ProjectBrowserView from '../ProjectBrowserView.vue'
+
+// #24383: the view asks the user store who may be offered Sync.
+setActivePinia(createPinia())
 
 const CODE_SOURCE = {
   id: 'cs1',
@@ -91,6 +96,28 @@ describe('ProjectBrowserView repo linkage (GH#11129)', () => {
     get.mockReset()
     post.mockReset()
     del.mockReset()
+    localStorage.clear()
+    setActivePinia(createPinia())
+  })
+
+  it.each([
+    ['user', false],
+    ['admin', true],
+  ] as const)('offers Sync to a %s: %s', async (role, offered) => {
+    const person = { id: 'u', username: 'u', displayName: 'U', role } as UserProfile
+    useUserStore().login(person, { token: 't', expiresIn: 600 })
+    get.mockImplementation((url?: string) => {
+      if (url?.endsWith('/projects')) return Promise.resolve([PROJECT_WITH_REPO])
+      if (url?.includes('/velocity')) return Promise.resolve({ sprints: [] })
+      return Promise.resolve([])
+    })
+
+    const wrapper = mount(ProjectBrowserView, mountOpts)
+    await flushPromises()
+
+    const labels = wrapper.findAll('button').map((b) => b.text())
+    expect(labels.includes(en.llcBrowser.repo.syncBtn)).toBe(offered)
+    expect(labels).toContain(en.llcBrowser.repo.detachBtn)
   })
 
   it('shows linked repo as a GitHub link and clone_path for a project with code_source', async () => {
