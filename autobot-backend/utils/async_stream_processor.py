@@ -31,6 +31,11 @@ PARTIAL_ANSWER_ERROR = "the answer is incomplete, the provider reported an error
 _OPENAI_PROVIDERS = frozenset({"openai", "gpt"})
 
 
+def ollama_error_of(chunk: Any) -> str | None:
+    """The error a parsed Ollama stream line reports, or None: the one recognition of that line (#24603)."""
+    return chunk.get("error") if isinstance(chunk, dict) else None
+
+
 class StreamCompletionSignal(Enum):
     """Signals that indicate stream completion"""
 
@@ -150,7 +155,7 @@ class OllamaStreamProcessor(StreamProcessor):
         """Detect Ollama error conditions"""
         try:
             chunk_json = json.loads(chunk_data.strip())
-            return chunk_json.get("error")
+            return ollama_error_of(chunk_json)
         except json.JSONDecodeError:
             return None
 

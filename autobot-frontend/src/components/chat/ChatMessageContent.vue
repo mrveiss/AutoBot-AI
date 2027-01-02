@@ -54,7 +54,7 @@
     </div>
     <div v-else class="message-text wrap-anywhere" v-html="html" @click="handleContentClick"></div>
 
-    <p v-if="message.metadata?.finish_reason === 'incomplete'" class="incomplete-answer" role="status">
+    <p v-if="message.metadata?.finish_reason === 'incomplete'" class="mt-2 text-xs text-autobot-text-muted" role="status">
       {{ $t('chat.message.incompleteAnswer') }}
     </p>
 
@@ -208,7 +208,6 @@ function viewAttachment(attachment: { url?: string }) {
 .message-content { font-size: var(--aui-text-sm); line-height: 1.4; }
 .streaming-content { display: flex; flex-direction: column; gap: var(--aui-space-2); }
 .user-content { color: var(--aui-color-primary-contrast); }
-.incomplete-answer { margin-block-start: var(--aui-space-2); color: var(--aui-color-text-muted); font-size: var(--aui-text-xs); }
 .assistant-content { color: var(--aui-color-text); }
 
 .message-text :deep(code) {

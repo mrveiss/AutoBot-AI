@@ -44,8 +44,8 @@ from chat_workflow.reply_persistence import (
 from chat_workflow.step_collapse import render_history
 from chat_workflow.step_guidance import latest_step_guidance, return_code_line
 from chat_workflow.step_outcome import executed_count, not_run_note
+from chat_workflow.stream_failure import failed_stream_items, stamp_reply_flags, stopped_pass
 from chat_workflow.stream_identity import (
-    stamp_lightweight,
     stream_identity_marker,
     streamed_prose_identity,
     streamed_prose_model,
@@ -1693,6 +1693,10 @@ class ChatWorkflowManager(
             chunk_data = self._parse_stream_chunk(line)
             if not chunk_data:
                 continue
+            if failed := failed_stream_items(chunk_data, llm_response, streaming_msg):  # #24603
+                for item in failed:
+                    yield item
+                return
             note_prompt_eval(chunk_data, selected_model)  # #22016: the final chunk says how much input was kept
             params = self._build_chunk_iteration_params(
                 chunk_data,
@@ -1996,9 +2000,7 @@ before summarizing.
         rag_citations: List[Dict[str, Any]],
     ):
         """
-        Stream LLM response and collect chunks.
-
-        Issue #620: Extracted from _process_single_llm_iteration to reduce function length.
+        Stream LLM response and collect chunks (Issue #620).
 
         Yields:
             WorkflowMessage chunks, then the final llm_response string. Issue #620.
@@ -2338,9 +2340,7 @@ before summarizing.
         ctx: LLMIterationContext,
     ):
         """
-        Collect LLM response and validate it's not empty.
-
-        Issue #665: Extracted from _run_continuation_iteration to reduce function length.
+        Collect LLM response and validate it's not empty (Issue #665).
 
         Yields:
             WorkflowMessages, then (llm_response, tool_calls, should_stop)
@@ -2353,6 +2353,10 @@ before summarizing.
                 llm_response, tool_calls = item
             else:
                 yield item
+
+        if stopped := stopped_pass(ctx, llm_response, iteration):  # #24603: the model's stream failed
+            yield stopped
+            return
 
         if llm_response is None:
             logger.warning("[Issue #651] Iteration %d: No LLM response - stopping", iteration)
@@ -2964,7 +2968,7 @@ before summarizing.
         for entry in tool_entries:
             stamp_model(entry, model)
         stamp_usage(surviving_reply(final_entry, tool_entries), streamed_prose_usage(iter_messages))  # #21880
-        stamp_lightweight(surviving_reply(final_entry, tool_entries), iter_messages)  # #23204
+        stamp_reply_flags(surviving_reply(final_entry, tool_entries), iter_messages)  # #23204
         return entries, consumed, final_entry
 
     def _build_persist_batch(

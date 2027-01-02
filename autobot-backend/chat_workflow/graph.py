@@ -58,6 +58,7 @@ from chat_workflow.reflection_gate import evaluate_with_one_retry, reflection_up
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
+from chat_workflow.stream_failure import stream_failed
 from chat_workflow.stream_identity import stored_stream_marker
 from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
@@ -531,7 +532,7 @@ async def _generate_response_planned(
             "verifier_verdicts": ctx.verifier_verdicts,  # #21843: one reading per call, planned and dispatched
         },
         stream_cb,
-        answered=llm_response is not None,
+        answered=llm_response is not None and not stream_failed(ctx.workflow_messages, iteration),  # #24603
     )
 
 

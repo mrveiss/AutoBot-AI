@@ -51,6 +51,7 @@ from .models import WorkflowSession
 from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
+from .stream_failure import incomplete_interpretation, ollama_error_of
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
@@ -879,6 +880,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         data = json.loads(line_str)
                     except json.JSONDecodeError:
                         continue
+                    if ollama_error_of(data):  # #24603
+                        if full_response:
+                            yield incomplete_interpretation(data)
+                        break
                     last, thinking_chars = data, thinking_chars + len(data.get("thinking") or "")
                     chunk = data.get("response", "")
                     if chunk:
