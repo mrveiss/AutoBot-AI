@@ -19,6 +19,7 @@ from repo_tests._paths import repo_root
 from autobot_shared.agent_model_tiers import AGENT_TIERS
 from autobot_shared.env_unknown_keys import declared_env_names, is_agent_provider_override, is_retired_key
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._comment_syntax import blank_jinja_comments
 
 _ROLES = "autobot-slm-backend/ansible/roles"
 #: Template -> the fewest keys it is known to write; fewer read means the reader lost lines.
@@ -29,7 +30,6 @@ _TEMPLATES = {
 #: Fewest agent classes with an ``AGENT_ID`` the scan of ``autobot-backend/agents`` must find.
 _MIN_AGENT_IDS = 15
 
-_COMMENT = re.compile(r"\{#.*?#\}", re.S)
 _LITERAL_LOOP = re.compile(r"\{%-?\s*for (\w+) in \[([^\]]*)\]\s*-?%\}(.*?)\{%-?\s*endfor\s*-?%\}", re.S)
 _LEADING_TAGS = re.compile(r"^(?:\s*\{%.*?%\})*\s*")
 _KEY = re.compile(r"AUTOBOT_[A-Z0-9_]+")
@@ -45,7 +45,7 @@ def _expand_loop(match: re.Match) -> str:
 
 def read_keys(template: str) -> tuple[set[str], list[str]]:
     """``(keys written, lines whose key could not be read)`` of one env template."""
-    text = _LITERAL_LOOP.sub(_expand_loop, _COMMENT.sub("", template))
+    text = _LITERAL_LOOP.sub(_expand_loop, blank_jinja_comments(template))
     keys, unread = set(), []
     for line in text.splitlines():
         body = _LEADING_TAGS.sub("", line)
