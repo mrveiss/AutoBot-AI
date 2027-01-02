@@ -73,7 +73,9 @@ def _hit(path: str) -> NpuCodeSearchResult:
 
 @pytest.mark.asyncio
 async def test_duplicates_keeps_to_the_folder_and_names_files_relative_to_the_project():
-    search = AsyncMock(return_value=[_hit("/p/a/one.py"), _hit("/p/a/two.py"), _hit("/p/ab/three.py")])
+    """Better matches of other folders do not push the folder's own ones out; a name may be relative already."""
+    others = [_hit(f"/p/ab/{number}.py") for number in range(20)]
+    search = AsyncMock(return_value=[*others, _hit("/p/a/one.py"), _hit("a/two.py")])
     bound = AsyncMock(side_effect=lambda _source, root: f"/p/{root}" if root else "/p")
     with (
         patch.object(mod, "authorize_source_access", AsyncMock()),
@@ -85,6 +87,7 @@ async def test_duplicates_keeps_to_the_folder_and_names_files_relative_to_the_pr
 
     blocks = json.loads(response.body)["duplicate_candidates"][0]["similar_blocks"]
     assert [block["file_path"] for block in blocks] == ["a/one.py", "a/two.py"]
+    assert search.await_args.kwargs["max_results"] > len(others)
 
 
 def test_an_index_run_where_every_file_failed_is_not_a_success():

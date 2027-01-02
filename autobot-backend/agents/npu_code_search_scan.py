@@ -31,7 +31,7 @@ from agents.npu_code_search_store import (
 )
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_scan import REDIS_SCAN_COUNT, scan_keys
+from autobot_shared.redis_scan import REDIS_SCAN_COUNT, any_key, scan_keys
 from utils.line_index import LineIndex
 
 logger = get_logger(__name__)
@@ -154,9 +154,9 @@ async def require_index(agent: Any, source_id: str | None) -> None:
     """Before "no matches" is answered: the source must hold an index in the current form (#24409)."""
     scope = agent._scope(source_id)
     client = await _async_client(agent)
-    if await from_store(scan_keys(client, file_key_pattern(scope))):
+    if await from_store(any_key(client, file_key_pattern(scope))):
         return
-    if await from_store(scan_keys(client, f"{scope}file:*")):  # entries, all of the older form
+    if await from_store(any_key(client, f"{scope}file:*")):  # entries, all of the older form
         raise CodeIndexStale(INDEX_TO_BE_REBUILT)
     records = await from_store(scan_keys(client, f"{scope}meta:*"))
     if not records:

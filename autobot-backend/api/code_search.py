@@ -348,7 +348,7 @@ def _build_similar_block_entry(result, project: str) -> dict:
         Dict with formatted block entry for duplicate detection
     """
     return {
-        "file_path": os.path.relpath(result.file_path, project),
+        "file_path": os.path.relpath(os.path.join(project, result.file_path), project),
         "line_number": result.line_number,
         "content": (result.content[:200] + "..." if len(result.content) > 200 else result.content),
         "confidence": result.confidence,
@@ -371,6 +371,11 @@ _DUPLICATE_DETECTION_PATTERNS = (
 )
 
 
+#: The search covers the whole source, so more is read than listed: the folder is picked out afterwards.
+_DUPLICATE_MATCHES_READ = 200
+_DUPLICATE_MATCHES_LISTED = 20
+
+
 async def _search_pattern_for_duplicates(pattern: str, source_id: str, folder: str, project: str) -> dict | None:
     """
     Search for duplicates matching a pattern.
@@ -385,8 +390,10 @@ async def _search_pattern_for_duplicates(pattern: str, source_id: str, folder: s
     Returns:
         Duplicate candidate dict if multiple similar blocks found, None otherwise
     """
-    found = await search_codebase(query=pattern, search_type="semantic", max_results=20, source_id=source_id)
-    results = under_folder(found, folder)
+    found = await search_codebase(
+        query=pattern, search_type="semantic", max_results=_DUPLICATE_MATCHES_READ, source_id=source_id
+    )
+    results = under_folder(found, folder, project)[:_DUPLICATE_MATCHES_LISTED]
 
     if len(results) <= 1:
         return None
