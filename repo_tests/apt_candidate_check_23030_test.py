@@ -11,6 +11,12 @@ a mirror swap after the real cause, because every update was silenced (`-qq`, th
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess  # nosec B404  # runs bash on the action's own function
+from pathlib import Path
+
+import pytest
 import yaml
 from repo_tests._paths import repo_root
 
@@ -52,7 +58,34 @@ def test_universe_is_enabled_only_when_no_source_lists_it() -> None:
     assert "add-apt-repository failed" in script, "a failed repair names itself"
 
 
-def test_the_candidate_probe_reads_the_candidate_line_not_the_exit_status() -> None:
-    """`apt-cache policy` exits 0 for an unknown package, so the exit status says nothing (the premise of the bug)."""
+def _probe(tmp_path: Path, candidates: dict[str, str]) -> int:
+    """The exit status of the step's own ``apt_has_candidate`` with ``apt-cache`` answering from *candidates*."""
     script = _apt_script()
-    assert "grep -E '^[[:space:]]+Candidate: [^(]'" in script, "`Candidate: (none)` must not count as a candidate"
+    start = script.index("apt_has_candidate() {")
+    function = script[start : script.index("\n}", start) + 2]
+    answers = "".join(f"{pkg}) echo '  Candidate: {version}' ;; " for pkg, version in candidates.items())
+    stub = f'apt-cache() {{ case "$2" in {answers}esac; }}'
+    return subprocess.run(  # nosec B603  # fixed argv: bash and the action's own function
+        [shutil.which("bash"), "-c", f"{stub}\n{function}\napt_has_candidate {' '.join(candidates)}"],
+        env={"PATH": os.environ["PATH"]},
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    ).returncode
+
+
+@pytest.mark.parametrize(
+    ("candidates", "status"),
+    [
+        ({"ffmpeg": "1.0"}, 0),
+        ({"ffmpeg": "(none)"}, 1),
+        ({"ffmpeg": "1.0", "tesseract-ocr": "(none)"}, 1),
+    ],
+    ids=["candidate", "none", "second-package-none"],
+)
+def test_the_candidate_probe_reads_the_candidate_line_not_the_exit_status(
+    tmp_path: Path, candidates: dict[str, str], status: int
+) -> None:
+    """`apt-cache policy` exits 0 for an unknown package, so the exit status says nothing (the premise of the bug)."""
+    assert _probe(tmp_path, candidates) == status
