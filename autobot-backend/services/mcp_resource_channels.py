@@ -74,8 +74,10 @@ async def record_subscriber(uri: str, session_id: str) -> bool:
         if redis is None:
             return False
         key = _record_key(mcp_resource_channel(uri))
-        await redis.hset(key, session_id, uri)
-        await redis.expire(key, FOLLOWER_TTL_SECONDS)
+        pipe = redis.pipeline(transaction=True)  # never a record without its lifetime
+        pipe.hset(key, session_id, uri)
+        pipe.expire(key, FOLLOWER_TTL_SECONDS)
+        await pipe.execute()
         return True
     except Exception as exc:
         logger.warning("Recording a resource subscription failed: %s", type(exc).__name__)
@@ -115,17 +117,33 @@ async def still_followed(uri: str) -> bool:
 
 
 async def recorded_uri(channel: str) -> str | None:
-    """The URI recorded for *channel*, whose record is renewed; ``None`` when there is none."""
+    """The URI recorded for *channel*, or ``None``. Renews nothing: the caller has not been checked."""
     try:
         redis = await get_async_redis_client(database="main")
         if redis is None:
             return None
-        key = _record_key(channel)
-        values = await redis.hvals(key)
-        if not values:
-            return None
-        await redis.expire(key, FOLLOWER_TTL_SECONDS)
-        return decode_redis_value(values[0])
+        values = await redis.hvals(_record_key(channel))
+        return decode_redis_value(values[0]) if values else None
     except Exception as exc:
         logger.warning("Reading a resource subscription failed: %s", type(exc).__name__)
         return None
+
+
+async def renew_followed(channels: list[str]) -> list[str]:
+    """Renew the records of *channels*, in one round trip; returns the URIs they name.
+
+    Only for channels a caller passed the read rule for.
+    """
+    try:
+        redis = await get_async_redis_client(database="main")
+        if redis is None or not channels:
+            return []
+        pipe = redis.pipeline(transaction=False)
+        for channel in channels:
+            pipe.hvals(_record_key(channel))
+            pipe.expire(_record_key(channel), FOLLOWER_TTL_SECONDS)
+        replies = await pipe.execute()
+        return [decode_redis_value(values[0]) for values in replies[::2] if values]
+    except Exception as exc:
+        logger.warning("Renewing resource subscriptions failed: %s", type(exc).__name__)
+        return []

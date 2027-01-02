@@ -47,3 +47,6 @@ LIVE_RELAY_RETRY_MAX_SECONDS: float = _relay_seconds("AUTOBOT_LIVE_RELAY_RETRY_M
 # The ping stays below Redis' default socket timeout, so an idle subscription is never read that long.
 LIVE_RELAY_PING_SECONDS: float = _relay_seconds("AUTOBOT_LIVE_RELAY_PING_SECONDS", 3.0)
 LIVE_RELAY_PING_WAIT_SECONDS: float = _relay_seconds("AUTOBOT_LIVE_RELAY_PING_WAIT_SECONDS", 5.0)
+
+# Resource subscriptions one caller may hold in a process; the oldest ends when one more is made (#24551).
+MCP_SUBSCRIPTIONS_PER_CALLER: int = env_int_clamped("AUTOBOT_MCP_SUBSCRIPTIONS_PER_CALLER", 64, 1, 10000)

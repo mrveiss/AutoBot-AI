@@ -62,7 +62,7 @@ async def test_subscription_manager():
     stats = manager.get_subscription_stats()
     print(f"   Stats: {stats}")
     assert stats["total_subscriptions"] == 1
-    assert stats["active_sessions"] == 2  # session1 still has no subscriptions
+    assert stats["active_sessions"] == 1  # a session with no subscriptions is forgotten
 
     # Test unsubscribe all for session
     print(f"\n4. Unsubscribing {session2} from all")

@@ -13,7 +13,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 from starlette.websockets import WebSocketDisconnect, WebSocketState
@@ -39,6 +39,11 @@ class _Socket:
         self.frames = []
         self.send_json = send or AsyncMock(side_effect=self.frames.append)
         self.close = AsyncMock()
+
+
+def _sent(notice):
+    """*notice* as a socket receives it: with the id the page knows a repeat by."""
+    return {**notice, "notice_id": ANY}
 
 
 def _claim(manager, user, socket=None):
@@ -97,7 +102,7 @@ async def test_a_waiting_step_reaches_the_builder_without_its_command(manager, u
     socket = _claim(manager, user)
     await _park(manager, _workflow())
 
-    assert await _delivered(manager, socket) == [CONFIRMATION]
+    assert await _delivered(manager, socket) == [_sent(CONFIRMATION)]
 
 
 async def test_a_second_person_who_holds_the_named_session_gets_nothing(manager):
@@ -116,7 +121,7 @@ async def test_send_message_says_whether_the_notice_was_handed_over(manager):
 
     socket = _claim(manager, ALICE)
     assert await manager.messenger.send_message(SESSION, notice) is True
-    assert await _delivered(manager, socket) == [notice]
+    assert await _delivered(manager, socket) == [_sent(notice)]
     assert await manager.messenger.send_message(SESSION, {**notice, "workflow_id": "unknown"}) is False
 
     socket.client_state = WebSocketState.DISCONNECTED
@@ -143,7 +148,7 @@ async def test_a_failed_step_is_told_without_its_error_text(manager):
         await manager.executor.approve_and_execute_step(workflow, "s1", manager.active_workflows)
 
     frames = await _delivered(manager, socket)
-    assert frames[-1] == {"type": "step_failed", "workflow_id": "wf-1", "step_id": "s1"}
+    assert frames[-1] == _sent({"type": "step_failed", "workflow_id": "wf-1", "step_id": "s1"})
     assert OUTPUT not in str(frames)
 
 
@@ -165,7 +170,7 @@ async def test_the_start_of_a_run_carries_no_command(manager):
     start = {"type": "start_workflow", "workflow": {"id": "wf-1", "steps": [{"command": COMMAND}]}}
     assert await manager.messenger.send_message(SESSION, start) is True
 
-    assert await _delivered(manager, socket) == [{"type": "start_workflow", "workflow_id": "wf-1"}]
+    assert await _delivered(manager, socket) == [_sent({"type": "start_workflow", "workflow_id": "wf-1"})]
 
 
 async def test_a_socket_that_stops_reading_does_not_hold_the_run(manager):
@@ -202,7 +207,7 @@ async def test_claiming_again_retires_the_old_socket_and_its_sender(manager):
     manager.active_workflows["wf-1"] = _workflow()
     old = _claim(manager, ALICE)
     assert await manager.messenger.send_message(SESSION, PAUSED) is True
-    assert await _delivered(manager, old) == [PAUSED]
+    assert await _delivered(manager, old) == [_sent(PAUSED)]
     old_sender = manager.messenger._senders[SESSION][1]
 
     new = _claim(manager, ALICE)
@@ -212,8 +217,8 @@ async def test_claiming_again_retires_the_old_socket_and_its_sender(manager):
 
     assert manager.messenger.terminal_sessions[SESSION] is new
     assert await manager.messenger.send_message(SESSION, PAUSED) is True
-    assert await _delivered(manager, new) == [PAUSED]
-    assert old.frames == [PAUSED]
+    assert await _delivered(manager, new) == [_sent(PAUSED)]
+    assert old.frames == [_sent(PAUSED)]
 
 
 async def test_a_full_queue_drops_the_slot(manager, monkeypatch):
@@ -261,7 +266,7 @@ async def _served(manager, monkeypatch):
 async def test_a_socket_served_by_the_endpoint_receives_the_notice(manager, monkeypatch):
     async with _served(manager, monkeypatch) as socket:
         await _park(manager, _workflow())
-        assert await _delivered(manager, socket) == [CONFIRMATION]
+        assert await _delivered(manager, socket) == [_sent(CONFIRMATION)]
 
 
 @pytest.mark.parametrize("error", [StepNotAwaitingApproval(OUTPUT), RuntimeError(OUTPUT)], ids=["stale", "advance"])
@@ -277,7 +282,13 @@ async def test_a_failing_control_is_answered_and_the_socket_stays(manager, monke
         await _until(lambda: control.await_count == 2)  # the loop read on past the failure
 
         assert socket.frames == [
-            {"type": "automation_control_refused", "workflow_id": "wf-1", "action": "approve_step", "reason": "failed"}
+            {
+                "type": "automation_control_refused",
+                "workflow_id": "wf-1",
+                "action": "approve_step",
+                "reason": "failed",
+                "notice_id": ANY,
+            }
         ]
         assert await manager.messenger.send_message(SESSION, PAUSED) is True
-        assert (await _delivered(manager, socket))[-1] == PAUSED
+        assert (await _delivered(manager, socket))[-1] == _sent(PAUSED)

@@ -140,6 +140,7 @@ class LiveEventRelay:
         self._on_gap = on_gap  # called with a channel, or with nothing for all of them
         self._handlers: dict[str, Callable[[dict], None]] = {}
         self._ticks: dict[str, Callable[[], Awaitable[None]]] = {}
+        self._ticking: dict[str, asyncio.Task] = {}  # the last run of each periodic work
         self._task: asyncio.Task | None = None
         self._lost = False
         self._joined_before = False
@@ -167,8 +168,9 @@ class LiveEventRelay:
 
     async def stop(self) -> None:
         """Stop listening and announcing; a no-op when neither runs."""
-        tasks = [task for task in (self._task, self._settling) if task is not None]
+        tasks = [task for task in (self._task, self._settling, *self._ticking.values()) if task is not None]
         self._task = self._settling = None
+        self._ticking.clear()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -394,10 +396,20 @@ class LiveEventRelay:
             await asyncio.wait_for(pubsub.ping(), LIVE_RELAY_PING_WAIT_SECONDS)
             await asyncio.wait_for(self._answered.wait(), LIVE_RELAY_PING_WAIT_SECONDS)
             for name, work in list(self._ticks.items()):
-                try:
-                    await work()
-                except Exception as exc:
-                    logger.warning("Periodic work %s failed: %s", name, type(exc).__name__)
+                self._tick(name, work)
+
+    def _tick(self, name: str, work: Callable[[], Awaitable[None]]) -> None:
+        """Start *work* beside the pings, which it must not delay; skipped while its last run goes on."""
+        running = self._ticking.get(name)
+        if running is None or running.done():
+            self._ticking[name] = asyncio.create_task(self._run_tick(name, work), name=f"live-event-relay-{name}")
+
+    @staticmethod
+    async def _run_tick(name: str, work: Callable[[], Awaitable[None]]) -> None:
+        try:
+            await work()
+        except Exception as exc:
+            logger.warning("Periodic work %s failed: %s", name, type(exc).__name__)
 
     async def _joined(self) -> None:
         """Redis confirmed the subscription: the first one, or one after a loss.

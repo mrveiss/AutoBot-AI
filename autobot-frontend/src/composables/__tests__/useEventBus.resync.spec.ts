@@ -4,7 +4,7 @@
 // Author: mrveiss
 /** A resync listener given to `useEventBus().subscribe` is registered, and removed with it (#24508). */
 import { describe, it, expect, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 
 const service = vi.hoisted(() => {
@@ -21,6 +21,7 @@ const service = vi.hoisted(() => {
 vi.mock('@/services/LiveEventService', () => ({ default: service }))
 
 import { useEventBus } from '../useEventBus'
+import { coalescedRead } from '@/utils/coalescedRead'
 
 describe('useEventBus resync', () => {
   it('registers the listener and removes it on unsubscribe', () => {
@@ -51,5 +52,38 @@ describe('useEventBus resync', () => {
 
     expect(service.stopEvents).toHaveBeenCalledTimes(1)
     expect(service.stopResync).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('coalescedRead', () => {
+  it('runs one read at a time and one more for the calls made meanwhile', async () => {
+    const finish: Array<() => void> = []
+    const read = vi.fn(() => new Promise<void>((resolve) => finish.push(resolve)))
+    const reread = coalescedRead(read)
+
+    reread()
+    reread()
+    reread()
+    expect(read).toHaveBeenCalledTimes(1)
+
+    finish[0]()
+    await flushPromises()
+    expect(read).toHaveBeenCalledTimes(2)
+
+    finish[1]()
+    await flushPromises()
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads again after a read that failed', async () => {
+    const read = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined)
+    const reread = coalescedRead(read)
+
+    reread()
+    await flushPromises()
+    reread()
+    await flushPromises()
+
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })

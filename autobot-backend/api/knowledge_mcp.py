@@ -1137,6 +1137,7 @@ async def subscribe_kb_resource(
     Returns:
         Subscription confirmation with WebSocket channel
     """
+    from api.mcp_channel_access import read_check
     from services.mcp_subscription_manager import get_mcp_subscription_manager
 
     # Validate URI
@@ -1153,8 +1154,9 @@ async def subscribe_kb_resource(
     if resource_type not in ["doc", "chunk", "stats"]:
         return {"success": False, "error": f"Unknown resource type: {resource_type}"}
 
-    # Subscribe via subscription manager
-    success = await get_mcp_subscription_manager().subscribe(subscriber_key(current_user, request), request.uri)
+    success = await get_mcp_subscription_manager().subscribe(
+        subscriber_key(current_user, request), request.uri, read_check(request.uri, current_user)
+    )
 
     if not success:
         return {"success": False, "error": "Failed to create subscription"}

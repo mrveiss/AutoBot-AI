@@ -9,11 +9,17 @@ subscriptions are in ``services/mcp_resource_channels.py``. A channel with no re
 """
 
 from functools import partial
+from typing import Awaitable, Callable
 
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from live_event_manager import LiveEventManager, get_live_event_manager
-from services.mcp_resource_channels import CHANNEL_PREFIX, recorded_uri, register_file_watch_rule
+from services.mcp_resource_channels import (
+    CHANNEL_PREFIX,
+    recorded_uri,
+    register_file_watch_rule,
+    renew_followed,
+)
 
 logger = get_logger(__name__)
 
@@ -46,6 +52,11 @@ async def _may_read(uri: str, user_payload: dict) -> bool:
     return False
 
 
+def read_check(uri: str, current_user: dict) -> Callable[[], Awaitable[bool]]:
+    """The read rule of *uri* for this caller, asked by the subscription manager before it subscribes."""
+    return partial(_may_read, uri, current_user)
+
+
 async def keep_followed(live: LiveEventManager) -> None:
     """Renew the record of each resource a socket of this process follows, and watch its file.
 
@@ -55,9 +66,8 @@ async def keep_followed(live: LiveEventManager) -> None:
     from services.mcp_subscription_manager import get_mcp_subscription_manager
 
     register_file_watch_rule(is_path_allowed)
-    for channel in live.followed_channels(CHANNEL_PREFIX):
-        uri = await recorded_uri(channel)
-        if uri and uri.startswith("file://"):
+    for uri in await renew_followed(live.followed_channels(CHANNEL_PREFIX)):
+        if uri.startswith("file://"):
             await get_mcp_subscription_manager().follow_recorded(uri)
 
 
@@ -73,11 +83,12 @@ async def may_follow_mcp_channel(channel: str, user_payload: dict | None) -> boo
     uri = await recorded_uri(channel) or get_mcp_subscription_manager().subscribed_uri(channel)
     if uri is None:
         return False
-    _keep_renewing()
-    if not user_payload:  # authentication is switched off, as for every other channel
-        return True
-    try:
-        return await _may_read(uri, user_payload)
+    try:  # no payload: authentication is switched off, as for every other channel
+        if user_payload and not await _may_read(uri, user_payload):
+            return False
     except Exception as exc:
         logger.info("Resource channel refused: %s", type(exc).__name__)
         return False
+    await renew_followed([channel])  # only now that the caller passed the rule
+    _keep_renewing()
+    return True

@@ -229,6 +229,15 @@ describe('useWorkflowBuilder workflow socket notices (#17677)', () => {
     });
   });
 
+  it('shows a notice that arrives twice only once (#24508)', () => {
+    useWorkflowBuilder();
+    const notice = { type: 'step_rejected_by_judge', workflow_id: 'wf-1', reason: 'unsafe', notice_id: 'n-1' };
+    send(notice);
+    send(notice);
+    send({ ...notice, notice_id: 'n-2' });
+    expect(toast).toHaveBeenCalledTimes(2);
+  });
+
   it('step_rejected_by_judge toasts the reason', () => {
     useWorkflowBuilder();
     send({ type: 'step_rejected_by_judge', workflow_id: 'wf-1', step_id: 's2', reason: 'destructive' });

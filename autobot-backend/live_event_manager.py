@@ -12,7 +12,7 @@ Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:
 """
 
 import asyncio
-from typing import Dict, Set
+from typing import Awaitable, Callable, Dict, Set
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketState
@@ -104,6 +104,7 @@ class LiveEventManager:
         self._dropping: Set[int] = set()  # clients with a drop in flight: ws.close() runs once (#23255)
         self._lock = asyncio.Lock()
         self._resume = ResumeGate()
+        self._closers: Dict[str, Callable[[], Awaitable[None]]] = {}  # run by shutdown
         #: Listens only after ``relay.start()``, which the application's lifespan calls (#24508).
         self.relay = LiveEventRelay(self._deliver_relayed, self._announce_gap)
         self.relay.mirrored = MIRRORED_TO_GLOBAL_SUBSCRIBERS
@@ -202,6 +203,10 @@ class LiveEventManager:
         """Wait until every client's queued messages have been handed to its socket (bounded per client)."""
         await asyncio.gather(*(sender.drain() for sender in list(self._senders.values())))
 
+    def at_shutdown(self, name: str, close: Callable[[], Awaitable[None]]) -> None:
+        """Have :meth:`shutdown` end work that publishes here, before delivery stops."""
+        self._closers[name] = close
+
     async def shutdown(self) -> None:
         """Deliver what is queued, then stop every writer task (app shutdown).
 
@@ -209,6 +214,11 @@ class LiveEventManager:
         are drained first, each client bounded by the send timeout. What a stalled client had not
         received by then is lost with its connection.
         """
+        for name, close in list(self._closers.items()):
+            try:
+                await close()
+            except Exception as exc:
+                logger.warning("Shutting down %s failed: %s", name, type(exc).__name__)
         await self.relay.stop()
         await self.drain()
         async with self._lock:

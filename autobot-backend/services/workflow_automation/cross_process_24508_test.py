@@ -9,7 +9,7 @@ its memory, ``other`` serves the sockets and does not.
 """
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import fakeredis
 import pytest
@@ -169,7 +169,7 @@ async def test_a_notice_reaches_the_owners_socket_on_another_process(redis):
         await holder.messenger.drain()
         await eventually(lambda: socket.frames)
 
-        assert socket.frames == [{**NOTICE, "step_data": {"description": "Restart service"}}]
+        assert socket.frames == [{**NOTICE, "step_data": {"description": "Restart service"}, "notice_id": ANY}]
 
 
 async def test_a_foreign_user_on_another_process_is_sent_nothing(redis):
@@ -231,3 +231,16 @@ async def test_a_notice_for_a_socket_released_meanwhile_goes_nowhere():
     await messenger.drain()
 
     assert socket.frames == []
+
+
+async def test_a_page_that_reconnected_elsewhere_gets_the_notice_there_too(redis):
+    async with _linked_processes(redis) as [holder, other_process]:
+        former, current = _socket(), _socket()
+        holder.messenger.claim_session(SESSION, former, "alice", ALICE)
+        other_process.messenger.claim_session(SESSION, current, "alice", ALICE)
+
+        assert await holder.messenger.send_message(SESSION, NOTICE) is True
+        await holder.messenger.drain()
+        await eventually(lambda: current.frames)
+
+        assert current.frames[0]["notice_id"] == former.frames[0]["notice_id"]

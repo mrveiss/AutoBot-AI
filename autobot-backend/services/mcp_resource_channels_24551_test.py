@@ -241,3 +241,71 @@ async def test_a_record_runs_out_unless_a_followers_socket_renews_it(redis, monk
 
     assert await redis.ttl(key) > TTL_10_SECONDS
     await live.shutdown()
+
+
+async def test_a_kb_subscription_takes_the_read_rule_of_the_fact(redis, monkeypatch):
+    from api import knowledge_mcp, knowledge_mcp_reads
+
+    async def readable(_kb, fact_id, caller):
+        return "text" if caller["username"] == "sam" else None
+
+    monkeypatch.setattr(knowledge_mcp_reads, "readable_fact_content", readable)
+    monkeypatch.setattr(knowledge_mcp, "_live_knowledge_base", AsyncMock(return_value=object()))
+    manager = MCPSubscriptionManager()
+    monkeypatch.setattr(subscriptions, "get_mcp_subscription_manager", lambda: manager)
+    request = SimpleNamespace(uri="kb://doc/f1", session_id="session-1")
+    channel = channels.mcp_resource_channel(request.uri)
+
+    assert (await knowledge_mcp.subscribe_kb_resource(request, ADMIN))["success"] is False
+    assert await channels.recorded_uri(channel) is None
+    assert (await knowledge_mcp.subscribe_kb_resource(request, USER))["success"] is True
+
+
+@pytest.mark.parametrize("sessions", [["0"] * 12, [str(n) for n in range(12)], ["0", "1"] * 6])
+async def test_a_caller_keeps_the_newest_of_a_limited_number_of_subscriptions(redis, monkeypatch, sessions):
+    monkeypatch.setattr(subscriptions, "MCP_SUBSCRIPTIONS_PER_CALLER", 2)
+    manager = MCPSubscriptionManager()
+
+    for number, session in enumerate(sessions):
+        await manager.subscribe(f"root:{session}", f"kb://doc/{number}")
+    await manager.subscribe("sam:0", "kb://doc/other")
+
+    assert set(manager._subscriptions) == {"kb://doc/10", "kb://doc/11", "kb://doc/other"}
+    assert await channels.recorded_uri(channels.mcp_resource_channel("kb://doc/0")) is None
+
+
+async def test_a_refused_caller_does_not_renew_the_record(redis):
+    uri = "file:///srv/shared/notes.txt"
+    channel = channels.mcp_resource_channel(uri)
+    key = channels.RECORD_KEY_PREFIX + channel.removeprefix(channels.CHANNEL_PREFIX)
+    await MCPSubscriptionManager().subscribe("session-1", uri)
+    await redis.expire(key, TTL_10_SECONDS)
+
+    assert await live_events._authorize_channel(channel, USER) is False
+    assert await redis.ttl(key) <= TTL_10_SECONDS
+    assert await live_events._authorize_channel(channel, ADMIN) is True
+    assert await redis.ttl(key) > TTL_10_SECONDS
+
+
+async def test_a_watcher_that_ends_is_started_again(redis, monkeypatch, tmp_path):
+    uri = f"file://{tmp_path / 'notes.txt'}"
+    manager = MCPSubscriptionManager()
+    monkeypatch.setattr(manager, "_look", AsyncMock(side_effect=RuntimeError("boom")))
+    await manager.subscribe("session-1", uri)
+
+    await eventually(lambda: uri not in manager._file_watchers, deadline=5.0)
+    await manager.follow_recorded(uri)
+
+    assert uri in manager._file_watchers
+    await manager.shutdown()
+
+
+async def test_shutdown_ends_the_watchers(redis, tmp_path):
+    uri = f"file://{tmp_path / 'notes.txt'}"
+    manager = MCPSubscriptionManager()
+    await manager.subscribe("session-1", uri)
+    watcher = manager._file_watchers[uri]
+
+    await manager.shutdown()
+
+    assert watcher.done() and manager._file_watchers == {}

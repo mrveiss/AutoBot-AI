@@ -108,6 +108,17 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_MCP_SUBSCRIPTIONS_PER_CALLER",
+        type=int,
+        default=64,
+        description=("MCP resource subscriptions one caller may hold; the oldest ends when one more is made (#24551)."),
+        component="events",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_WS_CLIENT_QUEUE_MAX",
         type=int,
         default=256,

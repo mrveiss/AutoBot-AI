@@ -1086,13 +1086,11 @@ export function useWorkflowBuilder() {
   /**
    * Apply a workflow progress event to the active list in place (#17643).
    *
-   * The dashboard's progress events carry exactly the fields its card renders
-   * -- the step index, the total, and the step's own id -- so the matching
-   * workflow is patched instead of the whole list being refetched. This is the
-   * handler `@workflow-update` was written for and never bound to (#17364's
-   * fourth criterion); binding it is what makes per-step events affordable,
-   * so the dashboard can listen to them without the refetch cost #17477
-   * objected to.
+   * The dashboard's progress events carry exactly the fields its card renders -- the step index, the
+   * total, and the step's own id -- so the matching workflow is patched instead of the whole list being
+   * refetched. This is the handler `@workflow-update` was written for and never bound to (#17364's
+   * fourth criterion); binding it is what makes per-step events affordable, so the dashboard can listen
+   * to them without the refetch cost #17477 objected to.
    *
    * A workflow not in the list is ignored: membership changes only on a terminal event, which refetches.
    */
@@ -1123,8 +1121,10 @@ export function useWorkflowBuilder() {
         : 'executing';
   }
 
-  /** Tell the user, then refresh the workflow the step belongs to (#17677). */
+  const shownNotices = new Set<string>(); // two processes may pass a notice on (#24508)
+  /** Tell the user once, then refresh the workflow the step belongs to (#17677). */
   function onWorkflowNotice(data: Record<string, unknown>): void {
+    if (typeof data.notice_id === 'string' && shownNotices.size === shownNotices.add(data.notice_id).size) return;
     const workflowId = showWorkflowNotice(data);
     if (data.type === 'automation_control_refused') return;
     if (workflowId) void refreshIfDisplayed(currentWorkflow, workflowId, (id) => apiClient.getWorkflowStatus(id)); // the step's new status lives on the workflow

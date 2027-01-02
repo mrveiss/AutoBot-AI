@@ -45,6 +45,13 @@ from constants.event_stream_constants import (
 
 logger = get_logger(__name__)
 
+# KEYS: lost-write marker. ARGV: event id, marker lifetime. Sets the marker only to a higher id.
+_RAISE_MARKER = """
+if tonumber(ARGV[1]) > tonumber(redis.call('GET', KEYS[1]) or '0') then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+end
+"""
+
 
 @dataclass
 class ReplayResult:
@@ -174,17 +181,17 @@ class ChannelEventStream:
         if redis_client is None:
             return
         try:
-            key = self._broken_key(channel)
-            # SETNX keeps the *lowest* failed id: a client below it cannot be
-            # served a complete history, one above it is unaffected.
-            await redis_client.setnx(key, str(event_id))
-            await redis_client.expire(key, CHANNEL_STREAM_TTL_SECONDS)
+            # The marker is the highest lost id: a client below it cannot be served a
+            # complete history. A later loss raises it, as the relay's scripts do.
+            await redis_client.eval(
+                _RAISE_MARKER, 1, self._broken_key(channel), str(event_id), CHANNEL_STREAM_TTL_SECONDS
+            )
         except Exception as exc:
             # Cannot record the hole. Fail loud rather than leave a silent gap.
             logger.error("Could not mark replay broken on %s: %s", channel, exc)
 
     async def _broken_from(self, channel: str) -> int | None:
-        """Lowest event id known to be missing from the replay window, if any."""
+        """Highest event id known to be missing from the replay window, if any."""
         redis_client = await self._get_redis()
         if redis_client is None:
             return None

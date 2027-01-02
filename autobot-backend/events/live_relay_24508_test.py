@@ -509,8 +509,9 @@ async def test_the_wait_for_the_next_round_ends_when_redis_is_back(server, monke
     async with _watched(server) as (a, link, _on_a, on_b):
         monkeypatch.setattr(relay_module, "LIVE_RELAY_RETRY_SECONDS", 60.0)
         link.script_error, link.script_runs = RedisConnectionError("refused"), 0
+        before = a.relay._wake
         await a.publish(CHANNEL, "step", {}, durable=True)
-        await asyncio.sleep(0.05)
+        await eventually(lambda: a.relay._wake is not before)  # the retry now waits; a wake from here counts
         assert "resync" not in _kinds(on_b)
 
         if wake == "publish":
@@ -568,3 +569,26 @@ async def test_more_held_events_than_can_be_handed_over_become_one_resync(server
     assert _kinds(client) == ["resync", "live_event"]
     assert _numbers(client) == [1000]
     await manager.shutdown()
+
+
+async def test_periodic_work_that_hangs_does_not_hold_up_the_pings(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "LIVE_RELAY_PING_SECONDS", 0.02)
+    monkeypatch.setattr(relay_module, "LIVE_RELAY_PING_WAIT_SECONDS", 0.5)
+    started = []
+
+    async def hang():
+        started.append(True)
+        await asyncio.Event().wait()  # Redis takes the command and never answers
+
+    async with _processes(server, count=1) as [(b, link)]:
+        client = _ws()
+        await b.subscribe(client, CHANNEL)
+        b.relay.every_ping("hang", hang)
+        await eventually(lambda: started)
+        link.mute = True
+
+        await eventually(lambda: not b.relay.listening)
+        link.mute = False
+        await eventually(lambda: b.relay.listening and "resync" in _kinds(client))
+
+        assert len(started) == 1  # no second run while the first goes on

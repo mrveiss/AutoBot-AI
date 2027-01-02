@@ -37,6 +37,20 @@ async def record_workflow_owner(workflow_id: str, owner_id: str | None) -> None:
         logger.warning("Recording the owner of workflow %s failed: %s", workflow_id, type(exc).__name__)
 
 
+async def record_workflow_owners(owners: dict[str, str | None]) -> None:
+    """:func:`record_workflow_owner` for each of *owners*, in one round trip."""
+    try:
+        redis = await get_async_redis_client(database="main")
+        if redis is None:
+            return
+        pipe = redis.pipeline(transaction=False)
+        for workflow_id, owner_id in owners.items():
+            pipe.set(OWNER_KEY_PREFIX + workflow_id, owner_id or "", ex=CHANNEL_STREAM_TTL_SECONDS)
+        await pipe.execute()
+    except Exception as exc:
+        logger.warning("Renewing %d workflow owner records failed: %s", len(owners), type(exc).__name__)
+
+
 async def recorded_workflow_owner(workflow_id: str) -> str | None:
     """The recorded owner (``""``: none), or ``None`` when there is no record. Raises if unreadable."""
     redis = await get_async_redis_client(database="main")
@@ -58,5 +72,4 @@ class OwnerRecordRenewal:
             return
         self._due = time.monotonic() + _RENEW_SECONDS
         held = [*self._manager.completed_workflows.values(), *self._manager.active_workflows.values()]
-        for workflow in held:
-            await record_workflow_owner(workflow.workflow_id, workflow.owner_id)
+        await record_workflow_owners({workflow.workflow_id: workflow.owner_id for workflow in held})
