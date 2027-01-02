@@ -92,7 +92,7 @@ def test_false_case_is_not_reported(tmp_path, rule, code):
     "comment,reported,suppressed",
     [
         ("# nosec", 0, 1),
-        ("# nosec B311 - jitter", 0, 1),
+        ("# nosec B311  # jitter", 0, 1),
         ("# noqa: S311", 0, 1),
         ("# nosec B105", 1, 0),
         ("# noqa: E501", 1, 0),
