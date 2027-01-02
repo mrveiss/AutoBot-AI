@@ -61,20 +61,20 @@ _FIGURE_METADATA = (
 class _TextMark:
     """A fact's text as the figures need it: its length, and whether another fact holds the same."""
 
-    __slots__ = ("_digest", "_length")
+    __slots__ = ("_mark", "_length")
 
     def __init__(self, text: str) -> None:
-        self._digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+        self._mark = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
         self._length = len(text)
 
     def __len__(self) -> int:
         return self._length
 
     def __hash__(self) -> int:
-        return hash(self._digest)
+        return hash(self._mark)
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, _TextMark) and other._digest == self._digest
+        return isinstance(other, _TextMark) and other._mark == self._mark
 
 
 def _trimmed(fact: Dict[str, Any]) -> Dict[str, Any]:
