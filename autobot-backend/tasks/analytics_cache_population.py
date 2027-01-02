@@ -108,7 +108,7 @@ def _build_modules(project_root: str, source_ids: tuple[str, ...] = ()) -> list[
         (
             f"bug_prediction:{sid}",
             run_bug_prediction_analysis,
-            (sid, "*.py", 10000),
+            (sid, None, None),  # every code file of the source (#24591)
             source_scoped_prefix(_BUG_PREFIX, sid),
         )
         for sid in source_ids
