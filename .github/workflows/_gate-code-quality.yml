@@ -30,6 +30,10 @@ on:
         description: "Head commit of the dispatched pull request; empty outside a pull request run"
         type: string
         default: ''
+      cache-warm:
+        description: "true only from cache-warm.yml on main: run the type check leg alone and keep its mypy cache"
+        type: boolean
+        default: false
     secrets:
       CONVENTIONS_DENYLIST:
         description: "Org-internal convention denylist, read by the conventions step"
@@ -47,6 +51,7 @@ permissions:
 jobs:
   format-lint:
     name: Code Quality - format and lint
+    if: ${{ !inputs.cache-warm }}
     # Leg 1 of 4 (#22918). Black, isort, flake8, autoflake and bandit: ~254s + bandit 61s whole tree on the measured
     # run 48132085494. The required context is the
     # `audit` job below, never a leg.
@@ -285,12 +290,15 @@ jobs:
     # Content key: interpreter, plus the hash of this file (which carries the mypy pin) and the requirements files.
     # restore-keys give a warm partial cache when only some of them changed -- safe, mypy re-checks any file whose
     # own hash changed.
+    # Hosted stacks read main's entry (a branch reads no other branch's caches), written by cache-warm.yml through this
+    # same job. Its key ends in the hash of the checked sources: a warm saves again only when they changed, and the
+    # primary key here matches the newest entry by prefix.
     - name: Restore the mypy incremental cache
       if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: .mypy_cache
-        key: ${{ steps.mypy-key.outputs.key }}
+        key: ${{ steps.mypy-key.outputs.key }}${{ inputs.cache-warm && format('-{0}', hashFiles('autobot_shared/**/*.py', 'autobot-backend/**/*.py', 'autobot-slm-backend/**/*.py')) || '' }}
         restore-keys: ${{ steps.mypy-key.outputs.prefix }}
 
     # Self-hosted (where the stacks run): the same key and restore prefix against the host's own disk, copied in
@@ -306,6 +314,8 @@ jobs:
       run: bash scripts/ci/host_venv_cache.sh mypy-restore "$MYPY_KEY" "$MYPY_PREFIX" .mypy_cache
 
     - name: Type-check autobot_shared (required)
+      # A warm run only fills the cache: findings are the landing stack's verdict, not a red main.
+      continue-on-error: ${{ inputs.cache-warm }}
       run: |
         # autobot_shared is the shared library and must be strictly typed.
         # Errors in the backends are tracked in GH#15345 (#7105 is closed --
@@ -340,6 +350,7 @@ jobs:
 
   audits:
     name: Code Quality - convention audits
+    if: ${{ !inputs.cache-warm }}
     # Leg 3 of 4 (#22918). Every repo-convention guard and audit: undefined names 98s, utcnow 41s, shell placeholders
     # 40s, the AUTOBOT_* env sweep 31s and the small ones on the measured run, ~4-5 min in all.
     runs-on: ${{ fromJSON(inputs.runner) }}
@@ -892,6 +903,7 @@ jobs:
 
   codeql-ceiling:
     name: Code Quality - CodeQL alert ceiling
+    if: ${{ !inputs.cache-warm }}
     # Leg 4 of 4 (#22918). One API-reading script, no tools: it runs beside the others instead of ahead of them.
     # #22975: HOSTED on purpose, not the pool. The CodeQL legs run serially (max-parallel: 1) and the ceiling polls the
     # check-runs API until they finish (up to CODEQL_WAIT_S below, hours): on the self-hosted pool that is one of the few
@@ -942,7 +954,7 @@ jobs:
   audit:
     name: Code Quality Audit
     needs: [format-lint, type-check, audits, codeql-ceiling]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.cache-warm }}
     runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 5
     outputs:

@@ -11,7 +11,8 @@ Coordinates context collection and decision making.
 Part of Issue #381 - God Class Refactoring
 """
 
-from dataclasses import asdict
+import json
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import numpy as np
@@ -28,6 +29,14 @@ from .time_provider import TimeProvider
 from .types import DecisionType
 
 logger = get_logger(__name__)
+
+
+def _decision_record(decision: Decision) -> Dict[str, Any]:
+    """*decision* as the task store can write it (#24657): enums by value, the time as ISO text."""
+    data = decision.to_dict()
+    data["timestamp"] = datetime.fromtimestamp(decision.timestamp, tz=timezone.utc).isoformat()
+    data["confidence"] = float(decision.confidence)  # a number even when a detector handed in its own type
+    return json.loads(json.dumps(data, default=str))  # actions are built from collected context
 
 
 class ContextAwareDecisionSystem:
@@ -97,15 +106,9 @@ class ContextAwareDecisionSystem:
         if len(self.decision_history) > self.max_history:
             self.decision_history = self.decision_history[-self.max_history :]
 
-    async def _record_decision_in_memory(self, decision: Decision, context: DecisionContext) -> None:
-        """Create, start, and complete the decision's task record.
-
-        Issue #12101: extracted so ``_store_decision_in_memory`` records the
-        create->start->complete sequence off the event loop.
-        Issue #12185: uses the MemoryManager async task-write variants, which own
-        the sync-SQLite offload internally (no inline asyncio.to_thread needed).
-        """
-        task_id = await self.memory_manager.acreate_task_record(
+    async def _create_decision_record(self, decision: Decision, context: DecisionContext, data: Dict) -> str:
+        """Open the task record that holds *data*, the storable form of *decision*."""
+        return await self.memory_manager.acreate_task_record(
             task_name=f"Decision: {decision.decision_type.value}",
             description=(f"Contextual decision making: " f"{decision.chosen_action.get('action', 'unknown')}"),
             priority=TaskPriority.MEDIUM,
@@ -116,7 +119,7 @@ class ContextAwareDecisionSystem:
                 "context_elements_count": len(context.context_elements),
             },
             metadata={
-                "decision_data": asdict(decision),
+                "decision_data": data,
                 "context_summary": {
                     "elements_count": len(context.context_elements),
                     "constraints_count": len(context.constraints),
@@ -126,14 +129,20 @@ class ContextAwareDecisionSystem:
             },
         )
 
+    async def _record_decision_in_memory(self, decision: Decision, context: DecisionContext) -> None:
+        """Create, start, and complete the decision's task record.
+
+        Issue #12101: extracted so ``_store_decision_in_memory`` records the
+        create->start->complete sequence off the event loop.
+        Issue #12185: uses the MemoryManager async task-write variants, which own
+        the sync-SQLite offload internally (no inline asyncio.to_thread needed).
+        """
+        data = _decision_record(decision)
+        task_id = await self._create_decision_record(decision, context, data)
         await self.memory_manager.astart_task(task_id)
         await self.memory_manager.acomplete_task(
             task_id,
-            outputs={
-                "chosen_action": decision.chosen_action,
-                "confidence": decision.confidence,
-                "requires_approval": decision.requires_approval,
-            },
+            outputs={key: data[key] for key in ("chosen_action", "confidence", "requires_approval")},
         )
 
     async def _store_decision_in_memory(self, decision: Decision, context: DecisionContext) -> None:
