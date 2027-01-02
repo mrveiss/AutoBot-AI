@@ -128,20 +128,20 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     { withSourceId: deps.withSourceId },
   )
 
-  // The request context is the source key the request was made for: a late answer for a source
-  // that is no longer selected is dropped (the shared refs hold the new source's state).
+  // The request context says whether the request is outdated: its poll session has ended (the run is
+  // over, polling restarted, the page left) or another source is selected. Its answer is then dropped.
   const problemsPollEndpoint = useFetchEndpoint<
     { problems?: unknown[] },
     unknown[],
-    string
+    () => boolean
   >(
     {
       path: '/api/analytics/codebase/problems',
       scopeToSource: true,
       requireSource: true,
       pickData: (r) => r.problems ?? [],
-      onSuccess: (list, _raw, forSource) => {
-        if (forSource === deps.sourceKey()) deps.problemsReport.value = list
+      onSuccess: (list, _raw, outdated) => {
+        if (!outdated()) deps.problemsReport.value = list
       },
     },
     { withSourceId: deps.withSourceId },
@@ -150,15 +150,15 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   const statsPollEndpoint = useFetchEndpoint<
     { stats?: Record<string, unknown> },
     Record<string, unknown>,
-    string
+    () => boolean
   >(
     {
       path: '/api/analytics/codebase/stats',
       scopeToSource: true,
       requireSource: true,
       pickData: (r) => r.stats ?? null,
-      onSuccess: (stats, _raw, forSource) => {
-        if (forSource === deps.sourceKey()) deps.codebaseStats.value = stats
+      onSuccess: (stats, _raw, outdated) => {
+        if (!outdated()) deps.codebaseStats.value = stats
       },
     },
     { withSourceId: deps.withSourceId },
@@ -316,8 +316,9 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   const pollIntermediateResults = async () => {
     // Silent: both endpoints write to deps refs via onSuccess, and errors
     // are logged internally by the composable.
-    const forSource = deps.sourceKey()
-    await Promise.all([problemsPollEndpoint.load(undefined, forSource), statsPollEndpoint.load(undefined, forSource)])
+    const ended = pollSession.guard(), forSource = deps.sourceKey()
+    const outdated = () => ended() || forSource !== deps.sourceKey()
+    await Promise.all([problemsPollEndpoint.load(undefined, outdated), statsPollEndpoint.load(undefined, outdated)])
   }
 
   // --- Public API ---

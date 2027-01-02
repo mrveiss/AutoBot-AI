@@ -36,6 +36,8 @@ const toPanelSmells = (problems: Problem[]) =>
       smell_type: p.type,
     }))
 
+interface SmellRequest { category: SmellCategory; source: string; seq: number }
+
 export function useCodeSmellProblems(withSourceId: (url: string) => string) {
   const smellCategory = ref<SmellCategory>(SMELL_CATEGORY_DEFAULT)
   const smellProblems = ref<Problem[]>([])
@@ -43,12 +45,12 @@ export function useCodeSmellProblems(withSourceId: (url: string) => string) {
   // the selection and runs ahead of it while a load is in flight.
   const loadedCategory = ref<SmellCategory>(SMELL_CATEGORY_DEFAULT)
 
-  // One request per category (#21784): a callback belongs to the request that made it, so a response
-  // that was superseded by a newer load (another category) is ignored instead of labelling its rows.
-  interface SmellRequest { category: SmellCategory; seq: number }
+  // One request per category and source (#21784, #20491): a callback belongs to the request that made it,
+  // so a response that a newer load superseded, or one of a source no longer selected, is ignored.
+  const source = () => withSourceId('/') // the selected source, as a request would be scoped now
   let latestSeq = 0
   let inFlight: { request: SmellRequest; done: Promise<void> } | null = null
-  const isCurrent = (r: SmellRequest) => r.seq === latestSeq
+  const isCurrent = (r: SmellRequest) => r.seq === latestSeq && r.source === source()
 
   const endpoint = useFetchEndpoint<{ status?: string; problems?: Problem[] }, Problem[], SmellRequest>(
     {
@@ -73,14 +75,14 @@ export function useCodeSmellProblems(withSourceId: (url: string) => string) {
   )
 
   /**
-   * Load the selected category. While a load of the SAME category is in flight its request is reused:
+   * Load the selected category. While a load of the SAME category and source is in flight its request is reused:
    * `useFetchEndpoint.load` cancels the previous request, so a refresh timer shorter than the response
    * time would otherwise cancel every request and the panel would never leave the previous category.
    */
   const loadSmellProblems = () => {
     const category = smellCategory.value
-    if (inFlight && inFlight.request.category === category) return inFlight.done
-    const request: SmellRequest = { category, seq: ++latestSeq }
+    if (inFlight?.request.category === category && inFlight.request.source === source()) return inFlight.done
+    const request: SmellRequest = { category, source: source(), seq: ++latestSeq }
     const done = endpoint
       .load(category === SMELL_CATEGORY_ALL ? undefined : { file_category: category }, request)
       .finally(() => {

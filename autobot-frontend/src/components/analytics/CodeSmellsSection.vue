@@ -5,7 +5,7 @@
       :title="$t('analytics.codeSmells.title')"
       :count="hasRows ? `(${smells.length.toLocaleString()} ${$t('analytics.codeSmells.found')})` : ''"
       :loading="loading || running"
-      :completed-at="stale ? undefined : indexRunTime(smells)"
+      :completed-at="latestRun ? undefined : indexTime"
       :export-reason="loading ? $t('analytics.codebase.sectionHeader.stillLoading') : hasRows ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
@@ -44,6 +44,7 @@
     </div>
     <SectionStatus v-if="error" :error="error" :has-content="hasRows" @retry="emit('refresh')" />
     <div v-if="hasRows" class="section-content">
+      <p v-if="latestRun && indexTime" role="status" data-testid="smells-index-time">{{ $t('analytics.codebase.lastResult.resultOf', { time: formatTime(indexTime) }) }}</p>
       <!-- Summary Cards by Severity -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -159,6 +160,7 @@ import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
 import { indexRunTime } from '@/composables/analytics/resultTimes'
+import { createDateFormatter } from '@/utils/formatHelpers'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 interface CodeSmell {
@@ -198,6 +200,9 @@ const props = withDefaults(defineProps<Props>(), { runFindings: () => [], error:
 const { t } = useI18n()
 /** Rows of the selected category only: a previous category's rows are not shown, nor exported, while the next loads. */
 const hasRows = computed(() => props.smells.length > 0 && !props.stale)
+// #20491: the index run's time. While `latestRun` lists another analysis under the header, it sits on the index rows.
+const indexTime = computed(() => (props.stale ? undefined : indexRunTime(props.smells)))
+const formatTime = createDateFormatter({ intl: { dateStyle: 'medium', timeStyle: 'short' } })
 const categoryOptions = computed(() =>
   SMELL_CATEGORIES.map((c) => ({ value: c, label: t(`analytics.codeSmells.category.${c}`) })),
 )

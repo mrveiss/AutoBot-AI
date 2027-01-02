@@ -459,6 +459,29 @@ describe('a source switch while a job is tracked (#20513)', () => {
     }
   })
 
+  it('a progress poll still out when the run completes does not replace the newer rows', async () => {
+    const bodies = { a: RUNNING_A as unknown, b: IDLE_B }
+    const { job, deps, holds } = rig(bodies)
+    try {
+      const progress = deferred()
+      holds['problems:a'] = progress.promise
+      holds['stats:a'] = progress.promise
+      const inflight = job.pollJobStatus()
+      await settle()
+      bodies.a = DONE_A
+      await job.pollJobStatus()
+      deps.problemsReport.value = [{ from: 'completed run' }]
+      deps.codebaseStats.value = { from: 'completed run' }
+      progress.resolve()
+      await inflight
+      await settle()
+      expect(deps.problemsReport.value).toEqual([{ from: 'completed run' }])
+      expect(deps.codebaseStats.value).toEqual({ from: 'completed run' })
+    } finally {
+      job.stopJobPolling()
+    }
+  })
+
   it('a job of the old source that finishes after the switch does not clear the new source\'s job id', async () => {
     const { job, deps, switchTo } = rig({ a: DONE_A, b: RUNNING_B })
     try {

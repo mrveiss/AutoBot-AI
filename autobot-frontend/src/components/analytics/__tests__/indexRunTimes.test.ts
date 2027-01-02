@@ -87,6 +87,27 @@ describe.each(SECTIONS)('%s header', (_name, section, propsOf, headers) => {
   })
 })
 
+describe('code smells header beside other rows', () => {
+  const SMELL = { severity: 'high', description: 'long', file_path: 'a.py', smell_type: 'long_function' }
+  const mountSmells = (props: Record<string, unknown>) =>
+    mountIt(CodeSmellsSection, { smells: completed([SMELL]), codeHealthScore: null, ...props })
+
+  it('puts the time on the index rows, not on the header, while a run of its own is listed', () => {
+    const w = mountSmells({ latestRun: true })
+
+    expect(times(w)).toEqual([])
+    expect(w.get('[data-testid="smells-index-time"]').text()).toContain('2026')
+    expect(w.get('[data-testid="smells-latest-run"]').text()).not.toContain('2026')
+  })
+
+  it('says no time while the rows are another category\'s', () => {
+    const w = mountSmells({ stale: true })
+
+    expect(times(w)).toEqual([])
+    expect(w.find('[data-testid="smells-index-time"]').exists()).toBe(false)
+  })
+})
+
 describe('the loaders keep the time of the answer with its rows', () => {
   const body = (status: string) => ({
     status: 'success', ...run(status), problems: [{ type: 'long_function', severity: 'low', file_path: 'a.py' }],
