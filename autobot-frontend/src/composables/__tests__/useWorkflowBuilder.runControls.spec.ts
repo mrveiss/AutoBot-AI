@@ -88,6 +88,15 @@ describe('a start without an answer asks the workflow (#21142)', () => {
     await expect(useWorkflowBuilder().startWorkflow('wf-1')).resolves.toBe('confirmed')
   })
 
+  it.each([[504, 'confirmed'], [408, 'confirmed'], [500, 'unconfirmed'], [503, 'unconfirmed']])(
+    'with the answer %i and a start time it is %s',
+    async (code, outcome) => {
+      http.post.mockRejectedValue(new HttpError(code, 'error'))
+      answerStatus(async () => ({ workflow: flow('wf-1', { started_at: '2026-12-01T10:00:00Z' }) }))
+      await expect(useWorkflowBuilder().startWorkflow('wf-1')).resolves.toBe(outcome)
+    },
+  )
+
   it('has failed when the workflow says it did not start', async () => {
     answerStatus(async () => ({ workflow: flow('wf-1') }))
     await expect(useWorkflowBuilder().startWorkflow('wf-1')).resolves.toBe('failed')

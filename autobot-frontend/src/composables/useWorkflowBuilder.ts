@@ -932,15 +932,22 @@ export function useWorkflowBuilder() {
     });
   }
 
-  /** Start workflow execution. 'unconfirmed': accepted, but its own status read does not show it started. */
+  /** Start workflow execution. 'unconfirmed': the answer and the workflow's status do not settle it. */
   async function startWorkflow(workflowId: string): Promise<'confirmed' | 'unconfirmed' | 'failed'> {
     errors.value = [];
     return wrapExecuting(async () => {
       const response = await apiClient.startWorkflow(workflowId);
       if (stepSendResult(response) !== false) { // a lost answer is no refusal: the workflow says whether it started
         const status = await getWorkflowStatus(workflowId).catch(() => null);
-        if (status?.started_at) return 'confirmed';
-        if (response.success) return 'unconfirmed';
+        const answered = ![0, 408, 504].includes(response.httpStatus ?? 0);
+        if (status?.started_at && !response.success && answered) { // the start time is written before the first step runs
+          logger.error('Workflow start answered with an error, though the workflow has a start time:', workflowId, response.error);
+          return 'unconfirmed';
+        }
+        if (response.success || status?.started_at) {
+          logger.info(response.success ? 'Workflow start accepted:' : 'Workflow start got no answer, its status says started:', workflowId);
+          return status?.started_at ? 'confirmed' : 'unconfirmed';
+        }
         if (!status) throw new Error('the start got no answer and the status could not be read');
       }
       errors.value = [...errors.value, response.error || 'Failed to start workflow'];
