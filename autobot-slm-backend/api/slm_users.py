@@ -51,17 +51,18 @@ async def create_slm_user(
     user_service = UserService(db, context)
 
     try:
-        user = await user_service.create_user(
+        created = await user_service.create_user(
             email=user_data.email,
             username=user_data.username,
             password=user_data.password,
             display_name=user_data.display_name,
             role_ids=user_data.role_ids,
         )
-        return UserResponse.model_validate(user)
     except Exception as e:
         logger.error("Failed to create SLM user: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
+    # The new row has no roles loaded, so it is read again.
+    return UserResponse.model_validate(await user_service.get_user(created.id))
 
 
 @router.get("", response_model=UserListResponse)

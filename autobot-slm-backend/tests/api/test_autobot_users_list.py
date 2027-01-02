@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from autobot_shared.paths import project_root
+from autobot_shared.user_management.schemas.user import UserRolesNotLoadedError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _real_orm_import import REAL_MODULES, SLM_ROOT, import_modules_with_real_orm  # noqa: E402
@@ -85,6 +86,14 @@ async def test_a_damaged_record_is_counted_and_hides_no_other(monkeypatch):
 async def test_a_page_of_sound_records_reports_none(monkeypatch):
     page = await _listed(monkeypatch, [_user("first"), _user("last")])
     assert (len(page.users), page.unreadable) == (2, 0)
+
+
+async def test_a_row_that_names_no_roles_is_our_fault_and_is_not_counted_as_damaged(monkeypatch):
+    unloaded = _user("unloaded")
+    del unloaded.roles
+
+    with pytest.raises(UserRolesNotLoadedError):
+        await _listed(monkeypatch, [_user("first"), unloaded])
 
 
 class _DriverError(Exception):
