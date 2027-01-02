@@ -779,14 +779,12 @@ class PromptManager:
 
         return sorted(keys)
 
-    def reload(self) -> None:
-        """
-        Reload all prompts from disk. Useful for development.
-        """
+    def reload(self) -> bool:
+        """Re-read every prompt file; False, and the old set kept, if any file does not load (#24380)."""
+        from prompt_reload import reload_from_disk
+
         logger.info("Reloading all prompts...")
-        self.prompts.clear()
-        self.templates.clear()
-        self.load_all_prompts()
+        return reload_from_disk(self)
 
     def exists(self, prompt_key: str) -> bool:
         """

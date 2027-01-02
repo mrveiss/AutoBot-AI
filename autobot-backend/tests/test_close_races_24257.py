@@ -13,6 +13,7 @@ import functools
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import FastAPI
 
 
 class _Step:
@@ -70,7 +71,7 @@ async def test_monitoring_that_a_build_starts_is_stopped_by_the_shutdown(monkeyp
 
     try:
         await _close_during_setup(
-            step, module.get_worker_manager, lambda: lifespan_shutdown.stop_redis_dependent_loops(_Report())
+            step, module.get_worker_manager, lambda: lifespan_shutdown.stop_redis_dependent_loops(FastAPI(), _Report())
         )
         assert events[:2] == ["start", "stop"]
     finally:
