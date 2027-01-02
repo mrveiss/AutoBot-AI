@@ -59,7 +59,7 @@ class TestBuildModules:
         source/cwd-relative default); the source-scoped tasks are handed the source id."""
         modules = _build_modules("/fake/project/root", ("s1",))
         by_name = {m[0]: m for m in modules}
-        assert by_name["bug_prediction:s1"][2] == ("s1", "*.py", 10000)
+        assert by_name["bug_prediction:s1"][2] == ("s1", None, None)
         assert by_name["bug_prediction:s1"][3] == source_scoped_prefix(_BUG, "s1")
         assert by_name["security_score"][2] == ("/fake/project/root",)
         assert by_name["anti_pattern"][2] == ("/fake/project/root",)
