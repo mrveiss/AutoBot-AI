@@ -132,12 +132,19 @@ async def test_a_source_stored_while_another_one_fails_is_not_read_again(store) 
 
 @pytest.mark.parametrize("a_now, read", [("2026-02-01", ["b"]), ("2026-02-02", ["a", "b"])], ids=["same", "changed"])
 async def test_after_a_run_that_stopped_before_its_end_the_changed_source_is_read(store, a_now, read) -> None:
-    store.fails = {"b": asyncio.CancelledError()}
     first = _Files({"a": "2026-02-01", "b": "2026-02-01"})
-    with pytest.raises(asyncio.CancelledError):
-        await first.sync()
+    fetch = first.fetch_content
 
-    store.fails = {}
+    async def _stopped_at_b(source_id: str) -> ContentResult:
+        if source_id.endswith(":b"):
+            asyncio.current_task().cancel()  # the run itself is stopped
+            await asyncio.sleep(0)
+        return await fetch(source_id)
+
+    first.fetch_content = _stopped_at_b
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(first.sync())
+
     second = _Files({"a": a_now, "b": "2026-02-01"})
     result = await second.sync()
     assert (result.status, second.read) == ("success", read)
@@ -181,12 +188,14 @@ def _notion(connector_id: str = "c1") -> NotionConnector:
 def _gitlab() -> GitLabConnector:
     made = GitLabConnector(_config(project_ids=["7"], sync_merge_requests=False))
     made._paginate = AsyncMock(return_value=[{"iid": 1, "updated_at": "v1"}])
+    made._gl_get = AsyncMock(return_value={"status_code": 200, "body": {"id": 7}})  # the project's record
     return made
 
 
 def _gitea() -> GiteaConnector:
     made = GiteaConnector(_config(gitea_url="https://git.example.com", repos=["o/r"], sync_merge_requests=False))
     made._paginate = AsyncMock(return_value=[{"number": 1, "updated_at": "v1"}])
+    made._gitea_get = AsyncMock(return_value={"status_code": 200, "body": {"id": 7}})  # the repository's record
     return made
 
 
@@ -221,8 +230,9 @@ async def test_a_changed_file_has_a_new_version(tmp_path) -> None:
 
 async def test_an_edited_message_is_listed_with_a_new_version() -> None:
     connector = SlackConnector(_config(channel_ids=["C1"]))
-    connector._history = AsyncMock(return_value=[{"ts": "1", "edited": {"ts": "2"}}])
-    assert [c.version for c in await connector.detect_changes(SINCE)] == ["2"]
+    edited = "%d" % (SINCE.timestamp() + 60)
+    connector._history = AsyncMock(return_value=[{"ts": "1", "edited": {"ts": edited}}])
+    assert [c.version for c in await connector.detect_changes(SINCE)] == [edited]
 
 
 def test_a_message_has_a_new_version_when_it_is_edited_or_answered() -> None:
@@ -241,12 +251,12 @@ def _answers(connector: AbstractConnector, name: str, body: dict) -> AsyncMock:
 
 async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_is() -> None:
     connector = _notion()
-    page = {"status_code": 200, "body": {"last_edited_time": "v1"}}
-    connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 429}])
+    page = {"status_code": 200, "body": {"last_edited_time": "v1", "properties": {}}}
+    connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 403}])  # 429 would be tried again
     assert await connector.fetch_content("p1") is None
     assert len(await connector.detect_changes(SINCE)) == 1
 
-    _answers(connector, "_notion_request", {"last_edited_time": "v1", "results": []})
+    _answers(connector, "_notion_request", {"last_edited_time": "v1", "properties": {}, "results": []})
     assert await connector.fetch_content("p1") is not None
     assert await connector.detect_changes(SINCE) == []
 
@@ -255,7 +265,7 @@ async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_
 async def test_an_issue_that_was_read_is_not_found_again(make, request_name) -> None:
     connector = make()
     found = await connector.detect_changes(SINCE)
-    _answers(connector, request_name, {"title": "t", "updated_at": "v1"})
+    _answers(connector, request_name, {"title": "t", "updated_at": "v1", "description": None, "body": ""})
     assert await connector.fetch_content(found[0].source_id) is not None
     assert await connector.detect_changes(SINCE) == []
 

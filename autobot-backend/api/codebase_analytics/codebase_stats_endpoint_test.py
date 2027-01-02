@@ -117,31 +117,28 @@ class TestParseStatsMetadata:
 
 
 class TestRecreateChromaDBCollection:
-    """Tests for _recreate_chromadb_collection: per-source deletion, never a drop (#1710, #23166)."""
+    """Tests for _recreate_chromadb_collection: a new collection, nothing deleted (#23166, #24434)."""
 
     @pytest.mark.asyncio
-    async def test_deletes_only_the_sources_documents(self):
-        """A source run clears its own documents and keeps the shared collection."""
+    async def test_creates_the_sources_own_collection_and_deletes_nothing(self):
+        """A source run gets a collection named after it; no row and no collection is removed."""
         from api.codebase_analytics.scanner import _recreate_chromadb_collection
+        from knowledge.code_generations import parse_generation_name
 
+        source_id = "0a1b2c3d-0000-4000-8000-000000000001"
         collection = MagicMock()
-        collection.get = AsyncMock(return_value={"ids": ["a", "b"]})
         collection.delete = AsyncMock()
         mock_client = MagicMock()
         mock_client.delete_collection = AsyncMock()
         mock_client.get_or_create_collection = AsyncMock(return_value=collection)
 
         with patch("knowledge.backends.get_async_default_client", new=AsyncMock(return_value=mock_client)):
-            result = await _recreate_chromadb_collection("test-task", source_id="src-1")
+            result = await _recreate_chromadb_collection("test-task", source_id=source_id)
 
         assert result is collection
-        from utils.chroma_paging import METADATA_PAGE_SIZE
-
-        # #23426: the source's documents are read as one bounded page (limit + offset), never an unbounded get
-        collection.get.assert_awaited_once_with(
-            where={"source_id": "src-1"}, include=[], limit=METADATA_PAGE_SIZE, offset=0
-        )
-        collection.delete.assert_awaited_once_with(ids=["a", "b"])
+        name = mock_client.get_or_create_collection.await_args.kwargs["name"]
+        assert parse_generation_name(name)[0] == source_id
+        collection.delete.assert_not_awaited()
         mock_client.delete_collection.assert_not_called()
 
     @pytest.mark.asyncio
@@ -165,7 +162,7 @@ class TestRecreateChromaDBCollection:
             "knowledge.backends.get_async_default_client",
             new=AsyncMock(side_effect=ConnectionError("ChromaDB unavailable")),
         ):
-            result = await _recreate_chromadb_collection("test-task", source_id="src-1")
+            result = await _recreate_chromadb_collection("test-task", source_id="root-0123456789abcdef")
 
         assert result is None
 

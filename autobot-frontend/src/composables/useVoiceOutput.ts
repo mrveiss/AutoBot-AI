@@ -12,13 +12,31 @@
 import { ref } from 'vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
-import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
-import type { ApiResourceOutcome } from '@/composables/useApiResource'
-import { usePreferences } from '@/composables/usePreferences'
-import { useToast } from '@autobot/ui'
-import { getBackendWsUrl, getApiBase } from '@/config/ssot-config'
+import {
+  hasVoicesAvailable,
+  notifySpeechUnavailable,
+  notifyTapToEnableAudio,
+} from '@/composables/voiceOutputNotices'
+import { closeReplyOnAudio, preparingReply, repliesStopped, reportIfUnheard } from '@/composables/voiceReplyEnd'
+import { SPEECH_NOT_PERMITTED_CLOSE, connectionRefusal, requestSpeech, speechRefusal, speechRefused } from '@/composables/voiceSpeechRequest'
+import {
+  SPEECH_UNAVAILABLE_CODE,
+  VOICE_NOT_OFFERED_CODE,
+  forgetSentences,
+  forgetSocketAudio,
+  handleSentenceError,
+  inArrivalOrder,
+  nextSentenceId,
+  sentenceEnded, sentenceSent, sentenceStarted, sentencesAwaited,
+  socketAudio,
+  socketAudioScheduled,
+  socketClosed,
+  wantsAudio,
+  asChosen,
+  type Sentence,
+} from '@/composables/voiceSocketSentences'
+import { getApiBase, getBackendWsUrl } from '@/config/ssot-config'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
-import i18n from '@/i18n'
 
 const logger = createLogger('useVoiceOutput')
 
@@ -32,17 +50,12 @@ const FRAMING_HEADER = 'X-Audio-Framing'
 const FRAMING_VALUE = 'length-prefixed-wav'
 const FRAME_HEADER_BYTES = 4
 
-// #9999: user-visible message when a deployment has no TTS voices installed
-// (e.g. no tts-worker provisioned in small topologies). Without this, TTS
-// no-ops silently and the operator gets no feedback.
-const NO_VOICES_MESSAGE =
-  'Text-to-speech is not available on this deployment — no speech voices are installed.'
-
 // Module-level singletons so state is shared across component instances
 const voiceOutputEnabled = ref<boolean>(
   localStorage.getItem(STORAGE_KEY) === 'true'
 )
 const isSpeaking = ref<boolean>(false)
+closeReplyOnAudio(isSpeaking)
 
 // AudioContext survives expired user gestures — once resumed, it stays unlocked.
 // new Audio().play() requires a fresh gesture each time and fails after delay.
@@ -264,19 +277,11 @@ let _stopSeq = 0
 // second turn. This composable is now the sole owner; consumers subscribe via
 // subscribeVoiceMessages() and send via sendVoiceFrame().
 let _ttsWs: WebSocket | null = null
+/** The socket whose events count: set when it is made, cleared when it is given up. */
+let _ttsWsLive: WebSocket | null = null
 let _ttsWsConnecting: Promise<WebSocket> | null = null
 let _ttsWsIdleTimer: ReturnType<typeof setTimeout> | null = null
 const _TTS_WS_IDLE_TIMEOUT = 30_000
-
-// #9999: suppress repeat "no voices" toasts within a short window so a burst of
-// speak() calls (e.g. per-sentence streaming) surfaces the message only once.
-let _noVoicesNotifiedAt = 0
-const _NO_VOICES_NOTIFY_COOLDOWN = 30_000
-
-// #11802: shared in-flight voice-list fetch. useApiResource aborts the prior
-// request on every new load(), so concurrent voice checks must await ONE
-// fetch instead of racing and cancelling each other.
-let _voicesFetchInFlight: Promise<ApiResourceOutcome> | null = null
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type VoiceMessage = Record<string, any>
@@ -295,58 +300,8 @@ let _speakController: AbortController | null = null
 // sequentially (await each before starting the next) so the full reply is
 // spoken. An intentional stop / new reply clears _speakQueue and aborts
 // _speakController via _stopCurrentAudio(), which breaks the drain loop.
-const _speakQueue: string[] = []
+const _speakQueue: Sentence[] = []
 let _speakDraining = false
-
-/**
- * #9999: Surface the "no voices available" message once per cooldown window.
- * Uses the app's standard toast mechanism so the operator gets feedback
- * instead of TTS silently no-op'ing.
- */
-function _notifyNoVoices(): void {
-  const now = Date.now()
-  if (now - _noVoicesNotifiedAt < _NO_VOICES_NOTIFY_COOLDOWN) return
-  _noVoicesNotifiedAt = now
-  logger.warn('TTS attempted with zero available voices')
-  useToast().showToast(NO_VOICES_MESSAGE, 'warning')
-}
-
-/**
- * #9999: Return true when at least one TTS voice is available, otherwise
- * surface a user-visible message and return false. Lazily fetches the voice
- * list once if it has not been loaded yet (it is normally only populated by
- * the settings panel), so an empty list reflects a genuine zero-voices
- * deployment rather than an unfetched cache.
- *
- * #11802: concurrent callers share ONE in-flight fetch. Per-sentence
- * streaming calls speak() several times at once; each check used to call
- * fetchVoices() independently, and useApiResource's `abortPrior` default
- * cancels the previous in-flight request — so the checks aborted each other
- * (nginx 499), left `voices` empty, and fired the "no voices" message on a
- * deployment whose voices were fine.
- */
-async function _hasVoicesAvailable(): Promise<boolean> {
-  const { voices, fetchVoices } = useVoiceProfiles()
-  if (voices.value.length === 0) {
-    if (_voicesFetchInFlight === null) {
-      _voicesFetchInFlight = fetchVoices().finally(() => {
-        _voicesFetchInFlight = null
-      })
-    }
-    const outcome = await _voicesFetchInFlight
-    if (!outcome.ok) {
-      // A failed or aborted fetch is NOT evidence of a zero-voice deployment,
-      // so stay quiet and let the next call re-check (#11802).
-      logger.warn('fetchVoices did not complete during TTS voice check:', outcome)
-      return voices.value.length > 0
-    }
-  }
-  if (voices.value.length === 0) {
-    _notifyNoVoices()
-    return false
-  }
-  return true
-}
 
 function _getOrCreateContext(): AudioContext {
   if (!_audioContext) {
@@ -388,17 +343,6 @@ function _armGestureUnlock(): void {
   }
 }
 
-// #12503: suppress repeat "tap to enable audio" hints within a short window so
-// a burst of tts_audio chunks against a suspended context surfaces it once.
-let _tapHintNotifiedAt = 0
-function _notifyTapToEnableAudio(): void {
-  const now = Date.now()
-  if (now - _tapHintNotifiedAt < _NO_VOICES_NOTIFY_COOLDOWN) return
-  _tapHintNotifiedAt = now
-  logger.warn('AudioContext suspended at playback — awaiting user gesture to unlock')
-  useToast().showToast(i18n.global.t('voice.tapToEnableAudio'), 'info')
-}
-
 /** Call from a user-gesture handler to unlock audio for the session. */
 function unlockAudio(): void {
   const ctx = _getOrCreateContext()
@@ -411,16 +355,17 @@ function unlockAudio(): void {
 }
 
 function _stopCurrentAudio(): void {
-  // #12502: an intentional stop / new reply must cancel ALL pending audio —
-  // drop any queued fallback sentences and abort the in-flight synthesis so the
-  // drain loop stops instead of continuing to speak a superseded reply.
+  // #12502: a stop / new reply cancels ALL pending audio: queued sentences and the request in flight.
   _speakQueue.length = 0
   _speakController?.abort()
+  _speakDraining = false // the old drain may still be waiting on a blocked context: it is done with
+  forgetSocketAudio()
+  forgetSentences() // #13299: an error for one of them must speak nothing now
   // #12460: audio still inside the pre-roll buffer belongs to the superseded
   // reply — dropping it here is what makes barge-in immediate. Bumping the stop
   // sequence also discards chunks still being decoded, which no flag could
   // otherwise reach.
-  _stopSeq++
+  _stopSeq++; repliesStopped()
   _resetPreroll()
   if (_currentSource) {
     try { _currentSource.stop() } catch { /* already stopped */ }
@@ -434,23 +379,27 @@ function _stopCurrentAudio(): void {
   _nextStartTime = 0
   _activeChunkCount = 0
   isSpeaking.value = false
+  _drainWhenFree() // speech switched off before anything sounded ends the reply too (#24406)
 }
 
 async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
+  const stopSeq = _stopSeq
   const ctx = _getOrCreateContext()
   if (ctx.state === 'suspended') {
     await ctx.resume().catch((e) => logger.warn('AudioContext resume failed:', e))
   }
+  if (stopSeq !== _stopSeq) return
   if (ctx.state === 'suspended') {
     // #12503: still suspended outside a user gesture — playback would be silent
     // and onended would never fire, hanging this promise and sticking the
     // indicator. Re-arm a gesture listener, hint the user, and return quietly.
     _armGestureUnlock()
-    _notifyTapToEnableAudio()
+    notifyTapToEnableAudio()
     isSpeaking.value = false
     return
   }
   const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0))
+  if (stopSeq !== _stopSeq) return
   const source = ctx.createBufferSource()
   source.buffer = audioBuffer
   // Issue #1146: Amplify TTS output — Pocket TTS generates lower-amplitude audio
@@ -460,6 +409,9 @@ async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
   gainNode.connect(ctx.destination)
   _currentSource = source
   isSpeaking.value = true
+  // Behind whatever is already on the timeline, never over it
+  const startTime = Math.max(ctx.currentTime, _nextStartTime)
+  _nextStartTime = startTime + audioBuffer.duration
 
   return new Promise<void>((resolve) => {
     source.onended = () => {
@@ -468,7 +420,7 @@ async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
       }
       resolve()
     }
-    source.start(0)
+    source.start(startTime)
   })
 }
 
@@ -509,14 +461,14 @@ function _scheduleBuffer(ctx: AudioContext, audioBuffer: AudioBuffer): void {
 
   source.onended = () => {
     const idx = _scheduledSources.indexOf(source)
-    if (idx >= 0) _scheduledSources.splice(idx, 1)
+    if (idx < 0) return // stopped: the count is now the next reply's
+    _scheduledSources.splice(idx, 1)
     _activeChunkCount--
     if (_activeChunkCount <= 0) {
       _activeChunkCount = 0
-      // Not idle if the NEXT sentence is already buffering: clearing here fires
-      // watch(isSpeaking) in useVoiceConversation, which reopens the mic in the
-      // gap between sentences (#12460).
-      if (!_preroll.holding) isSpeaking.value = false
+      // Not idle while a whole WAV waits behind or the NEXT sentence buffers: clearing then fires watch(isSpeaking) in
+      // useVoiceConversation, which reopens the mic over it, or in the gap between sentences (#12460).
+      if (!_preroll.holding && !_currentSource) isSpeaking.value = false
     }
   }
 
@@ -542,7 +494,7 @@ function _releasePending(): void {
     // re-armed here, so a still-suspended context cannot spin.
     _preroll.restore(buffers)
     _armGestureUnlock()
-    _notifyTapToEnableAudio()
+    notifyTapToEnableAudio()
     if (_activeChunkCount <= 0) isSpeaking.value = false
     return
   }
@@ -625,6 +577,24 @@ function _endUtterance(): void {
   _preroll.endRateWindow()
 }
 
+/** Resume if need be, then decode; null when the browser still blocks sound. */
+async function _decodeForTimeline(ctx: AudioContext, arrayBuffer: ArrayBuffer): Promise<AudioBuffer | null> {
+  if (ctx.state === 'suspended') {
+    // A resume() from the WS onmessage handler is not a user gesture; try once,
+    // then bail if the context stays suspended (#12503).
+    await ctx.resume().catch((e) => logger.warn('AudioContext resume failed:', e))
+  }
+  if (ctx.state === 'suspended') {
+    // Autoplay policy still blocks playback — no audio will be heard. Re-arm a
+    // one-time gesture listener + surface a hint, and DON'T set isSpeaking so the
+    // indicator can't stick with no sound (#12503).
+    _armGestureUnlock()
+    notifyTapToEnableAudio()
+    return null
+  }
+  return ctx.decodeAudioData(arrayBuffer.slice(0))
+}
+
 /**
  * Schedule an audio chunk for gapless playback on the AudioContext timeline (#1527).
  * Instead of awaiting each chunk sequentially (which causes gaps during decode),
@@ -638,21 +608,9 @@ async function _scheduleGaplessChunk(arrayBuffer: ArrayBuffer): Promise<void> {
   const seq = _utteranceSeq
   const stopSeq = _stopSeq
   const ctx = _getOrCreateContext()
-  if (ctx.state === 'suspended') {
-    // A resume() from the WS onmessage handler is not a user gesture; try once,
-    // then bail if the context stays suspended (#12503).
-    await ctx.resume().catch((e) => logger.warn('AudioContext resume failed:', e))
-  }
-  if (ctx.state === 'suspended') {
-    // Autoplay policy still blocks playback — no audio will be heard. Re-arm a
-    // one-time gesture listener + surface a hint, and DON'T set isSpeaking so the
-    // indicator can't stick with no sound (#12503).
-    _armGestureUnlock()
-    _notifyTapToEnableAudio()
-    return
-  }
-
-  const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0))
+  // #13766: decodes overlap, but chunks go on the timeline in the order they arrived.
+  const audioBuffer = await inArrivalOrder(_decodeForTimeline(ctx, arrayBuffer))
+  if (!audioBuffer) return
 
   if (stopSeq !== _stopSeq) {
     // A stop / barge-in landed while this chunk was decoding. It belongs to a
@@ -697,34 +655,29 @@ async function _scheduleGaplessChunk(arrayBuffer: ArrayBuffer): Promise<void> {
 
 /** Decode base64 audio and schedule for gapless playback (#1527). */
 async function _playAudioChunkFromBase64(base64Data: string): Promise<void> {
-  let bytes: Uint8Array<ArrayBuffer>
+  const stopSeq = _stopSeq
   try {
     const binary = atob(base64Data)
-    bytes = new Uint8Array(binary.length)
+    const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i)
     }
-  } catch (e) {
-    logger.error('playAudioChunk decode error:', e)
-    return
-  }
-  try {
     // #12503: await + catch so a decode/scheduling rejection is handled, not
     // swallowed, and never leaves the "speaking" indicator stuck.
     await _scheduleGaplessChunk(bytes.buffer)
   } catch (e) {
-    logger.error('playAudioChunk playback error:', e)
-    if (_activeChunkCount <= 0) isSpeaking.value = false
+    logger.error('playAudioChunk error:', e)
+    if (stopSeq === _stopSeq) notifySpeechUnavailable() // #13299: a lost chunk is said, as over HTTP
+    if (_activeChunkCount <= 0 && !_currentSource) isSpeaking.value = false
   }
 }
 
-function _resetTtsWsIdleTimer(): void {
+function _resetTtsWsIdleTimer(silent = 0): void {
   if (_ttsWsIdleTimer) clearTimeout(_ttsWsIdleTimer)
   _ttsWsIdleTimer = setTimeout(() => {
-    if (_ttsWs) {
-      _ttsWs.close()
-      _ttsWs = null
-    }
+    // #13299: an awaited sentence gets three windows, past the server's synthesis limit, so its error comes first
+    if (_ttsWs && sentencesAwaited() && silent < 2) return _resetTtsWsIdleTimer(silent + 1)
+    if (_ttsWs) _retireTtsWs()
   }, _TTS_WS_IDLE_TIMEOUT)
 }
 
@@ -733,10 +686,20 @@ function _disconnectTtsWs(): void {
     clearTimeout(_ttsWsIdleTimer)
     _ttsWsIdleTimer = null
   }
-  if (_ttsWs) {
-    try { _ttsWs.close() } catch { /* ignore */ }
-    _ttsWs = null
-  }
+  if (_ttsWs) _retireTtsWs()
+}
+
+/** Give up the socket in use: its later events do nothing, and what was awaited on it is lost and said once. */
+function _retireTtsWs(): void {
+  const ws = _ttsWsLive
+  if (!ws) return
+  _ttsWsLive = null
+  _ttsWs = null
+  _ttsWsConnecting = null
+  wsConnected.value = false
+  socketClosed() // a sentence still awaited is said to be lost; with none the close says nothing
+  ws.close()
+  _drainWhenFree()
 }
 
 function _connectTtsWs(): Promise<WebSocket> {
@@ -749,17 +712,17 @@ function _connectTtsWs(): Promise<WebSocket> {
   if (_ttsWsConnecting) {
     return _ttsWsConnecting
   }
-  if (_ttsWs) {
-    try { _ttsWs.close() } catch { /* ignore */ }
-    _ttsWs = null
-  }
+  _retireTtsWs() // one that is closing: nothing it reports later may touch the new one
+  if (speechRefused()) return Promise.reject(new Error('Speech is not permitted'))
 
-  _ttsWsConnecting = new Promise<WebSocket>((resolve, reject) => {
+  const connecting = new Promise<WebSocket>((resolve, reject) => {
     const url = `${getBackendWsUrl()}/api/voice/stream`
-    // The route authenticates; the bearer subprotocol carries the token (#17004)
+    const refused = connectionRefusal(() => { _stopCurrentAudio(); _retireTtsWs(); reject(new Error('Signed out')) })
     const ws = new WebSocket(url, buildAuthenticatedWsSubprotocols() ?? undefined)
+    _ttsWsLive = ws
 
     ws.onopen = () => {
+      if (ws !== _ttsWsLive) return
       _ttsWs = ws
       _ttsWsConnecting = null
       wsConnected.value = true
@@ -768,19 +731,20 @@ function _connectTtsWs(): Promise<WebSocket> {
       resolve(ws)
     }
     ws.onerror = (e) => {
+      if (ws !== _ttsWsLive) return
       logger.warn('Voice WS error:', e)
-      _ttsWs = null
-      _ttsWsConnecting = null
-      wsConnected.value = false
+      _retireTtsWs()
       reject(e)
     }
-    ws.onclose = () => {
+    ws.onclose = (event) => {
+      if (ws !== _ttsWsLive) return
       logger.debug('Voice WS closed')
-      _ttsWs = null
-      _ttsWsConnecting = null
-      wsConnected.value = false
+      if (event?.code === SPEECH_NOT_PERMITTED_CLOSE && refused()) _speakQueue.length = 0
+      _retireTtsWs()
+      reject(new Error('Voice WS closed before it opened')) // without effect once it has opened
     }
     ws.onmessage = (event) => {
+      if (ws !== _ttsWsLive) return
       _resetTtsWsIdleTimer()
       let msg: VoiceMessage
       try {
@@ -789,26 +753,35 @@ function _connectTtsWs(): Promise<WebSocket> {
         logger.warn('Voice WS message parse error:', e)
         return
       }
+      if (msg.type !== 'error' && !wantsAudio(msg.sentence_id)) return // late, of a stopped or replaced sentence
       // Internal: audio playback owned here.
       if (msg.type === 'tts_start') {
         // #12460: the utterance's text sizes its pre-roll before any audio exists.
         _beginUtterance(typeof msg.text === 'string' ? msg.text : '')
+        sentenceStarted(msg.sentence_id)
       } else if (msg.type === 'tts_audio' && msg.data) {
-        void _playAudioChunkFromBase64(msg.data)
+        socketAudio(_playAudioChunkFromBase64(msg.data))
       } else if (msg.type === 'tts_end') {
         // #12460: the backend sends tts_end even on a mid-stream failure, so this
         // is also what guarantees held audio is never stranded.
-        _endUtterance()
+        if (sentenceEnded(msg.sentence_id)) _endUtterance()
+        _drainWhenFree()
       } else if (msg.type === 'error') {
         logger.warn('Voice WS server error:', msg.message)
+        handleSentenceError(msg, _enqueueFallbackSpeak) // #13299
+        _drainWhenFree() // a refused sentence has no tts_end
       }
+      // #13299: a failed or refused sentence is dealt with above; no "server error" banner beside its retry or notice.
+      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, VOICE_NOT_OFFERED_CODE, 'sentence_queue_full'].includes(msg.code)) return
       // Fan-out to external subscribers (state machine, transcripts, etc.)
       for (const handler of _voiceSubscribers) {
         try { handler(msg) } catch (e) { logger.warn('voice subscriber error:', e) }
       }
     }
   })
-  return _ttsWsConnecting
+  _ttsWsConnecting = connecting
+  connecting.catch(() => { if (_ttsWsConnecting === connecting) _ttsWsConnecting = null }) // the next one starts anew
+  return connecting
 }
 
 /**
@@ -818,11 +791,13 @@ function _connectTtsWs(): Promise<WebSocket> {
  * The chunks are separate, independently-decodable WAV files — concatenating
  * them and handing the result to decodeAudioData would only ever decode the
  * first one, so they must be split here and scheduled individually on the same
- * gapless timeline the WebSocket path uses.
+ * gapless timeline the WebSocket path uses. Returns true when some or all of the audio was lost.
  */
-async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise<void> {
+async function _playFramedAudioStream(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<boolean> {
   const reader = body.getReader()
   let buffer = new Uint8Array(0)
+  let played = 0
+  let lost = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
@@ -850,9 +825,12 @@ async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise
         buffer = buffer.slice(FRAME_HEADER_BYTES + size)
         // One undecodable frame must not silence the rest of the reply — the
         // WebSocket path already guards per-chunk this way.
+        if (signal.aborted) return false // frames already buffered belong to a stopped reply
         try {
           await _scheduleGaplessChunk(wav.buffer as ArrayBuffer)
+          played++
         } catch (error) {
+          lost = true
           logger.warn('TTS frame decode failed; skipping frame', error)
         }
       }
@@ -866,44 +844,27 @@ async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise
   if (buffer.length > 0) {
     logger.warn('TTS stream ended mid-frame; dropped', buffer.length, 'trailing bytes')
   }
+  return lost || buffer.length > 0 || played === 0
+}
+
+// Not through apiClient: rawRequest stops following `signal` at the headers, so a stop would not end the body.
+async function _postSynthesize(form: FormData, signal: AbortSignal): Promise<Response> {
+  const response = await fetchWithAuth(`${getApiBase()}/voice/synthesize`, { // fetchWithAuth retained: binary audio blob + FormData body — exempt (#6256)
+    method: 'POST', body: form, signal,
+  })
+  return response
 }
 
 /**
  * Synthesize `text` via the HTTP TTS endpoint and play it to completion.
  * Shared by the one-shot speak() and the sequential fallback drainer (#12502).
  * The caller owns the AbortController so it can cancel this request.
- *
- * Requests the chunked variant (#13215): the backend then emits each ~250ms
- * mini-WAV as the worker produces it instead of buffering the whole utterance,
- * which is what made every spoken reply start after 4.7–10.1s of silence. A
- * runtime without ReadableStream support still gets the whole-blob response.
  */
-async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<void> {
-  const { effectiveVoiceId } = useVoiceProfiles()
-  const { language: prefLang } = usePreferences()
-  const language = prefLang.value || ''
-  const formData = new FormData()
-  formData.append('text', text)
-  if (effectiveVoiceId.value) {
-    formData.append('voice_id', effectiveVoiceId.value)
-  }
-  if (language) {
-    formData.append('language', language)
-  }
-  formData.append('stream', 'true')
-  const response = await fetchWithAuth(`${getApiBase()}/voice/synthesize`, { // fetchWithAuth retained: binary audio blob + FormData body — exempt (#6256)
-    method: 'POST',
-    body: formData,
-    signal,
-  })
-  if (!response.ok) {
-    logger.warn('TTS synthesize failed:', response.status)
-    // #9999: 404/503 here means no TTS service/voices, except a 404 that names one unknown voice (#19866).
-    if (response.status === 503 || (response.status === 404 && !(await response.text()).includes('voice.not_found'))) {
-      _notifyNoVoices()
-    }
-    return
-  }
+async function _synthesizeAndPlay(sentence: Sentence, signal: AbortSignal): Promise<boolean> {
+  const stopSeq = _stopSeq
+  const response = await requestSpeech(sentence, signal, _postSynthesize)
+  if (typeof response === 'boolean') return response
+  const { text } = sentence
   if (response.headers.get(FRAMING_HEADER) === FRAMING_VALUE && response.body) {
     // Chunks are scheduled on the shared gapless timeline and are still
     // sounding when this resolves, so isSpeaking is left to the per-source
@@ -914,17 +875,31 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<vo
     // still flush whatever was held rather than swallow it.
     _beginUtterance(text)
     try {
-      await _playFramedAudioStream(response.body)
+      return await _playFramedAudioStream(response.body, signal)
     } finally {
-      _endUtterance()
+      if (stopSeq === _stopSeq) _endUtterance() // after a stop, what is held is a newer reply's
     }
-    return
   }
   const blob = await response.blob()
   const arrayBuffer = await blob.arrayBuffer()
+  if (signal.aborted) return false
   await _playAudioBuffer(arrayBuffer)
   // Issue #1146: clear isSpeaking so watch(isSpeaking) in useVoiceConversation fires
-  isSpeaking.value = false
+  if (stopSeq === _stopSeq) isSpeaking.value = false
+  return false
+}
+
+/** Say *sentence* over HTTP; a failure is never left unsaid (#13299). False once it was stopped. */
+async function _sayOverHttp(sentence: Sentence, signal: AbortSignal): Promise<boolean> {
+  try {
+    if ((await _synthesizeAndPlay(sentence, signal)) && !signal.aborted) notifySpeechUnavailable()
+  } catch (e) {
+    if (signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return false // stopped
+    logger.error('speak() error:', e)
+    notifySpeechUnavailable() // broke off midway
+    isSpeaking.value = false
+  }
+  return true
 }
 
 /**
@@ -935,35 +910,42 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<vo
  */
 async function _drainSpeakQueue(): Promise<void> {
   _speakDraining = true
+  const stopSeq = _stopSeq // a stop ends this drain: the queue and the flag are then a newer one's
   try {
-    while (_speakQueue.length > 0) {
-      const next = _speakQueue.shift() as string
+    while (stopSeq === _stopSeq && _speakQueue.length > 0) {
+      const next = _speakQueue.shift() as Sentence
       _speakController = new AbortController()
-      try {
-        await _synthesizeAndPlay(next, _speakController.signal)
-      } catch (e) {
-        if (e instanceof DOMException && (e as DOMException).name === 'AbortError') {
-          // Intentional stop / new reply cleared the queue — stop draining.
-          break
-        }
-        logger.error('queued speak() error:', e)
-        isSpeaking.value = false
-      }
+      const { signal } = _speakController
+      await socketAudioScheduled(signal) // never ahead of a sentence whose audio is still being decoded
+      if (signal.aborted || !(await _sayOverHttp(next, signal))) break // stopped
     }
   } finally {
-    _speakDraining = false
+    if (stopSeq === _stopSeq) _speakDraining = false
+    if (_speakQueue.length === 0) _drainWhenFree() // the retry's outcome is known only now
   }
+}
+
+const _toCome = (): boolean =>
+  isSpeaking.value || _speakDraining || _speakQueue.length > 0 || sentencesAwaited() || _preroll.pendingBuffers.length > 0
+
+/**
+ * The queue plays only when nothing more is coming over the socket: two streams never share the timeline.
+ * With nothing to play either, a reply that never sounded is over (#24406).
+ */
+function _drainWhenFree(): void {
+  if (_speakDraining || sentencesAwaited()) return
+  if (_speakQueue.length > 0) void _drainSpeakQueue()
+  else void reportIfUnheard(_toCome)
 }
 
 /**
  * Enqueue a sentence for sequential HTTP playback (#12502). Used by the
  * speakStreaming() fallback so per-sentence calls never abort each other.
  */
-function _enqueueFallbackSpeak(text: string): void {
-  if (!text.trim()) return
-  _speakQueue.push(text)
-  if (_speakDraining) return
-  void _drainSpeakQueue()
+function _enqueueFallbackSpeak(sentence: Sentence): void {
+  if (!sentence.text.trim()) return
+  _speakQueue.push(sentence)
+  _drainWhenFree()
 }
 
 export function useVoiceOutput() {
@@ -986,26 +968,20 @@ export function useVoiceOutput() {
   // streaming does NOT go through here — it uses speakStreaming() + the
   // sequential fallback queue so sentences never abort each other (#12502).
   async function speak(text: string, force?: boolean): Promise<void> {
-    if ((!force && !voiceOutputEnabled.value) || !text.trim()) return
+    if ((!force && !voiceOutputEnabled.value) || !text.trim() || speechRefused()) return
     // #12460: a superseded reply may be mid-pre-roll rather than mid-playback.
     // Without the holding check the stop is skipped, and _beginUtterance's
     // release then speaks the superseded audio first — the #12502 failure.
     if (isSpeaking.value || _preroll.holding) _stopCurrentAudio()
+    const stopSeq = _stopSeq // a stop from here on means this is not to be said
 
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await _hasVoicesAvailable())) return
+    if (!(await hasVoicesAvailable(speechRefusal())) || stopSeq !== _stopSeq) return
 
     _speakController?.abort()
     _speakController = new AbortController()
-
-    try {
-      await _synthesizeAndPlay(text, _speakController.signal)
-    } catch (e) {
-      if (e instanceof DOMException && (e as DOMException).name === 'AbortError') return
-      logger.error('speak() error:', e)
-      isSpeaking.value = false
-    }
+    await _sayOverHttp(asChosen(text), _speakController.signal)
   }
 
   /** Queue a base64-encoded WAV chunk for sequential playback (#1031). */
@@ -1018,27 +994,37 @@ export function useVoiceOutput() {
     _stopCurrentAudio()
   }
 
-  async function speakStreaming(text: string): Promise<void> {
-    if (!text.trim()) return
+  function speakStreaming(text: string): Promise<void> {
+    return preparingReply(_sendSentence(text), _drainWhenFree)
+  }
+
+  async function _sendSentence(text: string): Promise<void> {
+    if (!text.trim() || speechRefused()) return
+    const stopSeq = _stopSeq
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await _hasVoicesAvailable())) return
+    if (!(await hasVoicesAvailable(speechRefusal())) || stopSeq !== _stopSeq) return
+    const sentence = asChosen(text.trim())
     try {
       const ws = await _connectTtsWs()
-      const { effectiveVoiceId } = useVoiceProfiles()
-      const { language: prefLang } = usePreferences()
-      const language = prefLang.value || ''
+      if (stopSeq !== _stopSeq) return
+      // #13299: behind a sentence that waits to be said again, never into the middle of it.
+      if (_speakDraining || _speakQueue.length > 0) return _enqueueFallbackSpeak(sentence)
+      const id = nextSentenceId()
       ws.send(JSON.stringify({
         type: 'speak_sentence',
-        text: text.trim(),
-        voice_id: effectiveVoiceId.value || '',
-        language,
+        text: sentence.text,
+        voice_id: sentence.voiceId,
+        language: sentence.language,
+        sentence_id: id,
       }))
+      sentenceSent(id, sentence)
     } catch {
+      if (stopSeq !== _stopSeq || speechRefused()) return
       // #12502: enqueue for sequential playback — calling speak() per sentence
       // aborted the in-flight utterance, so only the last sentence was heard.
       logger.warn('TTS WS unavailable, falling back to queued HTTP synthesis')
-      _enqueueFallbackSpeak(text.trim())
+      _enqueueFallbackSpeak(sentence)
     }
   }
 
@@ -1062,13 +1048,27 @@ export function useVoiceOutput() {
     return () => { _voiceSubscribers.delete(handler) }
   }
 
-  /** Send a frame on the shared voice WS, lazy-connecting if needed (#6788). */
-  async function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
+  /** Send a frame on the shared voice WS, lazy-connecting if needed (#6788). A "speak" is a reply (#24406). */
+  function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
+    const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text.trim() : ''
+    const sending = _sendFrame(payload, reply)
+    return reply ? preparingReply(sending, _drainWhenFree) : sending
+  }
+
+  async function _sendFrame(payload: VoiceMessage, reply: string): Promise<void> {
+    const stopSeq = _stopSeq
+    const { voice_id: voiceId = '', language = '' } = payload // what was asked for, whichever way it is then said
     try {
       const ws = await _connectTtsWs()
-      ws.send(JSON.stringify(payload))
+      if (reply && stopSeq !== _stopSeq) return // a stopped reply; other frames still go
+      if (reply && (_speakDraining || _speakQueue.length > 0)) _stopCurrentAudio() // a new reply replaces the retry
+      const id = nextSentenceId()
+      ws.send(JSON.stringify(reply ? { ...payload, sentence_id: id } : payload))
+      if (reply) sentenceSent(id, { text: reply, voiceId, language }, true)
     } catch {
       logger.warn('sendVoiceFrame: WS unavailable')
+      // #24406: a reply goes once over HTTP, as a failed sentence does, with its notice when that fails too.
+      if (reply && stopSeq === _stopSeq && !speechRefused()) _enqueueFallbackSpeak({ text: reply, voiceId, language })
     }
   }
 

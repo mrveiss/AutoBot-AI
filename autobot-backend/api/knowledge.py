@@ -936,7 +936,7 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
         status, body_bytes, _ = await fetch_safe_url(url, timeout=config.timeout.default_request)
     except SSRFError:
         raise HTTPException(status_code=400, detail="Request failed")
-    except aiohttp.ClientError:
+    except (aiohttp.ClientError, TimeoutError):  # the total timeout can end the body read
         raise HTTPException(status_code=400, detail="Failed to fetch URL")
 
     if status != 200:

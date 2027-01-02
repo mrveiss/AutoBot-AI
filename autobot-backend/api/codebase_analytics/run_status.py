@@ -8,27 +8,27 @@ A run that was killed (exit -9) keeps the findings it had already stored, and
 those were shown afterwards as if they were the whole result.  Task records
 live in Redis for a day, so nothing durable said the run never finished.
 
-One record per source lives in the same ChromaDB collection as the findings,
-which is the system of record for ``codebase_analytics``
-(``autobot_shared.store_authority``):
+One record per source lives in ChromaDB, which is the system of record for
+``codebase_analytics`` (``autobot_shared.store_authority``), in the runs
+collection that is never rebuilt (#24434, ``knowledge/code_generations.py``;
+a record still in the old shared collection is read from there):
 
 * ``latest_*``         -- the newest run and how it ended;
 * ``last_completed_*`` -- the pointer only a ``completed`` finish advances.
 
-The record names its source under ``owner_source``, never ``source_id``: every
-per-source reindex starts by deleting ``where={"source_id": ...}``
-(``chromadb_storage._delete_source_documents``), and a record that matched
-would be deleted by the very next run together with its pointer.  A reindex
-with no source drops the whole collection, record included; no findings are
-left for the record to describe in that case.
+The record names its source under ``owner_source``, never ``source_id``: a
+per-source delete (``where={"source_id": ...}``,
+``chromadb_storage._delete_source_documents``) must not take it, and its
+pointer, with the findings.
 
-A failed, killed or cancelled run never moves the pointer.  Its findings stay
-stored and are served marked partial (:func:`run_response_fields`).  Nothing
+A failed, killed or cancelled run never moves the pointer.  It is served marked
+partial (:func:`run_response_fields`); ``shows_last_complete`` says when the
+findings shown are nevertheless the last completed run's (#24434).  Nothing
 here deletes or rewrites findings.
 
-``abandoned`` is never stored.  A record still ``running`` long after the hard
-timeout is *presented* as ``abandoned`` when read (:func:`describe_run_state`);
-a read does not write.
+``abandoned`` is never stored.  A record still ``running`` whose run is gone
+(:func:`_is_gone`: its task record stopped being saved or no longer exists, or it is
+older than the hard timeout) is *presented* as ``abandoned`` when read; a read does not write.
 
 Terminal precedence (:func:`record_run_finished`).  A report names a run id and
 meets a record whose newest run is the same id, or another one:
@@ -43,7 +43,7 @@ terminal                   the same            ignored: the first terminal statu
                                                owns the record
 ``running``, overdue       another, unseen     takes over: the record would be
                                                presented as ``abandoned``
-                                               (:func:`_is_overdue`), so the run
+                                               (:func:`_is_gone`), so the run
                                                holding it is gone
 ``running``, overdue       another, seen       ignored: an older run reporting late
 terminal                   another, unseen     takes over: a terminal run sends no
@@ -58,7 +58,7 @@ none                       any                 applied
 ``MAX_SEEN_RUN_IDS`` ids, newest last, added by :func:`record_run_started` and by
 an accepted take-over.  Run ids are uuid4s with no order, so this list is what
 tells a late report of an older run (always listed) from a newer run whose start
-was lost (never listed).  An overdue ``running`` record is read as terminal for this
+was lost (never listed).  A gone ``running`` record is read as terminal for this
 purpose: leaving it in place would drop the newer run's result and keep the source
 partial until the next start.  Residual limits: an older run whose start write was
 *also* lost is indistinguishable from a newer one and takes over; and ids older
@@ -76,13 +76,15 @@ from datetime import datetime, timedelta, timezone
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from api.source_scope import require_source_id
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_int_clamped, truthy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import parse_utc_iso
+from knowledge.code_generations import is_nameable, pointer_id, pointer_of
 
-from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT
-from .storage import get_code_collection_async
+from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT, _SUBPROCESS_PROGRESS_TIMEOUT
+from .storage import get_run_collection_async
 
 logger = get_logger(__name__)
 
@@ -182,7 +184,7 @@ async def _update(source_id: str | None, change) -> bool:
     """
     if not source_id:
         return False
-    collection = await get_code_collection_async()
+    collection = await get_run_collection_async()
     if collection is None:
         logger.warning("Run status not recorded for %s: code collection unavailable (#21003)", source_id)
         return False
@@ -193,6 +195,8 @@ async def _update(source_id: str | None, change) -> bool:
                 logger.warning("Run status not recorded for %s: the source no longer exists (#21417)", source_id)
                 return False
             new = change(old)
+            if inspect.isawaitable(new):
+                new = await new
             if new is not None:
                 await _write(collection, source_id, new)
         return new is not None
@@ -231,6 +235,7 @@ async def record_run_started(source_id: str | None, run_id: str) -> bool:
             "latest_run_id": run_id,
             _SEEN_KEY: _with_seen(old, run_id),
             "latest_status": STATUS_RUNNING,
+            "latest_mode": "incremental" if truthy(config.codebase_index_incremental) else "full",  # #24434
             "latest_reason": "",
             "latest_started_at": _now().isoformat(),
             "latest_finished_at": "",
@@ -238,7 +243,7 @@ async def record_run_started(source_id: str | None, run_id: str) -> bool:
     )
 
 
-def _finish(old: dict, run_id: str, status: str, reason: str) -> dict | None:
+def _finish(old: dict, run_id: str, status: str, reason: str, gone: bool) -> dict | None:
     """The record after ``run_id`` ended as ``status``, or ``None`` to leave ``old`` as it is.
 
     See the outcome table in the module docstring.
@@ -246,7 +251,7 @@ def _finish(old: dict, run_id: str, status: str, reason: str) -> dict | None:
     newest, newest_status = old.get("latest_run_id"), old.get("latest_status")
     if newest == run_id and newest_status in TERMINAL_STATUSES:
         return None  # the first terminal status of a run is final
-    still_going = newest_status == STATUS_RUNNING and not _is_overdue(old, _SUBPROCESS_HARD_TIMEOUT, _now())
+    still_going = newest_status == STATUS_RUNNING and not gone
     if newest and newest != run_id and still_going:
         logger.warning("Run %s report (%s) ignored: run %s is still running", run_id, status, newest)
         return None
@@ -259,6 +264,7 @@ def _finish(old: dict, run_id: str, status: str, reason: str) -> dict | None:
     new[_SEEN_KEY] = _with_seen(old, run_id)
     if newest != run_id:
         new["latest_started_at"] = ""  # its start was never recorded
+        new["latest_mode"] = ""  # nor its mode, so nothing is claimed about what it changed
     if status == STATUS_COMPLETED:
         new["last_completed_run_id"] = run_id
         new["last_completed_at"] = finished
@@ -274,7 +280,11 @@ async def record_run_finished(source_id: str | None, run_id: str, status: str, r
     """
     if status not in TERMINAL_STATUSES:
         raise ValueError(f"not a terminal run status: {status!r}")
-    return await _update(source_id, lambda old: _finish(old, run_id, status, reason))
+
+    async def change(old: dict) -> dict | None:
+        return _finish(old, run_id, status, reason, await _is_gone(old, _SUBPROCESS_HARD_TIMEOUT, _now()))
+
+    return await _update(source_id, change)
 
 
 def _is_overdue(meta: dict, hard_timeout: float, now: datetime) -> bool:
@@ -287,6 +297,31 @@ def _is_overdue(meta: dict, hard_timeout: float, now: datetime) -> bool:
     except (ValueError, TypeError):
         return False
     return now - begun > timedelta(seconds=hard_timeout + ABANDON_GRACE_SECONDS)
+
+
+async def _stopped_reporting(run_id: str, started: str, now: datetime) -> bool:
+    """Whether the run has given no sign of life for longer than the progress window allows.
+
+    The sign is its task record's last save; when Redis answers and holds no record, the run's start.
+    A record that cannot be read (an outage, damaged content) says nothing, and the run's age decides.
+    """
+    from .progress_tracker import load_task_from_redis  # noqa: PLC0415 - progress_tracker imports this module
+
+    task = await load_task_from_redis(run_id, absent={})
+    try:
+        age = now - parse_utc_iso(started if task == {} else task["updated_at"])
+    except (KeyError, ValueError, TypeError):
+        return False
+    return age > timedelta(seconds=_SUBPROCESS_PROGRESS_TIMEOUT + ABANDON_GRACE_SECONDS)
+
+
+async def _is_gone(meta: dict, hard_timeout: float, now: datetime) -> bool:
+    """Whether a ``running`` record's run ended without a report: the one rule for readers and writers (#18055)."""
+    if meta.get("latest_status") != STATUS_RUNNING:
+        return False
+    if _is_overdue(meta, hard_timeout, now):
+        return True
+    return await _stopped_reporting(meta.get("latest_run_id", ""), meta.get("latest_started_at", ""), now)
 
 
 #: Orders a record none of whose timestamps can be read: older than every real run.
@@ -314,14 +349,14 @@ def ordered_at(meta: dict) -> str:
     return _UNORDERED.isoformat()
 
 
-def _present(meta: dict, hard_timeout: float, now: datetime) -> dict:
-    """The record as readers see it.  A run still ``running`` past its limit reads as ``abandoned``."""
+def _present(meta: dict, gone: bool) -> dict:
+    """The record as readers see it.  A ``running`` record whose run is gone (:func:`_is_gone`) is ``abandoned``."""
     status, reason, finished = (
         meta.get("latest_status", ""),
         meta.get("latest_reason", ""),
         meta.get("latest_finished_at", ""),
     )
-    if _is_overdue(meta, hard_timeout, now):
+    if gone:
         status, reason, finished = STATUS_ABANDONED, "no completion reported within the limit", ""
     return {
         "run_id": meta.get("latest_run_id", ""),
@@ -343,7 +378,7 @@ async def describe_run_state(
 ) -> dict | None:
     """The newest run's state, or ``None`` when no run was ever recorded for the source.
 
-    One read, no write.  ``partial`` is true when the newest run did not
+    A read, no write.  ``partial`` is true when the newest run did not
     complete, i.e. the findings in storage may come from an interrupted run.
     ``last_completed_at`` is when the last complete run finished (empty if none
     ever did).  A naive ``now`` is read as UTC.  ``strict`` raises when the
@@ -351,7 +386,7 @@ async def describe_run_state(
     """
     if not source_id:
         return None
-    collection = await get_code_collection_async()
+    collection = await get_run_collection_async()
     if collection is None:
         if strict:
             raise RuntimeError("code collection unavailable")
@@ -359,7 +394,30 @@ async def describe_run_state(
     meta = await _read(collection, source_id)
     if not meta or not _belongs_to(meta, source_id):
         return None
-    return _present(meta, hard_timeout, _as_utc(now) if now else _now())
+    at = _as_utc(now) if now else _now()
+    state = _present(meta, await _is_gone(meta, hard_timeout, at))
+    return await _say_what_is_shown(collection, source_id, state, meta.get("latest_mode"))
+
+
+async def _say_what_is_shown(collection, source_id: str, state: dict, mode: str | None) -> dict:
+    """#24434: with a live generation, an unfinished full run changed none of the stored findings readers see.
+
+    Hardcoded values are in Redis, which a run clears at its start, so they are named as the exception. An
+    incremental run writes into the live generation, so nothing is claimed for it, nor for a run whose
+    mode was not recorded.
+    """
+    if not state["partial"] or mode != "full" or not is_nameable(source_id):
+        return state
+    try:
+        got = await collection.get(ids=[pointer_id(source_id)], include=["metadatas"])
+    except Exception as exc:
+        logger.warning("Live pointer of %s unreadable, nothing claimed about its findings: %s", source_id, exc)
+        return state
+    if not pointer_of(got).get("live"):
+        return state
+    note = "the findings shown are from the last completed run, hardcoded values excepted"
+    reason = f"{state['reason']}; {note}" if state["reason"] else note
+    return {**state, "reason": reason, "shows_last_complete": True}
 
 
 def _belongs_to(meta: dict, source_id: str) -> bool:
@@ -375,7 +433,7 @@ async def delete_run_record(source_id: str) -> bool:
     (``services/source_run_record_cleanup_action.py``, #17038); the delete path of a source
     only proposes it.  A record that names another source is left alone.
     """
-    collection = await get_code_collection_async()
+    collection = await get_run_collection_async()
     if collection is None:
         raise RuntimeError("code collection unavailable")
     async with _UPDATE_LOCK:
@@ -420,9 +478,10 @@ def with_run_state(handler):
     race: a run records ``completed`` only after its last write, so when a run
     completes between the two reads the body says ``partial`` (read afterwards, it
     would label findings from before the last writes as complete).  One window
-    remains: a reindex that STARTS between the two reads deletes the source's
-    findings first, so the handler can read thin findings under the previous
-    run's ``completed``.  The next request reads ``running`` and is labelled.
+    remains: a reindex that STARTS between the two reads rewrites what an
+    incremental run changes (a full run writes beside the live collection, #24434)
+    and clears the hardcoded values, so the handler can read those under the
+    previous run's ``completed``.  The next request reads ``running`` and is labelled.
     """
     signature = inspect.signature(handler)
 
@@ -444,6 +503,11 @@ def partial_report_banner(run: dict | None) -> str:
     if not run or not run["partial"]:
         return ""
     since = run["last_completed_at"] or "never"
+    if run.get("shows_last_complete"):
+        return (
+            f"> **The newest indexing run did not complete** (status: {run['status']}). These findings are from the "
+            f"last completed run: {since}.\n\n"
+        )
     return (
         f"> **Partial results.** The newest indexing run did not complete (status: {run['status']}). "
         f"These findings may come from the interrupted run. Last completed run: {since}.\n\n"
