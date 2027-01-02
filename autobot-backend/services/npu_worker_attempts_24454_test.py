@@ -90,8 +90,11 @@ def _registry(*urls: str) -> SimpleNamespace:
     ids=["before-the-first-health-read", "one-worker-spelled-twice", "two-usable-workers"],
 )
 async def test_only_a_healthy_registered_worker_behind_shortens_an_attempt(registered, expected):
-    with patch.object(npu_worker_manager, "_worker_manager", _registry(*registered)):
+    npu_worker_manager.get_worker_manager.set_for_test(_registry(*registered))
+    try:
         urls = await npu_worker_routing.npu_worker_urls("http://also-healthy:1")
+    finally:
+        npu_worker_manager.get_worker_manager.set_for_test(None)
 
     given = [seconds for _, seconds in npu_worker_routing.worker_attempts(urls, 60)]
 
