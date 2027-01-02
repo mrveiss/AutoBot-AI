@@ -242,7 +242,7 @@ const installedNames = ref<Set<string>>(new Set())
 const categories = ref<string[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
-const actionLoading = ref<Record<string, boolean>>({})
+const actionLoading = ref<Record<string, boolean>>(Object.create(null)) // keyed by name
 
 const searchQuery = ref('')
 const selectedCategory = ref('all')
