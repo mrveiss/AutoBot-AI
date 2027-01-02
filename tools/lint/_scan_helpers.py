@@ -537,13 +537,14 @@ _SHELL_SHEBANG = re.compile(r"^#!.*\b(ba|da|k|z)?sh\b")
 def has_shell_shebang(path: Path) -> bool:
     """True when the first line names a shell interpreter.
 
-    Only that line is read, as bytes decoded leniently: a binary or an unreadable
-    path answers False rather than raising.
+    Only that line is read, as bytes decoded leniently, so a binary answers False.
+    So does a path that holds no file: a directory, or a name without one. A file
+    that is there and cannot be read raises: it is never "no shell script".
     """
     try:
         with path.open("rb") as handle:
             first = handle.readline(200).decode("utf-8", "replace")
-    except OSError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return False
     return _SHELL_SHEBANG.match(first) is not None
 

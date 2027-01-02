@@ -153,6 +153,23 @@ class TestTheShebangDetector:
     def test_a_missing_file_answers_false(self, tmp_path) -> None:
         assert has_shell_shebang(tmp_path / "absent") is False
 
+    def test_a_directory_answers_false(self, tmp_path) -> None:
+        assert has_shell_shebang(tmp_path) is False
+
+    def test_a_file_that_cannot_be_read_raises(self, tmp_path, monkeypatch) -> None:
+        """Patched rather than chmod-ed: a runner that is root reads any file."""
+        make_repo(tmp_path)
+        (tmp_path / "hook").write_bytes(b"#!/bin/sh\n")
+        (tmp_path / "run.sh").write_bytes(b"echo\n")
+        git(tmp_path, "add", "-A")
+
+        def _refuse(path, *_args, **_kwargs):
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(Path, "open", _refuse)
+        with pytest.raises(PermissionError):
+            tracked_shell_scripts(tmp_path)
+
 
 class TestTheGateSeesWhatItNowReaches:
     """The negative control #17035 asks for, and its positive pair."""
@@ -193,15 +210,16 @@ class TestTheGateSeesWhatItNowReaches:
 
 @pytest.mark.parametrize("rel", sorted(INDEX_READS))
 def test_only_the_recorded_index_read_is_allowed_in_a_hook(rel: str, tmp_path) -> None:
-    """The record names a call, not a file: a second raw call in the same hook is a finding."""
-    text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-    assert INDEX_READS[rel] in text, "the recorded call is gone; remove the entry"
+    """The record is one whole call: another call, the same one again or one more argument is a finding."""
+    text, call = (REPO_ROOT / rel).read_text(encoding="utf-8"), INDEX_READS[rel]
+    assert call in text, "the recorded call is gone; remove the entry"
     assert scan_shell(REPO_ROOT / rel, REPO_ROOT) == []
 
     planted = tmp_path / rel
     planted.parent.mkdir(parents=True)
-    planted.write_text(f"{text}\ngit ls-files docs\n", encoding="utf-8")
-    assert len(scan_shell(planted, tmp_path)) == 1
+    for changed in (f"{text}\ngit ls-files docs\n", f"{text}\n{call}\n", text.replace(call, f'{call} "$other"')):
+        planted.write_text(changed, encoding="utf-8")
+        assert len(scan_shell(planted, tmp_path)) == 1
 
 
 def test_the_real_pre_push_hook_no_longer_takes_the_bare_call() -> None:

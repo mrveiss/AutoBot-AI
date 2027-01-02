@@ -182,7 +182,8 @@ SHELL_HELPER = "git_repo_root"
 #: `git … ls-files`, anchored on `git` in VERB position: `\bgit\b` cannot match
 #: inside `git_tracked_files`, so no exemption is needed and an approving comment
 #: can no longer excuse a raw call, which the old substring test allowed (#15506).
-SHELL_LS_FILES_CALL = re.compile(r"\bgit\b[^\n;|&]*\bls-files\b")
+#: The match runs to the end of the command, so INDEX_READS is compared with all of it.
+SHELL_LS_FILES_CALL = re.compile(r"\bgit\b[^\n;|&]*\bls-files\b[^\n;|&)]*")
 
 #: Name this guard reports under.
 HOOK_ID = "git-toplevel-env-scrubbed"
@@ -440,9 +441,13 @@ def scan_shell(path: Path, repo_root: Path) -> List[Tuple[int, str]]:
     except (OSError, UnicodeDecodeError):
         return []
     findings: List[Tuple[int, str]] = []
-    index_read = INDEX_READS.get(rel, "")
+    index_read = INDEX_READS.get(rel)
     for line_no, line in code_lines("\n".join(lines)):
-        if SHELL_LS_FILES_CALL.search(line.replace(index_read, "")):
+        calls = [call.strip() for call in SHELL_LS_FILES_CALL.findall(line)]
+        if index_read in calls:
+            calls.remove(index_read)
+            index_read = None  # the recorded call is allowed once
+        if calls:
             findings.append(
                 (
                     line_no,
