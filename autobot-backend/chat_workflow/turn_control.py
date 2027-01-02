@@ -208,7 +208,7 @@ async def _supersede_earlier(turn: _Turn) -> None:
         raise asyncio.CancelledError
     scope = {"before": claim.order, "user": claim.user}
     try:
-        async with asyncio.timeout(2 * REDIS_CALL_SECONDS):
+        async with asyncio.timeout(REDIS_CALL_SECONDS * 2):
             await turn_cancel_bus.request_cancel(turn.session_id, REASON_CLIENT_CANCEL, _no_local_turn, scope=scope)
     except TimeoutError:
         logger.warning("Could not tell other workers to stop the earlier turns of session %s", turn.session_id)
@@ -238,7 +238,7 @@ async def _withdraw_unshown(turn: _Turn) -> "bool | None":
     if withdraw is None:
         return None
     try:
-        async with asyncio.timeout(2 * REDIS_CALL_SECONDS):
+        async with asyncio.timeout(REDIS_CALL_SECONDS * 2):
             await withdraw()
     except Exception as exc:  # noqa: BLE001 - it expires by itself
         logger.error("Could not withdraw the unshown approval of session %s: %s", turn.session_id, exc)

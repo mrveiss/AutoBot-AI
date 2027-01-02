@@ -22,6 +22,7 @@ from api import knowledge_maintenance, knowledge_organization
 from api import knowledge_projection_repair as route_mod
 from api.knowledge_organization import _delete_expired_facts
 from auth_middleware import check_admin_permission
+from autobot_shared.api_routing.router_routes import effective_routes
 from autobot_shared.content_digest import fact_dedup_key
 from background_vectorization import PENDING_SET_KEY
 from knowledge.bulk import BulkOperationsMixin
@@ -257,7 +258,7 @@ def test_the_repair_is_started_by_an_administrator_on_the_maintenance_router(row
     )
 
     assert response.status_code == 200 and response.json()["rebuilt"] == 2
-    (route,) = [r for r in app.routes if getattr(r, "path", "") == "/rebuild-projections"]
+    (route,) = [m.route for m in effective_routes(app) if m.path == "/rebuild-projections"]
     assert check_admin_permission in [dependency.call for dependency in route.dependant.dependencies]
 
 
