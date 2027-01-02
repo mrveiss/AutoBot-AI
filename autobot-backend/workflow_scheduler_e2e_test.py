@@ -26,7 +26,7 @@ def _schedule(message: str, delta: timedelta, **kwargs) -> str:
 
 
 async def test_workflow_scheduling():
-    """Immediate, templated, dependent and natural-time workflows are each stored under their own id."""
+    """Immediate, templated and dependent workflows are each stored under their own id."""
     immediate = _schedule(
         "Test immediate workflow execution",
         timedelta(seconds=5),
@@ -49,20 +49,25 @@ async def test_workflow_scheduling():
         dependencies=[immediate],
         tags=["test", "dependent"],
     )
-    natural = workflow_scheduler.schedule_workflow(
-        user_message="Test natural time parsing",
-        scheduled_time="in 2 hours",
-        priority=WorkflowPriority.LOW,
-        tags=["test", "natural_time"],
-    )
-
-    ids = [immediate, future, dependent, natural]
+    ids = [immediate, future, dependent]
     assert len(set(ids)) == len(ids), f"scheduling returned duplicate ids: {ids}"
     for workflow_id in ids:
         assert workflow_scheduler.get_workflow(workflow_id) is not None, f"{workflow_id} was not stored"
     assert workflow_scheduler.get_workflow(immediate).priority == WorkflowPriority.HIGH
     assert workflow_scheduler.get_workflow(dependent).dependencies == [immediate]
-    assert workflow_scheduler.get_workflow(natural).scheduled_time > datetime.now(tz=timezone.utc) + timedelta(hours=1)
+
+
+async def test_natural_time_scheduling():
+    """A time written in words is stored as a moment that far ahead."""
+    workflow_id = workflow_scheduler.schedule_workflow(
+        user_message="Test natural time parsing",
+        scheduled_time="in 2 hours",
+        priority=WorkflowPriority.LOW,
+        tags=["test", "natural_time"],
+    )
+    stored = workflow_scheduler.get_workflow(workflow_id)
+    assert stored is not None, f"{workflow_id} was not stored"
+    assert stored.scheduled_time > datetime.now(tz=timezone.utc) + timedelta(hours=1)
 
 
 async def test_workflow_management():
@@ -134,7 +139,10 @@ async def test_scheduler_status():
 
 
 async def test_persistence():
-    """A scheduler built on the saved storage file loads what was saved, under the same id and priority."""
+    """A scheduler built on the saved storage file loads what was saved, under the same id and priority.
+
+    The complexity is not compared: it comes back from the file as text (#24654).
+    """
     workflow_id = _schedule("Test persistence", timedelta(hours=1), priority=WorkflowPriority.URGENT)
     reloaded = WorkflowScheduler(storage_path=workflow_scheduler.storage_path).get_workflow(workflow_id)
     assert reloaded is not None, f"{workflow_id} was not loaded from the storage file"

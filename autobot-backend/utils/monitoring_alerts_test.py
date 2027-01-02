@@ -13,6 +13,7 @@ from utils.monitoring_alerts import (
     AlertSeverity,
     AlertStatus,
     MetricAlertRule,
+    MonitoringAlertsManager,
     get_alerts_manager,
 )
 
@@ -58,6 +59,24 @@ async def test_custom_rule_is_added_and_removed():
     finally:
         await manager.remove_alert_rule(CUSTOM_RULE_ID)
     assert CUSTOM_RULE_ID not in manager.alert_rules
+
+
+async def test_check_metrics_raises_the_alert_of_a_breached_rule():
+    """A metric over its threshold fires the rule, and the active alerts list it."""
+    manager = MonitoringAlertsManager()  # its own instance: the shared one keeps its rules
+    manager.redis_client = None
+    rule = MetricAlertRule(
+        id="test_check_metrics_rule",
+        name="Test metric over threshold",
+        metric_path="test_host.stats.cpu_usage",
+        threshold=80.0,
+        operator="gt",
+        severity=AlertSeverity.HIGH,
+        duration=0,
+    )
+    manager.alert_rules = {rule.id: rule}
+    await manager.check_metrics({"test_host": {"stats": {"cpu_usage": 95.0}}})
+    assert [(a.rule_id, a.current_value) for a in manager.get_active_alerts()] == [(rule.id, 95.0)]
 
 
 async def test_alert_is_acknowledged_then_resolved():

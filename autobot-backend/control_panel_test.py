@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Advanced control system: desktop streaming, takeover management and the control API (#23563).
 
-Every check asserts on the result it gets. The streaming-session test needs a VNC server and an X display and is
-skipped, visibly and by name, on a host that has neither. The control API needs an administrator login.
+Every check asserts on the result it gets. The streaming-session test runs an X virtual framebuffer and a VNC
+server and is skipped, visibly and by name, on a host that lacks either. The control API needs an administrator login.
 """
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -54,7 +55,7 @@ async def test_stale_session_cleanup():
     assert await VNCServerManager().cleanup_stale_sessions() >= 0
 
 
-@pytest.mark.skipif(not VNCServerManager().vnc_available, reason="needs a VNC server and an X display")
+@pytest.mark.skipif(not (shutil.which("Xvfb") and shutil.which("x11vnc")), reason="needs both Xvfb and x11vnc")
 async def test_streaming_session_lifecycle():
     """A streaming session is created with an id and terminates successfully."""
     session_info = await desktop_streaming.create_streaming_session(

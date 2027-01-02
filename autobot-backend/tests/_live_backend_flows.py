@@ -47,7 +47,7 @@ async def orchestrated_workflow(session: aiohttp.ClientSession, message: str) ->
     workflow_id = result.get("workflow_id")
     assert workflow_id, f"the plan for {message!r} carries no workflow id: {result}"
 
-    # The route as mounted; the `status_endpoint` field of the result spells the prefix with an underscore.
+    # The route as mounted; the `status_endpoint` field of the result spells the prefix with an underscore (#24655).
     async with session.get(f"{base}/api/workflow-automation/workflow_status/{workflow_id}") as response:
         assert response.status == 200, f"the status of {workflow_id} answered {response.status}"
         workflow = (await response.json()).get("workflow") or {}
