@@ -1224,7 +1224,7 @@ def _extract_imports_from_node(node: ast.AST) -> List[str]:
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
     elif isinstance(node, ast.ImportFrom):
-        return [node.module or ""]
+        return [f"{'.' * node.level}{node.module or ''}:{alias.name}" for alias in node.names]  # #24541
     return []
 
 
