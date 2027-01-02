@@ -258,14 +258,19 @@ def surviving_hashes(cached: dict, new: dict, same_store: bool) -> dict:
 async def index_listed_files(
     index_one: Any, files: list, result: Any, started: float, progress: Any, root: Path
 ) -> list:
-    """Index each (path, tier) in turn with per-file progress; return the paths that stored chunks."""
+    """Index each (path, tier) in turn with per-file progress; return the paths that stored chunks.
+
+    *index_one* says whether to go on; False ends the run with that file."""
     indexed: list[str] = []
     for position, (file_path, tier) in enumerate(files, 1):
         before, chunks_before = result.success, progress.count
-        await index_one(file_path, tier, result)
+        go_on = await index_one(file_path, tier, result)
         log_file_progress(
             position, len(files), os.path.relpath(file_path, root), progress.count - chunks_before, started
         )
         if result.success > before:
             indexed.append(file_path)
+        if not go_on:
+            logger.error("Doc indexer stopped after %d of %d files", position, len(files))
+            break
     return indexed

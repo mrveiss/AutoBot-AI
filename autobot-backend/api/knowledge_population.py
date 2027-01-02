@@ -765,10 +765,14 @@ async def populate_autobot_docs(background_tasks: BackgroundTasks, request: dict
     }
 
 
+_DOC_INDEX_INCOMPLETE = "Documentation indexing did not complete; the server log names what failed"
+
+
 async def _index_autobot_docs_background(task_id: str, force_reindex: bool):
     """Background task: index all AutoBot documentation files."""
     import time
 
+    from services.knowledge.doc_index_lease import index_run_completed
     from services.knowledge.doc_indexer import get_doc_indexer_service
     from services.knowledge.task_status_manager import TaskStatusManager
 
@@ -803,26 +807,21 @@ async def _index_autobot_docs_background(task_id: str, force_reindex: bool):
         result = await indexer.index_all(force=force_reindex)
 
         elapsed = time.time() - start_time
+        if not index_run_completed(result):
+            logger.error("[%s] Indexing incomplete: %d indexed, %d failed", task_id, result.success, result.failed)
+            await TaskStatusManager.fail_task(task_id=task_id, error_message=_DOC_INDEX_INCOMPLETE)
+            return
 
         # Mark task as completed
         await TaskStatusManager.complete_task(
             task_id=task_id,
-            message=(
-                f"Successfully indexed {result.success} documents "
-                f"({result.skipped} skipped, {result.failed} failed)"
-            ),
+            message=f"Successfully indexed {result.success} documents ({result.skipped} skipped)",
             items_processed=result.success,
             elapsed_seconds=elapsed,
         )
 
-        logger.info(
-            "[%s] Indexing completed: %d success, %d skipped, %d failed (%.1fs)",
-            task_id,
-            result.success,
-            result.skipped,
-            result.failed,
-            elapsed,
-        )
+        done = (task_id, result.success, result.skipped, elapsed)
+        logger.info("[%s] Indexing completed: %d success, %d skipped (%.1fs)", *done)
     except Exception as e:
         elapsed = time.time() - start_time
         logger.error("[%s] Background indexing failed: %s", task_id, e)

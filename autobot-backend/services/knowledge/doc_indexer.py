@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Tuple
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_flag
@@ -229,6 +229,12 @@ def _save_hash_cache(hashes: Dict[str, str]) -> None:
     """Save file hashes to disk, replacing the file in one step; raises OSError when it cannot."""
     doc_index_hashes(HASH_CACHE_FILE).parent.mkdir(parents=True, exist_ok=True)
     write_atomically(doc_index_hashes(HASH_CACHE_FILE), json.dumps(hashes, indent=2))
+
+
+def _rewrite_hash_cache() -> None:
+    """Save the hash file as it is. Blocking; raises OSError when a run could not write it either."""
+    with exclusive_file_lock(doc_index_hashes(HASH_CACHE_FILE)):
+        _save_hash_cache(_load_hash_cache())
 
 
 def _normalize_path(file_path: str, root_dir: Path) -> Tuple[str, str]:
@@ -482,6 +488,7 @@ class DocIndexerService:
             embed_dim,
             AUTO_REINDEX_ON_DIM_MISMATCH_ENV,
         )
+        _rewrite_hash_cache()  # a run that cannot write it embeds nothing: raise before the rows are gone (#24613)
         self._client.delete_collection(self.COLLECTION_NAME)
         self._needs_reindex = True
 
@@ -833,8 +840,10 @@ class DocIndexerService:
 
     async def _index_and_record(
         self, new_hashes: Dict[str, str], file_path: str, tier: int, result: IndexResult
-    ) -> None:
-        """Index one file, then record its hash; a failed one gets "" (#24613)."""
+    ) -> bool:
+        """Index one file, then record its hash; a failed one gets "" (#24613).
+
+        False when the hash file cannot be written: no later file could be recorded as stored either."""
         one = IndexResult()
         await self._index_single_file_content(file_path, tier, one)
         rel_path = _normalize_path(file_path, self._root_dir)[1]
@@ -845,11 +854,16 @@ class DocIndexerService:
         result.failed += one.failed
         result.skipped += one.skipped
         result.errors.extend(one.errors)
+        return failure is None
 
     async def _record_hashes(self, changes: Dict[str, str]) -> str | None:
         """Write *changes* to the hash file; the error line when it cannot be written, else None."""
+        return await self._hash_file_failure(partial(self._write_hashes, changes))
+
+    async def _hash_file_failure(self, write: Callable[[], None]) -> str | None:
+        """Run *write* in a thread; the error line when the hash file cannot be written, else None."""
         try:
-            await asyncio.to_thread(self._write_hashes, changes)
+            await asyncio.to_thread(write)
         except OSError as e:
             failure = f"hash file {doc_index_hashes(HASH_CACHE_FILE).name} not written: {describe_failure(e)}"
             logger.error("Doc indexer: %s", failure)
@@ -881,6 +895,8 @@ class DocIndexerService:
         if not self._initialized:
             if not await self.initialize():
                 return IndexResult(errors=["Failed to initialize"])
+        if failure := await self._hash_file_failure(_rewrite_hash_cache):  # before the rows are gone (#24613)
+            return IndexResult(failed=1, errors=[failure])
         await drop_collection(self._client, self.COLLECTION_NAME)
         self._initialized = False
         self._collection = None

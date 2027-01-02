@@ -88,7 +88,7 @@ def start_id() -> str:
     return process_start_id(pid) or str(pid)
 
 
-def state_key() -> str:
+def doc_index_state_key() -> str:
     """Where this start's run state is kept."""
     return f"knowledge:doc_index:state:{start_id()}"
 
@@ -100,7 +100,7 @@ class _RunState:
 
     def __init__(self, client_factory: Callable[..., Awaitable[Any]]) -> None:
         self._client_factory = client_factory
-        self.key = state_key()
+        self.key = doc_index_state_key()
         self.answered = False
 
     async def read(self) -> Dict[str, str]:
@@ -140,14 +140,14 @@ class _RunState:
             logger.warning("Doc Index: end of the run not recorded: %s", describe_failure(exc))
 
 
-def _completed(result: Any) -> bool:
+def index_run_completed(result: Any) -> bool:
     """Whether every document was reached and stored: a refusal has errors, a failed document a count."""
     return not result.errors and not result.failed
 
 
 def log_run_end(result: Any) -> None:
     """The closing line of the startup run."""
-    log, outcome = (logger.info, "done") if _completed(result) else (logger.warning, "incomplete")
+    log, outcome = (logger.info, "done") if index_run_completed(result) else (logger.warning, "incomplete")
     log(
         "Doc Index: %s — %d indexed, %d failed, %d skipped in %.1fs",
         outcome,
@@ -180,7 +180,7 @@ async def _attempt(indexer: Any, lease: LeaderLease | None, state: _RunState, nu
             result = await indexer.index_all(force=False)
         finally:
             _close(holding)  # before the lease is released: another worker may take the key at once
-        complete = _completed(result)
+        complete = index_run_completed(result)
         await state.end(complete=complete)  # before the lease is released
         return complete, result
 
@@ -207,12 +207,12 @@ async def index_until_finished(
     indexer: Any,
     client_factory: Callable[..., Awaitable[Any]] = get_async_redis_client,
     lease: LeaderLease | None = None,
+    after_attempt: Callable[[Any], Awaitable[None]] | None = None,
 ) -> Any:
     """Index under the run lease until a run completes, at most ``RUN_ATTEMPTS`` times for this start.
 
-    Returns the result to the worker whose attempt completed the run or was the last one, else None. A worker
-    Redis has never answered runs unleased (no index is worse than a double run); one it has answered waits.
-    """
+    *after_attempt* gets each result; the last one goes to the worker that made it, None to the others. A worker
+    Redis never answered runs unleased (no index is worse than a double run); one it has answered waits."""
     lease = lease or LeaderLease(DOC_INDEX_RUN_KEY, label="doc index run", client_factory=client_factory)
     state, tried, answered = _RunState(client_factory), 0, False
     while not _settled(await state.read(), tried):
@@ -220,22 +220,22 @@ async def index_until_finished(
         answered = answered or state.answered or held is not None
         if held is False or (held is None and answered):
             logger.debug("Doc Index: another worker is indexing, or Redis is silent; looking again later")
-        elif _settled(await state.read(), tried):  # the holder may have finished since
-            await lease.release()
+        elif _settled(await state.read(), tried) or (tried := await state.count_attempt(tried)) > RUN_ATTEMPTS:
+            await lease.release()  # the holder may have finished since, or used the last attempt
             break
         else:
-            tried = await state.count_attempt(tried)
-            if tried > RUN_ATTEMPTS:
-                await lease.release()
-                break
             complete, result = await _attempt(indexer, lease if held else None, state, tried)
+            if after_attempt and result is not None:
+                await after_attempt(result)
             if complete or tried >= RUN_ATTEMPTS:
                 return result
         await asyncio.sleep(RETRY_PAUSE_S)
     return None
 
 
-async def run_status(client_factory: Callable[..., Awaitable[Any]] = get_async_redis_client) -> Dict[str, Any] | None:
+async def doc_index_run_status(
+    client_factory: Callable[..., Awaitable[Any]] = get_async_redis_client,
+) -> Dict[str, Any] | None:
     """The state of this start's run as the knowledge statistics show it; None when there was none."""
     seen = await _RunState(client_factory).read()
     if not seen:

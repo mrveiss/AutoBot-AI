@@ -467,6 +467,11 @@ class TestIndexAll:
 class TestRebuildFromScratch:
     """Tests for DocIndexerService.rebuild_from_scratch() (#16934)."""
 
+    @pytest.fixture(autouse=True)
+    def _hash_file(self, tmp_path):
+        with patch(f"{_MODULE}.HASH_CACHE_FILE", tmp_path / "hashes.json"):  # tried before the delete (#24613)
+            yield
+
     @pytest.mark.asyncio
     async def test_deletes_the_collection_before_reindexing(self) -> None:
         """The one guarantee ordinary --force cannot make: nothing pre-existing survives."""

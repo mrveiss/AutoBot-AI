@@ -144,7 +144,7 @@ async def test_a_lost_lease_is_taken_up_and_only_missing_documents_are_embedded(
         assert await asyncio.to_thread(reached.wait, 5)
         await redis.set(runs.DOC_INDEX_RUN_KEY, "another-worker")
         seen = FakeRedis(server=server)
-        await eventually(lambda: seen.hget(runs.state_key(), "ended_at"), watch=running)
+        await eventually(lambda: seen.hget(runs.doc_index_state_key(), "ended_at"), watch=running)
         await redis.delete(runs.DOC_INDEX_RUN_KEY)
         result = await asyncio.wait_for(running, timeout=5)
     finally:
@@ -153,7 +153,7 @@ async def test_a_lost_lease_is_taken_up_and_only_missing_documents_are_embedded(
     assert model.asked == ["doc0", "doc1", "doc1", "doc2"]
     assert (result.success, result.skipped) == (2, 1)
     assert len(_hashed()) == 3
-    status = await runs.run_status(factory)
+    status = await runs.doc_index_run_status(factory)
     assert (status["complete"], status["attempts"], status["another_attempt_follows"]) == (True, 2, False)
 
 
@@ -169,7 +169,7 @@ async def test_a_run_that_keeps_losing_the_lease_stops_at_the_bound(redis, facto
 
     assert await asyncio.wait_for(runs.index_until_finished(indexer, factory, _lease(factory)), 5) is None
 
-    status = await runs.run_status(factory)
+    status = await runs.doc_index_run_status(factory)
     assert (indexer.index_all.await_count, status["attempts"]) == (3, 3)
     assert (status["complete"], status["another_attempt_follows"]) == (False, False)
     assert status["ended_at"]
@@ -195,7 +195,7 @@ async def test_a_refused_run_is_an_ended_attempt(factory, monkeypatch) -> None:
     indexer.index_all = AsyncMock(side_effect=[refusal, IndexResult(success=2)])
 
     assert (await runs.index_until_finished(indexer, factory)).success == 2
-    assert (await runs.run_status(factory))["complete"] is True
+    assert (await runs.doc_index_run_status(factory))["complete"] is True
 
 
 async def test_failed_documents_leave_the_run_incomplete_and_the_last_result_is_returned(factory, monkeypatch) -> None:
@@ -206,18 +206,18 @@ async def test_failed_documents_leave_the_run_incomplete_and_the_last_result_is_
     result = await runs.index_until_finished(indexer, factory)
 
     assert result.failed == 176 and indexer.index_all.await_count == 2
-    status = await runs.run_status(factory)
+    status = await runs.doc_index_run_status(factory)
     assert (status["complete"], status["another_attempt_follows"]) == (False, False)
 
 
 async def test_an_attempt_that_ends_late_does_not_take_back_a_completed_run(factory) -> None:
     state = runs._RunState(factory)
     await state.end(complete=True)
-    completed_at = (await runs.run_status(factory))["ended_at"]
+    completed_at = (await runs.doc_index_run_status(factory))["ended_at"]
 
     await state.end(complete=False)
 
-    status = await runs.run_status(factory)
+    status = await runs.doc_index_run_status(factory)
     assert (status["complete"], status["ended_at"]) == (True, completed_at)
 
 
@@ -240,7 +240,7 @@ async def test_a_waiting_worker_does_nothing_once_the_holder_finished(redis, fac
     indexer, lease = _finished(), _Watched(factory)
     waiting = asyncio.create_task(runs.index_until_finished(indexer, factory, lease))
     await asyncio.wait_for(lease.refused.wait(), 5)
-    await redis.hset(runs.state_key(), "completed_at", "2027-01-01T00:00:00+00:00")
+    await redis.hset(runs.doc_index_state_key(), "completed_at", "2027-01-01T00:00:00+00:00")
 
     assert await asyncio.wait_for(waiting, 5) is None
     indexer.index_all.assert_not_awaited()
@@ -313,7 +313,7 @@ async def test_with_no_redis_the_run_goes_ahead() -> None:
     indexer = _finished()
 
     assert (await runs.index_until_finished(indexer, _silent)).success == 1
-    assert await runs.run_status(_silent) is None
+    assert await runs.doc_index_run_status(_silent) is None
 
 
 async def test_the_shutdown_ends_the_run_and_releases_the_lease(redis, factory) -> None:
@@ -346,7 +346,7 @@ async def test_nothing_is_written_once_the_lease_time_has_passed(indexer, factor
     assert await asyncio.wait_for(runs.index_until_finished(indexer, factory, lease), 5) is None
 
     assert indexer._collection.count() == 0 and _hashed() == set()
-    assert (await runs.run_status(factory))["complete"] is False
+    assert (await runs.doc_index_run_status(factory))["complete"] is False
 
 
 async def test_a_thread_of_an_ended_attempt_stores_nothing(indexer, factory, monkeypatch) -> None:
@@ -438,16 +438,38 @@ async def test_with_an_unwritable_hash_file_nothing_is_embedded(indexer, docs, m
     assert indexer._embed_model.asked == [] and indexer._collection.count() == 0
 
 
-async def test_a_hash_that_cannot_be_written_leaves_the_run_incomplete(indexer, docs, factory, monkeypatch) -> None:
+async def test_a_run_stops_at_the_first_hash_it_cannot_write(indexer, docs, factory, monkeypatch) -> None:
     monkeypatch.setattr(runs, "RUN_ATTEMPTS", 1)
     _disk_refuses(monkeypatch, lambda hashes: bool(hashes.get("docs/doc1.md")))
 
     result = await runs.index_until_finished(indexer, factory)
 
-    assert (result.success, result.failed) == (2, 1)
+    assert (result.success, result.failed) == (1, 1)
     assert result.errors[0].startswith("docs/doc1.md: hash file hashes.json not written")
-    assert _hashed() == {"docs/doc0.md", "docs/doc2.md"}
-    assert (await runs.run_status(factory))["complete"] is False
+    assert indexer._embed_model.asked == ["doc0", "doc1"] and _hashed() == {"docs/doc0.md"}
+    assert (await runs.doc_index_run_status(factory))["complete"] is False
+
+
+async def test_a_rebuild_keeps_the_rows_when_the_hash_file_is_unwritable(indexer, monkeypatch) -> None:
+    indexer._initialized = True
+    _disk_refuses(monkeypatch, lambda _hashes: True)
+
+    result = await indexer.rebuild_from_scratch()
+
+    assert result.failed == 1 and "hash file hashes.json not written" in result.errors[0]
+    indexer._client.delete_collection.assert_not_called()
+    assert indexer._embed_model.asked == []
+
+
+async def test_the_step_after_an_attempt_gets_every_result_an_attempt_returned(factory, monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RUN_ATTEMPTS", 3)
+    failed, done = IndexResult(failed=1), IndexResult(success=1)
+    indexer, step = MagicMock(), AsyncMock()
+    indexer.index_all = AsyncMock(side_effect=[failed, ConnectionError("store away"), done])
+
+    assert await runs.index_until_finished(indexer, factory, after_attempt=step) is done
+
+    assert [call.args[0] for call in step.await_args_list] == [failed, done]
 
 
 @pytest.mark.parametrize("failed, outcome", [(0, "done"), (3, "incomplete")], ids=["done", "incomplete"])
