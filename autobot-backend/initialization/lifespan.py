@@ -39,6 +39,7 @@ from initialization.startup_error_file import persist_startup_error
 from initialization.system_knowledge_import import start_system_knowledge_import
 from knowledge_factory import get_or_create_knowledge_base
 from llm_shared.pricing.sync_cache_scheduler import start_pricing_cache_scheduler
+from prompt_reload import start_prompt_reload_listener
 from security_layer import SecurityLayer
 from services.slm_client import init_slm_client, shutdown_slm_client
 from type_defs.common import Metadata
@@ -428,12 +429,8 @@ async def _hydrate_llm_provider_keys() -> None:
     await asyncio.to_thread(get_provider_registry)  # #22417: the AWS credential lookup can wait on the network
 
 
-async def _init_telemetry_and_redis() -> None:
-    """Helper for initialize_critical_services. Ref: #1088.
-
-    Issue #881: Gateway skipped (testing event loop deadlock).
-    Issue #697: Instruments Redis and aiohttp with OpenTelemetry.
-    """
+async def _init_telemetry_and_redis(app: FastAPI) -> None:
+    """Phase 1 helper (#1088): Gateway skipped (#881); Redis and aiohttp instrumented (#697)."""
     # Issue #732: Initialize Gateway - CRITICAL
     # Issue #881: TEMP DISABLED - testing if Gateway blocks event loop
     logger.info("✅ [ 17%] Gateway: SKIPPED (testing event loop deadlock)")
@@ -456,6 +453,7 @@ async def _init_telemetry_and_redis() -> None:
 
     instrument_redis()
     instrument_aiohttp()
+    start_prompt_reload_listener(app)  # #24380: early, so a reload reaches a worker that is still starting
     logger.info("✅ [ 20%] Redis: Using centralized Redis client management (src.utils.redis_client)")
 
 
@@ -610,7 +608,7 @@ async def initialize_critical_services(app: FastAPI):
         await asyncio.gather(
             _init_security_layer(app),
             _init_database(),
-            _init_telemetry_and_redis(),
+            _init_telemetry_and_redis(app),
         )
 
         # --- Tier 1.5: LLM provider-key vault hydration (sequential, after DB) ---
@@ -1531,8 +1529,8 @@ async def _wire_npu_task_queue() -> None:
 
         redis_client = await get_async_redis_client(database="main")
         worker_manager = await get_worker_manager(redis_client=redis_client)
-        task_queue = get_task_queue()
-        task_queue.npu_worker_manager = worker_manager
+        worker_manager.redis_client = worker_manager.redis_client or redis_client  # built while Redis was away
+        get_task_queue().npu_worker_manager = worker_manager
         logger.info("[ 98%%] NPU Task Queue: NPUWorkerManager wired — per-worker task tracking active")
     except Exception as e:
         logger.warning("NPU task queue wiring failed (per-worker tracking disabled): %s", e)
@@ -2119,7 +2117,7 @@ async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:
     await shutdown_steps.shutdown_agent_runtime(app, report)
     await shutdown_steps.dispose_skills_engine(report)
     await shutdown_steps.stop_log_forwarder(report)
-    await shutdown_steps.stop_redis_dependent_loops(report)
+    await shutdown_steps.stop_redis_dependent_loops(app, report)
 
 
 async def _release_shared_resources(app: FastAPI, report: _ShutdownReport) -> None:

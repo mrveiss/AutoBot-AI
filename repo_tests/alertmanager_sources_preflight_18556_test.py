@@ -4,9 +4,9 @@
 # Author: mrveiss
 """Every repo file Alertmanager installs from is looked up before anything installs (#18556 review).
 
-The monitoring role copies Alertmanager's Prometheus rules with ``remote_src``
-from the host's repo clone. A host without that checkout used to fail mid-install, and in check
-mode too. ``tasks/main.yml`` now stats each source and asserts before the first include; this
+The monitoring role copies Alertmanager's Prometheus rules from the repo clone on the machine
+that runs the playbook. A missing checkout used to fail mid-install, and in check mode too.
+``tasks/main.yml`` now stats each source there and asserts before the first include; this
 guard fails when an ``alertmanager_*_src`` copy is added that the preflight does not look up.
 """
 
@@ -29,8 +29,7 @@ def _copied_sources(tasks: list[dict]) -> set[str]:
     out = set()
     for task in tasks:
         copy = task.get("ansible.builtin.copy") or {}
-        if copy.get("remote_src"):
-            out |= set(_SRC_VAR.findall(str(copy.get("src", ""))))
+        out |= set(_SRC_VAR.findall(str(copy.get("src", ""))))
     return out
 
 
@@ -48,12 +47,20 @@ def _unchecked(main: list[dict], copied: set[str]) -> set[str]:
 
 
 def test_every_alertmanager_source_is_looked_up_before_any_install() -> None:
-    copied = _copied_sources(_load("alertmanager.yml")) | _copied_sources(_load("prometheus.yml"))
+    copied = _copied_sources(_load("alertmanager.yml")) | _copied_sources(_load("prometheus_rules.yml"))
     assert copied == {"alertmanager_rules_src"}, f"read {copied} -- the scan is broken"
     main = _load("main.yml")
     assert _unchecked(main, copied) == set()
     _, asserted, first_include = _preflight(main)
     assert asserted < first_include, "the preflight must fail before the first install include runs"
+
+
+def test_the_sources_are_looked_up_where_the_copy_reads_them() -> None:
+    """A copy without ``remote_src`` reads the controller, so the preflight must look there."""
+    (copy,) = [t for t in _load("prometheus_rules.yml") if "alertmanager_rules_src" in str(t)]
+    assert "remote_src" not in copy["ansible.builtin.copy"]
+    (stat,) = [t for t in _load("main.yml") if t.get("register") == "_alertmanager_sources"]
+    assert stat["delegate_to"] == "localhost" and stat["become"] is False
 
 
 def test_contrast_a_source_the_preflight_does_not_look_up_is_reported() -> None:

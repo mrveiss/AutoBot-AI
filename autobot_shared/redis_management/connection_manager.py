@@ -338,7 +338,6 @@ class RedisConnectionManager(PoolParamsMixin):
             "port": resolved.port,
             "password": resolved.password,
             "username": resolved.username,
-            "enabled": True,
         }
 
     def _load_pool_config(self) -> PoolConfig:
@@ -759,10 +758,6 @@ class RedisConnectionManager(PoolParamsMixin):
         Returns None if preconditions pass, False if client should not be returned.
         Issue #620.
         """
-        if not self._config.get("enabled", True):
-            logger.warning("Redis is disabled in configuration")
-            return False
-
         if self._check_circuit_breaker(database_name):
             # #14299: config-broken DB already logged once (_validate_config_host);
             # do not re-log "circuit breaker is open" on every call.
@@ -919,10 +914,6 @@ class RedisConnectionManager(PoolParamsMixin):
         the pool for that decode mode (one pool per (database, effective decode)).
         """
         database_name = validated_name(database_name)
-        if not self._config.get("enabled", True):
-            logger.warning("Redis is disabled in configuration")
-            return None
-
         if self._check_circuit_breaker(database_name):
             # #14299: config-broken DB already logged once (_validate_config_host);
             # do not re-log "circuit breaker is open" on every call.

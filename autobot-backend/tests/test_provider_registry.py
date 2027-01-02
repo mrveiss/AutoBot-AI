@@ -563,7 +563,7 @@ class TestEdgeCases:
 
     @pytest.mark.asyncio
     async def test_nonexistent_conversation_provider_fallback(self):
-        """Test fallback when conversation references nonexistent provider."""
+        """A conversation pinned to a provider that is not registered is refused, not answered by another."""
         registry = ProviderRegistry()
         provider = MockProvider()
         registry.register(provider)
@@ -573,9 +573,9 @@ class TestEdgeCases:
             messages=[LLMChatMessage(role="user", content="test")],
             model_name="test",
         )
-        # Should gracefully fall back to available providers
         selected = await registry.get_provider_for_request(conversation_id="conv-id", request=request)
-        assert selected is provider
+        assert selected is None
+        assert "'nonexistent' is not a registered provider" in registry.refusal_for("nonexistent")
 
 
 # ============================================================================

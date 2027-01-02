@@ -63,6 +63,7 @@ jobs:
       CI_FRONTEND_WORKER_MB: ${{ vars.CI_FRONTEND_WORKER_MB || '1280' }}
       CI_FRONTEND_WORKER_HEAP_MB: ${{ vars.CI_FRONTEND_WORKER_HEAP_MB || '1024' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_PEAK_POLL_S: ${{ vars.CI_MEM_PEAK_POLL_S || '2' }}
       CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
       CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 

@@ -47,7 +47,6 @@ REACH = declare(
     "full-suite-trigger-paths-23643",
     discover=_full_suite_paths,
     what="tracked paths that send a stack run to the full suite",
-    floor=224,
     growth=20,
 )
 

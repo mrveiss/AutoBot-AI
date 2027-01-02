@@ -60,6 +60,7 @@ class NPUPipelineWorkerClient:
         # would not change per-call behaviour but removing this client's
         # own session model is a judgment call, not a per-site conversion.
         if self._owns_session:
+            # raw-session: held across calls, concurrent ones included; a caller may pass its own
             self._session = aiohttp.ClientSession(timeout=self._timeout)
         return self
 

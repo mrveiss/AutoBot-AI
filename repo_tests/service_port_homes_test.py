@@ -5,9 +5,17 @@
 """A service port found with two numbers has ONE home per concept; a re-added copy fails.
 
 Homes are ``PortConfig`` fields in ``autobot_shared/ssot_config.py``; Python readers import them.
-A file that cannot import them (the Windows NPU worker bundle, shell, YAML, PowerShell, the MCP
-tracker's TypeScript) states the number at each site, and ``PINNED`` holds every site equal to its
-home -- a non-Python copy pinned by a failing guard counts as derived (owner ruling, #19343).
+A file that cannot import them (the Windows NPU worker bundle, shell, YAML, PowerShell, unit files,
+environment templates, the MCP tracker's TypeScript) states the number at each site, and ``PINNED``
+holds every site equal to its home -- a non-Python copy pinned by a failing guard counts as derived
+(owner ruling, #19343). The two console frontends import the generated ``ssotConstants.ts``.
+
+What the sweep reads (#19487): every tracked file, in any tree and at the repository root, that ends
+in one of ``_TEXT_SUFFIXES`` or ``.py``, and every tracked ``.env*`` file. What it does not read:
+``docs/``, ``repo_tests/``, test and generated-directory paths (``_NOT_PRODUCTION``), untracked files,
+and other file types (Markdown, JSON, TOML, plain text, Dockerfiles, ``.conf``). A pin on a ``.txt``
+file still checks its own sites, but the rest of that file is not swept. Findings name file, line and
+number only, never the line, so an environment file's content is not printed.
 
 Two checks, each with a contrast test proving it fires:
 
@@ -40,6 +48,7 @@ from repo_tests._pinned_sweep import masked
 from repo_tests._reach import declare
 from repo_tests._service_port_data import _SSOT_HOME, _WIN, FORBIDDEN, KNOWN, PINNED, Pin
 
+from autobot_shared.isolated_git import git, make_repo
 from autobot_shared.ssot_config import PortConfig
 from tools.lint import _parse_cache as parse_cache
 from tools.lint import check_getenv_ssot_drift  # noqa: F401 -- puts tools/lint on sys.path for the sibling import
@@ -51,11 +60,52 @@ _ROOT = repo_root()
 #: Literal tables of every SSOT port by design: the hardcoded-value detector's rules (#14316).
 _DETECTOR_TABLES = frozenset({"scripts/lib/hardcoded-value-rules.sh"})
 
-_TEXT_SUFFIXES = (".ts", ".js", ".vue", ".sh", ".yml", ".yaml", ".j2", ".ps1", ".iss")
-#: Root-level files swept as well: ``.env.example`` carries port keys beyond its pins, and a retired
-#: port is forbidden everywhere, so it is read in full (#19429 review).
-_ROOT_FILES = (".env.example",)
-_SCAN_ROOTS = (*scan_mod.SCAN_ROOTS, "autobot-frontend", *_ROOT_FILES)
+_TEXT_SUFFIXES = (".ts", ".js", ".vue", ".sh", ".yml", ".yaml", ".j2", ".ps1", ".iss", ".service")
+#: Every tracked environment file and template, at the root and below it (#19487).
+_ENV_PATHSPECS = (".env*", "*/.env*")
+#: Trees that state port numbers as prose or as test data.
+_UNSWEPT_TREES = ("docs/", "repo_tests/")
+#: Where the sweep claims to reach. It does not filter the sweep: a new tree or root file is read at
+#: once, and the reach declaration's scope check fails until it is named here.
+_SCAN_ROOTS = (
+    ".claude",
+    ".coderabbit.yaml",
+    ".env",
+    ".github",
+    ".mcp",
+    ".pre-commit",
+    ".semgrep",
+    "autobot-backend",
+    "autobot-browser-worker",
+    "autobot-frontend",
+    "autobot-infrastructure",
+    "autobot-monitoring",
+    "autobot-npu-worker",
+    "autobot-plugins",
+    "autobot-slm-backend",
+    "autobot-slm-frontend",
+    "autobot-tts-worker",
+    "autobot_shared",
+    "check-grafana-health.sh",
+    "codecov.yml",
+    "cognition_seed.yaml",
+    "conftest.py",
+    "data/",
+    "debug/",
+    "docker",
+    "install.sh",
+    "libs",
+    "main.py",
+    "pipeline-scripts",
+    "plugins",
+    "run_agent.sh",
+    "scripts",
+    "security/",
+    "site/",
+    "sync-frontend.sh",
+    "tools",
+    "verify_causal_extractor.py",
+)
 _NOT_PRODUCTION = re.compile(r"(_test\.py$|(^|/)test_[^/]*\.py$|/tests?/|/__tests__/|\.spec\.|\.test\.|/generated/)")
 #: Stories are sample data, so a live number may stand in one -- but a RETIRED number may not (#19429).
 _STORY = re.compile(r"\.stories\.")
@@ -70,13 +120,13 @@ def ssot_port(field: str) -> int:
 
 
 def _production(rel: str) -> bool:
-    return rel.split("/")[0] in _SCAN_ROOTS and not _NOT_PRODUCTION.search(rel)
+    return not rel.startswith(_UNSWEPT_TREES) and not _NOT_PRODUCTION.search(rel)
 
 
 def _scanned_files(root: Path) -> list[str]:
-    """Tracked production Python and text sources under the sweep roots; ``[]`` on an empty tree."""
+    """Tracked production Python, text sources and environment files; ``[]`` on an empty tree."""
     try:
-        paths = scan_mod.tracked_paths(root, "*.py", *(f"*{s}" for s in _TEXT_SUFFIXES), *_ROOT_FILES)
+        paths = scan_mod.tracked_paths(root, "*.py", *(f"*{s}" for s in _TEXT_SUFFIXES), *_ENV_PATHSPECS)
     except EmptyEnumeration:
         return []
     return sorted(rel for rel in paths if _production(rel))
@@ -86,7 +136,7 @@ FILES = declare(
     "service-port-homes-scan",
     discover=_scanned_files,
     growth=150,
-    what="production python and text sources swept for a second definition of a service port",
+    what="production python, text sources and environment files swept for a second definition of a service port",
     roots=_SCAN_ROOTS,
 )
 
@@ -209,7 +259,8 @@ def test_every_pinned_copy_states_its_home() -> None:
 
 def test_no_forbidden_number_outside_its_homes() -> None:
     sources = _sources()
-    assert len(sources) >= 1000, f"the sweep read {len(sources)} files -- a clean result would be blind"
+    # 8015 files on 2027-01-01 (#19487), 7135 before the sweep was widened: the floor sits between the two.
+    assert len(sources) >= 7500, f"the sweep read {len(sources)} files -- a clean result would be blind"
     missing = [pin.rel for pin in PINNED if pin.rel.endswith(".py") and pin.rel not in sources]
     assert missing == [], f"the sweep never reached the in-bundle homes {missing}"
     found = [f for number in FORBIDDEN for f in forbidden_sites(number, sources)]
@@ -337,3 +388,43 @@ def test_a_known_site_removed_from_a_pinned_file_is_stale() -> None:
     rel = ".env.example"
     known = {8081: {rel: (1, "a second, unpinned statement")}}
     assert stale_known({rel: "AUTOBOT_NPU_WORKER_PORT=8081\n"}, known) == [f"{rel}: known 1, states 0"]
+
+
+#: One path of each kind the sweep did not reach before #19487, with a port stated in it.
+_NEWLY_SWEPT = {
+    "autobot-slm-frontend/src/views/X.vue": "  port: 8081,\n",
+    "autobot-tts-worker/x.py": "PORT = 8081\n",
+    "run_x.sh": "curl http://localhost:8081/health\n",
+    "autobot-x/templates/x.service": "    --port 8081 \\\n",
+    ".env.x": "AUTOBOT_NPU_WORKER_PORT=8081\n",
+    "autobot-x/.env.example": "VITE_NPU_WORKER_PORT=8081\n",
+}
+
+
+def test_a_planted_number_in_each_newly_swept_kind_is_found(tmp_path: Path) -> None:
+    unswept = {"docs/x.sh": "P=8081\n", "repo_tests/x.py": "P = 8081\n", "a/tests/x.sh": "P=8081\n"}
+    for rel, text in {**_NEWLY_SWEPT, **unswept}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    git(make_repo(tmp_path), "add", "-A", "-f")
+    found = _scanned_files(tmp_path)
+    assert found == sorted(_NEWLY_SWEPT)
+    reported = forbidden_sites(8081, read_sources(tmp_path, found), {})
+    assert reported == [f"{rel}:1: 8081 -- read PortConfig.npu" for rel in sorted(_NEWLY_SWEPT)]
+
+
+@pytest.mark.parametrize(
+    ("rel", "pinned"),
+    [
+        ("run_agent.sh", "if curl -sf http://localhost:8081/health; then\n"),
+        ("autobot-infrastructure/autobot-npu-worker/templates/autobot-npu-worker.service", "    --port 8081 \\\n"),
+        (".env.base", "AUTOBOT_NPU_WORKER_PORT=8081\n"),
+        (".env.localhost", "AUTOBOT_NPU_WORKER_URL=http://worker:8081\n"),
+        ("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", "  npu: 8081,\n"),
+    ],
+)
+def test_the_newly_pinned_site_passes_and_a_second_one_fails(rel: str, pinned: str) -> None:
+    assert forbidden_sites(8081, {rel: pinned}) == []
+    assert forbidden_sites(8081, {rel: pinned + "OTHER=8081\n"}) == [f"{rel}:2: 8081 -- read PortConfig.npu"]
+    (pin,) = [p for p in PINNED if p.rel == rel and p.field == "npu"]
+    assert pin_violations(pin, pinned.replace("8081", "8099"), 8081), "a drifted copy must fail"

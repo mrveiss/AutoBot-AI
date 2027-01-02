@@ -15,7 +15,8 @@ land in a small data file instead of colliding inside a long test.
 The shrink-only rule travels with the data and is restated below, because a
 reader who lands here from an append will not have seen the guard's docstring.
 
-TWO RECORDS, AND THEY MEAN OPPOSITE THINGS (#17930).
+TWO RECORDS, AND THEY MEAN OPPOSITE THINGS (#17930). One glob may be in both: each guard that
+declares it is in exactly one (#19353).
 
 ``GLOB_DECLARED_UNCOVERED`` is DEBT: the guard does not run when its tree
 changes, and that is accepted for now. It only ever shrinks.
@@ -23,7 +24,7 @@ changes, and that is accepted for now. It only ever shrinks.
 ``GLOB_RUN_BY_A_DEDICATED_WORKFLOW`` is COVERAGE by the other route this file's
 own rule names -- "when a cheaper route runs that guard on its own trigger".
 It is not an exemption and cannot be used as one: every entry is VERIFIED, not
-asserted. ``glob_declared_reads_15900_test`` requires the named workflow to
+asserted. ``glob_declared_dedicated_workflow_19353_test`` requires the named workflow to
 exist, to carry a ``pull_request`` ``paths:`` list that actually fires on that
 tree, and to invoke each named guard from a ``run:`` step -- parsed from the
 YAML, so a comment quoting the path satisfies none of it. An entry whose
@@ -35,6 +36,11 @@ without also shipping the workflow that provides it.
 """
 
 from __future__ import annotations
+
+from autobot_shared.system_knowledge_paths import SYSTEM_KNOWLEDGE_RUNTIME_REL
+
+#: The runtime directory is spelled in its own module only (#19310).
+_RUNTIME_KNOWLEDGE = SYSTEM_KNOWLEDGE_RUNTIME_REL.as_posix() + "/*"
 
 #: Glob declarations whose tree the python filter does NOT cover, with the guard
 #: that declares each and why it is accepted for now.
@@ -237,6 +243,12 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
     ),
 }
 
+_BUILT_GLOB_WORKFLOW = ".github/workflows/built-glob-guards.yml"
+_BUILT_GLOB_REASON = (
+    "the pattern is built in the guard or declared below; built-glob-guards runs the guard when such a file "
+    "changes, so the python filter and the suite's cost stay as they are (owner decision, #19353)"
+)
+
 #: Glob declarations the python filter does not cover BECAUSE A DEDICATED,
 #: PATH-GATED WORKFLOW runs the guard instead -- the second branch of the rule
 #: above. Each entry is ``glob -> (guards, workflow, why not the filter)`` and
@@ -258,4 +270,222 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "in the python filter would instead spend the twelve-shard suite on every documentation "
         "edit, which is the trade this record exists to keep visible (owner decision, #17930)",
     ),
+    "*.cfg": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.conf": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.html": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.ini": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.iss": (
+        {
+            "repo_tests/service_port_homes_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.js": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+            "repo_tests/service_port_homes_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.json": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.md": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.mjs": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.ps1": (
+        {
+            "repo_tests/service_port_homes_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.service": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/frontend_url_served_by_19326_test.py",
+            "repo_tests/one_static_data_copy_18556_test.py",
+            "repo_tests/service_port_homes_test.py",
+            "repo_tests/service_units_set_logs_dir_20894_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.sh": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/dpkg_tests_installed_state_not_knowledge_17387_test.py",
+            "repo_tests/frontend_url_served_by_19326_test.py",
+            "repo_tests/one_static_data_copy_18556_test.py",
+            "repo_tests/service_port_homes_test.py",
+            "repo_tests/venv_builders_use_floor_interpreter_20932_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.ts": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+            "repo_tests/service_port_homes_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.txt": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.yaml": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/dpkg_tests_installed_state_not_knowledge_17387_test.py",
+            "repo_tests/frontend_url_served_by_19326_test.py",
+            "repo_tests/service_port_homes_test.py",
+            "repo_tests/slm_agent_single_definition_19040_test.py",
+            "repo_tests/venv_builders_use_floor_interpreter_20932_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*.yml": (
+        {
+            "repo_tests/autobot_shared_one_route_23161_test.py",
+            "repo_tests/dpkg_tests_installed_state_not_knowledge_17387_test.py",
+            "repo_tests/frontend_url_served_by_19326_test.py",
+            "repo_tests/service_port_homes_test.py",
+            "repo_tests/slm_agent_single_definition_19040_test.py",
+            "repo_tests/venv_builders_use_floor_interpreter_20932_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "autobot-frontend/**": (
+        {
+            "repo_tests/frontend_file_size_ratchet_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "autobot-slm-frontend/**": (
+        {
+            "repo_tests/frontend_file_size_ratchet_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*error_messages.yaml": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*llm_models.yaml": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*permission_rules.yaml": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    "*prometheus.yml": (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+    _RUNTIME_KNOWLEDGE: (
+        {
+            "repo_tests/one_static_data_copy_18556_test.py",
+        },
+        _BUILT_GLOB_WORKFLOW,
+        _BUILT_GLOB_REASON,
+    ),
+}
+
+#: Built patterns the resolver cannot read, each with the globs it stands for: ``(guard, expression) ->
+#: globs``. An empty tuple says the string is no pathspec. An entry whose expression is gone fails.
+EXPLICIT_GLOB_DECLARATIONS: dict[tuple[str, str], tuple[str, ...]] = {
+    # ``glob`` is a parameter: another guard's declaration, matched against the tracked files. It is recorded
+    # under the guard that declares it.
+    ("repo_tests/_glob_prefix_reads.py", "f'**/{glob}'"): (),
+    # The keys of ``_ALLOWED``, a dict.
+    ("repo_tests/one_static_data_copy_18556_test.py", "f'*{name}'"): (
+        "*error_messages.yaml",
+        "*llm_models.yaml",
+        "*permission_rules.yaml",
+        "*prometheus.yml",
+    ),
+    # ``SYSTEM_KNOWLEDGE_RUNTIME_REL``, imported from ``autobot_shared``.
+    ("repo_tests/one_static_data_copy_18556_test.py", "f'{_RUNTIME_ONLY_PREFIX}*'"): (_RUNTIME_KNOWLEDGE,),
+    # ``root`` is a parameter: the keys of ``SCAN_ROOTS`` and the members of ``WATCHED_ROOTS``.
+    ("repo_tests/background_task_retention_ratchet_test.py", "f'{root}*.py'"): ("*.py",),
+    ("repo_tests/infra_libs_test_wiring_guard_15051_test.py", "f'{root}/*.py'"): (
+        "autobot-infrastructure/shared/tests/*.py",
+        "libs/*.py",
+    ),
+    # ``folder`` is computed from a ``Path``.
+    ("repo_tests/tools_read_shared_addresses_23856_test.py", "f'{folder}/*.py'"): (
+        "autobot-infrastructure/shared/scripts/*.py",
+    ),
+    ("repo_tests/tools_read_shared_addresses_23856_test.py", "f'{folder}/*.sh'"): (
+        "autobot-infrastructure/shared/scripts/*.sh",
+    ),
+    # A dict key in generated text, and Markdown bold.
+    ("repo_tests/_reach_roots.py", "f'**_S{n}'"): (),
+    ("repo_tests/install_and_code_sync_modes_19503_test.py", "f'**{label}**'"): (),
 }

@@ -68,6 +68,7 @@ ALIAS_REACH = declare(
     "env-alias-census",
     discover=_alias_population,
     what="AUTOBOT_* aliases extracted from ssot*.py",
+    growth=1,  # one alias left for good: AUTOBOT_REDIS_ENABLED, Redis has no on/off setting (#17274)
 )
 
 

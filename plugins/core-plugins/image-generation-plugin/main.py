@@ -23,6 +23,7 @@ from typing import Dict, Optional
 # importable at plugin-load time and, where it is, resolves to a second
 # module identity with its own, independently empty, registry singleton.
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
+from autobot_shared.plugin_sdk.lifecycle import report_cleanup_failure
 from autobot_shared.tool_sdk.registry import get_tool_registry
 from plugin_sdk.base import BasePlugin, PluginManifest
 
@@ -74,10 +75,9 @@ class ImageGenerationPlugin(BasePlugin):
         set_credential_resolver(None)
         if self._registered:
             try:
-                registry = get_tool_registry()
-                registry.unregister(GenerateImageTool.metadata.name)
-            except Exception:
-                pass
+                get_tool_registry().unregister(GenerateImageTool.metadata.name)
+            except Exception as exc:  # noqa: BLE001 -- reported below; the host still removes the tool at unload
+                report_cleanup_failure(self.manifest.name, "unregister its tool", exc)
 
 
 # Loader entry-point alias (#10294)

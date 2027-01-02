@@ -35,7 +35,18 @@ import unicodedata
 from dataclasses import dataclass
 from typing import FrozenSet, List, Tuple
 
-from security.network_tool_commands import HTTP_SERVER_RE, NETWORK_TOOL_COMMANDS
+from security.command_lists import (  # noqa: F401 -- callers import the lists from this module
+    DANGEROUS_RECURSIVE_PATHS,
+    FORBIDDEN_COMMANDS,
+    HIGH_RISK_COMMANDS,
+    MODERATE_RISK_COMMANDS,
+    PERSISTENT_SESSION_COMMANDS,
+    SAFE_COMMANDS,
+    SENSITIVE_REDIRECT_PATHS,
+    SYSTEM_PATHS,
+    UNRESTRICTED_ROOT_COMMANDS,
+)
+from security.network_tool_commands import HTTP_SERVER_RE
 from utils.encoding_utils import strip_ansi_codes
 
 # =============================================================================
@@ -201,190 +212,68 @@ DANGEROUS_REGEX_PATTERNS: Tuple[DangerousPattern, ...] = (
 
 
 # =============================================================================
-# SAFE COMMAND LISTS
+# TWO FURTHER CLASSES OF THE SAME SET (#15449)
 # =============================================================================
-# Commands that are generally safe to execute without special approval.
+# DANGEROUS_REGEX_PATTERNS above is refused by every caller. The two tuples below are read only by the caller
+# each one names, so a caller that can ask for approval does not start refusing on them.
 
-SAFE_COMMANDS: FrozenSet[str] = frozenset(
-    {
-        # Basic filesystem inspection
-        "ls",
-        "pwd",
-        "whoami",
-        "hostname",
-        "date",
-        "uptime",
-        "uname",
-        "cat",
-        "head",
-        "tail",
-        "less",
-        "more",
-        "wc",
-        "sort",
-        "uniq",
-        "file",
-        "stat",
-        "which",
-        "whereis",
-        "type",
-        "tree",
-        # Text processing (read-only)
-        "grep",
-        "awk",
-        "sed",
-        "cut",
-        "tr",
-        "find",
-        "locate",
-        # System monitoring
-        "df",
-        "du",
-        "free",
-        "top",
-        "htop",
-        "ps",
-        "pgrep",
-        # Network diagnostics
-        "ip",
-        "ifconfig",
-        "netstat",
-        "ss",
-        "ping",
-        "traceroute",
-        "dig",
-        "nslookup",
-        "host",
-        "arp",
-        "route",
-        # Output and environment
-        "echo",
-        "printf",
-        "env",
-        "printenv",
-        # User info
-        "id",
-        "groups",
-        "w",
-        "who",
-        "last",
-        # Development tools
-        "git",
-        "npm",
-        "python",
-        "pip",
-    }
+# Also refused by a caller that refuses any composed command line (utils/command_validator.py).
+_COMPOSED_LINE_PATTERNS = tuple(
+    re.compile(source, re.IGNORECASE)
+    for source in (
+        # rm patterns
+        r"rm\s+-r",
+        r"rm\s.*/",
+        r";\s*rm",
+        r"&&\s*rm",
+        r"\|\s*rm",
+        # Dangerous redirects/downloads
+        r">\s*/dev/",
+        r"curl.*\|\s*sh",
+        r"wget.*\|\s*sh",
+        # Dangerous function calls
+        r"eval\s*\(",
+        r"exec\s*\(",
+        r"system\s*\(",
+        # Command substitution, closed or not (backticks are in the set above)
+        r"\$\(",
+        # System directory writes
+        r">\s*/etc/",
+        r">\s*/usr/",
+        r">\s*/var/",
+        # Privilege changes
+        r"chmod.*777",
+        r"chown.*root",
+        r"sudo\s+",
+        r"su\s+",
+    )
 )
 
-# Commands that need approval for certain arguments
-MODERATE_RISK_COMMANDS: FrozenSet[str] = NETWORK_TOOL_COMMANDS | frozenset(  # network tools: #22845
-    {
-        "cp",
-        "mv",
-        "mkdir",
-        "touch",
-        "chmod",
-        "chown",
-        "tar",
-        "zip",
-        "unzip",
-        "gzip",
-        "gunzip",
-        "sed",
-        "awk",
-        "cut",
-        "paste",
-        "join",
-    }
-)
-
-# High-risk commands that always need approval
-HIGH_RISK_COMMANDS: FrozenSet[str] = frozenset(
-    {
-        "rm",
-        "rmdir",
-        "dd",
-        "mkfs",
-        "fdisk",
-        "parted",
-        "mount",
-        "umount",
-        "chroot",
-        "sudo",
-        "su",
-        "systemctl",
-        "service",
-        "apt",
-        "apt-get",
-        "dpkg",
-        "yum",
-        "dnf",
-        "zypper",
-        "pacman",
-    }
-)
-
-# Forbidden commands that should never run
-FORBIDDEN_COMMANDS: FrozenSet[str] = frozenset(
-    {
-        "shutdown",
-        "reboot",
-        "halt",
-        "poweroff",
-        "init",
-        "telinit",
-        "kill",
-        "killall",
-        "pkill",
-    }
-)
-
-# Commands that start persistent sessions (Issue #380)
-PERSISTENT_SESSION_COMMANDS: Tuple[str, ...] = (
-    "ssh",
-    "screen",
-    "tmux",
-    "docker exec",
-    "kubectl exec",
-)
-
-# Unrestricted root access commands (Issue #380)
-UNRESTRICTED_ROOT_COMMANDS: FrozenSet[str] = frozenset({"sudo su", "sudo -i"})
-
-
-# =============================================================================
-# PATH CONSTANTS FOR SECURITY CHECKS
-# =============================================================================
-
-# System paths that require elevated permissions
-SYSTEM_PATHS: FrozenSet[str] = frozenset(
-    {
-        "/etc",
-        "/usr",
-        "/bin",
-        "/sbin",
-        "/lib",
-    }
-)
-
-# Paths where output redirection is dangerous
-SENSITIVE_REDIRECT_PATHS: FrozenSet[str] = frozenset(
-    {
-        "/etc/",
-        "/boot/",
-        "/sys/",
-        "/dev/",
-    }
-)
-
-# Dangerous paths for recursive operations
-DANGEROUS_RECURSIVE_PATHS: FrozenSet[str] = frozenset(
-    {
-        "/",
-        "/*",
-        "~",
-        "$HOME",
-    }
+# Refused when a model wrote the command (agents/system_command_agent.py).
+_GENERATED_COMMAND_PATTERNS = tuple(
+    re.compile(source, re.IGNORECASE)
+    for source in (
+        r"rm\s+-rf\s+/",
+        r"rm\s+-rf\s+\*",
+        r":(){ :|:& };:",
+        r"dd\s+.*of=/dev/",
+        r"mkfs",
+        r"fdisk",
+        r"cfdisk",
+        r"iptables\s+-F",
+        r"ufw\s+disable",
+        r"firewall-cmd",
+        r"passwd",
+        r"usermod",
+        r"userdel",
+        r"groupdel",
+        r"chmod\s+777",
+        r"chmod\s+-R\s+777",
+        r"curl.*\|\s*bash",
+        r"wget.*\|\s*sh",
+        r"sudo\s+su\s*-",
+        r"su\s+-",
+    )
 )
 
 
@@ -455,6 +344,24 @@ def check_dangerous_patterns(command: str) -> List[Tuple[str, str, str]]:
         if match:
             matches.append((dp.description, dp.severity, match.group(0)))
     return matches
+
+
+def composed_line_refusal(command: str) -> Tuple[str, str] | None:
+    """The first hit for a caller that refuses any composed line, as (what to log, what to report); None = none."""
+    normalized = _normalize_for_matching(command)
+    for pattern in _COMPOSED_LINE_PATTERNS:
+        if pattern.search(normalized):
+            return pattern.pattern, pattern.pattern
+    matches = check_dangerous_patterns(command)
+    if matches:
+        description, _severity, matched = matches[0]
+        return description, matched
+    return None
+
+
+def generated_command_refusal(command: str) -> str | None:
+    """The pattern that refuses a model-written command, matched on the text as written; None = none."""
+    return next((pattern.pattern for pattern in _GENERATED_COMMAND_PATTERNS if pattern.search(command)), None)
 
 
 def is_dangerous_command(command: str) -> Tuple[bool, str | None]:

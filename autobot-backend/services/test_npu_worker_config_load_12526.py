@@ -27,6 +27,7 @@ def _make_manager(config_file: Path) -> NPUWorkerManager:
     """Construct NPUWorkerManager with __init__ bypassed for heavy I/O."""
     mgr = NPUWorkerManager.__new__(NPUWorkerManager)
     mgr._workers = {}
+    mgr._unreachable = {}
     mgr._worker_clients = {}
     mgr._health_check_task = None
     mgr._failover_monitor_task = None
@@ -38,7 +39,6 @@ def _make_manager(config_file: Path) -> NPUWorkerManager:
     mgr._load_balancing_config.timeout_seconds = 10
     mgr._worker_failure_counts = {}
     mgr._worker_next_check = {}
-    mgr._pulse_failure_counts = {}
     mgr._pulse_canaries = {}
     mgr._pulse_defaults = {}
     mgr.redis_client = None

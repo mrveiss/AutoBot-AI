@@ -78,3 +78,57 @@ class FakeRedis:
 
     def pipeline(self, transaction=True):
         return FakeAsyncPipeline(self, transaction=transaction, detect_watch_conflicts=True)
+
+
+class FakeCallRedis(FakeRedis):
+    """FakeRedis plus the string options and sorted-set commands of the calls in progress."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.due: dict[str, float] = {}
+        self.ttls: dict[str, int] = {}
+
+    async def set(self, key, value, ex=None, nx=False, xx=False, keepttl=False):
+        if (nx and key in self.stored) or (xx and key not in self.stored):
+            return None
+        self.stored[key] = value
+        if ex is not None:
+            self.ttls[key] = ex
+        return True
+
+    async def delete(self, *keys):
+        return sum(1 for key in keys if self.stored.pop(key, None) is not None)
+
+    async def eval(self, script, numkeys, key, expected):
+        """Only the compare-and-delete of ``redis_utils.delete_if_value``."""
+        return await self.delete(key) if self.stored.get(key) == expected else 0
+
+    async def expire(self, key, ttl):
+        self.ttls[key] = ttl
+
+    async def zadd(self, key, mapping, xx=False):
+        self.due.update({m: score for m, score in mapping.items() if not xx or m in self.due})
+
+    async def zrem(self, key, member):
+        self.due.pop(member, None)
+
+    async def zscore(self, key, member):
+        return self.due.get(member)
+
+    async def zrangebyscore(self, key, low, high, start=0, num=None):
+        members = sorted((score, m) for m, score in self.due.items() if score <= high)
+        return [m for _, m in members][start:][:num]
+
+
+def calls_over_fake_redis(monkeypatch, redis=None, **kwargs):
+    """The real calls-in-progress service over a fake Redis, put where the routes look it up."""
+    from services.voice_realtime_calls import VoiceRealtimeCalls
+
+    redis = redis or FakeCallRedis()
+
+    async def client(database="main"):
+        return redis
+
+    calls = VoiceRealtimeCalls(client_factory=client, **kwargs)
+    monkeypatch.setattr("api.realtime_session.get_voice_realtime_calls", lambda: calls)
+    return calls, redis

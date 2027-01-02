@@ -158,6 +158,15 @@ def test_every_sdk_body_matches_the_media_type_the_route_publishes(body_rows, ro
         ), f"{name} sends {media} to {verb} {template}, which FastAPI publishes as {route_media}."
 
 
+def test_search_sends_the_category_the_route_declares(body_rows, route_request_bodies):
+    """#16543: the filter stays on the wire under the name ``SearchRequest`` reads."""
+    sent = {name: keys for name, _verb, _path, _media, keys in body_rows}["knowledge.search"]
+    _media, declared, _required = route_request_bodies[("POST", "/api/knowledge_base/search")]
+
+    assert sent == frozenset({"query", "limit", "category"})
+    assert declared and "category" in declared
+
+
 def test_the_search_route_still_declares_the_offset_defaults_publishes(route_request_bodies):
     """#15170's decision, pinned to the code it rests on.
 
