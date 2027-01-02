@@ -121,4 +121,31 @@ describe('CodeQualityDashboard when its socket closes (#21548)', () => {
     expect(status().classes()).not.toContain('connected')
     expect(status().text()).toBe('analytics.codeQuality.offline')
   })
+
+  it('keeps showing the page when the live score holds no recommendations', async () => {
+    const data = vi.mocked(useCodeQualityData)()
+    vi.mocked(useCodeQualityData).mockReturnValue({
+      ...data,
+      fetchHealthScore: vi.fn().mockResolvedValue({
+        overall: 70, grade: 'C', trend: 1, breakdown: {}, components: {}, recommendations: ['Improve tests'],
+      }),
+      noDataState: ref({ noData: false, message: null }),
+    } as unknown as ReturnType<typeof useCodeQualityData>)
+    wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('Improve tests')
+
+    const live = { type: 'snapshot', data: { health_score: { overall: 81, grade: 'B', breakdown: {} } } }
+    socketOptions.onMessage!(JSON.stringify(live))
+    await nextTick()
+
+    expect(wrapper.find('.score-value').text()).toBe('81')
+    expect(wrapper.text()).toContain('Improve tests')
+
+    const empty = { type: 'snapshot', data: { health_score: { overall: 82, recommendations: null, breakdown: null } } }
+    socketOptions.onMessage!(JSON.stringify(empty))
+    await nextTick()
+
+    expect(wrapper.find('.score-value').text()).toBe('82')
+    expect(wrapper.text()).toContain('Improve tests')
+  })
 })

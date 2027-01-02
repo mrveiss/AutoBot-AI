@@ -26,33 +26,10 @@
 import { computed, ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { createLogger } from '@/utils/debugUtils'
+import { readHealthScore, readMessage, readStatus } from './qualityReaders'
+import type { QualityHealthScore, QualityMetric, QualityStatus } from './qualityReaders'
 
 const logger = createLogger('useCodeQualityData')
-
-// Issue #6671: Backend returns _no_data_response with status:"no_data" when no
-// scan has happened yet (analytics_quality.py:_no_data_response). The frontend
-// must treat that as a distinct empty state — not silently fall back to zeros.
-export type QualityStatus = 'ok' | 'no_data'
-
-export interface QualityHealthScore {
-  status: QualityStatus
-  message?: string
-  overall: number
-  grade: string
-  trend: number
-  breakdown: Record<string, number>
-  components: Record<string, number>
-  recommendations: string[]
-}
-
-export interface QualityMetric {
-  name: string
-  category: string
-  value: number
-  grade: string
-  trend: number
-  weight: number
-}
 
 export interface QualityPattern {
   type: string
@@ -89,15 +66,6 @@ export interface QualitySnapshot {
   files: number
   lines: number
   issues: number
-}
-
-function readStatus(raw: Record<string, unknown>): QualityStatus {
-  return (raw.status as QualityStatus | undefined) === 'no_data' ? 'no_data' : 'ok'
-}
-
-function readMessage(raw: Record<string, unknown>): string | undefined {
-  const msg = raw.message
-  return typeof msg === 'string' ? msg : undefined
 }
 
 export function useCodeQualityData(withSourceId: (url: string) => string) {
@@ -141,16 +109,7 @@ export function useCodeQualityData(withSourceId: (url: string) => string) {
       requireSource: true,
       pickData: (raw) => {
         recordStatus('healthScore', raw)
-        return {
-          status: readStatus(raw),
-          message: readMessage(raw),
-          overall: (raw.overall as number) ?? 0,
-          grade: (raw.grade as string) || 'C',
-          trend: (raw.trend as number) ?? 0,
-          breakdown: (raw.breakdown as Record<string, number>) || {},
-          components: (raw.components as Record<string, number>) || { code_quality: 0, security: 0, performance: 0 },
-          recommendations: (raw.recommendations as string[]) || [],
-        }
+        return readHealthScore(raw)
       },
       onError: (message, err) => {
         logger.warn('Failed to load health score:', err)
