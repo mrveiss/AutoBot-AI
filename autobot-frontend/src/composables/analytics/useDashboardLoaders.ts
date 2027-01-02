@@ -17,6 +17,7 @@ import { computed, ref, type Ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { createLogger } from '@/utils/debugUtils'
 import { buildCodeQuality } from './codeQualityOverview'
+import { keptProblemText } from './resultTimes'
 import { buildCommunicationPatterns, buildPerformanceMetrics, buildSystemOverview } from './dashboardFigures'
 import type { CommunicationPatternsData, PerformanceMetricsData, SystemOverviewData } from './dashboardFigures'
 import type { CodeQualityData } from './codeQualityOverview'
@@ -134,6 +135,8 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     communicationPatterns.value = result ? buildCommunicationPatterns(result) : null
   }
 
+  /** Why the kept quality score is not shown, as its read says (#20491). */
+  const keptQualityProblem = ref('')
   const loadCodeQuality = async () => {
     await Promise.all(qualityEndpoints.map((e) => e.load()))
     const healthData = qualityHealthEndpoint.data.value
@@ -143,6 +146,8 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
 
     // #24631: nothing answered, so the card keeps what it shows; the page remounts per source.
     if (qualityEndpoints.every((e) => e.error.value)) return
+    const reason = current(qualityHealthEndpoint)?.reason
+    keptQualityProblem.value = reason ? keptProblemText(reason) : ''
     if (healthData?.status === 'no_data' && debtData?.status === 'no_data') {
       codeQuality.value = null
       logger.debug('No code quality data - run indexing first')
@@ -210,7 +215,7 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     refreshInterval,
     systemOverviewError: firstError([overviewEndpoint]),
     communicationPatternsError: firstError([commPatternsEndpoint]),
-    codeQualityError: firstError(qualityEndpoints),
+    codeQualityError: computed(() => qualityEndpoints.map((e) => e.error.value).find(Boolean) || keptQualityProblem.value),
     performanceMetricsError: firstError(performanceEndpoints),
     systemOverviewLoading: anyLoading([overviewEndpoint]),
     communicationPatternsLoading: anyLoading([commPatternsEndpoint]),

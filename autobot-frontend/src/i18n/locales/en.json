@@ -1371,6 +1371,7 @@
     "dashboard": "Dashboard",
     "codebase": {
       "stoppedWaiting": "The page stopped waiting after {minutes} minutes. The analysis may still be running; refresh the section later to read its result.",
+      "notTakenUp": "The analysis was not taken up within {minutes} minutes. You can start it again.",
       "lastResult": {
         "resultOf": "Result of {time}",
         "stale": "The source was synced after it.",

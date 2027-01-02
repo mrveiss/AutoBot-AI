@@ -11,7 +11,7 @@
  */
 
 import { ref, computed, watch } from 'vue'
-import { followGoingRun } from './resultTimes'
+import { followGoingRun, keptProblemText } from './resultTimes'
 import { useExpansion } from '@/composables/useExpansion'
 import apiClient from '@/utils/ApiClient'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
@@ -89,7 +89,7 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
         bugPredictionTask.result.value = data
         bugPredictionTask.error.value = null
       } else if (data.reason) {
-        storedError.value = t(`analytics.codebase.lastResult.${data.reason === 'too_large' ? 'tooLarge' : 'unreadable'}`)
+        storedError.value = keptProblemText(data.reason)
       }
       void followGoingRun(data, bugPredictionTask.follow, readStoredBugPrediction)
     } catch (e: unknown) {

@@ -9,6 +9,7 @@
  */
 
 import type { InjectionKey } from 'vue'
+import i18n from '@/i18n'
 import type { components } from '@/types/generated/api'
 import type { StaleResultKind } from './useStaleResults'
 
@@ -29,6 +30,10 @@ export interface ResultTime {
 }
 
 export const RESULT_TIMES_KEY: InjectionKey<(key: ResultKey) => ResultTime | undefined> = Symbol('codebase-result-times')
+
+/** Why a kept result is not shown, for the `reason` a stored read gives (#20491). */
+export const keptProblemText = (reason: unknown): string =>
+  i18n.global.t(`analytics.codebase.lastResult.${reason === 'too_large' ? 'tooLarge' : 'unreadable'}`)
 
 /** What a stored answer of a cached route says about its time; `undefined` when it says nothing. */
 export function cachedResultTime(body: unknown): ResultTime | undefined {

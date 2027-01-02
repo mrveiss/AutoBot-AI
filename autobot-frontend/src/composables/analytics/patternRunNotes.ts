@@ -7,7 +7,7 @@
 
 import i18n from '@/i18n'
 import type { GenericPattern, RefactoringSuggestion } from '@/composables/usePatternAnalysis'
-import type { ResultTime } from '@/composables/analytics/resultTimes'
+import { keptProblemText, type ResultTime } from '@/composables/analytics/resultTimes'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -121,18 +121,19 @@ export function genericPatternToSuggestion(p: GenericPattern): RefactoringSugges
   }
 }
 
-/** The kept full pattern run of a source, with the read's own answer; `null` when it cannot be read. */
-export async function keptPatternRun<T>(sourceId: string): Promise<{ answer: unknown; report?: T; time?: ResultTime } | null> {
+/** The kept full pattern run of a source, with the read's own answer; `time.error` says why none is shown. */
+export async function keptPatternRun<T>(sourceId: string): Promise<{ answer?: unknown; report?: T; time?: ResultTime }> {
   try {
     const answer = await apiClient.call('get', '/api/analytics/codebase/last-results/{section}', {
       path: { section: 'pattern_summary' },
       query: { source_id: sourceId },
     })
     const full = answer.status === 'success' && !!answer.result && 'analysis_summary' in answer.result
+    if (answer.status === 'too_large') return { answer, time: { error: keptProblemText('too_large') } }
     if (!full) return { answer }
     return { answer, report: answer.result as unknown as T, time: { completedAt: answer.completed_at, stale: answer.stale } }
   } catch (e: unknown) {
     logger.warn('The kept pattern run could not be read:', e)
-    return null
+    return { time: { error: keptProblemText('unreadable') } }
   }
 }
