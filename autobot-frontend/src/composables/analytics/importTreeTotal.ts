@@ -21,7 +21,8 @@ export function readImportTree(body: unknown): ImportTreeNode[] | undefined {
     summary?: { total_files?: number }
   }
   if (status !== 'success' || !import_tree) return undefined
-  totals.set(import_tree, summary?.total_files ?? import_tree.length)
+  // Keyed by the raw list: a task result may hand over a reactive one (#24541).
+  totals.set(toRaw(import_tree), summary?.total_files ?? import_tree.length)
   return import_tree
 }
 

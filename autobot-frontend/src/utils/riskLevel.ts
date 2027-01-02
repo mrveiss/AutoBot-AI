@@ -58,6 +58,14 @@ export function getRiskSeverity(riskLevel: string | null | undefined): RiskSever
   return ownValue(RISK_SEVERITY_BY_LEVEL, riskLevel.toUpperCase(), null)
 }
 
+export type WireRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+
+/** The backend's verdict as the wire value, or `undefined` for anything it did not classify (#15011). */
+export function toWireRiskLevel(riskLevel: unknown): WireRiskLevel | undefined {
+  if (typeof riskLevel !== 'string') return undefined
+  return getRiskSeverity(riskLevel)?.toUpperCase() as WireRiskLevel | undefined
+}
+
 export type RiskBadgeVariant = 'success' | 'warning' | 'error' | 'neutral'
 
 /**
