@@ -15,6 +15,7 @@ import aiohttp
 from autobot_shared.ssot_config import config
 
 sys.path.insert(0, str(Path(__file__).parent))
+from services.browser_url_guard import browser_access
 from tests.test_helpers import live_auth_headers, live_backend_url
 from tests.test_live_backend_flows import chat_reply, orchestrated_workflow
 
@@ -39,7 +40,9 @@ async def test_playwright_service():
         )
         payload = {}
         for step in steps:
-            async with session.post(_browser_url("/automation"), json=step) as response:
+            # The public context refuses a loopback or private destination; the backend's own rule picks the access.
+            request = {**step, **await browser_access(step["params"], internal_ok=True)}
+            async with session.post(_browser_url("/automation"), json=request) as response:
                 payload = await response.json()
                 assert response.status == 200 and payload.get("success"), f"{step['action']} failed: {payload}"
         assert (payload.get("result", {}).get("text") or "").strip(), "the page text read back empty"

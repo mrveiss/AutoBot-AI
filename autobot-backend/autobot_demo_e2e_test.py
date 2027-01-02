@@ -7,6 +7,8 @@ This file was a demonstration script with no collectible test, so nothing in it 
 test. The chat turn and the plans need an LLM provider behind the backend; without one they fail, they do not skip.
 """
 
+import re
+
 import aiohttp
 
 from tests.test_helpers import live_auth_headers, live_backend_url
@@ -14,9 +16,10 @@ from tests.test_live_backend_flows import COMMAND_REQUEST, chat_reply, orchestra
 
 
 async def test_simple_query():
-    """A simple chat query is answered with a non-empty reply."""
+    """A simple chat query is answered with the right result."""
     async with aiohttp.ClientSession(headers=live_auth_headers()) as session:
-        await chat_reply(session, "What is 2+2?")
+        reply = await chat_reply(session, "What is 17 + 25? Reply with the number in digits.")
+    assert re.search(r"\b42\b", reply), f"the sum was answered wrongly: {reply!r}"
 
 
 async def test_command_workflow():

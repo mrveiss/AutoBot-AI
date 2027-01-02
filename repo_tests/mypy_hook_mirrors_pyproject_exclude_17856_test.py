@@ -57,12 +57,22 @@ def test_every_pyproject_pattern_excludes_a_real_file() -> None:
         ), f"{pattern!r} excludes no tracked .py file: retire it from pyproject or this guard checks nothing for it"
 
 
+def _runs(script: str, command: str) -> bool:
+    """True if a line of *script* is *command* itself; a commented-out line is not."""
+    return command in (line.strip() for line in script.splitlines())
+
+
+def test_a_commented_out_command_does_not_count_as_run() -> None:
+    assert _runs("if true; then\n    ln -s . backend\nfi\n", "ln -s . backend")
+    assert not _runs("if true; then\n    # ln -s . backend\nfi\n", "ln -s . backend")
+
+
 def test_every_hook_link_pattern_still_names_a_link_the_checkout_hook_creates() -> None:
     """The exemption above goes with its cause: no link creation or no pattern, no exemption."""
     hook = (_ROOT / "scripts" / "hooks" / "post-checkout").read_text(encoding="utf-8")
     for pattern, command in _HOOK_LINK_PATTERNS.items():
         assert pattern in _pyproject_excludes(), f"{pattern!r} is no longer in pyproject: drop its entry"
-        assert command in hook, f"post-checkout no longer runs {command!r}: retire {pattern!r}"
+        assert _runs(hook, command), f"post-checkout no longer runs {command!r}: retire {pattern!r}"
 
 
 @pytest.mark.parametrize("hook", _mypy_hooks(), ids=lambda h: h.get("name", "mypy"))

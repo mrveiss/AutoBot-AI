@@ -109,9 +109,11 @@ async def test_takeover_manager():
 
     session_id = await takeover_manager.approve_takeover(request_id=request_id, human_operator="test_operator_control")
     assert session_id, "approving the takeover returned no session"
-    assert await takeover_manager.execute_takeover_action(
+    outcome = await takeover_manager.execute_takeover_action(
         session_id=session_id, action_type="approve_operation", action_data={"operation_id": "test_operation"}
     )
+    assert outcome["status"] == "operation_approved", f"the operation was not approved: {outcome}"
+    assert outcome["operation_id"] == "test_operation", f"another operation was approved: {outcome}"
     assert await takeover_manager.complete_takeover_session(
         session_id=session_id,
         resolution="Test completed successfully",

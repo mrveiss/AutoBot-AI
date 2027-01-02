@@ -61,7 +61,8 @@ async def test_template_creation():
 
 async def test_template_categories():
     """Every template belongs to one category, and the complexity and tag filters return only matches."""
-    total = len(workflow_template_manager.list_templates())
+    registered = workflow_template_manager.list_templates()
+    total = len(registered)
     per_category = sum(
         len(workflow_template_manager.list_templates(category=category)) for category in WorkflowTemplateCategory
     )
@@ -69,7 +70,8 @@ async def test_template_categories():
 
     for complexity in TaskComplexity:
         matches = workflow_template_manager.get_templates_by_complexity(complexity)
-        assert isinstance(matches, list)
+        expected = sorted(t.id for t in registered if t.complexity == complexity)
+        assert sorted(t.id for t in matches) == expected, f"wrong templates for {complexity.value}"
 
     tagged = workflow_template_manager.list_templates(tags=["security"])
     assert tagged, "no template carries the security tag"

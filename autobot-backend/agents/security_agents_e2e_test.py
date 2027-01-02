@@ -8,6 +8,7 @@ why (a host without nmap fails that way). Anything else, or a scan of an externa
 """
 
 import sys
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
 
@@ -51,10 +52,13 @@ async def test_security_scanner_service_detection():
 
 
 async def test_security_scanner_refuses_external_targets():
-    """A scan of an external host is refused with a reason, never run."""
-    result = await security_scanner_agent.execute("Scan google.com", {"scan_type": "port_scan", "target": "google.com"})
-    assert result.get("status") != "success", f"an external target was scanned: {result}"
-    assert result.get("message"), "the refusal carries no reason"
+    """A scan of an external host is refused by target validation, and the scan is never called."""
+    context = {"scan_type": "port_scan", "target": "google.com"}
+    with patch.object(security_scanner_agent, "_port_scan", AsyncMock()) as scan:
+        result = await security_scanner_agent.execute("Scan google.com", context)
+    assert result.get("status") == "error", f"an external target was not refused: {result}"
+    assert "Target validation failed" in result.get("message", ""), f"refused for another reason: {result}"
+    scan.assert_not_awaited()
 
 
 async def test_network_discovery_host_discovery():

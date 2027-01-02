@@ -12,13 +12,14 @@ from typing import Any, Dict
 import aiohttp
 
 from tests.test_helpers import live_backend_url
+from type_defs.common import MessageTypes
 
 #: A request whose plan carries a shell command; the backend refuses a plan that has none.
 COMMAND_REQUEST = "list the files in the current directory"
 
 
 async def chat_reply(session: aiohttp.ClientSession, message: str) -> str:
-    """Create a chat, send *message* to it and return the reply, which is not empty."""
+    """Create a chat, send *message* to it and return the model's reply, which is not empty."""
     base = live_backend_url()
     async with session.post(f"{base}/api/chat/sessions", json={}) as response:
         assert response.status == 201, f"creating a chat answered {response.status}: {await response.text()}"
@@ -28,8 +29,12 @@ async def chat_reply(session: aiohttp.ClientSession, message: str) -> str:
     request = {"session_id": chat_id, "content": message}
     async with session.post(f"{base}/api/chat", json=request) as response:
         assert response.status == 200, f"{message!r} answered {response.status}: {await response.text()}"
-        reply = ((await response.json()).get("data") or {}).get("content", "")
+        data = (await response.json()).get("data") or {}
+    reply = data.get("content", "")
     assert reply.strip(), f"{message!r} returned an empty reply"
+    # A failed or refused model call also answers 200 with a text; only a model's reply carries this type.
+    kind = (data.get("metadata") or {}).get("message_type")
+    assert kind == MessageTypes.LLM_RESPONSE.value, f"{message!r} was answered with a failure reply: {reply!r}"
     return reply
 
 
