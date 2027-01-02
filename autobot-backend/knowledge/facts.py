@@ -21,6 +21,7 @@ from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
@@ -46,7 +47,7 @@ from knowledge.organization_write import own_organization
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
-from knowledge.vector_metadata_sync import carry_update_to_vectors, content_to_embed
+from knowledge.vector_metadata_sync import ROWS_KEPT, carry_update_to_vectors, content_to_embed, holds_only_text
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
@@ -978,8 +979,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         """Decode Redis fact data from bytes (Issue #398: extracted)."""
         return {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
 
-    async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> bool:
-        """Re-vectorize a fact after a content update (#398); False when its vector was not written.
+    async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> Any:
+        """Re-vectorize a fact (#398); False when its vector was not written, ``ROWS_KEPT`` when the old one stays.
+
+        The vector is made before any row is removed (#23802). Without one, rows that all hold *content* stay;
+        a row with another text is removed, so search does not serve a text the fact no longer has.
 
         Issue #165: Uses NPU worker for hardware-accelerated embedding generation.
         Issue #8405: Routes add through VectorWriteBuffer when available.
@@ -989,15 +993,21 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         sanitized_metadata = _sanitize(with_window_metadata(current_metadata, content))  # #20076
         sanitized_metadata["fact_id"] = fact_id
         space = await current_space(self)  # #19379: one model and its store for the re-vectorize
-        await delete_fact_vector(space.vector_store, fact_id)
-        embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
+        try:
+            embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
+        except Exception as exc:
+            logger.warning("Fact %s: no embedding to re-vectorize with: %s", fact_id, describe_failure(exc))
+            embedding = []
 
-        # #12312: the stale vector was already deleted above, so without an embedding the fact
-        # has none. Record a queryable, retriable failure.
+        # #12312: record a queryable, retriable failure.
         if not embedding:
             await self._record_failed_vectorization(
                 fact_id, "embedding generation returned an empty result (re-vectorize)"
             )
+            if await asyncio.to_thread(holds_only_text, space.vector_store._collection, fact_id, content):
+                return ROWS_KEPT
+        await delete_fact_vector(space.vector_store, fact_id)
+        if not embedding:
             return False
 
         if not await self._write_vector(space, fact_id, embedding, content, sanitized_metadata, " (re-vectorize)"):

@@ -19,10 +19,12 @@ still see the stale metadata and the fact would remain invisible even after
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from knowledge import facts as facts_module
 from knowledge.facts import FactsMixin
 from knowledge.ownership import AccessLevel, VisibilityLevel
 from knowledge.reindex_source import context_group
@@ -231,22 +233,113 @@ async def test_an_update_that_outdates_no_context_only_syncs_the_metadata(contex
     kb.vector_store._collection.update.assert_called_once()
 
 
-@pytest.mark.asyncio
-async def test_a_change_of_readers_sent_again_after_a_failed_embedding_embeds_again():
-    """The stored metadata already holds the new readers; the row still says whom its context was written for."""
+class _Rows:
+    """The vector store and its collection, over ``{row id: [document, metadata, embedding]}``."""
+
+    def __init__(self, rows: dict):
+        self.rows, self._collection = rows, self
+        self.update = MagicMock(side_effect=self._update)
+
+    def get(self, ids=None, where=None, limit=None, offset=0, **_):
+        clauses = (where or {}).get("$or", [where] if where else [])
+        found = [i for i in ids or [] if i in self.rows] or [
+            i for i, row in self.rows.items() if any(clause.items() <= row[1].items() for clause in clauses)
+        ]
+        found = found[offset:][:limit]
+        return {
+            "ids": found,
+            "documents": [self.rows[i][0] for i in found],
+            "metadatas": [self.rows[i][1] for i in found],
+        }
+
+    def _update(self, ids, metadatas):
+        for row_id, changes in zip(ids, metadatas):
+            if row_id in self.rows:
+                self.rows[row_id][1] = {**self.rows[row_id][1], **changes}
+
+    def delete(self, ref_doc_id=None, ids=None):
+        for row_id in ids or [i for i, row in self.rows.items() if row[1].get("document_id") == ref_doc_id]:
+            self.rows.pop(row_id, None)
+
+    def add(self, documents):
+        for doc in documents:
+            self.rows[doc.doc_id] = [doc.text, dict(doc.metadata), doc.embedding]
+
+
+_OLD_VECTOR, _NEW_VECTOR = [0.0, 1.0], [1.0, 0.0]
+
+
+def _enriched_kb(monkeypatch, embed: AsyncMock) -> _KB:
+    """A KB whose one row holds an enriched chunk; only the embedding model is made up."""
     kb = _KB(_CHUNK)
-    _vector_row(kb, _CHUNK)
-    kb._revectorize_fact = AsyncMock(side_effect=[RuntimeError("store down"), True])
+    row = {"fact_id": "fact-1", "has_context": True, "context_group": context_group(_CHUNK), "visibility": "system"}
+    kb.vector_store = _Rows({"fact-1": ["unchanged content", row, _OLD_VECTOR]})
+    space = SimpleNamespace(model="m", vector_store=kb.vector_store, write_buffer=None)
+    monkeypatch.setattr(facts_module, "current_space", AsyncMock(return_value=space))
+    monkeypatch.setattr(facts_module, "_generate_embedding_with_npu_fallback", embed)
+    monkeypatch.setattr("knowledge.fact_store.record_vector_seen", AsyncMock())
+    return kb
+
+
+_FAILURES = pytest.mark.parametrize(
+    "failure", [{"return_value": []}, {"side_effect": RuntimeError("backend down")}], ids=["empty", "raises"]
+)
+
+
+@pytest.mark.asyncio
+@_FAILURES
+@pytest.mark.parametrize("change", [{"visibility": "private"}, {"document_id": "doc-2"}], ids=["readers", "document"])
+async def test_a_failed_embedding_keeps_the_old_row_with_the_new_metadata(monkeypatch, failure, change):
+    kb = _enriched_kb(monkeypatch, AsyncMock(**failure))
+
+    result = await kb.update_fact("fact-1", metadata=change)
+
+    assert result["status"] == "success" and result["search_stale"] and result["message"]
+    document, row, vector = kb.vector_store.rows["fact-1"]
+    assert (document, vector, row["context_group"]) == ("unchanged content", _OLD_VECTOR, context_group(_CHUNK))
+    assert change.items() <= row.items()
+    assert kb.redis_client.sadd.call_args.args[1] == "fact-1"
+
+
+@pytest.mark.asyncio
+@_FAILURES
+async def test_a_change_of_readers_sent_again_after_a_failed_embedding_embeds_again(monkeypatch, failure):
+    """The stored metadata already holds the new readers; the row still says whom its context was written for."""
+    embed = AsyncMock(**failure)
+    kb = _enriched_kb(monkeypatch, embed)
     change = {"visibility": "private"}
 
     first = await kb.update_fact("fact-1", metadata=change)
     stored = json.dumps({**_CHUNK, **change}).encode("utf-8")
     kb.redis_client.hgetall.return_value = {**kb.redis_client.hgetall.return_value, b"metadata": stored}
+    embed.side_effect, embed.return_value = None, _NEW_VECTOR
     second = await kb.update_fact("fact-1", metadata=change)
 
-    assert first["search_stale"] and second["status"] == "success"
-    assert kb._revectorize_fact.await_count == 2
-    kb.vector_store._collection.update.assert_not_called()  # the row was not given the new readers
+    assert first["search_stale"]
+    assert second == {"status": "success", "fact_id": "fact-1", "action": "updated"}
+    assert kb.vector_store.rows["fact-1"][2] == _NEW_VECTOR
+
+
+@pytest.mark.asyncio
+async def test_a_success_leaves_no_old_row_behind(monkeypatch):
+    kb = _enriched_kb(monkeypatch, AsyncMock(return_value=_NEW_VECTOR))
+    kb.vector_store.rows["uuid-1"] = ["unchanged content", {"fact_id": "fact-1", "document_id": "fact-1"}, _OLD_VECTOR]
+
+    assert (await kb.update_fact("fact-1", metadata={"visibility": "private"}))["status"] == "success"
+
+    assert list(kb.vector_store.rows) == ["fact-1"]
+    assert kb.vector_store.rows["fact-1"][2] == _NEW_VECTOR
+
+
+@pytest.mark.asyncio
+@_FAILURES
+async def test_a_new_text_without_an_embedding_leaves_no_row_with_the_old_text(monkeypatch, failure):
+    kb = _enriched_kb(monkeypatch, AsyncMock(**failure))
+
+    result = await kb.update_fact("fact-1", content="new text")
+
+    assert result["status"] == "success" and result["search_stale"]
+    assert kb.vector_store.rows == {}
 
 
 @pytest.mark.asyncio

@@ -38,7 +38,7 @@ SEARCH_FILTER_KEYS = frozenset(
 #: A failed write is cured by a resend. A row that cannot be shown to be the fact's is not: saving the fact's text
 #: again is, since that deletes every row naming the fact and writes one new row (``delete_fact_vector``).
 _STALE_MESSAGE = (
-    "The change is saved, but search may still apply the previous access. Send it again. "
+    "The change is saved, but search may not be up to date with it. Send it again. "
     "If this message comes back, save the text of the fact again: that rebuilds its search entry."
 )
 
@@ -47,6 +47,9 @@ _UNFOUND_MESSAGE = "Saved, but search cannot find this entry yet. If that does n
 
 #: ``content_to_embed``'s answer when the rows could not be read: whether a context is outdated is not known.
 UNREAD_ROWS = object()
+
+#: ``_revectorize_fact``'s answer when no new vector was made and the old rows stay.
+ROWS_KEPT = object()
 
 
 def stale_access(
@@ -76,6 +79,25 @@ def _holds_outdated_context(collection: Any, fact_id: str, current: Dict[str, An
     rows = _rows_where(collection, {"fact_id": fact_id})
     rows.update(_rows(collection.get(ids=[fact_id], include=["metadatas"])))
     return any(context_outdated(row or {}, current) for row in rows.values())
+
+
+def holds_only_text(collection: Any, fact_id: str, text: str) -> bool:
+    """Whether the fact has rows and every one of them holds *text*."""
+    pages = iter_collection_pages_sync(
+        collection.get, page_size=METADATA_PAGE_SIZE, where={"fact_id": fact_id}, include=["documents"]
+    )
+    found = [*pages, collection.get(ids=[fact_id], include=["documents"])]
+    documents = [document for page in found for document in page.get("documents") or []]
+    return bool(documents) and all(document == text for document in documents)
+
+
+async def _answer_for_kept_rows(
+    kb: Any, fact_id: str, metadata: Dict[str, Any], update: Dict[str, Any]
+) -> Dict[str, Any]:
+    """The old rows get *metadata* now and keep their ``context_group``, so a resend embeds again."""
+    written = await kb._sync_fact_metadata_in_chromadb(fact_id, metadata)
+    behind = {"status": "success", "fact_id": fact_id, "action": "updated", "search_stale": True}
+    return stale_access(written, fact_id, update) or {**behind, "message": _STALE_MESSAGE}
 
 
 async def content_to_embed(
@@ -108,7 +130,8 @@ async def carry_update_to_vectors(
     group is answered as search being behind.
     *metadata* the fact's whole metadata after the merge, *update* what the caller sent. A text that had to be
     embedded and whose vector was not written is a success that says ``search_stale`` with a fixed ``message``:
-    the text is stored, and search does not find it yet.
+    the text is stored, and search does not find it yet. When the rows with this same text stayed, their metadata
+    is synced and search is answered as behind.
     """
     unfound = {"status": "success", "fact_id": fact_id, "action": "updated", "search_stale": True}
     unfound["message"] = _UNFOUND_MESSAGE
@@ -119,7 +142,10 @@ async def carry_update_to_vectors(
         content, watched = None, SEARCH_FILTER_KEYS | GROUP_FIELDS
     if content is not None:
         try:
-            return None if await kb._revectorize_fact(fact_id, content, metadata) else unfound
+            written = await kb._revectorize_fact(fact_id, content, metadata)
+            if written is ROWS_KEPT:
+                return await _answer_for_kept_rows(kb, fact_id, metadata, update or {})
+            return None if written else unfound
         except Exception:
             if stale := stale_access(False, fact_id, update or {}):
                 logger.warning("Fact %s could not be re-vectorized; search is left behind", fact_id, exc_info=True)
