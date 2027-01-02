@@ -13,7 +13,7 @@ judges/__init__.py now imports from here instead of defining its own copy.
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -98,23 +98,29 @@ def _single_to_double_quotes(text: str) -> str:
     return _STRING_RE.sub(requote, text)
 
 
-def _parse_with_repairs(text: str) -> Any:
-    """Parse one candidate through the repair tiers, safest first.
+def _repaired(text: str) -> Iterator[str]:
+    """Yield the text, then one repair after the other, safest first; each is made only when asked for.
 
     The bare-key regex can touch colon-bearing string values, so it runs only
     when the trailing-comma fix alone was not enough. Single-quoted strings
     (python-repr text) are rewritten after that, and plain quotes swapped last.
     """
-    escaped = _escape_controls_in_strings(text)
-    without_commas = _TRAILING_COMMA_RE.sub("", escaped)
-    bare_keys = _BARE_KEY_RE.sub(r'\1"\2"\3', without_commas)
-    requoted = repair_json_syntax(_escape_controls_in_strings(_single_to_double_quotes(text)))
-    for attempt in (text, escaped, without_commas, bare_keys, requoted):
+    yield text
+    yield (escaped := _escape_controls_in_strings(text))
+    yield (without_commas := _TRAILING_COMMA_RE.sub("", escaped))
+    yield _BARE_KEY_RE.sub(r'\1"\2"\3', without_commas)
+    yield repair_json_syntax(_escape_controls_in_strings(_single_to_double_quotes(text)))
+    yield repair_json_syntax(escaped.replace("'", '"'))
+
+
+def _parse_with_repairs(text: str) -> Any:
+    """Parse one candidate; a repair is made only after the attempt before it has failed."""
+    for attempt in _repaired(text):
         try:
             return json.loads(attempt)
-        except json.JSONDecodeError:
-            pass
-    return json.loads(repair_json_syntax(escaped.replace("'", '"')))
+        except json.JSONDecodeError as exc:
+            failure = exc
+    raise failure
 
 
 def _fenced_block(text: str) -> str:

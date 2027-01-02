@@ -121,6 +121,20 @@ def test_reply_items_rejects_any_other_shape(parsed):
         reply_items(parsed, "name")
 
 
+@pytest.mark.parametrize(
+    "item_field, item",
+    [
+        ("name", {"name": "AutoBot", "type": "TECHNOLOGY", "attributes": [{"name": "x"}]}),
+        ("name", {"name": "Release", "event_type": "occurrence", "participants": [{"name": "x"}]}),
+        ("source", {"source": "Redis", "target": "Speed", "evidence": [{"source": "x"}]}),
+        ("source_name", {"source_name": "Redis", "target_name": "speed", "evidence": [{"source_name": "x"}]}),
+        ("subject", {"subject": "Redis", "predicate": "is", "object": "fast", "sources": [{"subject": "x"}]}),
+    ],
+)
+def test_an_item_with_a_list_of_objects_of_its_own_is_one_item(item_field, item):
+    assert reply_items(item, item_field) == [item]
+
+
 def test_reply_items_drops_entries_that_are_not_objects():
     with patch.object(llm_utils, "logger") as log:
         assert reply_items(["model text", {"name": "a"}, 3, None], "name") == [{"name": "a"}]

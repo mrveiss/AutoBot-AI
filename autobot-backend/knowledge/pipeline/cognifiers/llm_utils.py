@@ -44,6 +44,14 @@ _R = TypeVar("_R")
 _BATCH_MAX_TOKENS_PER_CHUNK = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_PER_CHUNK", 1024)
 _BATCH_MAX_TOKENS_CAP = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_CAP", 8192)
 
+#: By the text field an item needs: the fields of which an item has one, and an object around a list has none.
+_OTHER_ITEM_FIELDS = {
+    "name": ("type", "event_type", "temporal_type"),
+    "source": ("target",),
+    "source_name": ("target_name",),
+    "subject": ("predicate",),
+}
+
 
 async def _extract_each(chunks: List[Any], extract_one: Callable[[Any], Awaitable[List[_R]]]) -> List[_R]:
     """Run the per-chunk extractor over every chunk, in order."""
@@ -62,6 +70,16 @@ def parse_or_fallback(content: str, fallback: Any) -> Any:
         return fallback
 
 
+def _is_bare_item(parsed: Dict[str, Any], lists: List[List[Any]], item_field: str | None) -> bool:
+    """Whether an object is one item itself, judged by its own fields before what its lists hold."""
+    text = parsed.get(item_field) if item_field is not None else None
+    if not isinstance(text, str) or not text:
+        return False
+    if any(parsed.get(field) for field in _OTHER_ITEM_FIELDS.get(item_field or "", ())):
+        return True
+    return not any(isinstance(entry, dict) for entries in lists for entry in entries)
+
+
 def _item_list(parsed: Any, item_field: str | None) -> List[Any]:
     """Return the list a parsed reply stands for, or raise (see ``reply_items``)."""
     if isinstance(parsed, list):
@@ -70,9 +88,7 @@ def _item_list(parsed: Any, item_field: str | None) -> List[Any]:
         if not parsed:
             return []
         lists = [value for value in parsed.values() if isinstance(value, list)]
-        name = parsed.get(item_field) if item_field is not None else None
-        holds_objects = any(isinstance(entry, dict) for entries in lists for entry in entries)
-        if isinstance(name, str) and name and not holds_objects:
+        if _is_bare_item(parsed, lists, item_field):
             return [parsed]
         if len(lists) == 1:
             return lists[0]
@@ -84,8 +100,9 @@ def reply_items(parsed: Any, item_field: str | None) -> List[Dict[str, Any]]:
 
     A list is itself. An object with a non-empty ``error`` is unreadable. An empty
     object is "nothing found" (a provider that only emits objects answers so). An
-    object whose ``item_field`` is a non-empty string and that holds no list of
-    objects is one bare item. An object with exactly one list value is that list,
+    object whose ``item_field`` is a non-empty string is one bare item when it has
+    another field of an item (``_OTHER_ITEM_FIELDS``) or holds no list of objects.
+    Any other object with exactly one list value is that list,
     whatever scalar keys sit beside it. Entries that are not objects are dropped
     with a warning, and a non-empty list with no object in it is unreadable.
 
