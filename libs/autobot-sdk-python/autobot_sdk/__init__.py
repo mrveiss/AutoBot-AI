@@ -11,10 +11,9 @@ Quick start::
 
     async def main():
         async with AutoBot() as bot:
-            sessions = await bot.sessions.list()
-            print(sessions.data)  # noqa: print
+            return await bot.sessions.list()
 
-    asyncio.run(main())
+    sessions = asyncio.run(main())
 
 Auth: set AUTOBOT_API_TOKEN env var, or pass ``token=`` to AutoBot().
 
