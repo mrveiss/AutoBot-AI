@@ -316,7 +316,8 @@ describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
     live.handler!({ event_type: 'approval_pending' })
     await flushPromises()
     expect(wrapper.find('#removal-blocked-reason').exists()).toBe(false)
-    const reject = wrapper.findAll('[data-testid="removal-proposals"] li button')[1]
+    const buttons = wrapper.findAll('[data-testid="removal-proposals"] li button')
+    const reject = buttons.find((b) => b.text() === en.llc.approvals.removals.reject)!
     expect(reject.attributes('disabled')).toBeUndefined()
   })
 
