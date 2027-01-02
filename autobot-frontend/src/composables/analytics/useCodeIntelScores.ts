@@ -21,11 +21,10 @@
 
 import { computed, ref, type Ref } from 'vue'
 import i18n from '@/i18n'
-import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import { useTaskLoader } from '@/composables/useTaskLoader'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurityScore'
-import { followGoingRun } from './resultTimes'
+import { followGoingRun, keptProblemText } from './resultTimes'
 import { buildFindingsExport, type FindingsList, type FindingsRunMeta } from './resultExports'
 import { createLogger } from '@/utils/debugUtils'
 import type {
@@ -117,13 +116,13 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   const { sourceIdQuery, withSourceId } = deps
 
   // --- Security score (useTaskLoader — polling, different pattern) ---
-  const { follow: _followSecurityScoreTask } = useBackgroundTask(`${getApiBase()}/code-intelligence/security/score`)
 
   const {
     data: securityScore,
     loading: loadingSecurityScore,
     error: liveSecurityScoreError,
     load: _loadSecurityScoreTask,
+    follow: _followSecurityScoreTask,
   } = useTaskLoader<SecurityScoreResult>(
     `${getApiBase()}/code-intelligence/security/score`,
     (r) => {
@@ -385,7 +384,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   const keptScoreProblem = () => {
     const reason = (cachedSecurityScoreEndpoint.raw.value as { reason?: string } | null)?.reason
     if (!reason) return ''
-    return i18n.global.t(`analytics.codebase.lastResult.${reason === 'too_large' ? 'tooLarge' : 'unreadable'}`)
+    return keptProblemText(reason)
   }
   const securityScoreError = computed(
     () =>

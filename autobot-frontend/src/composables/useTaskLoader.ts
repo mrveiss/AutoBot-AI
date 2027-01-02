@@ -34,6 +34,8 @@ export interface TaskLoaderReturn<T> {
     body?: Record<string, unknown>,
     query?: Record<string, string>,
   ) => Promise<T | null>
+  /** Follow a run that is already going, on the task `load` starts with; see `useBackgroundTask`. */
+  follow: (taskId: string) => Promise<boolean>
   reset: () => void
 }
 
@@ -98,6 +100,7 @@ export function useTaskLoader<T = Record<string, unknown>>(
     currentStep: task.currentStep,
     wasInterrupted: task.wasInterrupted,
     load,
+    follow: task.follow,
     reset,
   }
 }

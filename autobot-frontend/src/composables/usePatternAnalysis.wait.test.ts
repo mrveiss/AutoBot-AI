@@ -47,7 +47,7 @@ describe('usePatternAnalysis when the page is opened again (#20491)', () => {
     vi.mocked(apiClient.call).mockResolvedValue(kept as never)
     const analysis = effectScope().run(() => usePatternAnalysis((url) => `${url}?source_id=a`))!
     await analysis.getCachedSummary()
-    await flushPromises()
+    await (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(10) : flushPromises())
     return analysis
   }
 
@@ -88,6 +88,32 @@ describe('usePatternAnalysis when the page is opened again (#20491)', () => {
 
     expect(a.analysis.analysisReport.value).toBeNull()
     expect(b.analysis.duplicatePatterns.value).toEqual(report.duplicate_patterns)
+    vi.useRealTimers()
+  })
+  it.each([
+    ['too large', () => vi.mocked(apiClient.call).mockResolvedValue({ status: 'too_large' } as never)],
+    ['could not be read', () => vi.mocked(apiClient.call).mockRejectedValue(new Error('503'))],
+  ])('says that the kept run is %s', async (text, serve) => {
+    serve()
+    vi.mocked(apiClient.get).mockResolvedValue({ has_cached_data: false } as never)
+    const analysis = effectScope().run(() => usePatternAnalysis((url) => `${url}?source_id=a`))!
+    await analysis.getCachedSummary()
+
+    expect(analysis.reportTime.value?.error).toContain(text)
+  })
+
+  it('lets "Analyze" join a followed run without posting another', async () => {
+    vi.useFakeTimers()
+    let status = 'running'
+    vi.mocked(fetchWithAuth).mockReset()
+    vi.mocked(fetchWithAuth).mockImplementation(async () => answer({ status, result: report }))
+    const analysis = await open({ status: 'success', result: report, latest_run: 'running', latest_task_id: 't3' })
+    const joined = analysis.analyzePatterns(undefined)
+    status = 'completed'
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(await joined).toBe(true)
+    expect(vi.mocked(fetchWithAuth).mock.calls.some(([url]) => String(url).endsWith('/patterns/analyze'))).toBe(false)
     vi.useRealTimers()
   })
 })

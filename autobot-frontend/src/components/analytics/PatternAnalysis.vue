@@ -2,7 +2,7 @@
   <div class="pattern-analysis-section analytics-section">
     <AnalyticsSectionHeader
       icon="puzzle-piece"
-      :title="$t('analytics.patterns.title')" :completed-at="reportTime?.completedAt || undefined" :stale="reportTime?.stale"
+      :title="$t('analytics.patterns.title')" :completed-at="reportTime?.completedAt || undefined" :stale="reportTime?.stale" :state="reportTime?.error || ''"
       :count="totalPatterns > 0 ? `(${$t('analytics.patterns.patternsCount', { count: totalPatterns })})` : ''"
       :loading="loading"
       :export-reason="hasResults ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"

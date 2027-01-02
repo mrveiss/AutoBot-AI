@@ -84,6 +84,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     loading: dependencyLoading,
     error: dependencyError,
     load: _loadDependencyTask,
+    follow: _followDependencyTask,
   } = useTaskLoader<DependencyExport>(
     `${getApiBase()}/analytics/codebase/analytics/dependencies`,
     (r) => readDependencyRun(r, sourceIdQuery.value.source_id),
@@ -94,19 +95,17 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     loading: importTreeLoading,
     error: importTreeError,
     load: _loadImportTreeTask,
+    follow: _followImportTreeTask,
   } = useTaskLoader<ImportTreeNode[]>(
     `${getApiBase()}/analytics/codebase/analytics/import-tree`,
     (r) => (r.status === 'no_data' ? [] : readImportTree(r)),
   )
 
-  const { follow: _followDependencyTask } = useBackgroundTask(`${getApiBase()}/analytics/codebase/analytics/dependencies`)
-  const { follow: _followImportTreeTask } = useBackgroundTask(`${getApiBase()}/analytics/codebase/analytics/import-tree`)
   const dupTask = useBackgroundTask(
     `${getApiBase()}/analytics/codebase/duplicates`,
   )
   const scanRunner = useAnalyticsScanRunner()
 
-  // --- Reactive state ---
   const codebaseStats = ref<Record<string, unknown> | null>(null)
   const problemsReport = ref<Problem[]>([])
   const duplicateAnalysis = ref<DuplicateCode[]>([])
@@ -362,7 +361,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     try {
       const ok = await dupTask.start(undefined, sourceIdQuery.value)
       if (ok && dupTask.result.value) applyDuplicates(dupTask.result.value)
-      else failDuplicates() // clears rows too: the panel checks length before scanState
+      else if (dupTask.taskStatus.value?.status === 'pending' && dupTask.error.value) notify(dupTask.error.value, 'error') // never taken up: rows stay
+      else await (ok ? loadCachedDuplicates() : failDuplicates()) // a joined run may end without one; failing clears rows
     } catch (error: unknown) {
       failDuplicates()
       logger.error('Failed to load duplicates:', error)

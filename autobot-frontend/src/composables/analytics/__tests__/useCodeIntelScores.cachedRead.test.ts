@@ -8,6 +8,7 @@
  * The cached security route requires `source_id`; without it the page-open read answered 422.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope } from 'vue'
 
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 vi.mock('@/config/AppConfig.js', () => ({
@@ -41,6 +42,7 @@ vi.mock('@/composables/useTaskLoader', async () => {
 import { loadLocaleMessages } from '@/i18n'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useCodeIntelScores } from '../useCodeIntelScores'
+import { useDashboardLoaders } from '../useDashboardLoaders'
 import type { UseCodeIntelAnalysisDeps } from '../codeIntelTypes'
 
 const mockedFetch = vi.mocked(fetchWithAuth)
@@ -216,5 +218,21 @@ describe('stored findings after a failed run (#20491)', () => {
     scores.takeStoredFindings('security', stored)
 
     expect(scores.securityFindings.value).toEqual([{ title: 'stored' }])
+  })
+})
+
+describe('the Code Quality card without a score to show (#20491)', () => {
+  it('says why the kept score is not shown', async () => {
+    await loadLocaleMessages('en')
+    mockedFetch.mockReset()
+    mockedFetch.mockImplementation(async (url) =>
+      jsonResponse(String(url).includes('health-score') ? { status: 'no_data', reason: 'too_large' } : { status: 'no_data' }),
+    )
+    const page = effectScope().run(() =>
+      useDashboardLoaders({ withSourceId: (url) => `${url}?source_id=atlas`, additionalRefreshCallbacks: () => [] }),
+    )!
+    await page.loadCodeQuality()
+
+    expect(page.codeQualityError.value).toContain('too large')
   })
 })
