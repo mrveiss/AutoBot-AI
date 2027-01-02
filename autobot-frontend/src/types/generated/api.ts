@@ -118146,12 +118146,8 @@ export interface operations {
     };
     submit_host_selection_api_agent_terminal_host_selection__request_id__select_post: {
         parameters: {
-            query?: {
-                host_id?: string;
-                host_name?: string;
-                host?: string;
-                ssh_port?: number;
-                username?: string;
+            query: {
+                host_id: string;
                 remember_choice?: boolean;
             };
             header?: never;

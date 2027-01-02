@@ -44,6 +44,9 @@ ADMIN = {"username": "root", "role": "admin", "auth_method": "session"}
 #: The internal service key's real shape: an admin, but not a person.
 SERVICE_KEY = {"username": "service:slm", "role": "admin", "service": True}
 
+#: What the stored-host lookup answers here; agent_terminal_host_selection_24472_test.py covers the lookup itself.
+STORED_HOST = {"name": "target", "host": "target-host", "ssh_port": 22, "username": "deploy", "capabilities": ["ssh"]}
+
 #: Route -> (method, url, body, the service method that runs only if the caller got through).
 SESSION_ROUTES = {
     "get": ("GET", "/api/agent-terminal/sessions/{sid}", None, "get_session_info"),
@@ -123,6 +126,7 @@ def terminal(monkeypatch):
     queue = SimpleNamespace(get_command=AsyncMock(side_effect=lambda cid: commands.get(cid)))
     monkeypatch.setattr(terminal_api, "get_command_queue", lambda: queue)
     monkeypatch.setattr(host_selection, "_pending_host_selections", {})
+    monkeypatch.setattr(host_selection, "host_of", lambda user, host_id, chat_id=None: dict(STORED_HOST, id=host_id))
     monkeypatch.setattr(access, "logger", MagicMock())
     app = FastAPI()
     app.include_router(terminal_api.router, prefix="/api")
@@ -287,7 +291,7 @@ def test_a_host_selection_can_only_be_opened_for_a_session_you_may_act_on(termin
 
 @pytest.mark.parametrize(
     ("method", "suffix"),
-    [("GET", ""), ("POST", "/select?host=target-host"), ("POST", "/cancel")],
+    [("GET", ""), ("POST", "/select?host_id=target"), ("POST", "/cancel")],
     ids=["get", "select", "cancel"],
 )
 def test_a_second_user_cannot_see_answer_or_cancel_a_host_selection(terminal, method, suffix):
@@ -303,7 +307,7 @@ def test_a_second_user_cannot_see_answer_or_cancel_a_host_selection(terminal, me
     assert terminal.client.request(method, url).status_code == 200
 
 
-@pytest.mark.parametrize("suffix", ["/select?host=target-host", "/cancel"], ids=["select", "cancel"])
+@pytest.mark.parametrize("suffix", ["/select?host_id=target", "/cancel"], ids=["select", "cancel"])
 def test_answering_a_host_selection_needs_a_person(terminal, suffix):
     request_id = _request_host(terminal, ALICE).json()["request_id"]
     terminal.identity.user = dict(SERVICE_KEY)
@@ -411,7 +415,11 @@ def test_every_decision_path_refuses_each_non_human_credential(
     resolution.configure(kind)
     client, url, body = {
         "approve": (terminal.client, "/api/agent-terminal/sessions/s-alice/approve", {"approved": True}),
-        "host_select": (terminal.client, f"/api/agent-terminal/host-selection/{request_id}/select", None),
+        "host_select": (
+            terminal.client,
+            f"/api/agent-terminal/host-selection/{request_id}/select?host_id=target",
+            None,
+        ),
         "security": (security.client, "/api/security/approve-command", {"command_id": "cmd-1", "approved": True}),
     }[path]
 
