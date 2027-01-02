@@ -123,12 +123,13 @@ def find_debug_enabled(file_path: str, lines: List[str], tree: ast.AST) -> Itera
     """``DEBUG = True`` or ``DEBUG = 1`` at module level or in a settings class."""
     for node in _settings_statements(tree):
         if (
-            not isinstance(node, ast.Assign)
+            not isinstance(node, (ast.Assign, ast.AnnAssign))
             or not isinstance(node.value, ast.Constant)
             or node.value.value not in (True, 1)
         ):
             continue
-        if any(isinstance(t, ast.Name) and t.id.upper() in DEBUG_MODE_VARS for t in node.targets):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if any(isinstance(t, ast.Name) and t.id.upper() in DEBUG_MODE_VARS for t in targets):
             yield build_security_finding(
                 file_path,
                 lines,

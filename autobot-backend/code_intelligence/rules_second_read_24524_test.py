@@ -29,6 +29,7 @@ _SECURITY = [
     ("path_traversal", 'os.open("/data/" + name, 0)\n'),
     ("weak_encryption", "import Crypto.Cipher.DES\n"),
     ("debug_mode_enabled", "DEBUG = 1\n"),
+    ("debug_mode_enabled", "DEBUG: bool = True\n"),
     ("insecure_random", "value = random.randint(0, 9)\nsession_token = value\n"),
 ]
 
