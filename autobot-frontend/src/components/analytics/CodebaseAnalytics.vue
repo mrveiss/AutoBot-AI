@@ -432,7 +432,7 @@ import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useCodebaseExport, type SectionType } from '@/composables/analytics/useCodebaseExport'
 import { usePanelExports } from '@/composables/analytics/usePanelExports'
 import type { ScanDefinition } from '@/composables/useAnalyticsScanRunner'
-import type { PatternAnalysisReport } from '@/composables/usePatternAnalysis'
+import { useFullAnalysisRun } from '@/composables/analytics/useFullAnalysisRun'
 import { useIndexingJob } from '@/composables/analytics/useIndexingJob'
 import { useDashboardLoaders } from '@/composables/analytics/useDashboardLoaders'
 import { useSourceRegistry } from '@/composables/analytics/useSourceRegistry'
@@ -445,7 +445,6 @@ import CodebaseProjectHeader from '@/components/analytics/CodebaseProjectHeader.
 import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalysis'
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
-import { createLogger } from '@/utils/debugUtils'
 // Issue #1133: Code Source Registry Components
 import CodebaseOverviewPanel from '@/components/analytics/CodebaseOverviewPanel.vue'
 import CodebaseDependenciesPanel from '@/components/analytics/CodebaseDependenciesPanel.vue'
@@ -471,7 +470,6 @@ import CodebaseEnvironmentPanel from '@/components/analytics/panels/CodebaseEnvi
 import CodebaseOwnershipPanel from '@/components/analytics/panels/CodebaseOwnershipPanel.vue'
 import CodebaseChartsSection from '@/components/analytics/panels/CodebaseChartsSection.vue'
 
-const logger = createLogger('CodebaseAnalytics')
 
 // i18n + routing
 const { t } = useI18n()
@@ -831,13 +829,6 @@ const codeIntelFullScans = (): ScanDefinition[] => [
   { id: 'codeIntelligence', label: t('analytics.codebase.scans.codeIntelligence'), run: async () => { await runCodeIntelligenceAnalysis() } },
 ]
 
-// Issue #208: Pattern Analysis component ref
-interface PatternAnalysisComponent {
-  runAnalysis: () => Promise<void>
-  error?: string
-}
-const patternAnalysisRef = ref<PatternAnalysisComponent | null>(null)
-
 // Stop all running operations
 const handleStop = () => {
   if (analyzing.value && currentJobId.value) {
@@ -859,50 +850,10 @@ const clearCache = () =>
     progressStatus.value = t('analytics.codebase.status.cacheCleared')
   })
 
-// Run full analysis with scan runner
-const runFullAnalysis = async () => {
-  await scanRunner.runAll([
-    { id: 'indexing', label: t('analytics.codebase.scans.indexing'), run: () => indexCodebase() },
-    {
-      id: 'patterns',
-      label: t('analytics.codebase.scans.patterns'),
-      run: async () => {
-        if (patternAnalysisRef.value?.runAnalysis) {
-          await patternAnalysisRef.value.runAnalysis()
-          if (patternAnalysisRef.value?.error) {
-            throw new Error(patternAnalysisRef.value.error)
-          }
-        } else {
-          throw new Error('Component not ready')
-        }
-      },
-    },
-    {
-      id: 'crossLanguage',
-      label: t('analytics.codebase.scans.crossLanguage'),
-      run: () => runCrossLanguageAnalysis(),
-    },
-  ])
-  reportScanRun(scanRunner)
-  if (scanRunner.failedCount.value > 0) {
-    const failedNames = scanRunner.results.value
-      .filter(r => r.status === 'failed')
-      .map(r => r.label)
-      .join(', ')
-    logger.warn(`Full analysis partial failure: ${failedNames}`)
-  }
-}
-
-// Pattern analysis event handlers
-const onPatternAnalysisComplete = (report: PatternAnalysisReport) => {
-  logger.info('Pattern analysis complete:', report?.analysis_summary)
-  notify(t('analytics.codebase.notify.patternAnalysisComplete', { count: report?.analysis_summary?.total_patterns_found || 0 }), 'success')
-}
-
-const onPatternAnalysisError = (message: string) => {
-  logger.error('Pattern analysis error:', message)
-  notify(t('analytics.codebase.notify.patternAnalysisError', { error: message }), 'error')
-}
+// "Run full analysis" and the pattern panel's events (Issue #208)
+const { patternAnalysisRef, runFullAnalysis, onPatternAnalysisComplete, onPatternAnalysisError } = useFullAnalysisRun({
+  scanRunner, indexCodebase, runCrossLanguageAnalysis, reportScanRun, notify, t,
+})
 
 // =============================================
 // Lifecycle Hooks
