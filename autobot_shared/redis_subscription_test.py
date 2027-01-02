@@ -17,6 +17,7 @@ import redis.asyncio
 
 from autobot_shared import redis_subscription
 from autobot_shared.redis_subscription import subscription_messages, subscription_messages_sync
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.testkit.fake_pubsub import QueuePubSub, QueueSyncPubSub
 
 _CHANNEL = b"news"
@@ -106,10 +107,6 @@ def _client_options(port: int, protocol: int) -> dict:
     }
 
 
-def _text(value) -> str:
-    return value.decode() if isinstance(value, bytes) else value
-
-
 @pytest.fixture
 def short_wait(monkeypatch):
     monkeypatch.setattr(redis_subscription, "SUBSCRIPTION_WAIT_SECONDS", _WAIT)
@@ -126,7 +123,7 @@ async def _read_until_message(protocol: int, **server_options) -> tuple[_Server,
             async for message in subscription_messages(pubsub):
                 seen.append(message["type"])
                 if message["type"] == "message":
-                    assert _text(message["data"]) == "hello"
+                    assert decode_redis_value(message["data"]) == "hello"
                     break
     finally:
         await pubsub.aclose()
