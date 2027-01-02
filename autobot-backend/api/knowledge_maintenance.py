@@ -22,7 +22,7 @@ from pathlib import Path as PathLib
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 
-from api.knowledge_error_mapping import raise_fact_error
+from api.knowledge_error_mapping import raise_fact_error, raise_if_fact_refused
 from api.knowledge_lint_chunks import _fetch_all_chunks  # noqa: F401 -- stays importable from here (#16707)
 from api.quarantine_read_audit import audit_admin_quarantine_read, request_actor, request_person
 from api.schemas_knowledge import (
@@ -1383,6 +1383,7 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
         }
 
     message = result.get("message", "Unknown error")
+    raise_if_fact_refused(result)
     raise_fact_error(message, 400 if message == RESERVED_CATEGORY else 500)
 
 
@@ -1399,9 +1400,7 @@ async def update_fact(
     req: Request = None,
 ):
     """
-    Update an existing knowledge base fact.
-
-    Requires admin authentication (#744).
+    Update an existing knowledge base fact (admin only, #744).
 
     Parameters:
     - fact_id: UUID of the fact to update

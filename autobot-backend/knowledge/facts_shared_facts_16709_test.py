@@ -19,6 +19,7 @@ import pytest
 
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 
 class _FakeRedis:
@@ -54,6 +55,15 @@ class _KB(FactsMixin):
         self.redis_client = redis_client
         self.ownership_manager = KnowledgeOwnership(redis_client)
 
+    async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
+        """The one write share_facts uses: merged into the stored metadata, as the real one does."""
+        stored = json.loads(self.redis_client.hget(f"fact:{fact_id}", "metadata"))
+        self.redis_client.hset(f"fact:{fact_id}", "metadata", json.dumps({**stored, **(metadata or {})}))
+        return {"status": "success", "fact_id": fact_id}
+
+
+_OWNER = {"user_id": "u1", "role": "user"}
+
 
 def _seed_private_fact(redis: _FakeRedis, fact_id: str, owner_id: str) -> None:
     redis.hset(
@@ -70,7 +80,7 @@ async def test_share_facts_flips_visibility_to_shared():
     _seed_private_fact(redis, "f1", owner_id="u1")
     kb = _KB(redis)
 
-    result = await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1")
+    result = await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1", current_user=_OWNER)
 
     assert result == {"shared_count": 1, "errors": []}
     metadata = json.loads(redis.hget("fact:f1", "metadata"))
@@ -85,7 +95,7 @@ async def test_recipient_passes_check_access_after_share_facts():
     _seed_private_fact(redis, "f1", owner_id="u1")
     kb = _KB(redis)
 
-    await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1")
+    await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1", current_user=_OWNER)
 
     metadata = json.loads(redis.hget("fact:f1", "metadata"))
     assert await kb.ownership_manager.check_access("f1", "u2", metadata) is True
@@ -98,7 +108,7 @@ async def test_get_shared_facts_lists_it_for_the_recipient():
     _seed_private_fact(redis, "f1", owner_id="u1")
     kb = _KB(redis)
 
-    await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1")
+    await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1", current_user=_OWNER)
     shared = await kb.get_shared_facts("u2")
 
     assert [f["fact_id"] for f in shared] == ["f1"]
@@ -112,6 +122,21 @@ async def test_get_shared_facts_agrees_with_check_access_for_a_stranger():
     _seed_private_fact(redis, "f1", owner_id="u1")
     kb = _KB(redis)
 
-    await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1")
+    await kb.share_facts(["f1"], shared_with=["u2"], shared_by="u1", current_user=_OWNER)
 
     assert await kb.get_shared_facts("u99") == []
+
+
+@pytest.mark.asyncio
+async def test_sharing_a_fact_follows_the_write_permission():
+    """Sharing a chat's facts follows the same permission as sharing one entry (#24316, #18795)."""
+    redis = _FakeRedis()
+    _seed_private_fact(redis, "f1", owner_id="u1")
+    kb = _KB(redis)
+    stranger = {"user_id": "u9", "role": "user"}
+
+    result = await kb.share_facts(["f1"], shared_with=["u9"], shared_by="u9", current_user=stranger)
+
+    assert result == {"shared_count": 0, "errors": [{"fact_id": "f1", "error": "Fact sharing failed"}]}
+    assert json.loads(redis.hget("fact:f1", "metadata"))["shared_with"] == []
+    assert await kb.get_shared_facts("u9") == []

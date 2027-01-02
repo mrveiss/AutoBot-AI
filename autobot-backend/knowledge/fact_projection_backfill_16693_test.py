@@ -22,6 +22,7 @@ from sqlalchemy.dialects import postgresql
 from knowledge.facts import FactsMixin
 from knowledge.ingestion_visibility import BACKFILL_MARK
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _DOC = {"source": "autobot_docs_population", "category": "guides"}
 _DIARY = {"category": "AGENT_DIARY", "source": "planner", "source_type": "manual_upload"}

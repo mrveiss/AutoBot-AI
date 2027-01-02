@@ -26,14 +26,14 @@ Supported languages: Python, JavaScript/TypeScript.
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, MutableSet
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from api.source_scope import require_source_id
-from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
+from autobot_shared.code_graph import ResolvedCall, SuffixIndexedIds, compute_node_id, resolve_call
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
 from services.knowledge.code_graph_embeddings import edges_to_write, embedding_model_name, plan_node_vectors
@@ -60,6 +60,7 @@ from services.knowledge.code_graph_records import (
 )
 from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
+from services.knowledge.code_graph_shape_check import shape_of, shape_unchanged
 from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
 from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as _SIGNATURE_KEY_PREFIX
 from services.knowledge.code_index_cache import (
@@ -406,7 +407,7 @@ class CodeIndexer:
         self._hash_cache: dict[str, str] = self._load_cache()
         # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
         # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
-        self._known_ids: set[str] | None = None
+        self._known_ids: MutableSet[str] | None = None
         self._pruner = GraphPruner(  # #23514
             self._read, self._write, collection, self._source_id, self._forget_file, self._forget_hash
         )
@@ -459,7 +460,7 @@ class CodeIndexer:
         if result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:
-            self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
+            self._update_hash_cache(rel_path, extracted["hash"], extracted.get("shape"))
             if relink:
                 self._forget_hash(rel_path)
         return result
@@ -471,56 +472,34 @@ class CodeIndexer:
         None on skip/failure. Split from index_file() to keep it under 30 lines."""
         if not force:
             self._log_discarded_cache()
-            current_hash = self._compute_hash(file_path)
+            current_hash = await asyncio.to_thread(self._compute_hash, file_path)  # yields on a skip too (#22621)
             if current_hash and self._hash_cache.get(self._cache_key(rel_path)) == current_hash:
                 result.skipped += 1
                 return None
         try:
-            # #7467: was sync `Path(file_path).read_bytes()` blocking the event loop
-            # during code indexing of potentially-large source files.
-            content = await asyncio.to_thread(Path(file_path).read_bytes)
+            extracted = await asyncio.to_thread(self._parse_source, file_path, rel_path, _EXTRACTORS[ext], force)
         except OSError as e:
             result.failed += 1
             result.errors.append(str(e))
             return None
-        extracted = _EXTRACTORS[ext](rel_path, content, self._source_id)
         if extracted.get("dep_error"):
             result.failed += 1
             result.errors.append(f"{rel_path}: missing dependency — {extracted['dep_error']}")
             return None
-        extracted["shape"] = self._shape_of(extracted)
-        extracted["shape_unchanged"] = not force and self._shape_unchanged(rel_path, extracted["shape"])
         return extracted
 
-    def _shape_unchanged(self, rel_path: str, current: str | None) -> bool:
-        """Whether *rel_path* produced exactly the graph shape stored last run.
+    def _parse_source(self, file_path: str, rel_path: str, extract: Callable[..., dict], force: bool) -> dict:
+        """Read, parse and fingerprint one file, in a worker thread (#22621): the hash is of the bytes parsed."""
+        content = Path(file_path).read_bytes()
+        extracted = extract(rel_path, content, self._source_id)
+        if not extracted.get("dep_error"):
+            extracted["hash"] = hashlib.sha256(content).hexdigest()
+            extracted["shape"] = self._shape_of(extracted)
+            stored = self._hash_cache.get(_SIGNATURE_KEY_PREFIX + self._cache_key(rel_path))
+            extracted["shape_unchanged"] = not force and shape_unchanged(stored, extracted["shape"])
+        return extracted
 
-        The import is deferred so ``code_indexer`` degrades rather than failing
-        to import if the ``code_intelligence`` package chain is unavailable in a
-        standalone worker context. Any import failure answers False — re-analyse.
-        """
-        try:
-            from code_intelligence.fingerprinting.graph_shape import shape_matches  # noqa: PLC0415
-        except Exception:  # pragma: no cover - defensive
-            return False
-        return shape_matches(self._hash_cache.get(_SIGNATURE_KEY_PREFIX + self._cache_key(rel_path)), current)
-
-    @staticmethod
-    def _shape_of(extracted: dict) -> str | None:
-        """Fingerprint the extractor's own output (#13509).
-
-        Language-agnostic on purpose: it reads the emitted nodes/edges rather
-        than re-parsing the source, so it cannot disagree with what gets
-        persisted the way an AST-derived signature did.
-        """
-        try:
-            from code_intelligence.fingerprinting.graph_shape import (  # noqa: PLC0415
-                compute_graph_shape_fingerprint,
-            )
-
-            return compute_graph_shape_fingerprint(extracted)
-        except Exception:
-            return None
+    _shape_of = staticmethod(shape_of)
 
     def _node_refresh_batch(self, nodes: list[dict], rel_path: str) -> tuple[list, list, list]:
         """Full node records for the skip path — everything but the embedding."""
@@ -630,8 +609,7 @@ class CodeIndexer:
         if any(dropped):
             self._save_cache()
 
-    def _update_hash_cache(self, file_path: str, rel_path: str, shape: str | None = None) -> None:
-        new_hash = self._compute_hash(file_path)
+    def _update_hash_cache(self, rel_path: str, new_hash: str, shape: str | None = None) -> None:
         if new_hash:
             self._hash_cache[self._cache_key(rel_path)] = new_hash
             # A missing fingerprint clears a stored one, so the next run takes the full path.
@@ -660,7 +638,7 @@ class CodeIndexer:
         """
         async with _get_cache_lock(str(self._cache_file)):
             # Reload cache and node ids inside the lock: this batch starts from a fresh snapshot (#4895, #13469).
-            self._hash_cache = self._load_cache()
+            self._hash_cache = await asyncio.to_thread(self._load_cache)
             await self._check_cache_against_graph()
             self._known_ids = await self._seed_known_ids_from_collection()
 
@@ -675,7 +653,7 @@ class CodeIndexer:
             finished = finish_reembedding(self._hash_cache, self._source_id, aggregate)
             await self._write_provenance(root_dir, aggregate, finished)
             if finished:
-                self._save_cache()
+                await self._save_cache_off_loop()
             message = "code_indexer: source %s force=%s: %d unit(s) embedded, %d kept their stored embedding"
             logger.info(message, self._source_id, force, aggregate.embedded, aggregate.reused)
             return aggregate
@@ -687,7 +665,7 @@ class CodeIndexer:
         previous = recorded.embedding_model if recorded else ""
         model = embedding_model_name(self._embed_model)
         if mark_embedding_model(self._hash_cache, self._source_id, model, previous, logger) or emptied:
-            self._save_cache()
+            await self._save_cache_off_loop()
 
     async def _embed_provenance(self, document: str) -> "list[float] | None":
         """Embed the provenance record, or None (logged) when the model fails.
@@ -829,7 +807,7 @@ class CodeIndexer:
         if self._known_ids is None:
             self._known_ids = await self._seed_known_ids_from_collection()
 
-    async def _seed_known_ids_from_collection(self) -> set[str]:
+    async def _seed_known_ids_from_collection(self) -> MutableSet[str]:
         """Return the set of node ids already upserted into the collection (#13469).
 
         Only THIS source's records seed it (#21010): the resolver's suffix scan walks these ids, so a
@@ -840,11 +818,11 @@ class CodeIndexer:
             where = graph_where(self._source_id, {"source": {"$eq": "autobot_code"}})
             fold = collect_ids_with("node_kind")
             return await fold_pages(
-                self._read, page_size=PAGE, fold=fold, initial=set(), where=where, include=["metadatas"]
+                self._read, page_size=PAGE, fold=fold, initial=SuffixIndexedIds(), where=where, include=["metadatas"]
             )
         except Exception as e:
             logger.warning("Could not seed known code-graph node ids from collection: %s", e)
-            return set()
+            return SuffixIndexedIds()
 
     async def _index_extraction(self, rel_path: str, extracted: dict, result: CodeIndexResult, reuse: bool) -> None:
         """Register nodes, upsert them, resolve their outgoing edges, upsert those too."""
@@ -900,7 +878,7 @@ class CodeIndexer:
             raise
         finally:
             if self._pacer.pending:
-                self._save_cache()
+                await self._save_cache_off_loop()
             self._late_edges = self._pacer = None
 
     def _forget_pending_late_files(self) -> None:
@@ -997,13 +975,17 @@ class CodeIndexer:
             self._pacer.restart()
 
     async def _save_cache_if_due(self) -> None:
-        """The paced save of a directory run, off the event loop; waited for even when cancelled."""
-        if not self._pacer.due():
-            return
+        """The paced save of a directory run."""
+        if self._pacer.due():
+            await self._save_cache_off_loop()
+
+    async def _save_cache_off_loop(self) -> None:
+        """Save a snapshot in a worker thread, under the same file lock; waited for even when cancelled."""
         args = (self._cache_file, dict(self._hash_cache), self._saved_cache, self._cache_version, logger)
 
         def save() -> None:  # the thread records what it wrote: a cancel must not leave the old baseline behind
             self._saved_cache = save_hash_cache(*args)
 
         await drained(asyncio.to_thread(save))
-        self._pacer.restart()
+        if self._pacer:
+            self._pacer.restart()

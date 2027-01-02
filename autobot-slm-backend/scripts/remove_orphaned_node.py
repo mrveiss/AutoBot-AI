@@ -26,7 +26,7 @@ from typing import Optional
 try:
     import aiohttp
 except ImportError:
-    print("ERROR: aiohttp not installed. Install: pip install aiohttp", file=sys.stderr)
+    print("ERROR: aiohttp not installed. Install: pip install aiohttp", file=sys.stderr)  # noqa: print
     sys.exit(1)
 
 try:
@@ -48,6 +48,7 @@ class SLMClient:
 
     async def list_nodes(self) -> list[dict]:
         """Fetch all nodes from SLM API."""
+        # raw-session: stand-alone script that must run without autobot_shared
         async with aiohttp.ClientSession() as session:
             async with session.get(
                 f"{self.api_url}/api/nodes",
@@ -60,6 +61,7 @@ class SLMClient:
 
     async def delete_node(self, node_id: str) -> None:
         """Delete a node by ID."""
+        # raw-session: stand-alone script that must run without autobot_shared
         async with aiohttp.ClientSession() as session:
             async with session.delete(
                 f"{self.api_url}/api/nodes/{node_id}",
@@ -71,6 +73,7 @@ class SLMClient:
 
     async def test_node_reachability(self, node_id: str) -> dict:
         """Test SSH reachability of a node."""
+        # raw-session: stand-alone script that must run without autobot_shared
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 f"{self.api_url}/api/nodes/{node_id}/test-connection",
@@ -96,7 +99,7 @@ async def list_unreachable_nodes(client: SLMClient) -> list[dict]:
     nodes = await client.list_nodes()
     unreachable = []
 
-    print(f"Testing reachability of {len(nodes)} nodes...")
+    print(f"Testing reachability of {len(nodes)} nodes...")  # noqa: print
     for node in nodes:
         node_id = node.get("node_id")
         ip = node.get("ip_address")
@@ -106,17 +109,18 @@ async def list_unreachable_nodes(client: SLMClient) -> list[dict]:
             result = await client.test_node_reachability(node_id)
             if not result.get("success"):
                 unreachable.append(node)
-                print(f"  ✗ {hostname} ({ip}) - UNREACHABLE")
+                print(f"  ✗ {hostname} ({ip}) - UNREACHABLE")  # noqa: print
             else:
-                print(f"  ✓ {hostname} ({ip}) - OK")
+                print(f"  ✓ {hostname} ({ip}) - OK")  # noqa: print
         except Exception as e:
             unreachable.append(node)
-            print(f"  ✗ {hostname} ({ip}) - ERROR: {e}")
+            print(f"  ✗ {hostname} ({ip}) - ERROR: {e}")  # noqa: print
 
     return unreachable
 
 
-async def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
+    """The command line of this script."""
     parser = argparse.ArgumentParser(description="Remove orphaned/unreachable nodes from SLM database")
     parser.add_argument(
         "--ip",
@@ -147,6 +151,11 @@ async def main() -> int:
         help="Skip confirmation prompt",
     )
 
+    return parser
+
+
+async def main() -> int:
+    parser = _build_parser()
     args = parser.parse_args()
 
     if not any([args.ip, args.node_id, args.list_unreachable]):
@@ -158,19 +167,19 @@ async def main() -> int:
     try:
         if args.list_unreachable:
             unreachable = await list_unreachable_nodes(client)
-            print(f"\nFound {len(unreachable)} unreachable node(s)")
+            print(f"\nFound {len(unreachable)} unreachable node(s)")  # noqa: print
             if unreachable:
-                print("\nTo remove a node, run:")
+                print("\nTo remove a node, run:")  # noqa: print
                 for node in unreachable:
-                    print(f"  python remove_orphaned_node.py --node-id {node['node_id']}")
+                    print(f"  python remove_orphaned_node.py --node-id {node['node_id']}")  # noqa: print
             return 0
 
         # Find node to remove
         if args.ip:
-            print(f"Looking for node with IP {args.ip}...")
+            print(f"Looking for node with IP {args.ip}...")  # noqa: print
             node = await find_node_by_ip(client, args.ip)
             if not node:
-                print(f"ERROR: No node found with IP {args.ip}", file=sys.stderr)
+                print(f"ERROR: No node found with IP {args.ip}", file=sys.stderr)  # noqa: print
                 return 1
             node_id = node["node_id"]
         else:
@@ -178,7 +187,7 @@ async def main() -> int:
             nodes = await client.list_nodes()
             node = next((n for n in nodes if n["node_id"] == node_id), None)
             if not node:
-                print(
+                print(  # noqa: print
                     f"ERROR: No node found with ID {node_id}",
                     file=sys.stderr,
                 )
@@ -189,28 +198,28 @@ async def main() -> int:
         ip = node.get("ip_address", "unknown")
         status = node.get("status", "unknown")
 
-        print("\nNode found:")
-        print(f"  ID:       {node_id}")
-        print(f"  Hostname: {hostname}")
-        print(f"  IP:       {ip}")
-        print(f"  Status:   {status}")
+        print("\nNode found:")  # noqa: print
+        print(f"  ID:       {node_id}")  # noqa: print
+        print(f"  Hostname: {hostname}")  # noqa: print
+        print(f"  IP:       {ip}")  # noqa: print
+        print(f"  Status:   {status}")  # noqa: print
 
         # Confirm deletion
         if not args.force:
             response = input("\nRemove this node? [y/N]: ")
             if response.lower() not in ("y", "yes"):
-                print("Aborted.")
+                print("Aborted.")  # noqa: print
                 return 0
 
         # Delete node
-        print(f"\nRemoving node {node_id}...")
+        print(f"\nRemoving node {node_id}...")  # noqa: print
         await client.delete_node(node_id)
-        print(f"✓ Node {hostname} ({ip}) removed successfully")
-        print("\nThe node will no longer appear in provision warnings.")
+        print(f"✓ Node {hostname} ({ip}) removed successfully")  # noqa: print
+        print("\nThe node will no longer appear in provision warnings.")  # noqa: print
         return 0
 
     except Exception as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+        print(f"ERROR: {e}", file=sys.stderr)  # noqa: print
         return 1
 
 

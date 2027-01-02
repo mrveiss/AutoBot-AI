@@ -240,6 +240,7 @@ class SSETransport(MCPTransport):
         ``get_http_client().tracked_request()``.
         """
         await _check_egress(f"{self._base_url}/sse", self._guard_egress)
+        # raw-session: held across calls: the SSE stream stays open until close()
         self._session = aiohttp.ClientSession()
         self._sse_task = asyncio.create_task(self._read_sse())
         logger.info("SSETransport: connected to %s", self._base_url)

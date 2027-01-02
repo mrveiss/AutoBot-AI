@@ -52,6 +52,7 @@ class NPUPerformanceMeasurement(NPUHttpProbes):
     @staticmethod
     def _http_session(total_seconds: float) -> aiohttp.ClientSession:
         """One probe's session, opened by this script and not by the module its probes live in."""
+        # raw-session: held across the probes of a benchmark, which must not share warm connections
         return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total_seconds))
 
     def __init__(self):

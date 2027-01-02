@@ -682,6 +682,7 @@ class KnowledgeMyFactsResponse(BaseModel):
     shared_count: int
     facts: List[Any]
     total_returned: int
+    total: int
 
 
 class KnowledgeSharedWithMeResponse(BaseModel):
@@ -3560,35 +3561,6 @@ class KnowledgeTagBulkResponse(BaseModel):
     processed_count: int
     failed_count: int
     results: List[Any]
-
-
-class KnowledgeTagRenameResponse(BaseModel):
-    """Response for PUT /tags/{tag_name}."""
-
-    status: str
-    old_tag: str
-    new_tag: str
-    affected_count: int
-    message: str
-
-
-class KnowledgeTagDeleteResponse(BaseModel):
-    """Response for DELETE /tags/{tag_name}."""
-
-    status: str
-    tag: str
-    affected_count: int
-    message: str
-
-
-class KnowledgeTagMergeResponse(BaseModel):
-    """Response for POST /tags/merge."""
-
-    status: str
-    source_tags: List[str]
-    target_tag: str
-    affected_count: int
-    message: str
 
 
 class KnowledgeTagFactsByTagResponse(BaseModel):

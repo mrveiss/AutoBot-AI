@@ -300,6 +300,7 @@ import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { approvalErrorMessage } from '@/utils/approvalResult'
+import type { WireRiskLevel } from '@/utils/riskLevel'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
 import ReasoningTrace from './ReasoningTrace.vue'
@@ -330,6 +331,7 @@ interface DetectedToolCall {
   command: string
   purpose: string
   terminal_session_id?: string | null
+  riskLevel?: WireRiskLevel
 }
 
 // i18n
@@ -553,7 +555,7 @@ const currentChatContext = ref<KnowledgeChatContext | null>(null)
 const pendingCommand = ref({
   command: '',
   purpose: '',
-  riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
+  riskLevel: undefined as WireRiskLevel | undefined,
   originalMessage: '',
   terminalSessionId: null as string | null
 })
@@ -783,23 +785,11 @@ const onChatCompiled = (compiledData: unknown) => {
 const handleToolCallDetected = async (toolCall: DetectedToolCall) => {
   logger.debug('TOOL_CALL detected, showing approval dialog:', toolCall)
 
-  // Assess risk level (simple heuristics for now)
-  let riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' = 'MEDIUM'
-  const cmd = toolCall.command.toLowerCase()
-
-  if (cmd.includes('rm -rf') || cmd.includes('sudo') || cmd.includes('dd') || cmd.includes('mkfs')) {
-    riskLevel = 'HIGH'
-  } else if (cmd.includes('apt') || cmd.includes('systemctl') || cmd.includes('reboot')) {
-    riskLevel = 'MEDIUM'
-  } else {
-    riskLevel = 'LOW'
-  }
-
   // Set pending command data
   pendingCommand.value = {
     command: toolCall.command,
     purpose: toolCall.purpose,
-    riskLevel: riskLevel,
+    riskLevel: toolCall.riskLevel, // the backend's verdict; none shown without one (#15011)
     originalMessage: JSON.stringify(toolCall),
     terminalSessionId: toolCall.terminal_session_id || null
   }

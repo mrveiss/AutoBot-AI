@@ -50,7 +50,11 @@ from .chromadb_storage import (
     PARALLEL_BATCH_COUNT,
     _verify_chromadb_storage,
 )
-from .collection_retirement import retire_superseded, switch_to_run_generation
+from .collection_retirement import (
+    purge_if_source_deleted,
+    retire_superseded,
+    switch_to_run_generation,
+)
 from .file_analyzer import _determine_analyzer_type  # noqa: F401
 from .file_analyzer import _enrich_items_with_metadata  # noqa: F401
 from .file_analyzer import (  # noqa: F401
@@ -498,11 +502,12 @@ async def _finish_run(
     await ensure_lease()
     require_every_row_stored()  # #24432: a run that lost rows ends failed, and nothing switches to it
     await switch_to_run_generation(source_id)  # #24434: only a completed run becomes what is read
+    # #21003: only this advances the "latest complete run" pointer. #24541: before the run says it
+    # succeeded; a record that cannot be written fails the run, and the older indexes are kept.
+    await record_run_finished(source_id, task_id, STATUS_COMPLETED, strict=True)
     _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
     update_phase("finalize", "completed")
     await _save_task_to_redis_bound(task_id)
-    # #21003: only this advances the "latest complete run" pointer.
-    await record_run_finished(source_id, task_id, STATUS_COMPLETED)
     logger.info("[Task %s] Indexing completed successfully", task_id)
     await retire_superseded(source_id)  # only once the run is recorded completed; it never raises
 
@@ -536,3 +541,5 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         await _end_superseded(task_id, str(lost))
     except Exception as e:
         await _end_failed(task_id, source_id, e)
+    finally:
+        await purge_if_source_deleted(source_id)  # #24541

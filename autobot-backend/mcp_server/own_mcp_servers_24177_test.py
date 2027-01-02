@@ -126,14 +126,16 @@ async def test_no_answer_from_prometheus_is_a_failure_and_no_data_is_not(prometh
 @pytest.mark.parametrize("status, body", [(503, {}), (200, {"status": "error"})])
 async def test_a_refused_list_of_metrics_is_a_failure(prometheus, monkeypatch, status, body):
     response = MagicMock(status=status, json=AsyncMock(return_value=body))
-    session = MagicMock()
-    session.get.return_value.__aenter__ = AsyncMock(return_value=response)
-    session.get.return_value.__aexit__ = AsyncMock(return_value=False)
-    opened = MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock(return_value=False))
-    monkeypatch.setattr(prometheus.aiohttp, "ClientSession", lambda: opened)
+    pooled = MagicMock()
+    pooled.tracked_request.return_value.__aenter__ = AsyncMock(return_value=response)
+    pooled.tracked_request.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(prometheus, "get_http_client", lambda: pooled)
     async with Client(prometheus.app) as client:
         answer = await client.call_tool("list_available_metrics", {})
     assert answer.is_error and "did not return the list" in answer.content[0].text
+    (method, url), kwargs = pooled.tracked_request.call_args
+    assert method == "GET" and url.endswith("/api/v1/label/__name__/values")
+    assert kwargs["timeout"].total == 10
 
 
 @pytest.mark.parametrize("known, missing", [(0, "CPU: N/A"), (1, "Load (1m): N/A"), (2, "Load (1m): N/A")])

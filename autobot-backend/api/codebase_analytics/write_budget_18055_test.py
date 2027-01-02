@@ -25,6 +25,7 @@ from api.codebase_analytics import (
     progress_tracker,
     run_status,
     scanner,
+    stats_aggregation,
     subprocess_runner,
     write_budget,
 )
@@ -249,6 +250,21 @@ async def test_aggregation_runs_off_the_event_loop(monkeypatch):
     await file_pipeline._iterate_and_process_files_parallel([], None, None, None, 0, AsyncMock(return_value=[]))
 
     assert threads and threads[0] is not threading.main_thread()
+
+
+@pytest.mark.asyncio
+async def test_a_long_aggregation_reports_as_it_goes(monkeypatch):
+    """#18055: the aggregation reported nothing while it ran, so a large project looked stalled."""
+    monkeypatch.setattr(stats_aggregation, "AGGREGATION_REPORT_EVERY", 2)
+    results = [MagicMock(was_processed=False, was_skipped_unchanged=False) for _ in range(5)]
+    progress = AsyncMock()
+
+    await file_pipeline._iterate_and_process_files_parallel(
+        [], None, None, progress, 5, AsyncMock(return_value=results)
+    )
+
+    seen = [(c.kwargs["operation"], c.kwargs["current"]) for c in progress.await_args_list]
+    assert seen == [("Aggregating results", 0), ("Aggregating results", 2), ("Aggregating results", 4)]
 
 
 def _running_record(monkeypatch, now: datetime, saved_ago: timedelta) -> None:
