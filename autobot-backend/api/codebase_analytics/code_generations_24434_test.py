@@ -92,9 +92,9 @@ def _indexed_row(row_id: str, source_id: str) -> tuple:
     return [row_id], [row_id], [{"type": "function", "source_id": source_id}]
 
 
-async def _write_run(source_id: str, *row_ids: str, complete: bool = True) -> str:
+async def _write_run(source_id: str, *row_ids: str, complete: bool = True, run_id: str = "task") -> str:
     """One full run through the real recreate and switch; returns the collection it wrote."""
-    index_fence.bind_run(source_id, None, "task")
+    index_fence.bind_run(source_id, None, run_id)
     collection = await chromadb_storage._recreate_chromadb_collection("task", source_id)
     for row_id in row_ids:
         await collection.upsert(*_indexed_row(row_id, source_id))
@@ -335,7 +335,7 @@ async def test_a_failure_in_retirement_leaves_the_run_completed_and_the_pointer_
 
     await scanner._finish_run("task", "/folder", SID_A, {}, 0, MagicMock(), AsyncMock())
 
-    recorded.assert_awaited_once_with(SID_A, "task", run_status.STATUS_COMPLETED)
+    recorded.assert_awaited_once_with(SID_A, "task", run_status.STATUS_COMPLETED, strict=True)
     assert removals == [1]  # tried, and only after the record
     assert await code_generations.live_name(client, SID_A) == new
 
@@ -354,7 +354,7 @@ async def test_a_refused_id_keeps_its_cached_data(client, monkeypatch, source_id
 async def _failed_after_completed(client, monkeypatch) -> dict:
     monkeypatch.setattr(run_status, "get_run_collection_async", storage.get_run_collection_async)
     monkeypatch.setattr(run_status, "_source_exists", AsyncMock(return_value=True))
-    await run_status.record_run_finished(SID_A, "run-1", run_status.STATUS_COMPLETED)
+    await run_status.record_run_finished(SID_A, "task", run_status.STATUS_COMPLETED)  # the run _write_run ran
     await run_status.record_run_started(SID_A, "run-2")
     await run_status.record_run_finished(SID_A, "run-2", run_status.STATUS_FAILED, "boom")
     return await run_status.describe_run_state(SID_A)

@@ -46,12 +46,13 @@ from llm_shared.cache import get_llm_cache
 from llm_shared.fallback_chain import get_fallback_chain_manager
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.optimization.prompt_compressor import CompressionConfig, PromptCompressor
+from llm_shared.provider_ownership import usable_providers
 from llm_shared.rate_limit_backoff import extract_rate_limit_info
 from llm_shared.tiered_routing.base_strategy import RoutingStrategy
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.types import LLMType
 from services.chat_budget_gate import chat_budget_refusal, enforce_chat_budget
-from services.llm_default_route import DefaultRoute, active_provider, default_route
+from services.llm_default_route import DefaultRoute, active_provider, default_route, stream_failure
 from services.llm_fallback_chain import (
     StreamRetry,
     apply_rate_limit_fallback,
@@ -334,7 +335,7 @@ class LLMService(LLMResponseCacheMixin):
             provider, failure = await route.resolve(self._registry, current_provider_name, conversation_id)
             if provider is None:
                 self._error_count += 1
-                raise RuntimeError(failure or "No available LLM provider for streaming request")
+                raise stream_failure(failure or "No available LLM provider for streaming request")
 
             request.model_name = current_model
             attempt_key = track_attempt(
@@ -386,11 +387,10 @@ class LLMService(LLMResponseCacheMixin):
 
         Returns a dict of ``{provider_name: [model_id, …]}``.
         """
-
-        target_names = [provider_name] if provider_name else list(self._registry._providers.keys())
+        providers = usable_providers(self._registry)  # a package that is not enabled offers nothing (#23844)
         results: Dict[str, List[str]] = {}
-        for name in target_names:
-            provider = self._registry._providers.get(name)
+        for name in [provider_name] if provider_name else list(providers):
+            provider = providers.get(name)
             if provider is None:
                 continue
             try:
@@ -716,7 +716,7 @@ class LLMService(LLMResponseCacheMixin):
         Callers in ``api/llm_providers.py`` check ``provider_name in
         llm.provider_routing`` to validate provider existence before testing.
         """
-        return dict(self._registry._providers)
+        return usable_providers(self._registry)
 
     # ------------------------------------------------------------------
     # Provider health check (#3185, ported from LLMInterface._is_provider_healthy)
