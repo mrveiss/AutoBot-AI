@@ -21,9 +21,9 @@ from __future__ import annotations
 
 import json
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Callable
 
-from utils.chroma_shared_read import SharedRows, read_rows_shared
+from utils.chroma_shared_read import SharedRows, read_rows_shared, worked_out_shared
 
 #: The parts of a run state that change when a run starts or ends, and not while it runs.
 _MARKER_FIELDS = ("run_id", "status", "started_at", "finished_at", "last_completed_at")
@@ -47,10 +47,19 @@ def seen_run_marker() -> str:
     return _SEEN_RUN.get()
 
 
+def _slot_of(source_id: str) -> str | None:
+    """The slot this request may keep something in: the source whose run it saw as completed."""
+    return source_id if source_id and _SEEN_COMPLETED.get() == source_id else None
+
+
 async def read_rows_as_seen(collection: Any, where: dict, source_id: str = "") -> SharedRows:
     """``read_rows_shared`` for the run state this request saw.
 
     With *source_id*, the rows are kept for that source when its run was seen as completed.
     """
-    keep_for = source_id if source_id and _SEEN_COMPLETED.get() == source_id else None
-    return await read_rows_shared(collection, where, seen=_SEEN_RUN.get(), keep_for=keep_for)
+    return await read_rows_shared(collection, where, seen=_SEEN_RUN.get(), keep_for=_slot_of(source_id))
+
+
+async def worked_out_as_seen(collection: Any, where: dict, source_id: str, work: Callable[[SharedRows], Any]) -> Any:
+    """``worked_out_shared`` for the run state this request saw, kept as :func:`read_rows_as_seen` keeps."""
+    return await worked_out_shared(collection, where, seen=_SEEN_RUN.get(), keep_for=_slot_of(source_id), work=work)

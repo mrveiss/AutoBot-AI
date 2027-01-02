@@ -17,7 +17,9 @@ only the await on it.  :func:`read_rows_shared` therefore
   stopped read is never kept.  A caller names a slot only when ``seen`` says the rows are
   finished.  :func:`drop_kept_rows` empties a slot.  Each worker process keeps its own;
 * returns :class:`SharedRows`, whose :meth:`SharedRows.once` also shares what is worked out
-  from the rows.
+  from the rows;
+* with :func:`worked_out_shared` keeps what was worked out instead of the rows, under the same
+  rules, in slots of its own: neither kind pushes the other out.
 
 The caller does its access checks before calling.  The ``where`` filter is part of the
 key, so callers whose filters differ never share a read.  So is ``seen``, the caller's
@@ -92,6 +94,8 @@ _Key = tuple[str, str, str]
 _flight: SingleFlight[_Key, SharedRows] = SingleFlight()
 _audiences: dict[asyncio.Task, _Audience] = {}
 _kept: TTLCache[str, tuple[_Key, SharedRows]] = TTLCache(maxsize=KEEP_SLOTS, ttl=KEEP_SECONDS)
+#: What was worked out from a read, per slot; ``None`` while it is being worked out.
+_worked: TTLCache[str, tuple[_Key, Any]] = TTLCache(maxsize=KEEP_SLOTS, ttl=KEEP_SECONDS)
 
 
 def _read_all(collection: Any, where: dict, stop: threading.Event) -> SharedRows:
@@ -135,16 +139,21 @@ def _leave(key: _Key, task: asyncio.Task, audience: _Audience) -> None:
         _flight.forget(key)  # a later caller must not join a read that is stopping
 
 
+def _key_and_slot(collection: Any, where: dict, seen: str, keep_for: str | None) -> tuple[_Key, str | None]:
+    """The identity of one read, and the slot it may be kept in."""
+    # The store's id is the same on every handle of one collection; without one, only this handle.
+    store_id = getattr(collection, "id", None)
+    key = (str(store_id or id(collection)), json.dumps(where, sort_keys=True), seen)
+    return key, keep_for if store_id else None  # an object's id() can be reused once it is gone
+
+
 async def read_rows_shared(collection: Any, where: dict, *, seen: str, keep_for: str | None = None) -> SharedRows:
     """Every ``metadatas`` row of *collection* that matches *where*, with its ``ids``; read-only.
 
     *seen* is the state of the stored rows as the caller saw it; another state, another read.
     *keep_for* names the slot that keeps the rows, for a state in which they are finished.
     """
-    # The store's id is the same on every handle of one collection; without one, only this handle.
-    store_id = getattr(collection, "id", None)
-    key = (str(store_id or id(collection)), json.dumps(where, sort_keys=True), seen)
-    slot = keep_for if store_id else None  # an object's id() can be reused once it is gone
+    key, slot = _key_and_slot(collection, where, seen, keep_for)
     if slot is not None and (kept := _kept.get(slot)) and kept[0] == key:
         return kept[1]
     task = _start(key, collection, where)
@@ -158,12 +167,34 @@ async def read_rows_shared(collection: Any, where: dict, *, seen: str, keep_for:
         _leave(key, task, audience)
 
 
+async def worked_out_shared(
+    collection: Any, where: dict, *, seen: str, keep_for: str | None, work: Callable[[SharedRows], Any]
+) -> Any:
+    """``work(rows)`` of the shared read; with *keep_for* the result is kept for the slot, not the rows.
+
+    *work* runs in the analytics pool and does not return ``None``.
+    """
+    key, slot = _key_and_slot(collection, where, seen, keep_for)
+    if slot is not None:
+        kept = _worked.get(slot)
+        if kept and kept[0] == key and kept[1] is not None:
+            return kept[1]
+        _worked[slot] = (key, None)  # dropping the slot while the work runs removes this
+    rows = await read_rows_shared(collection, where, seen=seen)
+    result = await rows.once(work, work)
+    if slot is not None and (held := _worked.get(slot)) and held[0] == key:
+        _worked[slot] = (key, result)
+        asyncio.get_running_loop().call_later(KEEP_SECONDS, _worked.expire)
+    return result
+
+
 def drop_kept_rows(slot: str) -> None:
     """Forget what *slot* keeps, and keep nothing of a read for it that still runs."""
     _kept.pop(slot, None)
+    _worked.pop(slot, None)
     for audience in _audiences.values():
         if audience.keep_for == slot:
             audience.keep_for = None
 
 
-__all__ = ["SharedRows", "drop_kept_rows", "read_rows_shared"]
+__all__ = ["SharedRows", "drop_kept_rows", "read_rows_shared", "worked_out_shared"]

@@ -158,8 +158,8 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         rebuilt_by="The next request reads the store again. A restart ends the running reads together with the "
         "requests that wait for them.",
         note="Who waits for each running collection read, and the signal that stops it (#24586); and, for a "
-        "bounded time, the rows of a completed run, one read per source (#24627). Process-local: each worker "
-        "reads again what it does not hold.",
+        "bounded time, the findings of a completed run and the declaration ids in list order, one of each per "
+        "source (#24627). Process-local: each worker reads again what it does not hold.",
     ),
     "slm_backup_job_holds": Concept(
         name="slm_backup_job_holds",
