@@ -36,7 +36,7 @@ declares no detector at all and composes the canonical ones.
 The log forwarder (`services/log_forwarding/text_guard.py`) masks private key blocks across the lines of a stream
 with the markers of `autobot_shared/key_material.py`, and everything else with the canonical redactor.
 
-## The rule: one module, four named policies
+## The rule: one module, five named policies
 
 `secret_redaction.MatchPolicy` is the precision/recall split, kept as a
 *parameter of one implementation* rather than as two modules that each claimed
@@ -55,6 +55,7 @@ that masks a superset of it (#18169).
 |---|---|---|
 | `CONFIG_VALUE` | any of `CONFIG_VALUE_FRAGMENTS` (password, passwd, pwd, secret, apikey, token, credential, auth) in the name with `_`/`-` stripped, plus whole-token nouns (`pin`); no location exemption | a config dict is masked and then READ BACK as the config (`config/async_ops.py` Redis cache): `ssl_cert_path`, `keybindings`, `seed` must survive the round trip |
 | `AUDIT_DETAIL` | `PRECISE`, plus the whole name tokens `jwt`, `cookie`, `cookies`, `authorization` | keys of an audit `details` mapping are dropped (`services/audit_logger.py`): `auth_method`, `authenticated`, `keyword`, `key_count`, `bypass_reason` stay; `BROAD` would drop them |
+| `SOURCE_LITERAL` | `PRECISE` over the name's tokens (`apiKey` counts), plus a last token among `BROAD_ONLY_STEMS`, `AUTHORIZATION_TERMS` and the one-word compounds (`apikey`, `privatekey`) | a name in quoted source code (`secret_redaction.redact_source_literals`, the kept analysis results): `SECRET_KEY`, `PWD`, `DB_PASS` match; `CACHE_KEY_PREFIX`, `AUTHOR`, `KEYBOARD_LAYOUT` stay |
 
 Why the split: `tokenizers_parallelism` and `tls_key_path` must stay readable in
 SSOT config's `__repr__`; a secret under an unanticipated key name must still
@@ -185,6 +186,7 @@ no cell removes anything.
 | an object whose `__repr__` must not leak config | `secret_redaction.RedactedReprMixin` | hand-written `__repr__` |
 | an exception caught while a password, token, key or certificate was handled, for a log line | `security/failure_description.describe_failure(exc)`: class and place, for a system or TLS call the fixed name of its reason, and the text only of a `TypeError` or an `AttributeError`, masked by the known shapes and no others. For a failed HTTP request `describe_failed_request(method, url, exc)`, which adds the host and nothing else of the address; `security/redaction.safe_log_text(exc)` only for a class that `repo_tests/secret_names_out_of_logs_21900_test.py` lists with its reason (#23989) | the exception itself, `str(exc)`, `exc_info=True` |
 | free text that may contain a credential | `secret_redaction.redact_content` | a new regex |
+| quoted source code (a finding's line or snippet) | `secret_redaction.redact_source_literals`: masks a quoted literal assigned (`=`, `:`, dict entry, keyword argument) to a `SOURCE_LITERAL` name; an unquoted right side stays. It does not see a literal passed as a fallback (`getenv(name, "...")`), so run `redact_content` too | `redact_text` (it also masks unquoted code) |
 | a nested dict/list that leaves in an API response body (credentials at any depth, URL userinfo) | `secret_redaction.redact_nested` (`BROAD`; masks like `redact_value`, copies, keeps non-credential values and types) | `redact_mapping` (flat, `***`), a per-route key list |
 | a bare `user:password@host[:port]` value (no `scheme://`) | applied by `redact_value` and `redact_nested` through `secret_redaction.redact_schemeless_userinfo` (#18206): whole-value only, so emails, `host:port`, `mailto:` and prose are unchanged. Not applied in `redact_text`/`redact_content`: free text has no value boundary, and `note:bob@example.com` would read as userinfo | a per-field regex |
 | a raw log line, or an extra-vars mapping | `secret_redaction.redact_text` / `.redact_mapping` | `redact_content` (it does not mask `Authorization:` headers) |

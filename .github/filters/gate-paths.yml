@@ -37,6 +37,7 @@ migrations:
   - 'autobot-backend/initialization/lifespan.py'
   - 'autobot-slm-backend/ansible/setup-user-backend.yml'
   - 'autobot-slm-backend/ansible/playbooks/update-all-nodes.yml'
+  - 'autobot-slm-backend/ansible/_shared/tasks/migrate_backend_db.yml'  # read by test_ansible_migration_contract
   # #17996: the migration tests import these services
   - 'autobot-backend/llc/services/workspace_lease.py'
   - 'autobot-backend/services/__init__.py'

@@ -929,7 +929,6 @@
         "title": "Przegląd systemu",
         "live": "Na żywo",
         "static": "Statyczny",
-        "apiRequestsPerMin": "Żądania API/min",
         "avgResponseTime": "Średni czas reakcji",
         "activeConnections": "Aktywne połączenia",
         "systemHealth": "Stan systemu",
@@ -937,9 +936,6 @@
       },
       "communication": {
         "title": "Wzorce komunikacji",
-        "websocketConnections": "Połączenia WebSocket",
-        "apiCallFrequency": "Częstotliwość wywołań API",
-        "dataTransferRate": "Szybkość przesyłania danych",
         "noData": "Brak dostępnych danych komunikacyjnych.",
         "uniqueEndpoints": "Unikalne punkty końcowe"
       },
@@ -955,7 +951,6 @@
         "efficiency": "Efektywność",
         "memoryUsage": "Wykorzystanie pamięci",
         "cpuUsage": "Użycie procesora",
-        "loadTime": "Czas ładowania",
         "noData": "Brak dostępnych danych dotyczących wydajności."
       },
       "stats": {

@@ -11,6 +11,7 @@
  * Migrated from useAnalyticsFetch to useFetchEndpoint (Issue #5208).
  */
 
+import { computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import type {
   UseCodeIntelAnalysisDeps,
@@ -54,6 +55,21 @@ const EMPTY_METRICS: OwnershipMetrics = {
   team_coverage: 0,
 }
 
+/** The result inside an answer of the route; the stored answer has the same shape (#20491). */
+export const toOwnershipAnalysis = (r: OwnershipRaw): OwnershipAnalysisResult | null =>
+  r.status === 'success'
+    ? {
+        status: r.status,
+        analysis_time_seconds: r.analysis_time_seconds ?? 0,
+        summary: r.summary ?? EMPTY_SUMMARY,
+        file_ownership: r.file_ownership ?? [],
+        directory_ownership: r.directory_ownership ?? [],
+        expertise_scores: r.expertise_scores ?? [],
+        knowledge_gaps: r.knowledge_gaps ?? [],
+        metrics: r.metrics ?? EMPTY_METRICS,
+      }
+    : null
+
 export function useOwnershipAnalysis(deps: UseCodeIntelAnalysisDeps) {
   const { rootPath, withSourceId } = deps
 
@@ -62,26 +78,14 @@ export function useOwnershipAnalysis(deps: UseCodeIntelAnalysisDeps) {
       path: '/api/analytics/codebase/ownership/analysis',
       scopeToSource: true,
       requireSource: true,
-      pickData: (r) =>
-        r.status === 'success'
-          ? {
-              status: r.status,
-              analysis_time_seconds: r.analysis_time_seconds ?? 0,
-              summary: r.summary ?? EMPTY_SUMMARY,
-              file_ownership: r.file_ownership ?? [],
-              directory_ownership: r.directory_ownership ?? [],
-              expertise_scores: r.expertise_scores ?? [],
-              knowledge_gaps: r.knowledge_gaps ?? [],
-              metrics: r.metrics ?? EMPTY_METRICS,
-            }
-          : null,
+      pickData: toOwnershipAnalysis,
     },
     { withSourceId },
   )
 
   const loadOwnershipAnalysis = async () => {
     if (!rootPath.value) return
-    await endpoint.load({ path: rootPath.value })
+    return endpoint.loadOutcome({ path: rootPath.value, refresh: 'true' }) // #24631: not the cached answer
   }
 
   return {
@@ -89,5 +93,6 @@ export function useOwnershipAnalysis(deps: UseCodeIntelAnalysisDeps) {
     loadingOwnership: endpoint.loading,
     ownershipError: endpoint.error,
     loadOwnershipAnalysis,
+    canRunOwnershipAnalysis: computed(() => Boolean(rootPath.value && deps.sourceIdQuery.value.source_id)),
   }
 }

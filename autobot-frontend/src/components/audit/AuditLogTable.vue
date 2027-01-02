@@ -135,8 +135,7 @@
           </tr>
           <tr v-if="entries.length === 0 && !loading">
             <td colspan="7" class="empty-state">
-              <Icon name="inbox" />
-              <span>{{ $t('audit.logTable.noLogs') }}</span>
+              <Icon name="inbox" /> <span>{{ $t('audit.logTable.noLogs') }}</span>
             </td>
           </tr>
         </tbody>
@@ -609,6 +608,7 @@ th span {
 }
 
 .empty-state {
+  display: table-cell; /* the shared flex box ignores a colspan (#24222) */
   text-align: center;
   padding: var(--spacing-8) !important;
   color: var(--text-tertiary);

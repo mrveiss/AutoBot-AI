@@ -15,12 +15,13 @@ import en from '@/i18n/locales/en.json'
 import ProblemsReportSection from '../ProblemsReportSection.vue'
 import CodeSmellsSection from '../CodeSmellsSection.vue'
 import DeclarationsSection from '../DeclarationsSection.vue'
+import { useDeclarationPages } from '@/composables/analytics/useDeclarationPages'
 import HardcodesSection from '../HardcodesSection.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const EmptyState = {
-  props: ['message'],
-  template: '<div class="empty-state">{{ message }}</div>',
+  props: ['message', 'description'],
+  template: '<div class="empty-state">{{ message }}{{ description }}</div>',
 }
 const mountIt = (comp: object, props: Record<string, unknown>) =>
   mount(comp as never, { props, global: { plugins: [i18n], stubs: { EmptyState } } })
@@ -29,7 +30,7 @@ const FAILED = 'could not be loaded'
 const cases: Array<[string, object, Record<string, unknown>, string]> = [
   ['Problems', ProblemsReportSection, { problems: [] }, 'No problems detected'],
   ['Code smells', CodeSmellsSection, { smells: [], codeHealthScore: null }, 'No code smells detected'],
-  ['Declarations', DeclarationsSection, { declarations: [] }, 'No declarations found'],
+  ['Declarations', DeclarationsSection, { pages: useDeclarationPages(() => '') }, 'No declarations found'],
   ['Hardcodes', HardcodesSection, { hardcodes: [] }, 'No hardcoded values detected'],
 ]
 

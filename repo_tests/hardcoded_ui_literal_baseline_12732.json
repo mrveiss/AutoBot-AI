@@ -82,12 +82,6 @@
   "6aa3a2eb",
   "9105bfc7"
  ],
- "autobot-frontend/src/components/analytics/CodebaseOverviewPanel.vue": [
-  "485afeef"
- ],
- "autobot-frontend/src/components/analytics/CodebaseSecurityPanel.vue": [
-  "7a606b5b"
- ],
  "autobot-frontend/src/components/analytics/LLMPatternDashboard.vue": [
   "0b34ceaf",
   "5a8cdae8",

@@ -49,7 +49,18 @@ const smellsPanelList = [
 ]
 
 /** The data each section's panel holds once loaded. */
+const NEW_DATA = {
+  'system-overview': { api_requests_total: 7, system_health: 'mark-health' },
+  'communication-patterns': { unique_endpoints: 4, websocket_events: 2 },
+  'code-quality': { overall_score: 77 },
+  'performance-metrics': { cpu_usage: 12 },
+  'problem-analytics': { shortfalls: [], chart_data: { top_files: [{ name: 'src/mark-chart.py', value: 3 }] } },
+  'import-tree': { shortfalls: [{ list: 'files', held: 1, found: 9 }], files: [{ path: 'src/mark-import.py' }] },
+  'call-graph': { shortfalls: [], functions: [{ id: 'pkg.mark_call' }] },
+  'pattern-analysis': { shortfalls: [], duplicates: [{ description: 'mark pattern' }] },
+}
 const DATA: Record<SectionType, unknown> = {
+  ...NEW_DATA,
   'bug-prediction': {
     timestamp: 'T', total_files: 3, analyzed_files: 3, high_risk_count: 1,
     files: [{ file_path: 'src/mark-bug.py', risk_score: 91, risk_level: 'high', factors: {} }],
@@ -106,6 +117,14 @@ const DATA: Record<SectionType, unknown> = {
 
 /** A string only the displayed rows put into the markdown. */
 const MARKER: Record<SectionType, string> = {
+  'system-overview': 'mark-health',
+  'communication-patterns': '**unique_endpoints:** 4',
+  'code-quality': '**overall_score:** 77',
+  'performance-metrics': '**cpu_usage:** 12',
+  'problem-analytics': 'src/mark-chart.py',
+  'import-tree': 'src/mark-import.py',
+  'call-graph': 'pkg.mark_call',
+  'pattern-analysis': 'mark pattern',
   'bug-prediction': 'src/mark-bug.py',
   'code-smells': 'src/mark-smell.py',
   'problems': 'src/mark-problem.py',
@@ -126,11 +145,12 @@ const MARKER: Record<SectionType, string> = {
 
 const SECTIONS = Object.keys(DATA) as SectionType[]
 
-function makeExport() {
+function makeExport(overrides: Partial<Record<SectionType, Ref<unknown>>> = {}) {
   const notify = vi.fn()
   const sectionData = Object.fromEntries(
     SECTIONS.map((s) => [s, ref(DATA[s]) as Ref<unknown>]),
   ) as Record<SectionType, Ref<unknown>>
+  Object.assign(sectionData, overrides)
   const api = useCodebaseExport({
     sectionData,
     exportingReport: ref(false),
@@ -152,6 +172,16 @@ describe('section export carries the displayed data (#20492)', () => {
     expect(notify).not.toHaveBeenCalledWith('analytics.codebase.notify.noDataAvailable', 'warning')
     expect(saved).toHaveBeenCalledTimes(1)
     expect(JSON.parse(saved.mock.calls[0][0] as string)).toEqual(DATA[section])
+  })
+
+  it('a paged section is read in full, and a failed read writes nothing (#24627)', async () => {
+    const { exportSection, notify } = makeExport({
+      declarations: ref({ exporting: ref(false), readAll: async () => { throw new Error('page 2 failed') } }),
+    })
+    await exportSection('declarations', 'md')
+
+    expect(saved).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.sectionExportFailed', 'error')
   })
 
   // Pre-fix, per section: declarations (printed `undefined` for file), api-endpoints
@@ -181,11 +211,13 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
   const HERE = dirname(fileURLToPath(import.meta.url))
   const read = (rel: string) => readFileSync(resolve(HERE, rel), 'utf-8')
   const page = read('../../../components/analytics/CodebaseAnalytics.vue')
-  const wiring = page.slice(page.indexOf('useCodebaseExport({'))
+  const composable = read('../useSectionExports.ts')
+  const map = composable.slice(composable.indexOf('function sectionData('))
+  const wiring = map.slice(0, map.indexOf('\n}\n'))
 
-  /** section -> ref the export reads (the `sectionData` block of the page). */
+  /** section -> ref the export reads (the `sectionData` map of `useSectionExports`). */
   const exportedFrom = new Map(
-    [...wiring.slice(0, wiring.indexOf('exportingReport')).matchAll(/'([\w-]+)':\s*(\w+) as Ref<unknown>/g)].map(
+    [...wiring.matchAll(/'([\w-]+)':\s*(\w+) as Ref<unknown>/g)].map(
       (m) => [m[1], m[2]],
     ),
   )
@@ -199,7 +231,7 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     'problems': { prop: 'problems', source: 'problemsReport' },
     'code-smells': { prop: 'smells', source: 'smellsForPanel' },
     'duplicates': { prop: 'duplicates', source: 'duplicateAnalysis' },
-    'declarations': { prop: 'declarations', source: 'declarationsForPanel' },
+    'declarations': { prop: 'pages', source: 'declarationPages' },
     'hardcodes': { prop: 'hardcodes', source: 'hardcodeAnalysis' },
     'api-endpoints': { prop: 'analysis', source: 'apiEndpointAnalysis' },
     'cross-language': { prop: 'analysis', source: 'crossLanguageAnalysis' },
@@ -212,6 +244,10 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     'dependencies': { prop: 'dependency-data', source: 'dependencyData' },
     // the panel owns its query and result, and hands the run up (`@run`)
     'change-impact': { prop: 'with-source-id', source: 'withSourceId' },
+    'import-tree': { prop: 'import-tree-data', source: 'importTreeData ?? []' },
+    'call-graph': { prop: 'call-graph-data', source: 'callGraphData' },
+    // the panel owns its results and hands them up (`@results`)
+    'pattern-analysis': { prop: 'with-source-id', source: 'withSourceId' },
   }
 
   it('the page exports every section this test covers, and no other', () => {
@@ -223,6 +259,8 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     for (const m of page.matchAll(/exportSection\('([\w-]+)'/g)) emitted.add(m[1])
     const charts = read('../../../components/analytics/panels/CodebaseChartsSection.vue')
     for (const m of charts.matchAll(/'export-section',\s*'([\w-]+)'/g)) emitted.add(m[1])
+    const overview = read('../../../components/analytics/CodebaseOverviewPanel.vue')
+    for (const m of overview.matchAll(/emit\('export', '([\w-]+)'/g)) emitted.add(m[1])
     expect(emitted.size).toBeGreaterThan(0)
     for (const section of emitted) expect(SECTIONS).toContain(section)
   })
@@ -242,7 +280,8 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     expect(bindingOf(tagOf(call), prop)).toEqual([source])
     // the export reads that source, or (for a derived one) a value built from it
     const reads = exportedFrom.get(section)
-    const DERIVED = ['smellsExport', 'declarationAnalysis', 'codeFindingsExport', 'intelligenceScoresExport', 'impactRun']
+    const DERIVED = ['smellsExport', 'codeFindingsExport', 'intelligenceScoresExport', 'impactRun',
+      'importTreeExport', 'callGraphExport', 'patternExport']
     if (reads !== source) expect(DERIVED).toContain(reads)
   })
 

@@ -6,26 +6,29 @@ import { BaseAlert, createLogger } from '@autobot/ui'
 /**
  * NoVNCTool - noVNC Remote Desktop Viewer
  *
- * Uses @autobot/vnc plugin (VncViewer + VncToolbar).
+ * Uses @autobot/vnc plugin (VncViewer + VncScreen + VncToolbar). The desktop comes over the SLM's own
+ * signed-in relay and is drawn in this page: no node address is opened by the browser (#22144).
  * GH#4985: Migrated to shared plugin components.
  */
 
-import { ref, computed, onMounted } from 'vue'
-import { VncViewer, VncToolbar } from '@autobot/vnc'
-import type { VncHost } from '@autobot/vnc'
+import { ref, shallowRef, computed, onBeforeUnmount, onMounted } from 'vue'
+import { VncScreen, VncViewer, VncToolbar } from '@autobot/vnc'
+import type { VncHost, VncScreenClosed, VncToolbarControls } from '@autobot/vnc'
 import { useI18n } from 'vue-i18n'
-import { getSlmApiBase } from '@/config/ssot-config'
-import { probeVncWebsocket, vncClientUrlFromWebsocket } from '@/config/vnc-client'
+import { VNC_CONNECT_TIMEOUT_MS, closedTextKey, loadVncClient, openVncSocket } from '@/config/vnc-client'
 import { useSlmApi } from '@/composables/useSlmApi'
 
 const logger = createLogger('NoVNCTool')
+/** The drawn desktop's element, which the toolbar makes full screen. */
+const SCREEN_ID = 'slm-vnc-screen'
 const api = useSlmApi()
 const { t } = useI18n()
 
-const loading = ref(false)
+const session = ref<'closed' | 'connecting' | 'connected'>('closed')
+const loading = computed(() => session.value === 'connecting')
+const isConnected = computed(() => session.value === 'connected')
 const loadingEndpoints = ref(false)
 const error = ref<string | null>(null)
-const isConnected = ref(false)
 const discoveryFailed = ref(false)
 
 // Fleet hosts only (owner ruling 2026-11-23): the SLM tool reaches AutoBot's own infrastructure.
@@ -43,9 +46,7 @@ async function fetchDynamicEndpoints(): Promise<void> {
       host: ep.ip_address,
       port: ep.port,
       description: t('tools.admin.noVNCTool.fleetEndpointDescription', { hostname: ep.hostname }),
-      url: vncClientUrlFromWebsocket(ep.websocket_url),
       websocketUrl: ep.websocket_url,
-      embeddable: true,
     }))
     if (!currentHost.value) selectedHostId.value = dynamicHosts.value[0]?.id ?? ''
     if (discoveryFailed.value) error.value = null // recovery is visible: the discovery error clears on success
@@ -59,28 +60,44 @@ async function fetchDynamicEndpoints(): Promise<void> {
   }
 }
 
-async function connect(): Promise<void> {
-  const host = currentHost.value
-  if (!host?.websocketUrl) { error.value = t('tools.admin.noVNCTool.selectHostError'); return }
-  loading.value = true
-  error.value = null
-  try {
-    await probeVncWebsocket(host.websocketUrl)
-    if (currentHost.value?.id !== host.id) return // the selection moved during the probe: this success is not for it
-    isConnected.value = true
-  } catch (e) {
-    logger.warn('VNC endpoint connect failed:', e)
-    error.value = t('tools.admin.noVNCTool.connectFailed', { name: host.name })
-  } finally {
-    loading.value = false
-  }
+let giveUp: ReturnType<typeof setTimeout> | undefined
+/** The toolbar's controls, given by the desktop when it answers. */
+const desktop = shallowRef<VncToolbarControls | null>(null)
+
+/** Ends the session; VncScreen leaves the page and closes its socket. */
+function end(message: string | null): void {
+  clearTimeout(giveUp)
+  desktop.value = null
+  session.value = 'closed'
+  error.value = message
 }
 
-function disconnect(): void { isConnected.value = false }
+/** Shows VncScreen, which connects. "Connected" is what the desktop says, not that a socket opened. */
+function connect(): void {
+  const host = currentHost.value
+  if (!host?.websocketUrl) { error.value = t('tools.admin.noVNCTool.selectHostError'); return }
+  error.value = null
+  session.value = 'connecting'
+  giveUp = setTimeout(() => end(t('tools.admin.noVNCTool.connectFailed', { name: host.name })), VNC_CONNECT_TIMEOUT_MS)
+}
+
+function onConnected(controls: VncToolbarControls): void {
+  clearTimeout(giveUp)
+  desktop.value = controls
+  session.value = 'connected'
+}
+
+function onClosed(why: VncScreenClosed): void {
+  logger.warn('VNC connection closed:', why.code, why.reason, why.error)
+  end(t(closedTextKey(why.code, isConnected.value), { name: currentHost.value?.name ?? '' }))
+}
+
+function disconnect(): void { end(null) }
 
 function onToolbarError(message: string) { error.value = message }
 
 onMounted(() => fetchDynamicEndpoints())
+onBeforeUnmount(() => clearTimeout(giveUp))
 </script>
 
 <template>
@@ -143,7 +160,16 @@ onMounted(() => fetchDynamicEndpoints())
       <BaseAlert v-if="error" variant="error" class="m-4" :message="error" />
 
       <div class="flex-1 overflow-hidden">
-        <VncViewer v-model="isConnected" :host="currentHost" :loading="loading" class="h-full" />
+        <VncViewer :model-value="session !== 'closed'" :host="currentHost" class="h-full">
+          <template #screen>
+            <VncScreen
+              :id="SCREEN_ID"
+              :open-socket="() => openVncSocket(currentHost?.websocketUrl ?? '')" :load-client="loadVncClient"
+              :no-picture-text="t('tools.admin.noVNCTool.noPictureYet')"
+              @connected="onConnected" @closed="onClosed"
+            />
+          </template>
+        </VncViewer>
       </div>
     </div>
 
@@ -167,8 +193,8 @@ onMounted(() => fetchDynamicEndpoints())
       </div>
     </div>
 
-    <div class="mt-4">
-      <VncToolbar :connected="isConnected" :api-base-url="getSlmApiBase()" @error="onToolbarError" />
+    <div v-if="desktop" class="mt-4">
+      <VncToolbar :connected="isConnected" :controls="desktop" :frame-id="SCREEN_ID" @error="onToolbarError" />
     </div>
   </div>
 </template>

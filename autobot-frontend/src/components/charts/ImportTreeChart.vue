@@ -32,7 +32,8 @@
     </div>
 
     <!-- Main visualization -->
-    <div v-else class="tree-container" :style="{ height: containerHeight }">
+    <!-- `flex: 1` shrank it to nothing beside its height; only the full screen is to be filled (#24015) -->
+    <div v-else class="tree-container" :style="{ height: containerHeight, flex: isFullscreen ? 1 : 'none' }">
       <!-- Search/Filter and View Toggle -->
       <div class="tree-controls">
         <input
@@ -884,7 +885,6 @@ onUnmounted(() => {
 .tree-container {
   display: flex;
   flex-direction: column;
-  flex: 1;
   overflow: hidden;
   position: relative;
 }
@@ -1153,7 +1153,7 @@ onUnmounted(() => {
 }
 
 .detail-value.node-type-imported {
-  color: var(--chart-purple);
+  color: var(--info-fg);
   font-weight: var(--font-semibold);
 }
 
@@ -1234,7 +1234,7 @@ onUnmounted(() => {
 }
 
 .imports-in {
-  color: var(--chart-purple);
+  color: var(--info-fg);
   font-weight: var(--font-medium);
 }
 

@@ -69,6 +69,15 @@ describe('AdvancedControlTool', () => {
     expect(wrapper.text()).toContain('as1')
   })
 
+  it('says Unknown when the backend cannot tell whether a desktop can be viewed', async () => {
+    backendClient.get.mockImplementation(async (url: string) =>
+      url.includes('/streaming/capabilities') ? { vnc_available: true, novnc_available: null } : payloadFor(url),
+    )
+    const wrapper = mountTool()
+    await flushPromises()
+    expect(wrapper.findAll('dd').map((cell) => cell.text())).toContain(en.tools.admin.advancedControlTool.unknown)
+  })
+
   it('shows an error banner when a request fails', async () => {
     backendClient.get.mockRejectedValue(new HttpError(500, 'Internal Server Error'))
     const wrapper = mountTool()

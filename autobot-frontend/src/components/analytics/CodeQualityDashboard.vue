@@ -432,7 +432,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { createDateFormatter, formatLocalTime } from '@/utils/formatHelpers'
 import TruncationNotice from './TruncationNotice.vue';
 import { useShowMore, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
@@ -448,6 +448,7 @@ import { useCodeQualityData } from '@/composables/analytics/useCodeQualityData';
 import type { QualityDrillDown } from '@/composables/analytics/useCodeQualityData';
 import { readHealthScore, readLiveMetric } from '@/composables/analytics/qualityReaders';
 import type { QualityHealthScore, QualityMetric } from '@/composables/analytics/qualityReaders';
+import { useLiveScoreReload } from '@/composables/analytics/useLiveScoreReload';
 import { useUnwiredTrackers } from '@/composables/analytics/useUnwiredTrackers';
 import UnwiredTrackerTile from '@/components/analytics/UnwiredTrackerTile.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -487,10 +488,8 @@ const {
   fetchUnwiredTrackers,
 } = useUnwiredTrackers(withSourceId);
 
-// Helper to get CSS variable value for JavaScript usage (SVG, charts, etc.)
-
-// Reactive chart colors that read from CSS variables
-const chartColors = reactive({
+// Read again when the theme changes
+const chartColors = computed(() => ({
   success: getCssVar('--color-success', '#22c55e'),
   warning: getCssVar('--color-warning', '#f59e0b'),
   orange: getCssVar('--chart-orange', '#f97316'),
@@ -502,7 +501,7 @@ const chartColors = reactive({
   textPrimary: getCssVar('--text-primary', '#ffffff'),
   textMuted: getCssVar('--text-muted', '#888888'),
   textTertiary: getCssVar('--text-tertiary', '#666666'),
-});
+}));
 
 // Types
 interface Pattern {
@@ -735,11 +734,11 @@ const trendStats = computed(() => {
   };
 });
 
-// Removed lastUpdated computed - always recalculating is inefficient
-// Use reactive lastUpdated ref instead, updated only on data refresh
+// Set on a data refresh only.
 const lastUpdated = ref(formatLocalTime(new Date()));
 
 // Methods
+const liveScore = useLiveScoreReload(() => Promise.all([loadHealthScore(), loadMetrics()]));
 async function refreshData(): Promise<void> {
   loading.value = true;
   try {
@@ -765,6 +764,7 @@ async function loadHealthScore(): Promise<void> {
   const data = await fetchHealthScore();
   if (data) {
     healthScore.value = data;
+    liveScore.noteLoaded(data);
   }
 }
 
@@ -805,15 +805,11 @@ async function exportReport(format: string): Promise<void> {
   const data = await fetchExport(format);
   if (data) {
     if (format === 'json') {
-      downloadFile(JSON.stringify(data, null, 2), `quality-report-${Date.now()}.json`, 'application/json');
+      saveTextFile(JSON.stringify(data, null, 2), `quality-report-${Date.now()}.json`, 'application/json');
     } else if (format === 'csv') {
-      downloadFile(data.content as string, `quality-report-${Date.now()}.csv`, 'text/csv');
+      saveTextFile(data.content as string, `quality-report-${Date.now()}.csv`, 'text/csv');
     }
   }
-}
-
-function downloadFile(content: string, filename: string, type: string): void {
-  saveTextFile(content, filename, type);
 }
 
 function closeExportMenu(): void {
@@ -831,6 +827,7 @@ function handleWebSocketMessage(message: QualityWsMessage): void {
       if (message.data.health_score) {
         // The live score is the short form: overall, grade and breakdown. The rest stays as it was read.
         healthScore.value = readHealthScore(message.data.health_score as Record<string, unknown>, healthScore.value);
+        liveScore.checkLive(healthScore.value);
       }
       break;
     case 'metric_update':
@@ -977,18 +974,6 @@ const vClickOutside = {
 onMounted(() => {
   refreshData();
   connectWebSocket();
-  // Update chart colors after mount to ensure CSS variables are available
-  chartColors.success = getCssVar('--color-success', '#22c55e');
-  chartColors.warning = getCssVar('--color-warning', '#f59e0b');
-  chartColors.orange = getCssVar('--chart-orange', '#f97316');
-  chartColors.error = getCssVar('--color-error', '#ef4444');
-  chartColors.info = getCssVar('--color-info', '#3b82f6');
-  chartColors.bgPrimary = getCssVar('--bg-primary', '#0a0a0f');
-  chartColors.bgSurface = getCssVar('--bg-surface', '#1a1a2e');
-  chartColors.borderSubtle = getCssVar('--border-subtle', '#2a2a3e');
-  chartColors.textPrimary = getCssVar('--text-primary', '#ffffff');
-  chartColors.textMuted = getCssVar('--text-muted', '#888888');
-  chartColors.textTertiary = getCssVar('--text-tertiary', '#666666');
 });
 
 onUnmounted(() => {
@@ -1160,7 +1145,7 @@ watch(selectedPeriod, () => {
 .grade-A { background: var(--color-success-bg); color: var(--ok-fg); }
 .grade-B { background: var(--color-info-bg); color: var(--info-fg); }
 .grade-C { background: var(--color-warning-bg); color: var(--warn-fg); }
-.grade-D { background: var(--chart-orange-bg); color: var(--chart-orange); }
+.grade-D { background: var(--warn-bg); color: var(--warn-fg); }
 .grade-F { background: var(--color-error-bg); color: var(--alert-text); }
 
 .health-details {

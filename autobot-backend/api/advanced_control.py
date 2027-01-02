@@ -11,6 +11,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket
 
+from api.desktop_page_availability import desktop_page_available, with_desktop_page
 from api.schemas_emergency_stop import EmergencyStopReportResponse
 from api.schemas_system import (
     StreamingSessionRequest,
@@ -147,11 +148,10 @@ async def get_streaming_capabilities(
 ):
     """
     Get desktop streaming system capabilities
-
     Issue #744: Requires admin authentication.
     """
     capabilities = get_desktop_streaming().get_system_capabilities()
-    return capabilities
+    return await with_desktop_page(capabilities)
 
 
 # Takeover Management Endpoints
@@ -446,7 +446,7 @@ async def get_system_status(
         "status": status,
         "timestamp": now,
         "uptime_seconds": now - psutil.boot_time(),
-        "streaming_capabilities": get_desktop_streaming().get_system_capabilities(),
+        "streaming_capabilities": await with_desktop_page(get_desktop_streaming().get_system_capabilities()),
         "resource_alerts": resource_verdict["critical_alerts"] + resource_verdict["warnings"],
     }
 
@@ -503,7 +503,7 @@ async def get_system_health(
         return {
             "status": "healthy" if streaming_available else "degraded",
             "desktop_streaming_available": streaming_available,
-            "novnc_available": dsm.vnc_manager.novnc_available,
+            "novnc_available": await desktop_page_available(),
             "active_streaming_sessions": len(dsm.vnc_manager.active_sessions),
             "pending_takeovers": len(await tm.get_pending_requests()),
             "active_takeovers": len(await tm.get_active_sessions()),

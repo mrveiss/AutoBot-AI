@@ -24,7 +24,7 @@ from autobot_shared.user_management.revocation_outcome import (
     commit_or_503,
 )
 from services.auth import require_permission
-from user_management.database import get_autobot_db
+from user_management.database import get_autobot_db, reraise_database_fault
 from user_management.services import TeamService, TenantContext
 
 logger = logging.getLogger(__name__)
@@ -95,6 +95,7 @@ async def create_team(
         )
         return AutobotTeamResponse.model_validate(team)
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to create AutoBot team: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
 
@@ -157,6 +158,7 @@ async def update_team(
         )
         return AutobotTeamResponse.model_validate(team)
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to update AutoBot team: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
 
@@ -175,6 +177,7 @@ async def delete_team(
     try:
         await team_service.delete_team(team_id)
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to delete AutoBot team: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
 
@@ -202,6 +205,7 @@ async def add_team_member(
         )
         return {"message": "Member added successfully"}
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to add team member: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
 
@@ -221,6 +225,7 @@ async def remove_team_member(
     try:
         await team_service.remove_member(team_id=team_id, user_id=user_id)
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to remove team member: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
 

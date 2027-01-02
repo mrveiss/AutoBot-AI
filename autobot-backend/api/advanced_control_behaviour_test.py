@@ -123,7 +123,10 @@ def test_listing_streaming_sessions_and_capabilities_answer_with_the_manager_dat
     capabilities = client.get(f"{BASE}/streaming/capabilities")
 
     assert (sessions.status_code, sessions.json()) == (200, {"sessions": [{"session_id": "stream-1"}], "count": 1})
-    assert (capabilities.status_code, capabilities.json()) == (200, {"vnc": True, "max_sessions": 4})
+    assert (capabilities.status_code, capabilities.json()) == (
+        200,
+        {"vnc": True, "max_sessions": 4, "novnc_available": True},
+    )
 
 
 def test_requesting_a_takeover_maps_the_trigger_and_priority_names_to_enums(client, ns) -> None:

@@ -43,6 +43,9 @@ export interface SecurityScoreResult {
   files_analyzed: number
   severity_breakdown: Record<string, number>
   owasp_breakdown: Record<string, number>
+  /** A stored result: the source was synced after it; a newer run is going or failed (#20491). */
+  stale?: boolean
+  latest_run?: 'running' | 'failed'
 }
 
 /** Raw payload of `security/score/cached`; `no_data` carries no score. */
@@ -61,6 +64,8 @@ export interface CachedSecurityScoreRaw {
   files_analyzed?: number
   severity_breakdown?: Record<string, number>
   owasp_breakdown?: Record<string, number>
+  stale?: boolean
+  latest_run?: 'running' | 'failed'
 }
 
 export interface PerformanceScoreResult {
@@ -155,8 +160,13 @@ export interface BugPredictionResult {
   timestamp: string
   total_files: number
   analyzed_files: number
+  /** Not every matching file was analysed (#24591). */
+  partial?: boolean
   high_risk_count: number
   files: BugPredictionFile[]
+  /** When a stored result was made, and whether the source was synced after it (#20491). */
+  completedAt?: string
+  stale?: boolean
 }
 
 export interface TopRiskFactor {

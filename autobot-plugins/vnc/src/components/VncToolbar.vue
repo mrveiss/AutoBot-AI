@@ -70,7 +70,7 @@
 // Copyright (c) 2025 mrveiss
 
 import { ref, onMounted, onUnmounted } from 'vue'
-import { useVncControls } from '../composables/useVncControls'
+import { useVncControls, type VncToolbarControls } from '../composables/useVncControls'
 import { createLogger } from '../utils'
 
 const logger = createLogger('VncToolbar')
@@ -79,7 +79,9 @@ const props = defineProps<{
   /** Whether VNC is currently connected */
   connected: boolean
   /** Base URL for VNC API calls; the host app supplies its own (#22144) */
-  apiBaseUrl: string
+  apiBaseUrl?: string
+  /** Controls of a desktop drawn in the page (VncScreen's `connected`); used instead of the API calls. */
+  controls?: VncToolbarControls
   /** Selected host id (#22145), sent as `host_id` on every control. Omitted by the SLM toolbar (fleet-scoped). */
   hostId?: string
   /** iframe element id to fullscreen */
@@ -90,7 +92,7 @@ const emit = defineEmits<{
   error: [message: string]
 }>()
 
-const controls = useVncControls({ baseUrl: props.apiBaseUrl, hostId: () => props.hostId })
+const controls = props.controls ?? useVncControls({ baseUrl: props.apiBaseUrl ?? '', hostId: () => props.hostId })
 const lastError = ref<string | null>(null)
 const isFullscreen = ref(false)
 const showTypeDialog = ref(false)

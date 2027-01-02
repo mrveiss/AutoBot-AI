@@ -22,11 +22,12 @@ import apiClient from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
+import { failedRunMessage } from '@/composables/analytics/patternRunNotes'
+import { pickupLimit, taskWaitOptions } from '@/composables/taskWait'
 import { CLEAR_STUCK_FORBIDDEN_MESSAGE, isClearStuckForbidden } from '@/composables/usePatternClearStuck'
 
 const logger = createLogger('useBackgroundTask')
 
-const POLL_INTERVAL_MS = 2000
 const MAX_CONSECUTIVE_ERRORS = 5
 
 export interface TaskStatus {
@@ -104,6 +105,21 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
   // AbortControllers for in-flight requests
   let _startController: AbortController | null = null
   let _pollController: AbortController | null = null
+  let gone = false // the page was left, as a change of source does: nothing is followed for it
+
+  /** The run going on this instance, started or followed; a second start joins it. */
+  let going: Promise<boolean> | null = null
+  let joined = false // a start joined this run, so its end is told as a started run's
+  const gaveUp = ref(false) // the page stopped waiting, and said so
+
+  const start = (body?: Record<string, unknown>, query?: Record<string, string>): Promise<boolean> => {
+    // #1432, #20491: one run per section at a time, so nothing is posted twice.
+    if (running.value && going) {
+      joined = true
+      return going
+    }
+    return (going = post(body, query))
+  }
 
   /**
    * POST to start the analysis, then poll until done.
@@ -113,21 +129,16 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
    * @param query  Optional query params appended to the URL.
    * @returns true if task completed successfully, false otherwise.
    */
-  const start = async (
+  const post = async (
     body?: Record<string, unknown>,
     query?: Record<string, string>,
   ): Promise<boolean> => {
-    // #1432: Skip if already running to prevent 409 retry storms
-    if (running.value) {
-      logger.debug('Task already running, skipping start')
-      return false
-    }
-
     _startController?.abort()
     _startController = new AbortController()
     const signal = _startController.signal
 
     running.value = true
+    joined = gaveUp.value = false
     progress.value = 0
     currentStep.value = null
     error.value = null
@@ -169,10 +180,10 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
       taskId.value = data.task_id
       taskStatus.value = { ...data, progress: 0, current_step: null, result: null }
 
-      const pollResult = await poll(data.task_id)
+      let outcome = await poll(data.task_id)
 
       // Auto-retry once if orphaned: clear stuck tasks and start fresh
-      if (pollResult === 'orphaned' && resolvedClearUrl) {
+      if (outcome === 'orphaned' && resolvedClearUrl) {
         logger.info('Task orphaned, clearing stuck tasks and retrying…')
         wasInterrupted.value = false
         error.value = null
@@ -197,10 +208,10 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
         }
         taskId.value = retryData.task_id
         taskStatus.value = { ...retryData, progress: 0, current_step: null, result: null }
-        await poll(retryData.task_id)
+        outcome = await poll(retryData.task_id)
       }
 
-      return !error.value
+      return outcome === 'completed'
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === 'AbortError') {
         running.value = false
@@ -220,7 +231,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
    *
    * @returns 'completed', 'failed', or 'orphaned' to let callers decide on retry.
    */
-  const poll = (id: string): Promise<'completed' | 'failed' | 'orphaned' | 'error'> => {
+  const poll = (id: string, followed = false): Promise<'completed' | 'failed' | 'orphaned' | 'error'> => {
     let consecutiveErrors = 0
     let resolved = false
 
@@ -235,14 +246,23 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
         if (!resolved) { resolved = true; resolve(outcome) }
       }
 
+      const silent = () => followed && !joined
+      const giveUp = (message: string | null) => { error.value = message; gaveUp.value = message !== null; running.value = false }
+      const unseenTooLong = pickupLimit(silent, giveUp)
+
       const poller = usePollingJob<PollResult>(
         async () => {
+          if (gone) return { done: true, outcome: 'error' }
           try {
             const backendUrl = await getBackendUrl()
             const resp = await fetchWithAuth( // fetchWithAuth retained: AbortController signal for polling abort — exempt (#6256)
               `${backendUrl}${baseUrl}/status/${id}`,
               { signal: pollSignal },
             )
+            if (resp.status === 404) { // not taken up yet, or gone (#20491)
+              consecutiveErrors = 0
+              return unseenTooLong(true) ? { done: true, outcome: 'error' } : { done: false, outcome: 'running' }
+            }
             if (!resp.ok) throw new Error(`Status ${resp.status}`)
 
             const data: TaskStatus = await resp.json()
@@ -250,6 +270,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
             progress.value = data.progress ?? 0
             currentStep.value = data.current_step ?? null
             consecutiveErrors = 0
+            if (unseenTooLong(data.status === 'pending')) return { done: true, outcome: 'error' }
 
             if (data.status === 'completed') {
               result.value = data.result ?? null
@@ -264,7 +285,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
                 wasInterrupted.value = true
                 error.value = 'Previous task was interrupted by a server restart.'
               } else {
-                error.value = data.error || 'Task failed'
+                error.value = failedRunMessage(data, 'Task failed')
               }
               running.value = false
               return { done: true, outcome: orphaned ? 'orphaned' : 'failed' }
@@ -288,8 +309,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
           }
         },
         {
-          intervalMs: POLL_INTERVAL_MS,
-          maxAttempts: 600, // 20 minutes max — terminal status settles much earlier
+          ...taskWaitOptions((message) => { giveUp(silent() ? null : message); settle('error') }),
           isComplete: (r) => r.done,
           onDone: (r) => settle(r.outcome as 'completed' | 'failed' | 'orphaned' | 'error'),
         }
@@ -299,9 +319,27 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     })
   }
 
+  /**
+   * Follow a run that is already going, as after the page was left (#20491).
+   * `false` when a run is followed already, or when this one was before.
+   */
+  const follow = async (id: string): Promise<boolean> => {
+    if (gone || running.value || taskId.value === id) return false
+    running.value = true
+    error.value = null
+    wasInterrupted.value = false
+    joined = gaveUp.value = false
+    result.value = null
+    taskStatus.value = null
+    taskId.value = id
+    going = poll(id, true).then((outcome) => outcome === 'completed')
+    await going
+    return !gone
+  }
+
   /** Reset all state. */
   const reset = () => {
-    running.value = false
+    running.value = gaveUp.value = false
     progress.value = 0
     currentStep.value = null
     error.value = null
@@ -312,6 +350,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
   }
 
   onUnmounted(() => {
+    gone = true
     _startController?.abort()
     _pollController?.abort()
   })
@@ -325,7 +364,9 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     result,
     taskId,
     taskStatus,
+    gaveUp,
     start,
+    follow,
     reset,
   }
 }

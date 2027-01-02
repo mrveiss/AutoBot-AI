@@ -48,3 +48,14 @@ describe('CodebaseIntelligenceScoresPanel admin gate (#18748)', () => {
     expect(mountPanel().find('[data-testid="history-panel"]').exists()).toBe(true)
   })
 })
+
+describe('CodebaseIntelligenceScoresPanel security retry (#24631)', () => {
+  it.each([[true, 'scan-security'], [false, 'refresh-security']])(
+    'repeats what failed (securityScanFailed=%s)', async (securityScanFailed, event) => {
+      const w = mountPanel()
+      await w.setProps({ securityError: 'boom', securityScanFailed })
+      await w.get('.security-card [data-testid="section-retry"]').trigger('click')
+      expect(w.emitted(event)).toHaveLength(1)
+      expect(w.emitted(event === 'scan-security' ? 'refresh-security' : 'scan-security')).toBeUndefined()
+    })
+})

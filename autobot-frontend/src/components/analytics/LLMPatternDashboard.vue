@@ -550,8 +550,8 @@ onMounted(() => {
 
 .stat-icon.requests { background: var(--color-info-bg); color: var(--info-fg); }
 .stat-icon.cost { background: var(--color-error-bg); color: var(--alert-text); }
-.stat-icon.avg { background: rgba(168, 85, 247, 0.2); color: var(--color-purple-light); }
-.stat-icon.savings { background: var(--color-success-bg); color: var(--chart-green); }
+.stat-icon.avg { background: var(--idle-bg); color: var(--idle-fg); }
+.stat-icon.savings { background: var(--color-success-bg); color: var(--ok-fg); }
 
 .stat-content {
   display: flex;
@@ -717,8 +717,8 @@ onMounted(() => {
 }
 
 .category-badge {
-  background: rgba(168, 85, 247, 0.2);
-  color: var(--color-purple-light);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   text-transform: capitalize;
 }
 
@@ -759,16 +759,16 @@ onMounted(() => {
   background: var(--color-success-alpha-10);
   border-radius: var(--radius-default);
   font-size: 0.8125rem;
-  color: var(--chart-green-light);
+  color: var(--ok-fg);
   margin-bottom: var(--spacing-1);
 }
 
 .cache-indicator {
   padding: var(--spacing-2);
-  background: rgba(168, 85, 247, 0.1);
+  background: var(--idle-bg);
   border-radius: var(--radius-default);
   font-size: 0.8125rem;
-  color: var(--chart-purple-light);
+  color: var(--idle-fg);
   text-align: center;
 }
 
@@ -805,7 +805,7 @@ onMounted(() => {
 
 .rec-savings {
   font-size: var(--text-sm);
-  color: var(--chart-green);
+  color: var(--ok-fg);
   font-weight: 500;
 }
 
@@ -982,12 +982,12 @@ onMounted(() => {
 
 .cache-count {
   font-weight: 500;
-  color: var(--color-purple-light);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
 }
 
 .cache-savings {
-  color: var(--chart-green);
+  color: var(--ok-fg);
   font-size: var(--text-xs);
 }
 

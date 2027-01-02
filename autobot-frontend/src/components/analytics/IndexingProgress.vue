@@ -170,7 +170,7 @@ const getPhaseIcon = (status: string): IconName => {
 }
 
 .progress-title {
-  color: var(--chart-cyan);
+  color: var(--info-fg);
   font-weight: var(--font-semibold);
   display: flex;
   align-items: center;
@@ -206,8 +206,8 @@ const getPhaseIcon = (status: string): IconName => {
 }
 
 .phase-running {
-  color: var(--chart-cyan);
-  background: rgba(6, 182, 212, 0.15);
+  color: var(--info-fg);
+  background: var(--info-bg);
 }
 
 .phase-completed {
@@ -263,7 +263,7 @@ const getPhaseIcon = (status: string): IconName => {
 }
 
 .batch-count {
-  color: var(--chart-cyan);
+  color: var(--info-fg);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
 }
@@ -300,6 +300,6 @@ const getPhaseIcon = (status: string): IconName => {
 }
 
 .stat-item .icon {
-  color: var(--chart-cyan);
+  color: var(--info-fg);
 }
 </style>

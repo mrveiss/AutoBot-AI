@@ -5,59 +5,33 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Cross-Language Pattern Analysis (#244) -->
 <template>
   <div class="cross-language-section analytics-section">
-    <h3>
-      <Icon name="language" /> {{ $t('analytics.codebase.crossLanguage.title') }}
-      <span v-if="analysis" class="total-count">({{ $t('analytics.codebase.shared.patterns', { count: analysis.total_patterns }, analysis.total_patterns) }})</span>
-      <button
-        @click="emit('read-again')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
-      </button>
-      <button
-        @click="emit('run-full-scan')"
-        :disabled="loading"
-        class="btn-scan"
-        style="margin-left: 5px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'search'" :spin="loading" />
-        {{ loading ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.crossLanguage.fullScan') }}
-      </button>
-      <div class="section-export-buttons">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :disabled="!analysis"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :disabled="!analysis"
-          :title="$t('analytics.codebase.actions.exportJson')"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="language"
+      :title="$t('analytics.codebase.crossLanguage.title')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.patterns', { count: analysis.total_patterns }, analysis.total_patterns)})` : ''"
+      :loading="loading"
+      :refresh-reason="blockedReason"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('read-again')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          variant="primary"
+          class="section-scan-btn"
+          icon="search"
+          :label="scanning ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.crossLanguage.fullScan')"
+          :loading="scanning"
+          :disabled="loading"
+          :reason="blockedReason"
+          @click="emit('run-full-scan')"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" class="animate-spin" />
-      {{ $t('analytics.codebase.crossLanguage.analyzing') }}
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" verbatim @retry="emit('refresh')" />
 
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
-
-    <div v-if="analysis && !loading">
+    <div v-if="analysis">
       <CrossLanguageOverview :analysis="analysis" @refresh="emit('read-again')" />
 
       <div class="language-breakdown">
@@ -282,6 +256,9 @@ import Icon from '@/components/ui/Icon.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import type { CrossLanguageSection } from '@/composables/analytics/codeIntelTypes'
@@ -353,6 +330,10 @@ const props = defineProps<{
   analysis: CrossLanguageAnalysisResult | null
   loading: boolean
   error: string | null
+  /** Why it cannot be read (no source); empty when it can. */
+  blockedReason?: string
+  /** A full scan is running: no second start. */
+  scanning?: boolean
 }>()
 
 // #12741: a capped list is expandable; the notice below it is the control.
@@ -383,20 +364,6 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.cross-language-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  margin: var(--spacing-0) var(--spacing-0) var(--spacing-5) var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: 1.1rem;
-  font-weight: 600;
-}
-
-.cross-language-section h3 .icon {
-  color: var(--chart-purple);
-}
 
 /* Language Breakdown */
 .language-breakdown {
@@ -574,27 +541,4 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   margin-left: var(--spacing-1);
 }
 
-/* Scan Button */
-.btn-scan {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  font-size: 0.8rem;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  transition: background var(--duration-200);
-}
-
-.btn-scan:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-
-.btn-scan:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 </style>

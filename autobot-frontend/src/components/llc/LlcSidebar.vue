@@ -181,9 +181,7 @@ async function onCompanyChange(event: Event): Promise<void> {
 </template>
 
 <style scoped>
-/* Ember semantic tokens (src/assets/css/themes/ember.css):
-   --bg-surface = sidebar bg · --color-accent = marigold accent (#C4651A light)
-   --color-accent-subtle = active item bg · fallbacks keep non-ember themes legible */
+/* The design is `.sub` in docs/design/mockups/refined-ui/screens/CompanyOSRefined.dc.html (#24222). */
 .llc-sidebar {
   width: 13.5rem;
   flex: none;
@@ -222,7 +220,7 @@ async function onCompanyChange(event: Event): Promise<void> {
 
 .llc-sidebar-switch {
   font-size: var(--text-xs);
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-link);
   text-decoration: none;
 }
 
@@ -244,7 +242,7 @@ async function onCompanyChange(event: Event): Promise<void> {
   padding: 0.4375rem 0.625rem;
   font-size: var(--text-sm);
   border-radius: var(--radius-md, 8px);
-  border-left: 2px solid transparent;
+  border-left: 3px solid transparent;
   color: var(--text-secondary);
   text-decoration: none;
 }
@@ -258,8 +256,9 @@ async function onCompanyChange(event: Event): Promise<void> {
   line-height: 1.25rem;
   text-align: center;
   border-radius: 999px;
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  border: var(--pill-b);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .llc-nav-item:hover {
@@ -268,9 +267,9 @@ async function onCompanyChange(event: Event): Promise<void> {
 }
 
 .llc-nav-item.active {
-  background: var(--color-accent-subtle);
-  border-left-color: var(--color-accent);
-  color: var(--color-accent-text, var(--color-accent));
+  background: var(--bg-tertiary);
+  border-left-color: var(--color-primary);
+  color: var(--text-primary);
   font-weight: 600;
 }
 </style>

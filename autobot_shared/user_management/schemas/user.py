@@ -11,9 +11,9 @@ Pydantic models for user-related API requests and responses.
 import re
 import uuid
 from datetime import datetime
-from typing import List
+from typing import Any, List, Mapping
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from autobot_shared.user_management.user_service_errors import ReservedUsernameError
 
@@ -116,6 +116,33 @@ class UserUpdate(BaseModel):
         return _checked_username(v)
 
 
+class UserRolesNotLoadedError(RuntimeError):
+    """A user row was handed to ``UserResponse`` without its roles loaded.
+
+    A fault of the caller's query, not of the stored record. It is not a ``ValueError``, so pydantic does not
+    turn it into a ``ValidationError``.
+    """
+
+
+def _refuse_unloaded(row: Any, relationship: str) -> None:
+    """Refuse a mapped row whose *relationship* is not loaded; reading it would query lazily."""
+    state = getattr(row, "_sa_instance_state", None)
+    if state is not None and relationship in state.unloaded:
+        raise UserRolesNotLoadedError(f"{type(row).__name__}.{relationship} is not loaded")
+
+
+def _roles_of_row(row: Any) -> Any:
+    """The roles of a user row: through ``user_roles`` on a ``User``, else the row's own ``roles``."""
+    _refuse_unloaded(row, "user_roles")
+    if hasattr(row, "user_roles"):
+        for user_role in row.user_roles:
+            _refuse_unloaded(user_role, "role")
+        return [user_role.role for user_role in row.user_roles]
+    if hasattr(row, "roles"):
+        return row.roles
+    raise UserRolesNotLoadedError(f"{type(row).__name__} has neither user_roles nor roles")
+
+
 class UserResponse(BaseModel):
     """Response model for a single user."""
 
@@ -137,6 +164,17 @@ class UserResponse(BaseModel):
     last_login_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_a_user_row(cls, data: Any) -> Any:
+        """Take the fields of a row object, its roles included; a mapping or a response passes as it is."""
+        if isinstance(data, (Mapping, cls)):
+            return data
+        names = (name for name in cls.model_fields if name != "roles")
+        fields = {name: getattr(data, name) for name in names if hasattr(data, name)}
+        fields["roles"] = _roles_of_row(data)
+        return fields
 
 
 class UserListResponse(BaseModel):

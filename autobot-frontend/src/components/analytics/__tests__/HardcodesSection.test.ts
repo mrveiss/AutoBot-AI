@@ -89,17 +89,16 @@ describe('HardcodesSection (#5369)', () => {
       expect(w.find('.section-content').exists()).toBe(false)
     })
 
-    it('renders spinner when loading=true', () => {
+    it('renders the loading state when loading with no hardcodes', () => {
       const w = mountSection([], true)
-      expect(w.find('.section-loading').exists()).toBe(true)
-      expect(w.find('.empty-state').exists()).toBe(false)
-      expect(w.find('.icon-spin').exists()).toBe(true)
+      expect(w.find('[data-testid="section-loading"]').exists()).toBe(true)
+      expect(w.find('.section-content').exists()).toBe(false)
     })
 
-    it('renders spinner (not empty-state) even with hardcodes when loading=true', () => {
+    it('keeps the hardcodes on screen while they load again', () => {
       const w = mountSection([makeHardcode()], true)
-      expect(w.find('.section-loading').exists()).toBe(true)
-      expect(w.find('.section-content').exists()).toBe(false)
+      expect(w.find('.section-content').exists()).toBe(true)
+      expect(w.find('[data-testid="section-loading"]').exists()).toBe(false)
     })
 
     it('renders summary cards + accordion when populated', () => {

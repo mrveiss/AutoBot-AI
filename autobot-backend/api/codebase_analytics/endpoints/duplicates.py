@@ -37,6 +37,7 @@ from tasks.analytics_tasks import run_duplicate_analysis
 from utils.cancel_tokens import new_cancel_token, signal_cancel_token, submit_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.io_executor import get_analytics_executor
+from utils.last_analysis_results import AnalysisSection, remember_unfiltered
 
 from ..duplicate_detector import DuplicateCodeDetector, detect_duplicates_async
 from ..run_status import run_response_fields
@@ -447,18 +448,18 @@ async def detect_config_duplicates_endpoint(
     # Issue #620: Use helper for array conversion
     duplicates_array = _convert_config_duplicates_to_array(result["duplicates"])
 
-    return JSONResponse(
-        {
-            "status": "success",
-            "source_id": source_id,
-            "duplicates_found": result["duplicates_found"],
-            "duplicates": duplicates_array,
-            "report": result["report"],
-            "files_scanned": result["files_scanned"],
-            "files_failed": result.get("files_failed", 0),
-            "scope": result.get("scope", ""),
-        }
-    )
+    answer = {
+        "status": "success",
+        "source_id": source_id,
+        "duplicates_found": result["duplicates_found"],
+        "duplicates": duplicates_array,
+        "report": result["report"],
+        "files_scanned": result["files_scanned"],
+        "files_failed": result.get("files_failed", 0),
+        "scope": result.get("scope", ""),
+    }
+    await remember_unfiltered(AnalysisSection.CONFIG_DUPLICATES, source_id, answer, use_semantic)
+    return JSONResponse(answer)
 
 
 # ------------------------------------------------------------------
@@ -470,7 +471,7 @@ async def detect_config_duplicates_endpoint(
 @bounded(180.0)
 async def get_cached_duplicate_result(source_id: SourceIdQuery):
     """Return the latest completed duplicate analysis result (#1540)."""
-    return await cached_task_result(_REDIS_PREFIX, source_id)
+    return await cached_task_result(_REDIS_PREFIX, source_id, AnalysisSection.DUPLICATES)
 
 
 @router.post("/duplicates/analyze")
