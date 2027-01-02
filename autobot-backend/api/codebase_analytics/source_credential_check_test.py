@@ -57,7 +57,7 @@ def store(monkeypatch, tmp_path):
             "chat-entry": {**entry, "scope": "chat", "type": "token", "chat_id": "c1"},
         }
     )
-    monkeypatch.setattr(secrets_api, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_api, "get_secrets_manager", lambda: manager)
     return manager
 
 
@@ -174,7 +174,7 @@ async def test_an_api_key_is_a_credential_a_clone_can_use(monkeypatch, tmp_path,
 async def test_saving_without_a_credential_needs_no_check(route, monkeypatch, tmp_path, saved):
     _sign_in(monkeypatch, _MEMBER)
     lookup = MagicMock()
-    monkeypatch.setattr(secrets_api.secrets_manager, "get_secret", lookup)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "get_secret", lookup)
 
     await _save_through(route, None, monkeypatch, tmp_path)
 
