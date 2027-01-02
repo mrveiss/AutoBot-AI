@@ -93,10 +93,17 @@ def cell_payload(canvas_id: Any, cell: Any) -> dict:
     """
     from api.websockets import get_canvas_cell_event
 
-    return get_canvas_cell_event(
+    payload = get_canvas_cell_event(
         cell_id=str(cell.id),
         seq=getattr(cell, "version", 0),
-        delta=getattr(cell, "content", None) or "",
+        content=getattr(cell, "content", None) or "",
         state=getattr(cell, "state", ""),
         canvas_id=str(canvas_id),
     )["payload"]
+    return {
+        **payload,
+        "owner": getattr(cell, "owner", "agent"),
+        "type": getattr(cell, "type", "text"),
+        "position": getattr(cell, "position", 0),
+        "rich_payload": getattr(cell, "rich_payload", None),
+    }

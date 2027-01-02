@@ -12,6 +12,29 @@
 > master-key / PBKDF2 design as the target, not current behavior. Tracked in
 > [#9894](https://github.com/mrveiss/AutoBot-AI/issues/9894).
 
+## Chat commands (`/secrets`)
+
+`/secrets list|add|show|delete|transfer|types` call the Secrets routes' own functions (`autobot-backend/slash_secrets_command.py`, #24470):
+
+- The chat and the Secrets page share one implementation: the caller is the person signed in on the chat request, and the administrator check, rate limit, ownership, name rules, audit records and delete rule are the routes'. A turn without such a request is refused.
+- A command that looks a secret up by name also records the list, and asks for the Secrets page when several secrets share the name.
+- No reply shows a value; `show` points to the Secrets page.
+- On `POST /chats/{id}/message` and `POST /chat/direct`, a `/secrets` command is taken as typed, answered without a model, and stored and logged with the value masked.
+- The browser shows `/secrets **********` while it waits, then takes over the text the server stored (the reply's `user_message_text`). A saved copy of a chat (`POST /chats/{id}/save`) is masked the same way.
+
+### Slash commands on other ways in (#24482)
+
+Commands run on the chat's workflow routes only; the rules are in `autobot-backend/chat_command_gate.py`.
+
+- A command AutoBot has (`/secrets`, or a word `parse_command` knows) is answered with "Commands that start with `/` are not available here", and is not stored or sent to a model, on: the other chat routes (`/chat`, `/chat/message`, `/chat/stream`, `/chat/compare`, the AI Stack chat routes), the embed widget, Telegram and WhatsApp, the overseer, the event WebSocket, the resume route's free text, the goal and task routes (`/agent/goal` and its orchestrated and coordinated forms, the intelligent agent routes, A2A tasks), the orchestration execute and plan routes, and workflow creation from chat. A line that only begins like one ("/tmp is full") is an ordinary message there.
+- The OpenAI and Anthropic compatible APIs refuse `/secrets` only, when it is the newest user turn; the client's other commands are its own. A `/secrets` line in an older turn is masked before the conversation reaches a model, so the client can go on. The AI Stack integration chat masks its `context` and `chat_history` the same way.
+- A saved copy of a chat and an imported conversation are stored with `/secrets` lines masked.
+- With the Overseer switched on, the chat sends a command AutoBot has the ordinary way, where it runs.
+- A command is read at the beginning of a message, unseen characters before it included; the server and the browser share the table of cases `chat_command_cases_24482.json`.
+- The browser offers no retry for a `/secrets` message, because the stored text is not what was typed.
+
+The chat's assessment commands (`/scan`, `/security`) follow the same rules as their page. The chat routes that take the chat's id in the request body apply the same check as `/chats/{id}/message`, which follows the configured enforcement mode; a chat that has no file yet gets its owner written to its file with its first message, after every refusal. The intelligent agent and orchestration goal routes ask the same permission as `/agent/goal`.
+
 ## Overview
 
 The AutoBot system requires a comprehensive secrets management system to securely handle SSH keys, passwords, API keys, and other sensitive credentials needed for agents to access resources. This system must support both GUI-based management and chat-scoped secrets with proper isolation and transfer capabilities.
@@ -284,6 +307,13 @@ class SecretAccessControl:
         # Check shared permissions (future)
         return self.has_shared_permission(user_id, secret.id)
 ```
+
+**Hosts kept as secrets** (`autobot-backend/api/user_ssh_hosts.py`, the one reader): the host list, the
+SSH terminal and the Desktop controls look a host up with the caller and the chat they are in. A chat-scoped
+host resolves in its own chat only, and its VNC password is read in the host's own scope. The Desktop and
+host-list routes take the chat as the `chat_id` query parameter, and only from an administrator; the terminal
+socket takes `conversation_id`. Deleting a host through `DELETE /api/infrastructure/hosts/{id}` writes the same
+audit record as deleting a secret.
 
 #### 3. Audit Logging
 ```python

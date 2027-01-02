@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 
 from autobot_shared.auth import BearerAuth
-from autobot_shared.env_registry_knowledge import SLACK_LOOKBACK_BOUNDS_DAYS, SLACK_LOOKBACK_DEFAULT_DAYS
+from autobot_shared.env_registry_connectors import SLACK_LOOKBACK_BOUNDS_DAYS, SLACK_LOOKBACK_DEFAULT_DAYS
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger

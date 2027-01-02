@@ -21,6 +21,8 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from knowledge.schemas.quality import KnowledgeQualityFigures
+
 
 class DocIndexRunStatus(BaseModel):
     """The documentation index run of this backend start (services/knowledge/doc_index_lease.py)."""
@@ -32,7 +34,7 @@ class DocIndexRunStatus(BaseModel):
     another_attempt_follows: bool = Field(..., description="The run ended early and will be tried again")
 
 
-class KnowledgeStatsResponse(BaseModel):
+class KnowledgeStatsResponse(KnowledgeQualityFigures):
     """Shape of ``GET /api/knowledge_base/stats``.
 
     Two branches: (a) KB uninitialized — emits zero counts + status

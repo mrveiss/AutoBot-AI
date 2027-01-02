@@ -382,6 +382,12 @@ class KnowledgeStats(BaseModel):
     initialized: bool | None = None
     rag_available: bool | None = None
     vectorization_stats: dict[str, Any] | None = None
+    #: ``ok`` or ``unavailable`` (#22027). A caller who is not an administrator gets only this and the next two.
+    quality_status: str | None = None
+    quality_score: float | None = None
+    warnings_count: int | None = None
+    #: Administrators only.
+    quarantined_count: int | None = None
 
 
 class KnowledgeAddResult(BaseModel):

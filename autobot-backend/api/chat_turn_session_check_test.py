@@ -334,6 +334,13 @@ def test_a_badly_formed_id_keeps_the_routes_own_answer_and_stores_nothing(
     assert list(chats.directory.iterdir()) == []
 
 
+def test_a_blank_message_starts_no_chat_on_the_ai_stack_stream(client, chats, turn) -> None:
+    assert _post(client, "/api/stream-ai-stack", content="   ").status_code == 400
+
+    _assert_nothing_used_the_id(turn)
+    assert list(chats.directory.iterdir()) == []
+
+
 _MESSAGE_URL = f"/api/chats/{_SID}/message"
 
 

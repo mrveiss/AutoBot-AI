@@ -159,13 +159,14 @@ import { moveFailureText } from './boardMoveRefusal'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useEventBus } from '@/composables/useEventBus'
+import { coalescedRead } from '@/utils/coalescedRead'
 import { useI18n } from 'vue-i18n'
 
 const logger = createLogger('KanbanBoardView')
 const api = useApiClient()
 const route = useRoute()
-const live = useLiveEvents()
+const live = useEventBus()
 const { t } = useI18n()
 
 const companyId = computed(() => route.params.companyId as string)
@@ -312,22 +313,23 @@ function subscribeBoard() {
     if (!item) return
     item.column_id = col
     if (isMoving(wid)) liveMovedIds.add(wid)
-  })
+  }, coalescedRead(fetchBoard)) // resync: read again (#24556)
 }
 
 async function fetchBoard() {
   isLoading.value = true
-  // #14064: cleared here, not in the catch, so a retry starts from a clean
-  // slate and a stale banner cannot outlive a successful reload.
+  // #14064: cleared here, not in the catch, so a stale banner cannot outlive a successful reload.
   loadError.value = null
+  const bid = boardId.value // an answer for a former board is dropped (#24556)
   try {
     const [boardData, itemsData] = await Promise.all([
-      api.get<{ columns: BoardColumn[] }>(`/api/llc/boards/${boardId.value}`),
+      api.get<{ columns: BoardColumn[] }>(`/api/llc/boards/${bid}`),
       // GH#13993: the board-items endpoint nests items inside each column —
       // there is no top-level `items` key. Flatten before storing.
       // #14075: the endpoint sends an 11-field summary, not a WorkItem.
-      api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(`/api/llc/boards/${boardId.value}/items`),
+      api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(`/api/llc/boards/${bid}/items`),
     ])
+    if (bid !== boardId.value) return
     columns.value = boardData.columns ?? []
     items.value = (itemsData.columns ?? []).flatMap(col => col.items ?? [])
   } catch (err) {
@@ -367,7 +369,6 @@ onMounted(async () => {
   await fetchBoard()
   subscribeBoard()
 })
-// useLiveEvents auto-unsubscribes on unmount.
 </script>
 
 <style scoped>

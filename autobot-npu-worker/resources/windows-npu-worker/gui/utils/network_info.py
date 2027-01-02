@@ -10,6 +10,8 @@ import platform
 import socket
 from typing import Dict, List
 
+from app.device_kind import device_kind
+
 logger = logging.getLogger(__name__)
 
 
@@ -158,6 +160,25 @@ def get_primary_ip() -> str | None:
     return interfaces[0]["ip"] if interfaces else None
 
 
+def _accelerator_names(providers: List[str], info: Dict) -> List[str]:
+    """The accelerators *providers* give; the devices OpenVINO lists are kept in *info* too."""
+    if "OpenVINOExecutionProvider" in providers:  # preferred for an Intel NPU
+        try:
+            from openvino import Core
+
+            devices = Core().available_devices
+        except ImportError:  # the provider is there, and picks a device itself
+            return ["OpenVINO EP (auto-detect)"]
+        info["openvino_devices"] = devices
+        kinds = {device_kind(device) for device in devices}
+        if "NPU" in kinds:
+            return ["Intel NPU (OpenVINO)"]
+        return ["Intel GPU (OpenVINO)"] if "GPU" in kinds else []
+    if "DmlExecutionProvider" in providers:
+        return ["DirectML (GPU only)"]  # no NPU over DirectML
+    return ["CUDA (NVIDIA GPU)"] if "CUDAExecutionProvider" in providers else []
+
+
 def get_platform_info() -> Dict[str, str]:
     """Get platform information"""
     system = platform.system()
@@ -194,45 +215,9 @@ def get_platform_info() -> Dict[str, str]:
         providers = ort.get_available_providers()
         info["available_providers"] = providers
 
-        # Check for OpenVINO EP (preferred for Intel NPU)
-        has_openvino = "OpenVINOExecutionProvider" in providers
-        has_directml = "DmlExecutionProvider" in providers
-        has_cuda = "CUDAExecutionProvider" in providers
-
-        npu_devices = []
-
-        # OpenVINO EP can detect NPU, GPU, CPU
-        if has_openvino:
-            try:
-                from openvino import Core
-
-                core = Core()
-                available_devices = core.available_devices
-                info["openvino_devices"] = available_devices
-
-                if "NPU" in available_devices:
-                    npu_devices.append("Intel NPU (OpenVINO)")
-                    info["npu_detected"] = True
-                elif "GPU" in available_devices:
-                    npu_devices.append("Intel GPU (OpenVINO)")
-                    info["npu_detected"] = True
-                else:
-                    info["npu_detected"] = False
-            except ImportError:
-                # OpenVINO EP available but Core not installed
-                npu_devices.append("OpenVINO EP (auto-detect)")
-                info["npu_detected"] = True
-        elif has_directml:
-            # DirectML as fallback (GPU only, not NPU)
-            npu_devices.append("DirectML (GPU only)")
-            info["npu_detected"] = True
-        elif has_cuda:
-            npu_devices.append("CUDA (NVIDIA GPU)")
-            info["npu_detected"] = True
-        else:
-            info["npu_detected"] = False
-
-        info["npu_devices"] = npu_devices
+        names = _accelerator_names(providers, info)
+        info["npu_detected"] = bool(names)
+        info["npu_devices"] = names
     except Exception:
         info["npu_detected"] = False
         info["npu_devices"] = []

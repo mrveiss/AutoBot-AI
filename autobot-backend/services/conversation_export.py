@@ -415,7 +415,10 @@ async def _save_import(
 
     With *index*, the importer's owner index also takes the session (#21664).
     """
-    messages: List[Dict[str, Any]] = document.get("messages", [])
+    from chat_command_gate import masked_saved_messages
+
+    sent = document.get("messages", [])
+    messages: List[Dict[str, Any]] = await masked_saved_messages(chat_history_manager, session_id, sent)  # #24482
     await chat_history_manager.save_session(
         session_id=session_id,
         messages=messages,

@@ -13,7 +13,6 @@ that stops leaves a claim that expires by itself.
 
 import asyncio
 import functools
-import json
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -73,9 +72,16 @@ class FactClaimUnavailable(FactNotWritten):
     flag, reason = "unavailable", UNAVAILABLE
 
 
-def fact_refusal(refused: FactNotWritten) -> Dict:
-    """The error answer a knowledge-base method gives for *refused*."""
-    return {"status": "error", "message": refused.reason, refused.flag: True}
+def fact_refusal(refused: FactNotWritten, outcome: str = "") -> Dict:
+    """The error answer a knowledge-base method gives for *refused*; *outcome* comes before the fixed reason."""
+    return {"status": "error", "message": f"{outcome}{refused.reason}", refused.flag: True}
+
+
+def raise_refusal(answer: Dict) -> None:
+    """Raise the refusal *answer* carries, as ``fact_refusal`` wrote it; nothing for any other answer."""
+    for refusal in (FactBusy, FactClaimUnavailable):
+        if answer.get(refusal.flag):
+            raise refusal()
 
 
 async def claimed_write(write: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -147,24 +153,6 @@ async def share_write(fact_id: str, authorize: Callable[[], Awaitable[Dict]]) ->
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
 
 
-async def change_stored_metadata(
-    redis_client: Any, fact_id: str, change: Callable[[Dict], Any], *, create: bool = False
-) -> bool:
-    """Apply *change* to the metadata Redis holds and write it, inside the claim; ``False`` when not written.
-
-    *change* edits the dict in place and returns ``False`` to leave the entry alone. An entry without
-    metadata is skipped unless *create*. Raises ``FactNotWritten``.
-    """
-    key = f"fact:{fact_id}"
-    async with fact_claim(fact_id):
-        raw = await asyncio.to_thread(redis_client.hget, key, "metadata")
-        metadata = json.loads(raw) if raw else ({} if create else None)
-        if metadata is None or change(metadata) is False:
-            return False
-        await claimed_write(redis_client.hset, key, "metadata", json.dumps(metadata))
-        return True
-
-
 def under_fact_claim(update_fact: Callable[..., Awaitable[Dict]]) -> Callable[..., Awaitable[Dict]]:
     """Run ``update_fact`` inside the entry's claim.
 
@@ -181,5 +169,23 @@ def under_fact_claim(update_fact: Callable[..., Awaitable[Dict]]) -> Callable[..
                 return await finish_through_cancel(update, name="knowledge entry update")  # claim held to its end
         except FactNotWritten as refused:
             return {**fact_refusal(refused), "fact_id": fact_id}
+
+    return claimed
+
+
+def deleting_under_claim(delete: Callable[..., Awaitable[Dict]]) -> Callable[..., Awaitable[Dict]]:
+    """Run a delete of one entry inside the entry's claim, so no change of it runs at the same time.
+
+    A caller that already holds the claim re-enters it. A refusal is an error answer flagged ``busy`` or
+    ``unavailable``; the entry was not deleted.
+    """
+
+    @functools.wraps(delete)
+    async def claimed(self, fact_id: str, *args: Any, **kwargs: Any) -> Dict:
+        try:
+            async with fact_claim(fact_id):
+                return await delete(self, fact_id, *args, **kwargs)
+        except FactNotWritten as refused:
+            return {**fact_refusal(refused, "Not deleted. "), "fact_id": fact_id}
 
     return claimed

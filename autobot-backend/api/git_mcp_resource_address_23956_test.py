@@ -41,6 +41,7 @@ def client(repository: Path, monkeypatch) -> TestClient:
     app = FastAPI()
     app.include_router(git_mcp.router)
     app.dependency_overrides[git_mcp.check_admin_permission] = lambda: True
+    app.dependency_overrides[git_mcp.get_current_user] = lambda: {"username": "root"}
     return TestClient(app)
 
 

@@ -39,6 +39,7 @@ from services.workflow_secret_service import SECRET_STORE_ERRORS, StepSecrets, g
 from type_defs.common import Metadata
 
 from .command_step import run_command_step, secret_value_redactor
+from .live_progress import WorkflowLiveProgress
 from .models import (
     ActiveWorkflow,
     PlanApprovalMode,
@@ -205,6 +206,7 @@ class WorkflowExecutor:
         # GH #7887: optional success criteria evaluator (injected from manager in prod)
         self._criteria_evaluator = criteria_evaluator
         self.step_evaluator = WorkflowStepEvaluator()
+        self.live = WorkflowLiveProgress()  # #24500
         self.prometheus_metrics = get_metrics_manager()
         # Issue #390: Track pending plan approvals
         self._pending_plan_approvals: Dict[str, PlanApprovalRequest] = {}
@@ -322,13 +324,16 @@ class WorkflowExecutor:
             )
             current_step.status = WorkflowStepStatus.FAILED
             workflow.is_paused = True
+            self.live.announce(workflow, "workflow_failed", current_step)
             await self.messenger.send_message(
                 workflow.session_id,
                 {
                     "type": "step_rejected_by_judge",
                     "workflow_id": workflow.workflow_id,
                     "step_id": current_step.step_id,
-                    "reason": step_evaluation.get("reason", "Step rejected by safety evaluation"),
+                    # #24505: an unread judge's reason quotes its error, which no status route gives: send the code.
+                    "reason": step_evaluation.get("degradation")
+                    or step_evaluation.get("reason", "Step rejected by safety evaluation"),
                     "suggestions": step_evaluation.get("suggestions", []),
                 },
             )
@@ -352,6 +357,7 @@ class WorkflowExecutor:
         if not self._check_step_dependencies(workflow, current_step):
             logger.warning("Step %s dependencies not met", current_step.step_id)
             current_step.status = WorkflowStepStatus.SKIPPED
+            self.live.announce(workflow, "workflow_approval", current_step)
             workflow.current_step_index += 1
             await self.process_next_step(workflow, workflows)
             return
@@ -361,6 +367,7 @@ class WorkflowExecutor:
 
         current_step.status = WorkflowStepStatus.WAITING_APPROVAL
         current_step.started_at = datetime.now(tz=timezone.utc)
+        self.live.announce(workflow, "workflow_approval_required", current_step)
         await self._send_step_confirmation_request(workflow, current_step)
         await self.step_approvals.file(workflow, current_step)
 
@@ -415,14 +422,7 @@ class WorkflowExecutor:
         return True
 
     def _record_step_metric(self, status: str, step_type: str = "command_execution") -> None:
-        """
-        Record Prometheus workflow step metric.
-
-        Args:
-            status: The step status ('completed' or 'failed'). Issue #620.
-            step_type: The workflow step type (e.g. 'command_execution', 'vision-capture').
-                Issue #2397: Vision steps pass their own type for granular metrics.
-        """
+        """Record the step metric; *status* is 'completed' or 'failed' (#620), vision steps pass their type (#2397)."""
         workflow_type = "automated_workflow"
         self.prometheus_metrics.record_workflow_step(workflow_type=workflow_type, step_type=step_type, status=status)
 
@@ -503,6 +503,7 @@ class WorkflowExecutor:
         )
 
         workflow.is_paused = True
+        self.live.announce(workflow, "workflow_failed", current_step)
         await self.messenger.send_message(
             workflow.session_id,
             {
@@ -533,6 +534,7 @@ class WorkflowExecutor:
         current_step = workflow.step_awaiting_decision(step_id)
 
         current_step.begin_after_approval()  # a repeated approve is refused (409), never run twice
+        self.live.announce(workflow, "workflow_step_started", current_step)
 
         # Issue #2159: Enforce token/output budget before executing next step
         if not self.cost_tracker.check_token_budget(workflow.workflow_id, self.limits):
@@ -545,18 +547,15 @@ class WorkflowExecutor:
             return
 
         try:
-            await self._resolve_and_run_step(workflow, current_step, step_id, workflows)
+            result = await self._resolve_and_run_step(workflow, current_step, step_id)
         except Exception as e:
             await self._handle_step_execution_failure(workflow, current_step, step_id, e)
+            return
+        # Outside the try: what fails from here on must not mark a step that ran as failed (#24500).
+        await self._finalize_step_result(workflow, current_step, step_id, result, workflows)
 
-    async def _resolve_and_run_step(
-        self,
-        workflow: ActiveWorkflow,
-        current_step,
-        step_id: str,
-        workflows: Dict[str, ActiveWorkflow],
-    ) -> None:
-        """Resolve secrets/step-refs, execute the step, redact output, and finalize. Issue #2735.
+    async def _resolve_and_run_step(self, workflow: ActiveWorkflow, current_step, step_id: str) -> Metadata:
+        """Resolve secrets/step-refs, execute the step, redact and budget its output. Issue #2735.
 
         Extracted from approve_and_execute_step to keep parent under 65 lines.
         Handles both vision and command step types (Issues #2153, #2321, #2397, #2632).
@@ -592,7 +591,13 @@ class WorkflowExecutor:
 
         # Issue #2153: Redact any secret values that may appear in output.
         result = _redact_result_secrets(result, step_secrets)
-        await self._finalize_step_result(workflow, current_step, step_id, result, workflows)
+
+        # Issue #2159: Record output size for budget tracking; over budget, the step fails.
+        output_size = len(str(result.get("stdout", "")).encode("utf-8"))
+        self.cost_tracker.record_output_bytes(workflow.workflow_id, output_size)
+        if not self.cost_tracker.check_output_budget(workflow.workflow_id, self.limits):
+            raise RuntimeError("Output size budget exhausted for this workflow execution")
+        return result
 
     async def _finalize_step_result(
         self,
@@ -602,35 +607,27 @@ class WorkflowExecutor:
         result: Metadata,
         workflows: Dict[str, ActiveWorkflow],
     ) -> None:
-        """Record execution result, check budgets, and advance to next step (#2397 extract)."""
-        # Issue #2159: Record output size for budget tracking
-        output_size = len(str(result.get("stdout", "")).encode("utf-8"))
-        self.cost_tracker.record_output_bytes(workflow.workflow_id, output_size)
-
-        if not self.cost_tracker.check_output_budget(workflow.workflow_id, self.limits):
-            await self._handle_step_execution_failure(
-                workflow,
-                current_step,
-                step_id,
-                RuntimeError("Output size budget exhausted for this workflow execution"),
-            )
-            return
-
+        """Record the step as completed and advance to the next one (#2397 extract)."""
         current_step.status = WorkflowStepStatus.COMPLETED
         current_step.execution_result = result
         current_step.completed_at = datetime.now(tz=timezone.utc)
+        try:
+            self.live.announce(workflow, "workflow_step_completed", current_step)
 
-        # Issue #2601: Store result so later vision steps can reference it.
-        workflow.step_results[step_id] = result
+            # Issue #2601: Store result so later vision steps can reference it.
+            workflow.step_results[step_id] = result
 
-        self._record_step_metric("completed", current_step.step_type)
+            self._record_step_metric("completed", current_step.step_type)
 
-        # Issue #1380: Record step completion in state machine
-        await self._sm_record_step(workflow, step_id)
+            # Issue #1380: Record step completion in state machine
+            await self._sm_record_step(workflow, step_id)
 
-        workflow.current_step_index += 1
-        await asyncio.sleep(TimingConstants.SERVICE_STARTUP_DELAY)
-        await self.process_next_step(workflow, workflows)
+            workflow.current_step_index += 1
+            await asyncio.sleep(TimingConstants.SERVICE_STARTUP_DELAY)
+            await self.process_next_step(workflow, workflows)
+        except Exception:
+            logger.exception("Workflow %s did not advance past finished step %s", workflow.workflow_id, step_id)
+            raise
 
     async def skip_step(
         self,
@@ -642,6 +639,7 @@ class WorkflowExecutor:
         current_step = workflow.step_awaiting_decision(step_id)
         current_step.status = WorkflowStepStatus.SKIPPED
         current_step.completed_at = datetime.now(tz=timezone.utc)
+        self.live.announce(workflow, "workflow_approval", current_step)
         workflow.current_step_index += 1
 
         # Continue with next step
@@ -660,13 +658,7 @@ class WorkflowExecutor:
     def _record_workflow_completion_metrics(
         self, workflow: ActiveWorkflow, workflows: Dict[str, ActiveWorkflow]
     ) -> None:
-        """
-        Record Prometheus metrics for workflow completion.
-
-        Args:
-            workflow: The completed workflow
-            workflows: All active workflows for counting. Issue #620.
-        """
+        """Record Prometheus metrics for workflow completion; *workflows* are counted as active (#620)."""
         if not workflow.prometheus_start_time:
             return
 
@@ -680,15 +672,7 @@ class WorkflowExecutor:
         self.prometheus_metrics.update_active_workflows(workflow_type=workflow_type, count=max(0, active_count))
 
     def _build_completion_message(self, workflow: ActiveWorkflow) -> dict:
-        """
-        Build workflow completion message payload.
-
-        Args:
-            workflow: The completed workflow
-
-        Returns:
-            Completion message dict. Issue #620.
-        """
+        """Build the completion message the session socket is sent (#620)."""
         return {
             "type": "workflow_completed",
             "workflow_id": workflow.workflow_id,
@@ -726,6 +710,7 @@ class WorkflowExecutor:
         # Issue #1367: Archive to completed history
         if self.on_workflow_finished:
             self.on_workflow_finished(workflow.workflow_id)
+        self.live.announce(workflow, "workflow_completed")
 
     def _record_cancellation_metrics(self, workflow: ActiveWorkflow, workflows: Dict[str, ActiveWorkflow]) -> None:
         """
@@ -781,6 +766,7 @@ class WorkflowExecutor:
         # Issue #1367: Archive to completed history
         if self.on_workflow_finished:
             self.on_workflow_finished(workflow.workflow_id)
+        self.live.announce(workflow, "workflow_cancelled")
 
     # =========================================================================
     # Issue #390: Plan Approval System - Present Plan Before Execution

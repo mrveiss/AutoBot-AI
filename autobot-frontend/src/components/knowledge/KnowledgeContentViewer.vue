@@ -13,6 +13,11 @@
           <h2 class="file-title">{{ displayName }}</h2>
           <span class="file-meta">{{ metaLine }}</span>
         </div>
+        <QualityScoreBadge
+          v-if="selectedFile.type === 'file'"
+          :score="factQuality.score"
+          :verification-status="factQuality.status"
+        />
         <BaseTooltip :text="$t('knowledge.contentViewer.closeFileViewer')" placement="left">
           <template #default="{ describedby }">
             <BaseButton
@@ -62,6 +67,7 @@
 
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
+import QualityScoreBadge from './QualityScoreBadge.vue'
 import { computed } from 'vue'
 import { BaseButton, BaseCard, BaseSpinner, BaseTooltip } from '@autobot/ui'
 import { useKnowledgeIcons } from '@/composables/knowledge/useKnowledgeIcons'
@@ -111,6 +117,13 @@ const displayName = computed(() =>
 const tags = computed<string[]>(() => {
   const raw = props.selectedFile?.metadata?.tags
   return Array.isArray(raw) ? raw.filter((tag): tag is string => typeof tag === 'string') : []
+})
+
+// A browse row holds the fact's metadata itself; a folder or entry row holds it under `metadata`.
+const factQuality = computed(() => {
+  const held = props.selectedFile?.metadata
+  const fact = (held?.metadata ?? held ?? {}) as { quality_score?: number; verification_status?: string }
+  return { score: fact.quality_score, status: fact.verification_status }
 })
 
 const metaLine = computed(() => {

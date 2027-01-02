@@ -2223,7 +2223,7 @@ class WorkflowRequest(BaseModel):
     goal: str
     strategy: str | None = None
     context: dict | None = None
-    max_parallel_tasks: int | None = 5
+    max_parallel_tasks: int | None = Field(default=None, ge=1)  # this run's own (#24510)
 
 
 class AgentRecommendationRequest(BaseModel):
