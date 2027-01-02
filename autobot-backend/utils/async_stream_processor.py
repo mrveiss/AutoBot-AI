@@ -62,6 +62,7 @@ class StreamProcessor:
         self.accumulated_content = ""
         self.start_time = None
         self.usage: Dict[str, int] | None = None  # the token counts the provider's final chunk reported (#22123)
+        self.done_reason: str | None = None  # why it ended, e.g. "length", when the provider says
 
     async def process_chunk(self, chunk_data: str) -> Tuple[bool, str | None]:
         """
@@ -107,6 +108,7 @@ class OllamaStreamProcessor(StreamProcessor):
                 logger.info("🎯 Ollama stream completion signal received (done=true)")
                 self.expecting_done = True
                 self.usage = ollama_usage(chunk_json)  # the done chunk is the only one that carries the counts
+                self.done_reason = chunk_json.get("done_reason")
                 return True, None  # Natural completion
 
             # Extract content from message
@@ -411,6 +413,7 @@ async def process_llm_stream(
     max_buffer_size: int = 10 * 1024 * 1024,  # 10MB default
     usage_sink: Dict[str, int] | None = None,
     max_total_chunks: int | None = None,
+    finish_sink: Dict[str, str] | None = None,
 ) -> Tuple[str, bool, float | None]:
     """
     Process LLM streaming response using completion signals instead of timeouts.
@@ -425,6 +428,7 @@ async def process_llm_stream(
         max_buffer_size: Maximum buffer size in bytes (default 10MB)
         usage_sink: When given, filled with the token counts the final chunk reported (#22123)
         max_total_chunks: Bound on all chunks incl. thinking-only ones; None = unbounded (#23416)
+        finish_sink: When given, filled with the final chunk's ``done_reason``
 
     Returns:
         Tuple of (accumulated_content, completed_successfully, time_to_first_token_seconds)
@@ -456,6 +460,8 @@ async def process_llm_stream(
     completed_successfully = _determine_stream_completion(completion_signal)
     if usage_sink is not None and processor.usage:
         usage_sink.update(processor.usage)
+    if finish_sink is not None and processor.done_reason:
+        finish_sink["done_reason"] = processor.done_reason
 
     _log_stream_completion(
         chunk_count,
