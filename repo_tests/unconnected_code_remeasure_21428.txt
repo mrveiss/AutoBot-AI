@@ -10,7 +10,6 @@ route:autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:GET /end
 route:autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:GET /missing-endpoints
 route:autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:GET /orphaned-endpoints
 route:autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:GET /used-endpoints
-route:autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:POST /refresh-endpoint-cache
 route:autobot-backend/api/codebase_analytics/endpoints/environment.py:GET /env-recommendations
 route:autobot-backend/api/codebase_analytics/endpoints/ownership.py:GET /expertise
 route:autobot-backend/api/codebase_analytics/endpoints/ownership.py:GET /knowledge-gaps
