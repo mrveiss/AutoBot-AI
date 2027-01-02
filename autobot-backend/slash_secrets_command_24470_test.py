@@ -4,7 +4,8 @@
 # Author: mrveiss
 """The chat's ``/secrets`` commands follow the Secrets routes' rules (#24470).
 
-The real routes run over a real file store in a temporary directory, and the real admin gate judges the request.
+The real routes run over a real file store in a temporary directory, and the real admin gate judges the request:
+the suite's ``auth_middleware`` is a stub that admits everyone, so the commands are given the real module's gate.
 Replaced: who the request names, the audit writers, the rate limit and the stores that need a database.
 """
 
@@ -33,6 +34,7 @@ from security.chat_message_safety import scan_chat_message
 from services.audit.outcome import attempt_unrecorded
 from slash_command_handler import SlashCommandHandler
 from slash_secrets_command import NO_CALLER, NOT_ADMIN, SecretsCommand, masked_chat_text
+from tests.conftest import load_real_auth_middleware
 
 _ADMIN = {"username": "root", "user_id": "u-root", "role": "admin"}
 _USER = {"username": "alice", "user_id": "u-alice", "role": "user"}
@@ -67,6 +69,9 @@ def world(monkeypatch, tmp_path):
     middleware = SimpleNamespace(get_user_from_request=lambda _request: signed_in.user)
     audit, record, denied = AsyncMock(), MagicMock(), MagicMock()
     monkeypatch.setattr("auth_middleware.get_auth_middleware", lambda: middleware)
+    real = load_real_auth_middleware()
+    monkeypatch.setattr(real, "get_auth_middleware", lambda: middleware)
+    monkeypatch.setattr("slash_secrets_command.check_admin_permission", real.check_admin_permission)
     monkeypatch.setattr("auth_rbac.audit_role_denied", denied)
     for name, stand_in in {
         "secrets_manager": manager,
@@ -191,21 +196,23 @@ async def test_two_secrets_of_one_name_are_not_chosen_between(world, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "typed, stored",
+    "typed, named, stored",
     [
-        (f"/secrets add db password {_VALUE}", "/secrets add db password **********"),
-        (f"/secret ADD db ssh_key line one\n{_VALUE}", "/secrets ADD db ssh_key **********"),
-        (f"/secrets add {_VALUE}", "/secrets add **********"),
-        (f"/secrets add db {_VALUE} password", "/secrets add **********"),
-        (f"/secrets {_VALUE}", "/secrets **********"),
-        (f"/secrets show {_VALUE}", "/secrets show **********"),
-        ("/secrets transfer db to-general", "/secrets transfer **********"),
-        ("/secrets list", "/secrets list"),
-        ("add this to my secrets", "add this to my secrets"),
+        (f"/secrets add db password {_VALUE}", True, "/secrets add db password **********"),
+        (f"/secrets add db password {_VALUE}", False, "/secrets add **********"),
+        (f"/secret ADD db ssh_key line one\n{_VALUE}", True, "/secrets ADD db ssh_key **********"),
+        (f"/secret ADD db ssh_key line one\n{_VALUE}", False, "/secrets ADD **********"),
+        (f"/secrets add {_VALUE}", False, "/secrets add **********"),
+        (f"/secrets add db {_VALUE} password", False, "/secrets add **********"),
+        (f"/secrets {_VALUE}", False, "/secrets **********"),
+        (f"/secrets show {_VALUE}", False, "/secrets show **********"),
+        ("/secrets transfer db to-general", False, "/secrets transfer **********"),
+        ("/secrets list", False, "/secrets list"),
+        ("add this to my secrets", False, "add this to my secrets"),
     ],
 )
-def test_the_stored_form_of_a_command_carries_no_value(typed, stored):
-    assert masked_chat_text(typed) == stored
+def test_the_stored_form_of_a_command_carries_no_value(typed, named, stored):
+    assert masked_chat_text(typed, named) == stored
 
 
 async def _chat_turn(message, auth_scope):
