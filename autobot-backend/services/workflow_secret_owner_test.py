@@ -23,7 +23,7 @@ from api import workflow_secrets as routes
 from autobot_shared.time_utils import now_utc
 from services.secrets_service import SecretsService
 from services.workflow_automation import executor
-from services.workflow_secret_service import WORKFLOW_SCOPE, WorkflowSecretService
+from services.workflow_secret_service import WORKFLOW_SCOPE, SecretNameAmbiguous, WorkflowSecretService
 
 _NAME = "DEPLOY_TOKEN"
 _ALICE, _BOB, _CAROL = "id-alice", "id-bob", "id-carol"
@@ -88,10 +88,67 @@ def test_an_expired_secret_is_not_used(store) -> None:
     assert WorkflowSecretService(secrets_service=store).get_secret_value(_NAME, _ALICE) is None
 
 
-def test_a_secret_stored_for_one_workflow_is_found_by_its_name(store) -> None:
+@pytest.fixture
+def per_workflow(store) -> WorkflowSecretService:
+    """Alice stored the name for ``wf-1``, then for ``wf-2``."""
     service = WorkflowSecretService(secrets_service=store)
-    service.create_secret(_NAME, "value-a", _ALICE, workflow_id="wf-1")
-    assert service.get_secret_value(_NAME, _ALICE) == "value-a"
+    service.create_secret(_NAME, "value-1", _ALICE, workflow_id="wf-1")
+    service.create_secret(_NAME, "value-2", _ALICE, workflow_id="wf-2")
+    return service
+
+
+def _per_run(service: WorkflowSecretService) -> list[str | None]:
+    """What a run of ``wf-1``, of ``wf-2`` and of a third workflow gets."""
+    return [service.get_secret_value(_NAME, _ALICE, workflow) for workflow in ("wf-1", "wf-2", "wf-3")]
+
+
+def test_a_run_uses_its_own_workflows_secret_then_the_one_for_all_workflows(per_workflow) -> None:
+    assert _per_run(per_workflow) == ["value-1", "value-2", None]
+    assert per_workflow.get_secret_value(_NAME, _ALICE) is None
+    per_workflow.create_secret(_NAME, "for-all", _ALICE)
+    assert _per_run(per_workflow) == ["value-1", "value-2", "for-all"]
+
+
+def test_an_empty_workflow_id_stores_the_secret_for_all_workflows(store) -> None:
+    service = WorkflowSecretService(secrets_service=store)
+    service.create_secret(_NAME, "for-all", _ALICE, workflow_id="")
+    assert service.get_secret_value(_NAME, _ALICE, "wf-1") == "for-all"
+    with pytest.raises(ValueError):
+        service.create_secret(_NAME, "second", _ALICE)
+
+
+def test_a_command_step_resolves_the_secret_of_the_running_workflow(per_workflow, monkeypatch) -> None:
+    monkeypatch.setattr(executor, "get_workflow_secret_service", lambda: per_workflow)
+    resolved = [executor._resolve_command_secrets(f"use {_TOKEN}", _ALICE, w)[0] for w in ("wf-2", "wf-3")]
+    assert resolved == ["use value-2", f"use {_TOKEN}"]
+
+
+def test_a_change_by_name_alone_is_refused_when_several_workflows_have_it(per_workflow) -> None:
+    with pytest.raises(SecretNameAmbiguous):
+        per_workflow.update_secret(_NAME, "changed", _ALICE)
+    with pytest.raises(SecretNameAmbiguous):
+        per_workflow.delete_secret(_NAME, _ALICE)
+    assert _per_run(per_workflow) == ["value-1", "value-2", None]
+
+
+def test_a_change_with_the_workflow_reaches_that_secret_only(per_workflow) -> None:
+    per_workflow.create_secret(_NAME, "for-all", _ALICE)
+    assert per_workflow.update_secret(_NAME, "changed", _ALICE, "wf-2") is True
+    assert per_workflow.update_secret(_NAME, "changed", _ALICE, "wf-3") is False
+    assert _per_run(per_workflow) == ["value-1", "changed", "for-all"]
+    assert per_workflow.update_secret(_NAME, "all-changed", _ALICE, "") is True
+    assert per_workflow.delete_secret(_NAME, _ALICE, "wf-3") is False
+    assert per_workflow.delete_secret(_NAME, _ALICE, "wf-1") is True
+    assert _per_run(per_workflow) == ["all-changed", "changed", "all-changed"]
+
+
+def test_a_name_stored_for_one_workflow_is_changed_without_naming_it(store) -> None:
+    service = WorkflowSecretService(secrets_service=store)
+    service.create_secret(_NAME, "value-1", _ALICE, workflow_id="wf-1")
+    assert service.update_secret(_NAME, "changed", _ALICE) is True
+    assert service.get_secret_value(_NAME, _ALICE, "wf-1") == "changed"
+    assert service.delete_secret(_NAME, _ALICE) is True
+    assert service.get_secret_value(_NAME, _ALICE, "wf-1") is None
 
 
 @pytest.mark.parametrize(
@@ -142,9 +199,9 @@ def test_a_delete_removes_and_records_every_row_of_the_callers_name(store) -> No
 def test_an_expired_row_does_not_hide_a_live_one(store) -> None:
     past = (now_utc() - timedelta(minutes=1)).isoformat()
     _store_row(store, "old", _ALICE, chat_id="wf-1", expires_at=past)
-    _store_row(store, "live", _ALICE, chat_id="wf-2")
+    _store_row(store, "live", _ALICE)
 
-    assert WorkflowSecretService(secrets_service=store).get_secret_value(_NAME, _ALICE) == "live"
+    assert WorkflowSecretService(secrets_service=store).get_secret_value(_NAME, _ALICE, "wf-1") == "live"
 
 
 def test_an_expired_secret_does_not_block_a_new_one(store) -> None:
@@ -188,6 +245,27 @@ def test_the_update_route_changes_only_the_callers_secret(client, secrets) -> No
 def test_the_delete_route_removes_only_the_callers_secret(client, secrets) -> None:
     assert client(_BOB).delete(f"/api/workflow-secrets/{_NAME}").status_code == 204
     assert _values(secrets) == {_ALICE: "value-a", _BOB: None}
+
+
+@pytest.mark.parametrize(("method", "body"), [("PUT", {"json": {"value": "changed"}}), ("DELETE", {})])
+def test_the_routes_ask_for_the_workflow_when_several_have_the_name(client, secrets, method, body) -> None:
+    secrets.create_secret(_NAME, "value-1", _ALICE, workflow_id="wf-1")
+    alice, path = client(_ALICE), f"/api/workflow-secrets/{_NAME}"
+
+    refused = alice.request(method, path, **body)
+    assert refused.status_code == 409 and "workflow_id" in refused.json()["detail"]
+    assert secrets.get_secret_value(_NAME, _ALICE, "wf-1") == "value-1"
+
+    assert alice.request(method, path, params={"workflow_id": "wf-1"}, **body).is_success
+    assert _values(secrets) == {_ALICE: "value-a", _BOB: "value-b"}
+    left = "changed" if method == "PUT" else "value-a"
+    assert secrets.get_secret_value(_NAME, _ALICE, "wf-1") == left
+
+
+def test_the_list_names_the_workflow_of_each_secret(client, secrets) -> None:
+    secrets.create_secret(_NAME, "value-1", _ALICE, workflow_id="wf-1")
+    rows = client(_ALICE).get("/api/workflow-secrets").json()
+    assert {row["workflow_id"] for row in rows} == {None, "wf-1"}
 
 
 @pytest.mark.parametrize("role", ["user", "admin"])

@@ -217,7 +217,7 @@ class SSOSecretsManager:
             copies, legacy = await self._delete_backend_copies(provider_id), await self._delete_legacy(provider_id)
             in_vault = await self._delete_slm_entries(vault_db, provider_id, actor)
         for field in sorted((copies | legacy) - in_vault):
-            session = self._session if field in legacy else None  # a main-backend copy is already gone
+            session = self._session if field in legacy else None  # only a main-backend copy: already gone
             await slm_vault.record_legacy_delete(
                 _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=session
             )

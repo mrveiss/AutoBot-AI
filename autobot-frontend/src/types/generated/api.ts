@@ -82027,6 +82027,8 @@ export interface components {
             secret_type: string;
             /** Scope */
             scope: string;
+            /** Workflow Id */
+            workflow_id?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Updated At */
@@ -126321,7 +126323,9 @@ export interface operations {
     };
     update_workflow_secret_api_workflow_secrets__name__put: {
         parameters: {
-            query?: never;
+            query?: {
+                workflow_id?: string | null;
+            };
             header?: never;
             path: {
                 name: string;
@@ -126354,7 +126358,9 @@ export interface operations {
     };
     delete_workflow_secret_api_workflow_secrets__name__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                workflow_id?: string | null;
+            };
             header?: never;
             path: {
                 name: string;

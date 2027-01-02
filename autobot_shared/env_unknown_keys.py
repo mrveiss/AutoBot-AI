@@ -124,7 +124,7 @@ def _agent_env_names() -> set[str]:
 
 
 def declared_env_names() -> set[str]:
-    """Every ``AUTOBOT_*`` name an SSOT settings model binds, the env registry registers, or an agent reads."""
+    """Every ``AUTOBOT_*`` name a settings model binds, the env registry registers or an agent reads; none retired."""
     from autobot_shared import ssot_config
     from autobot_shared.env_registry import REGISTRY
 
@@ -132,4 +132,4 @@ def declared_env_names() -> set[str]:
     for cls in _settings_classes(ssot_config):
         for field in cls.model_fields.values():
             names |= _field_names(field)
-    return names
+    return names.difference(RETIRED_ENV_KEYS)

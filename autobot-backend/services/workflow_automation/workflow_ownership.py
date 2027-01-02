@@ -64,6 +64,16 @@ def require_owner_or_admin(workflow, user: dict | None) -> None:
     raise HTTPException(status_code=403, detail="Not authorized for this workflow")
 
 
+def _stored_workflow(manager, workflow_id: str):
+    """The active or completed workflow of that id, or ``None``."""
+    return manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
+
+
+def recorded_owner(manager, workflow_id: str) -> str | None:
+    """The owner the stored workflow records; ``None`` (nobody) when it has none or is not stored."""
+    return getattr(_stored_workflow(manager, workflow_id), "owner_id", None) or None
+
+
 def find_workflow(manager, workflow_id: str, user: dict | None = None):
     """Look up a workflow in the active or completed store, ownership-checked.
 
@@ -72,7 +82,7 @@ def find_workflow(manager, workflow_id: str, user: dict | None = None):
     ownership rule has one implementation (#17014); passing ``user=None`` keeps the
     lookup-only behaviour for internal callers that have already authorised.
     """
-    workflow = manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
+    workflow = _stored_workflow(manager, workflow_id)
     if workflow is None:
         raise HTTPException(status_code=404, detail=ERR_WORKFLOW_NOT_FOUND)
     if user is not None:

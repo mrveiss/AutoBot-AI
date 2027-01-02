@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from api import workflow_secrets as routes
 from api.schemas_workflows import WorkflowSecretCreateRequest, WorkflowSecretUpdateRequest
+from services.workflow_secret_service import SecretNameAmbiguous
 
 _NAME = "BILLING_GATEWAY_LOGIN"
 _VALUE = "value-that-must-not-be-recorded"  # nosec B105  # test fixture
@@ -101,6 +102,8 @@ async def test_a_change_that_cannot_be_recorded_first_does_not_happen(trail, cal
         (_delete, "delete_secret", [False], "denied", 404),
         (_create, "create_secret", ValueError(f"cannot store {_VALUE}"), "failed", 409),
         (_create, "create_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
+        (_update, "update_secret", SecretNameAmbiguous(), "denied", 409),
+        (_delete, "delete_secret", SecretNameAmbiguous(), "denied", 409),
         (_update, "update_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
         (_delete, "delete_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
     ],

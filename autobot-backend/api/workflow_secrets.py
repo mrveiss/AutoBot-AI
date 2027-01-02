@@ -16,10 +16,13 @@ Routes:
     PUT    /api/workflow-secrets/{name}   — update secret value
     DELETE /api/workflow-secrets/{name}   — delete a secret
 
+A name stored for more than one workflow is updated and deleted with ``workflow_id`` (empty: the secret used by
+all workflows); without it the change is refused.
+
 Issue #2153 — Secret management for workflow credentials.
 """
 
-from typing import Any, Callable, List
+from typing import Annotated, Any, Callable, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -32,12 +35,15 @@ from api.schemas_workflows import (
 from api.secrets_audit import audit_secret_op
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
 from autobot_shared.security.failure_description import describe_failure
 from services.audit_logger import AuditResult
+from services.workflow_automation.routes import get_workflow_manager
+from services.workflow_automation.workflow_ownership import recorded_owner
 from services.workflow_secret_service import (
+    SecretNameAmbiguous,
     WorkflowSecretService,
     get_workflow_secret_service,
 )
@@ -57,6 +63,11 @@ def _svc() -> WorkflowSecretService:
     return get_workflow_secret_service()
 
 
+def _workflow_owner(workflow_id: str | None) -> str | None:
+    """Who owns the workflow, read from the stored workflow; ``None`` is nobody."""
+    return recorded_owner(get_workflow_manager(), workflow_id) if workflow_id else None
+
+
 def _to_metadata(row: dict) -> WorkflowSecretMetadata:
     """Convert a SecretsService list row to the safe metadata schema."""
     return WorkflowSecretMetadata(
@@ -64,6 +75,7 @@ def _to_metadata(row: dict) -> WorkflowSecretMetadata:
         name=row.get("name", ""),
         secret_type=row.get("secret_type", ""),
         scope=row.get("scope", ""),
+        workflow_id=row.get("chat_id") or None,
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         description=row.get("description"),
@@ -96,6 +108,9 @@ async def _audited_change(
     await _record(operation, http_request, owner_id, name, "attempted", phase="before_write")
     try:
         changed = change()
+    except SecretNameAmbiguous as exc:
+        await _record(operation, http_request, owner_id, name, "denied", reason="ambiguous_name")
+        raise http_refusal(409, exc, scope="workflow secret") from exc
     except Exception as exc:
         logger.error("Failed to %s a workflow secret owner=%s: %s", verb, owner_id, describe_failure(exc))
         await _record(operation, http_request, owner_id, name, "failed", reason=type(exc).__name__)
@@ -140,6 +155,7 @@ async def create_workflow_secret(
             secret_type=request.secret_type,
             workflow_id=request.workflow_id,
             description=request.description,
+            workflow_owner_id=_workflow_owner(request.workflow_id),
         )
     except Exception as exc:
         await _record("CREATE", http_request, owner_id, request.name, "failed", reason=type(exc).__name__)
@@ -148,12 +164,14 @@ async def create_workflow_secret(
         logger.error("Failed to create a workflow secret owner=%s: %s", owner_id, describe_failure(exc))
         raise HTTPException(status_code=500, detail="Failed to store secret") from exc
 
-    await _record("CREATE", http_request, owner_id, request.name, secret_id=result.get("id"), phase="completed")
+    done = {"replaced": result["replaced"]} if result.get("replaced") else {}
+    await _record("CREATE", http_request, owner_id, request.name, secret_id=result.get("id"), phase="completed", **done)
     return WorkflowSecretMetadata(
         id=result.get("id", ""),
         name=result.get("name", request.name),
         secret_type=result.get("secret_type", request.secret_type),
         scope=result.get("scope", "workflow"),
+        workflow_id=result.get("chat_id"),
         created_at=result.get("created_at"),
         description=request.description,
     )
@@ -198,11 +216,13 @@ async def update_workflow_secret(
     request: WorkflowSecretUpdateRequest,
     http_request: Request,
     current_user: dict = Depends(get_current_user),
+    workflow_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> WorkflowSecretMetadata:
     """
     Replace the encrypted value of an existing workflow secret.
 
-    The name in the path must match an existing secret owned by the caller.
+    The name in the path must match an existing secret owned by the caller. Give ``workflow_id`` when the
+    caller stored the name for more than one workflow; empty means the secret used by all workflows.
 
     Issue #2153, #2303.
     """
@@ -214,7 +234,7 @@ async def update_workflow_secret(
 
     await _audited_change(
         "UPDATE",
-        lambda: _svc().update_secret(name=name, new_value=request.value, owner_id=owner_id),
+        lambda: _svc().update_secret(name=name, new_value=request.value, owner_id=owner_id, workflow_id=workflow_id),
         http_request,
         owner_id,
         name,
@@ -238,9 +258,10 @@ async def delete_workflow_secret(
     name: str,
     http_request: Request,
     current_user: dict = Depends(get_current_user),
+    workflow_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> None:
     """
-    Deactivate (soft-delete) a workflow secret.
+    Deactivate (soft-delete) a workflow secret; ``workflow_id`` as for an update.
 
     Issue #2153, #2303.
     """
@@ -251,6 +272,10 @@ async def delete_workflow_secret(
         raise HTTPException(status_code=422, detail="Request failed") from exc
 
     await _audited_change(
-        "DELETE", lambda: _svc().delete_secret(name=name, owner_id=owner_id), http_request, owner_id, name
+        "DELETE",
+        lambda: _svc().delete_secret(name=name, owner_id=owner_id, workflow_id=workflow_id),
+        http_request,
+        owner_id,
+        name,
     )
     logger.info("Workflow secret deleted via API: owner=%s", owner_id)
