@@ -59,6 +59,8 @@ Suggestion: {problem.get('suggestion', '')}
         "description": problem.get("description", ""),
         "suggestion": problem.get("suggestion", ""),
     }
+    if problem.get("column") is not None:  # #21129: tells two findings on one line apart
+        metadata["column"] = problem["column"]
     metadata["source_id"] = require_source_id(source_id, "codebase document id")
     prefix = f"{source_id}_"
     doc_id = f"{prefix}problem_{problem_idx}_{problem.get('type', 'unknown')}"

@@ -176,3 +176,20 @@ class TestProblemsRouteHttp:
         app.include_router(stats_mod.router)
         resp = TestClient(app).get("/problems", params={"file_category": "bogus"})
         assert resp.status_code == 422
+
+
+class TestRequestedTypeIsKept:
+    """#21129: a read filtered to one family member answers in that member's name."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("requested", ["long_function", "code_smell_long_method"])
+    async def test_the_route_returns_the_type_that_was_asked_for(self, requested):
+        rows = [_row(requested)]
+        with (
+            _paths_validated(),
+            patch.object(stats_mod, "get_code_collection", return_value=_Collection(rows)),
+            patch.object(stats_mod, "resolve_scan_root", new=AsyncMock(return_value=Path("."))),
+            patch.object(stats_mod, "index_state", return_value={"status": "success", "indexed": True}),
+        ):
+            response = await stats_mod.get_codebase_problems(source_id="s", problem_type=requested, file_category=None)
+        assert [p["type"] for p in json.loads(response.body)["problems"]] == [requested]

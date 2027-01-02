@@ -1242,6 +1242,7 @@ def _report_problems(metadatas, source_root: Path) -> List[Dict]:
             "line_number": metadata.get("line_number"),
             "description": metadata.get("description", ""),
             "suggestion": metadata.get("suggestion", ""),
+            "column": metadata.get("column"),
         }
         for metadata in metadatas
     ]
