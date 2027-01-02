@@ -155,10 +155,11 @@ def test_the_native_playbook_copies_source_only_and_from_a_path_it_can_read() ->
     copies = [task["synchronize"] for play in yaml.safe_load(text) for task in play["tasks"] if "synchronize" in task]
     assert len(copies) == 3, "the sweep no longer finds the source copies"
     assert {copy["src"] for copy in copies} == {"{{ controller_src_root }}/"}
-    names = [".git", "data", ".env", "*.env", ".env.*", "/config/settings.json", "/config/*.yaml", "service-keys"]
-    names += [".slm_keys", "*.pem", "*.key", "*.db", "*.sqlite*"]
+    left_out = {"--exclude=.git", "--exclude=data", "--exclude=.env", "--exclude=*.env", "--exclude=.env.*"}
+    left_out |= {"--exclude=/config/settings.json", "--exclude=/config/*.yaml", "--exclude=service-keys"}
+    left_out |= {"--exclude=.slm_keys", "--exclude=*.pem", "--exclude=*.key", "--exclude=*.db", "--exclude=*.sqlite*"}
     for copy in copies:
-        assert {f"--exclude={name}" for name in names} <= set(copy["rsync_opts"])
+        assert left_out <= set(copy["rsync_opts"])
 
 
 def test_the_browser_server_finds_its_packages_before_it_starts() -> None:
