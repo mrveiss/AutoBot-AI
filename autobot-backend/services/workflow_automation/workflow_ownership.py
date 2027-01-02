@@ -104,7 +104,7 @@ def may_watch_workflow(manager, workflow_id: str, socket_user: dict) -> bool | N
     """
     if manager is None:
         return None
-    workflow = manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
+    workflow = _stored_workflow(manager, workflow_id)
     if workflow is None:
         return None
     return may_watch_owned(workflow.owner_id, socket_user)
