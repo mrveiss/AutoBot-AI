@@ -83,6 +83,7 @@ def _unclosed_issue(ctx: RuleContext, call: ast.Call, name: str) -> PerformanceI
         "Unbounded resource growth",
         "File descriptor / connection exhaustion under load",
         0.55,
+        column=call.col_offset,  # two handles on one line stay two findings (#21129)
         potential_false_positive=True,
         false_positive_reason="The handle may be released by code this function hands it to",
     )

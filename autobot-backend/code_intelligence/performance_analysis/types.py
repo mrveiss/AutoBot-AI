@@ -98,6 +98,7 @@ class PerformanceIssue:
     potential_false_positive: bool = False
     false_positive_reason: str = ""
     metrics: Dict[str, Any] = field(default_factory=dict)
+    column: int | None = None  # where on line_start; set when one line can hold two (#21129)
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API responses."""
