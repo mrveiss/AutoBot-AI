@@ -153,7 +153,7 @@ def watermark(samples: np.ndarray, sample_rate: int):
     generator's frame; it is zero-padded to the size of a regular chunk and trimmed back afterwards.
 
     Chunks marked one by one and played in a row are recognised only when each is a whole number of the model's
-    320-sample steps (#23316): chunks of 6000 samples scored 0.25 (share of samples judged marked), of 6080 or 7680
+    320-sample steps (#23316): chunks of 18.75 steps scored 0.25 (share of samples judged marked), of 19 or 24 steps
     1.000. The worker's stream batches whole 1920-sample frames; do not re-cut it to another size before marking.
     """
     if samples.shape[0] == 0:
