@@ -7,8 +7,11 @@
 Lives here, not under ``api/``, because this directory's conftest is what real-loads the analyzer.
 """
 
+import asyncio
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from api.codebase_analytics import analyzers as analyzers_mod
 from api.codebase_analytics.endpoints import report as report_mod
@@ -16,6 +19,7 @@ from api.codebase_analytics.endpoints import stats as stats_mod
 from api.codebase_analytics.problem_dedup import dedupe_same_location_problems
 from api.codebase_analytics.problem_storage import _prepare_problem_document
 from code_intelligence.performance_analyzer import PerformanceAnalyzer
+from utils.chroma_shared_read import SharedRows
 
 _ROOT = Path(".")
 
@@ -30,10 +34,12 @@ def _unclosed_files(source: Path) -> list[dict]:
     return [p for p in found if "not scoped" in p["description"]]
 
 
-def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
+@pytest.mark.asyncio
+async def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
     """Two unclosed files on one line share type, line and description; the column differs."""
     source = tmp_path / "two.py"
-    source.write_text('def f():\n    a = open("x"); b = open("y")\n', encoding="utf-8")
+    code = 'def f():\n    a = open("x"); b = open("y")\n'
+    await asyncio.to_thread(source.write_text, code, encoding="utf-8")
     found = _unclosed_files(source)
     assert len(found) == 2 and found[0]["description"] == found[1]["description"]
 
@@ -43,13 +49,13 @@ def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
     for mod in (stats_mod, report_mod):
         with (
             patch.object(mod, "get_code_collection", return_value=collection),
-            patch.object(mod, "get_all_paginated", lambda *_a, **_k: {"metadatas": rows}),
-            patch.object(mod, "filter_problems_by_file_existence", lambda problems, _root: problems),
+            patch.object(mod, "read_rows_as_seen", AsyncMock(return_value=SharedRows({"metadatas": rows}))),
+            patch.object(mod, "filter_problems_by_file_existence", lambda problems, _root, _verdicts=None: problems),
         ):
             if mod is stats_mod:
                 read = dedupe_same_location_problems(
-                    mod._fetch_problems_from_chromadb(collection, None, "s", _ROOT, None)
+                    await mod._fetch_problems_from_chromadb(collection, None, "s", _ROOT, None)
                 )
             else:
-                read = mod._fetch_problems_from_chromadb("s", _ROOT)
+                read = await mod._fetch_problems_from_chromadb("s", _ROOT)
         assert len(read) == 2, mod.__name__

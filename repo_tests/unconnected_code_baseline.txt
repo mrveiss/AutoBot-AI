@@ -102,7 +102,6 @@ module:autobot_shared/agent_registry_protocol.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
 module:autobot_shared/declared_egress.py	#10603
 module:autobot_shared/delta_engine.py	#10603
-module:autobot_shared/eventually.py	#10603
 module:autobot_shared/isolated_git.py	#10603
 module:autobot_shared/paperclip_client.py	#10603
 module:autobot_shared/perf_work_budget.py	#10603
@@ -757,7 +756,6 @@ route:autobot-slm-backend/api/sso.py:POST /{provider_id}/rotate-value	#10603
 route:autobot-slm-backend/api/sso_auth.py:GET /saml/slo	#10603
 route:autobot-slm-backend/api/sso_auth.py:POST /saml/callback	#10603
 route:autobot-slm-backend/api/sso_auth.py:POST /saml/slo	#10603
-route:autobot-slm-backend/api/update_report.py:GET /update-all/report	#10603
 route:autobot-slm-backend/api/updates.py:GET /jobs/{job_id}	#10603
 route:autobot-slm-backend/main.py:GET /	#10603
 route:autobot-backend/api/a2a.py:GET /agent-card	#20970
@@ -775,10 +773,7 @@ route:autobot-backend/api/ai_stack_integration.py:GET /agents	#20970
 route:autobot-backend/api/ai_stack_integration.py:POST /chat	#20970
 route:autobot-backend/api/analytics.py:GET /status	#20972
 route:autobot-backend/api/analytics_agents.py:GET /comparison	#20972
-route:autobot-backend/api/analytics_agents.py:GET /performance	#20972
 route:autobot-backend/api/analytics_agents.py:GET /performance/{agent_id}	#20972
-route:autobot-backend/api/analytics_agents.py:GET /recommendations	#20972
-route:autobot-backend/api/analytics_agents.py:GET /tasks/recent	#20972
 route:autobot-backend/api/analytics_agents.py:GET /trends	#20972
 route:autobot-backend/api/analytics_agents.py:GET /types	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /consistency	#20972
@@ -787,9 +782,6 @@ route:autobot-backend/api/analytics_architecture.py:GET /layers	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /patterns	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /quick-scan	#20972
 route:autobot-backend/api/analytics_architecture.py:POST /analyze	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /engagement	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /features	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /stats/heatmap	#20972
 route:autobot-backend/api/analytics_behavior.py:GET /summary	#20972
 route:autobot-backend/api/analytics_behavior.py:POST /track	#20972
 route:autobot-backend/api/analytics_bug_prediction.py:GET /analyze	#20972
@@ -827,16 +819,10 @@ route:autobot-backend/api/analytics_conversation.py:GET /intents	#20972
 route:autobot-backend/api/analytics_conversation.py:POST /detect-intent	#20972
 route:autobot-backend/api/analytics_cost.py:GET /budget-alerts	#20972
 route:autobot-backend/api/analytics_cost.py:GET /budget-status	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-agent	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-agent/{agent_id}/budget	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-model	#20972
 route:autobot-backend/api/analytics_cost.py:GET /estimate	#20972
 route:autobot-backend/api/analytics_cost.py:GET /forecast	#20972
 route:autobot-backend/api/analytics_cost.py:GET /pricing	#20972
-route:autobot-backend/api/analytics_cost.py:GET /summary	#20972
-route:autobot-backend/api/analytics_cost.py:GET /trends	#20972
 route:autobot-backend/api/analytics_cost.py:POST /budget-alert	#20972
-route:autobot-backend/api/analytics_cost.py:PUT /by-agent/{agent_id}/budget	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sanitizers	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sinks	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sources	#20972
@@ -850,7 +836,6 @@ route:autobot-backend/api/analytics_embedding_patterns.py:GET /stats	#20972
 route:autobot-backend/api/analytics_embedding_patterns.py:POST /record	#20972
 route:autobot-backend/api/analytics_evolution.py:POST /pattern-snapshot	#20972
 route:autobot-backend/api/analytics_evolution.py:POST /snapshot	#20972
-route:autobot-backend/api/analytics_export.py:GET /formats	#20972
 route:autobot-backend/api/analytics_export.py:GET /grafana-dashboard	#20972
 route:autobot-backend/api/analytics_export.py:GET /prometheus	#20972
 route:autobot-backend/api/analytics_llm_patterns.py:GET /cost-breakdown	#20972
@@ -1354,10 +1339,6 @@ frontend:autobot-frontend/src/views/DesktopView.vue	#21629
 frontend:autobot-frontend/src/views/SlmNoVncView.vue	#21629
 frontend:autobot-frontend/src/views/slm/ThemeManagerView.vue	#21629
 frontend:autobot-slm-frontend/src/components/DeploymentLogViewer.vue	#21629
-frontend:autobot-slm-frontend/src/components/DeploymentWizard.vue	#21629
-frontend:autobot-slm-frontend/src/components/fleet/FleetToolsTab.vue	#21629
-frontend:autobot-slm-frontend/src/composables/useFleetHealth.ts	#21629
-frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # The one-time addition of #21927 (frozen in unconnected_code_remeasure_21927.txt; owner ruling 2026-11-21 on #10603): the approval-gated
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
@@ -1367,4 +1348,3 @@ route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
 route:autobot-backend/api/envelope_secrets.py:GET 	#23185
 route:autobot-backend/api/envelope_secrets.py:POST 	#23185
-route:autobot-backend/api/voice.py:POST /clone-voice	#23397

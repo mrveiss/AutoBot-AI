@@ -27,7 +27,6 @@ from pathlib import Path
 
 import pytest
 
-from autobot_shared.api_routing.mount_graph import build_graph
 from testkit.isolated_child import isolated_child_env
 
 # --- clean-interpreter route/dependency enumeration (#14998, #15087) ---
@@ -46,8 +45,7 @@ from testkit.isolated_child import isolated_child_env
 # therefore three entries there (the two WebSocket routes plus that wrapper --
 # dumped verbatim by CI job 98088603289) against 26 on the older fastapi this
 # repo resolves locally (#15091). Filtering those three by path for anything
-# owned by ``admin_router`` -- every HTTP route, and the four tool routes a
-# further level down -- yields precisely the reported empty set,
+# owned by ``admin_router`` -- every HTTP route -- yields precisely the reported empty set,
 # ``StopIteration`` and "found 0".
 #
 # "Only under shard 12/12" was not a neighbour effect either.
@@ -194,37 +192,6 @@ def terminal_route_spec() -> dict:
     return {r["path"]: r["dependencies"] for r in routes}
 
 
-@pytest.fixture(scope="session")
-def terminal_tools_include_prefix() -> str:
-    """The literal ``prefix=`` argument at ``api/terminal.py:198``, read from
-    source rather than guessed at (#15126).
-
-    ``_walk`` above cannot recover this: the value is consumed by
-    ``include_router`` and never lands on a public attribute of the deferred
-    wrapper it leaves behind (see ``mount_graph.py``'s module docstring for the
-    one, private, unstable place it *does* land). The static mount graph reads
-    the call site itself, so it means the same thing on every FastAPI shape.
-    """
-    backend_root = Path(__file__).resolve().parents[1]
-    graph = build_graph(backend_root)
-    edges = [
-        e for e in graph.edges if e.parent == "api.terminal:admin_router" and e.child == "api.terminal_tools:router"
-    ]
-    assert edges, (
-        "the api.terminal:admin_router -> api.terminal_tools:router mount "
-        "(api/terminal.py:198) was not found in the static mount graph -- "
-        "either the site moved or discovery regressed"
-    )
-    assert len(edges) == 1, f"expected exactly one such mount, found {len(edges)}: {edges}"
-    prefix = edges[0].prefix
-    assert prefix == "/terminal", (
-        f"api/terminal.py:198's include-time prefix resolved to {prefix!r}, not "
-        "'/terminal' -- either the literal argument at that call site changed, "
-        "or Mount.prefix extraction regressed"
-    )
-    return prefix
-
-
 class TestTerminalRouterDependencyWiring:
     """Structural proof of the fix: the admin dependency moved off the WS
     routes and stayed on the HTTP ones. This is the assertion #14998 itself
@@ -271,19 +238,14 @@ class TestTerminalRouteDumpIsComplete:
     gate assertion downstream then sweeps a surface with no HTTP routes in it
     and reports whatever an empty sweep reports.
 
-    ``api.terminal`` nests three deep, which makes it a usable canary: a route
-    declared on ``router``, a route declared on ``admin_router`` (included into
-    ``router``), and a route from ``api.terminal_tools``' router (included into
-    ``admin_router``). Naming one route per level means a walk that stops early
+    ``api.terminal`` nests two deep, which makes it a usable canary: a route
+    declared on ``router`` and a route declared on ``admin_router`` (included
+    into ``router``). Naming one route per level means a walk that stops early
     fails saying *which* level it lost, instead of a downstream gate assertion
     naming only its own symptom.
     """
 
-    #: One route per nesting level: ``(needle, owner)``. The third level
-    #: (``api.terminal_tools``' router) has its own test below rather than a
-    #: parametrize entry here, because it needs
-    #: ``terminal_tools_include_prefix`` to match exactly instead of by suffix
-    #: (#15126).
+    #: One route per nesting level: ``(needle, owner)``.
     _LEVELS = (
         ("/ws/{session_id}", "router -- declared directly, present even without flattening"),
         ("/", "admin_router -- included into router at the end of api/terminal.py"),
@@ -298,73 +260,11 @@ class TestTerminalRouteDumpIsComplete:
             f"dump held {len(terminal_route_spec)} route(s): {sorted(terminal_route_spec)}"
         )
 
-    def test_the_dump_reaches_the_third_nesting_level(self, terminal_route_spec, terminal_tools_include_prefix):
-        """``api.terminal_tools``' router, included into ``admin_router``, three deep.
+    def test_the_tool_routes_are_not_on_this_router(self, terminal_route_spec):
+        """The registry alone mounts ``api.terminal_tools`` (#24397); a second include here served them twice."""
+        tool_suffixes = ("/package-managers", "/install-tool", "/check-tool", "/validate-command")
 
-        Matched exactly rather than by suffix (#15126): either the dump already
-        holds the full served path (eager fastapi, #15091), or it holds that
-        path with exactly the statically-derived include-time prefix removed
-        (deferred fastapi, #15093) -- never merely "ends with".
-        """
-        served = "/terminal/package-managers"
-        short = served[len(terminal_tools_include_prefix) :]
-        assert served in terminal_route_spec or short in terminal_route_spec, (
-            f"the dump holds neither {served!r} nor {short!r}. api.terminal_tools' "
-            "router, included into admin_router, was never reached.\n"
-            f"dump held {len(terminal_route_spec)} route(s): {sorted(terminal_route_spec)}"
-        )
-
-
-class TestTerminalRouteDumpPathReconstruction:
-    """The dump's path, plus the statically-derived include-time prefix, equals
-    the served path -- proven, not merely bounded as a limit (#15126).
-
-    ``api/terminal.py:198`` is ``admin_router.include_router(tools_router,
-    prefix="/terminal")``, and ``api.terminal_tools``' router carries no
-    ``prefix`` of its own -- so that ``/terminal`` is purely the **include-time
-    ``prefix=`` argument**. #15112 separated that term from the *including
-    router's own* ``.prefix`` (recoverable from the route objects on every
-    FastAPI shape) and found the include-time one unrecoverable through any
-    *public* route attribute. It is not gone -- ``mount_graph.py``'s module
-    docstring names the private, unstable attribute that does carry it, and why
-    depending on that would be a worse bet than reading the call site.
-
-    ``terminal_tools_include_prefix`` reads that literal from source, so it
-    means the same thing on both FastAPI shapes. Reconstructing the served path
-    from it and asserting equality is strictly stronger than the suffix-tolerant
-    check this class replaces (formerly ``TestTerminalRouteDumpPathFidelity``):
-    a suffix match cannot distinguish a correctly-recovered prefix from a
-    coincidentally-matching one, and this can, because the prefix it checks
-    against is independently derived rather than assumed.
-    """
-
-    #: The paths the application actually serves for the tool routes. Not an
-    #: assumption: ``terminal_websocket_route_test.py``'s
-    #: ``TestTerminalToolRoutesKeepTheirGate`` drives each of these through a
-    #: real ``TestClient`` request and asserts a non-404 on both versions.
-    _SERVED_TOOL_PATHS = (
-        "/terminal/package-managers",
-        "/terminal/install-tool",
-        "/terminal/check-tool",
-        "/terminal/validate-command",
-    )
-
-    @pytest.mark.parametrize("served", _SERVED_TOOL_PATHS)
-    def test_dump_path_reconstructs_to_the_served_path(
-        self, terminal_route_spec, terminal_tools_include_prefix, served
-    ):
-        short = served[len(terminal_tools_include_prefix) :]
-        candidates = {served, short}
-        matches = [p for p in terminal_route_spec if p in candidates]
-        assert matches, (
-            f"{served} is served by the application, but the dump holds neither "
-            f"it nor {short!r} ({terminal_tools_include_prefix!r} + {short!r} "
-            f"should equal {served!r}).\n"
-            f"dump held {len(terminal_route_spec)} route(s): {sorted(terminal_route_spec)}"
-        )
-        assert len(matches) == 1, f"{served} matched more than one dumped path, so neither identifies it: {matches}"
-        recovered = terminal_tools_include_prefix + matches[0] if matches[0] == short else matches[0]
-        assert recovered == served, f"reconstructed {recovered!r} does not equal the served path {served!r}"
+        assert [path for path in terminal_route_spec if path.endswith(tool_suffixes)] == []
 
 
 def _dump_routes_main() -> None:
@@ -430,30 +330,8 @@ def _dump_routes_main() -> None:
         ``autobot_shared.api_routing.router_routes`` traversal and left this one
         in place deliberately, gated on this issue (#15126).
 
-        **This function's reconstructed prefix is still not trustworthy on its
-        own, and a caller must not key an assertion on one without the help
-        below.** Two different terms both read as "prefix" and only one of
-        them survives deferral (#15112): the *including router's own*
-        ``.prefix`` stays on the parent object and is recoverable, while an
-        include-time ``prefix=`` **argument** is consumed at include time and
-        is not exposed on any *public* attribute of the wrapper this function
-        reads -- ``sub_prefix`` then resolves empty and the path comes back
-        short. (It is not gone outright: verified against fastapi 0.141.1's own
-        ``routing.py``, the private ``_IncludedRouter.include_context.prefix``
-        carries the combined value. That is an internal, underscore-prefixed
-        pair with no cross-version stability guarantee, so nothing here reads
-        it -- see ``mount_graph.py`` for the same finding stated once, not
-        copied.) ``api/terminal.py:198`` uses the include-time kind, so CI job
-        98211256874 dumped ``/package-managers`` for a route the application
-        serves at ``/terminal/package-managers``, while the eager fastapi this
-        repo resolves locally (#15091) dumps it prefixed.
-
-        Nothing in this module reads a *raw* prefixed path from ``_walk`` alone
-        for that reason. ``TestTerminalRouteDumpPathReconstruction`` below
-        supplies the missing piece from the static mount graph
-        (``mount_graph.Mount.prefix``, read straight from
-        ``api/terminal.py:198``) instead of guessing at a wrapper attribute or
-        forking a private copy of that graph (#15093).
+        An include-time ``prefix=`` argument is not exposed on any public attribute of the
+        wrapper (#15112, see ``mount_graph.py``), so a path below one comes back short here.
         """
         found = []
         for route in getattr(container, "routes", []) or []:

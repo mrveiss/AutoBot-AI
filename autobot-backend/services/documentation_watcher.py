@@ -364,7 +364,7 @@ class DocumentationWatcherService:
             # Delete all chunks with this file_path from ChromaDB
             if indexer._collection:
                 try:
-                    indexer._collection.delete(where={"file_path": relative_path})
+                    await asyncio.to_thread(indexer._collection.delete, where={"file_path": relative_path})
                     logger.info("Removed chunks for deleted file: %s", file_path.name)
                 except Exception as del_err:
                     logger.warning(

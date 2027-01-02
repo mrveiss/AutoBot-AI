@@ -23,7 +23,8 @@ contract as ``router_prefixes.module_included_router_files`` and ``_unconnected_
 WHAT THIS CANNOT SEE
 --------------------
 * What ``mount_graph`` cannot resolve: a mount whose target or parent is computed at runtime, an import
-  whose bound name does not contain "router", ``import pkg.mod as m``.
+  whose bound name does not contain "router" (``from pkg import mod`` then ``mod.router`` is followed),
+  ``import pkg.mod as m``.
 * An ``include_router`` prefix that is not a string literal: it counts as no prefix.
 * A router variable other than ``router``/``api_router``: its mounts are not recorded, the same boundary as
   the route decorators the gate reads (``orchestration.py`` nests ``fleet_router``, whose routes are unseen).
@@ -35,7 +36,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import ModuleType
 
-from autobot_shared.api_routing.mount_graph import APP_ROOT, ModuleScan, build_graph
+from autobot_shared.api_routing.mount_graph import APP_ROOT, ModuleScan, MountGraph, build_graph
 from tools.lint._parse_cache import parse
 
 #: The router variables whose route decorators the gate reads (``ROUTE_DECORATOR_RE``); ``app`` has no mount.
@@ -95,13 +96,19 @@ class _Walk:
             self.descend(child, f"{mount}{own}", chain | {child})
 
 
-def app_mounts(backend_dir: Path, routing: ModuleType) -> dict[Path, list[str]]:
-    """``{file: every mount prefix of its router}`` reached from the app root; own prefix excluded."""
+def canonical_edges(backend_dir: Path) -> tuple[MountGraph, list[tuple[str, str, str]]]:
+    """``(graph, (parent, child, prefix) per mount)``, each end's re-exports followed to the definition."""
     graph = build_graph(backend_dir, skip_tests=True)
     canon = _Canon(backend_dir, set(graph.routers))
+    edges = [(canon(edge.parent), canon(edge.child), edge.prefix or "") for edge in graph.edges]
+    return graph, edges
+
+
+def app_mounts(backend_dir: Path, routing: ModuleType) -> dict[Path, list[str]]:
+    """``{file: every mount prefix of its router}`` reached from the app root; own prefix excluded."""
     children: dict[str, list[tuple[str, str]]] = {}
-    for edge in graph.edges:
-        children.setdefault(canon(edge.parent), []).append((canon(edge.child), edge.prefix or ""))
+    for parent, child, prefix in canonical_edges(backend_dir)[1]:
+        children.setdefault(parent, []).append((child, prefix))
     walk = _Walk(backend_dir, routing, children)
     walk.descend(APP_ROOT, "")
     return walk.found

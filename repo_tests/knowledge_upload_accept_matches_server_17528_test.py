@@ -35,8 +35,8 @@ from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
 
-_BACKEND = Path("autobot-backend/api/knowledge.py")
-_OFFICE = Path("autobot-backend/api/knowledge_office_upload.py")
+_BACKEND = Path("autobot-backend/knowledge/upload_content.py")
+_OFFICE = Path("autobot-backend/knowledge/upload_office.py")
 _CONSTANTS = Path("autobot-frontend/src/constants/knowledgeUpload.ts")
 _LIMIT_READER = Path("autobot-frontend/src/composables/knowledge/useKnowledgeUploadLimit.ts")
 _COMPONENT = Path("autobot-frontend/src/components/knowledge/KnowledgeUpload.vue")

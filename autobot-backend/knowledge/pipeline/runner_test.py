@@ -281,7 +281,7 @@ class TestPipelineRunnerExecution:
         result = await runner.run("text", context)
 
         assert len(result.errors) == 1
-        assert "nonexistent_task" in result.errors[0]
+        assert result.errors[0].startswith("The extract stage failed")
 
     @pytest.mark.asyncio
     async def test_unknown_cognifier_raises(self):
@@ -295,6 +295,7 @@ class TestPipelineRunnerExecution:
         result = await runner.run("text", context)
 
         assert len(result.errors) == 1
+        assert result.errors[0].startswith("The cognify stage failed")
 
     @pytest.mark.asyncio
     async def test_unknown_loader_raises(self):
@@ -309,6 +310,7 @@ class TestPipelineRunnerExecution:
         result = await runner.run("text", context)
 
         assert len(result.errors) == 1
+        assert result.errors[0].startswith("The load stage failed")
 
     @pytest.mark.asyncio
     async def test_extract_error_captured(self):
@@ -321,7 +323,8 @@ class TestPipelineRunnerExecution:
         result = await runner.run("text", context)
 
         assert len(result.errors) == 1
-        assert "Extract failed" in result.errors[0]
+        assert result.errors[0].startswith("The extract stage failed")
+        assert "Extract failed" not in result.errors[0]
 
 
 class TestPipelineResultProperties:

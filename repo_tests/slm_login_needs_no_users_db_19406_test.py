@@ -16,6 +16,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from autobot_shared.testfile_names import is_test_filename
 
@@ -39,7 +40,7 @@ def _source_paths(root: Path) -> list[str]:
     base = root / SLM.name
     return sorted(
         path.relative_to(root).as_posix()
-        for path in base.rglob("*.py")
+        for path in tracked_paths_under(base, "*.py")
         if not _is_test(path.relative_to(base).as_posix())
     )
 
@@ -54,7 +55,7 @@ REACH = declare(
 
 
 def _sources() -> dict[str, str]:
-    paths = {path.relative_to(SLM).as_posix(): path for path in SLM.rglob("*.py")}
+    paths = {path.relative_to(SLM).as_posix(): path for path in tracked_paths_under(SLM, "*.py")}
     return {name: path.read_text(encoding="utf-8") for name, path in paths.items() if not _is_test(name)}
 
 

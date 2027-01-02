@@ -316,7 +316,8 @@ def test_every_opt_autobot_child_the_roles_write_is_classified() -> None:
     data, code_dirs = set(_array("OPT_DATA")), set(_array("OPT_CODE"))
     assert not data & code_dirs, f"classified as both data and code: {sorted(data & code_dirs)}"
     children = set()
-    pattern = re.compile(r"/opt/autobot/([A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_]|\.env)")
+    base = r"(?:/opt/autobot|\{\{\s*autobot\.base_dir\s*\}\})"  # the roles write it both ways (#21661)
+    pattern = re.compile(base + r"/([A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_]|\.env)")
     # The roles AND the code that writes under /opt/autobot at runtime (snapshots, db-backups).
     code = [
         _ROOT / p

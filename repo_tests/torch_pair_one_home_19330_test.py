@@ -23,6 +23,9 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
+
+from autobot_shared.isolated_git import git, make_repo
 
 _ROOT = repo_root()
 _HOME = "constraints/shared.txt"
@@ -46,7 +49,7 @@ def _sources(root: Path) -> list[Path]:
         if base.is_file():
             found.append(base)
         elif base.is_dir():
-            found += [p for p in sorted(base.rglob("*")) if _countable(p) and not p.name.endswith("_test.py")]
+            found += [p for p in tracked_paths_under(base) if _countable(p) and not p.name.endswith("_test.py")]
     return found
 
 
@@ -116,3 +119,19 @@ def test_reading_the_pin_and_comments_are_not_flagged() -> None:
         "pin=\"$(grep -m1 -E '^torch==[0-9][^ #]*' constraints/shared.txt)\"\n"
     )
     assert not literals(clean, "x")
+
+
+def test_an_untracked_file_under_a_scanned_root_does_not_change_the_population(tmp_path) -> None:
+    """Build output and installed packages are never committed, so they are not counted (#19912)."""
+    base = tmp_path / _ROOTS[0]
+    make_repo(tmp_path)
+    (base / "node_modules").mkdir(parents=True)
+    (base / "tracked.py").write_text("x = 1\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    before = _sources(tmp_path)
+
+    (base / "node_modules" / "built.py").write_text("x = 1\n", encoding="utf-8")
+    (base / "untracked.py").write_text("x = 1\n", encoding="utf-8")
+
+    assert before == [base / "tracked.py"]
+    assert _sources(tmp_path) == before

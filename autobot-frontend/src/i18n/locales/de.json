@@ -665,10 +665,10 @@
     "reset": "Auf Standardeinstellungen zurücksetzen",
     "appearanceDesc": "Passen Sie das Erscheinungsbild Ihres Arbeitsbereichs individuell an",
     "voiceDesc": "Konfigurieren Sie Text-to-Speech-Stimme und Sprachprofile",
-    "languageDesc": "Wählen Sie Ihre bevorzugte Sprache für die Benutzeroberfläche und die KI-Antworten",
+    "languageDesc": "Wählen Sie Ihre bevorzugte Sprache für die Benutzeroberfläche und Sprachgespräche",
     "languageTitle": "Spracheinstellungen",
     "languageSelect": "Schnittstellensprache",
-    "languageHint": "Wählen Sie Ihre bevorzugte Sprache. Die Schnittstelle wechselt sofort, wenn Übersetzungen verfügbar sind. KI-Antworten werden ebenfalls diese Sprache verwenden.",
+    "languageHint": "Wählen Sie Ihre bevorzugte Sprache. Die Benutzeroberfläche wechselt sofort, und die Auswahl wird in Ihrem Konto gespeichert. In Sprachgesprächen, außer im Echtzeitmodus, wird der Assistent gebeten, in dieser Sprache zu antworten. Der getippte Chat folgt der Sprache, die in der Persönlichkeit des Assistenten eingestellt ist.",
     "languageChanged": "Sprache erfolgreich aktualisiert",
     "languageChangeFailed": "Die Sprache konnte nicht aktualisiert werden",
     "memoryPrivacy": {
@@ -1092,7 +1092,12 @@
         "dryViolation": "DRY-Verstoß",
         "semanticPatternMatches": "Semantische Musterübereinstimmungen",
         "aiDetected": "KI erkannt",
-        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“."
+        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“.",
+        "scanFailed": "Die sprachübergreifende Analyse ist fehlgeschlagen.",
+        "scanLost": "Der Stand der sprachübergreifenden Analyse ist unbekannt: Ihr Status konnte nicht gefunden oder gelesen werden. Möglicherweise läuft sie noch.",
+        "scanUnfinished": "Die letzte sprachübergreifende Analyse wurde nicht abgeschlossen. Sie wurde angehalten oder ging verloren.",
+        "incomplete": "Der semantische Vergleich ist unvollständig: {reasons}",
+        "sectionUnread": "„{section}“ konnte nicht gelesen werden."
       },
       "bugPrediction": {
         "title": "Fehlervorhersageanalyse",
@@ -6266,6 +6271,16 @@
       "empty": "Noch keine Aufnahmen.",
       "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
       "viewTranscript": "Transkript ansehen",
+      "progress": {
+        "label": "Verarbeitungsfortschritt",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Audio wird gelesen",
+          "separating": "Sprecher werden getrennt",
+          "transcribing": "Wird transkribiert",
+          "saving": "Wird gespeichert"
+        }
+      },
       "status": {
         "pending": "Wartend",
         "processing": "In Bearbeitung",
@@ -6532,6 +6547,13 @@
     },
     "requester": {
       "named": "{id} (nennt sich: {name})"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Diese Anfrage ist abgelaufen oder wurde bereits entschieden. Die Liste wurde aktualisiert.",
+      "decisionRefused": "Sie dürfen über diese Anfrage nicht entscheiden.",
+      "decisionFailed": "Die Entscheidung konnte nicht gespeichert werden."
     }
   }
 }

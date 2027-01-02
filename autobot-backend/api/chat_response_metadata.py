@@ -10,6 +10,7 @@ from typing import Any
 from api.schemas_chat import ThinkingMetadata
 from autobot_shared.ssot_constants import CategoryDefaults
 from chat_workflow.reply_persistence import stamp_model, stamp_usage
+from llm_shared.models import INCOMPLETE_FINISH_REASON
 from type_defs.common import MessageTypes
 
 
@@ -30,6 +31,7 @@ def reply_metadata_of(llm_response: Any, extra: dict | None = None) -> dict:
     The one builder behind ``/chat``, ``/chat/stream`` and the AI-stack route. Model and usage are stamped by the
     workflow route's own rules (``stamp_model`` / ``stamp_usage``): usage is the provider's own report, and when it
     gave none the key is absent, never zero. *extra* keys (e.g. the AI-stack ``source``) are kept.
+    ``finish_reason`` is present only on an answer that stopped early; ``/chat`` keeps that text (#24603).
     """
     entry = {
         "sender": CategoryDefaults.ROLE_ASSISTANT,
@@ -37,6 +39,8 @@ def reply_metadata_of(llm_response: Any, extra: dict | None = None) -> dict:
     }
     stamp_model(entry, getattr(llm_response, "model", None))
     stamp_usage(entry, getattr(llm_response, "usage", None))
+    if getattr(llm_response, "finish_reason", None) == INCOMPLETE_FINISH_REASON:
+        entry["metadata"]["finish_reason"] = INCOMPLETE_FINISH_REASON
     return entry["metadata"]
 
 

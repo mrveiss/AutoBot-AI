@@ -60,6 +60,7 @@ from fastapi.testclient import TestClient
 
 import api.filesystem_mcp as fs_mcp
 import api.filesystem_mcp_io as fs_io
+from security import protected_paths
 
 # Header/key pair the auth gate accepts, mirroring the trusted
 # internal-service key mechanism of check_admin_permission (Issue #1145).
@@ -457,24 +458,24 @@ class TestRealResolverAgreement:
         assert fs_mcp.is_path_allowed(str(fs_mcp.config.path.data_path)) is False
 
     def test_legacy_path_constants_data_dir_is_excluded(self):
-        assert fs_mcp.is_path_allowed(str(fs_mcp.LEGACY_DATA_ROOT.DATA_DIR)) is False
+        assert fs_mcp.is_path_allowed(str(protected_paths.LEGACY_DATA_ROOT.DATA_DIR)) is False
 
     def test_sso_signing_key_location_is_excluded(self):
         """The exact path sso_integration.py resolves for its keys directory."""
-        sso_keys_dir = fs_mcp.LEGACY_DATA_ROOT.get_data_path("security", "sso_keys")
+        sso_keys_dir = protected_paths.LEGACY_DATA_ROOT.get_data_path("security", "sso_keys")
         assert fs_mcp.is_path_allowed(str(sso_keys_dir / "private_key.pem")) is False
 
     def test_threat_detection_profile_storage_location_is_excluded(self):
         """The exact path threat_detection/engine.py resolves for its JSON
         profile store (#14159 replaced the pickle format with JSON)."""
-        profile_storage_path = fs_mcp.LEGACY_DATA_ROOT.get_data_path("security", "user_profiles.json")
+        profile_storage_path = protected_paths.LEGACY_DATA_ROOT.get_data_path("security", "user_profiles.json")
         assert fs_mcp.is_path_allowed(str(profile_storage_path)) is False
 
     def test_threat_detection_legacy_pickle_location_is_still_excluded(self):
         """#14159 stopped reading this path but never deletes it (no data loss
         on update) -- the subtree exclusion must still cover it even though
         the engine itself no longer opens it."""
-        legacy_path = fs_mcp.LEGACY_DATA_ROOT.get_data_path("security", "user_profiles.pkl")
+        legacy_path = protected_paths.LEGACY_DATA_ROOT.get_data_path("security", "user_profiles.pkl")
         assert fs_mcp.is_path_allowed(str(legacy_path)) is False
 
     def test_secrets_manager_storage_is_excluded_by_the_real_bridge(self):

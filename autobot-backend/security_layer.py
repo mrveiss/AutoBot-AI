@@ -399,15 +399,9 @@ class SecurityLayer:
         return False
 
     def _get_default_role_permissions(self, user_role: str) -> List[str]:
-        """Get default permissions for common user roles.
+        """The default permissions of *user_role*; empty for a role the table does not name.
 
         SECURITY FIX: Removed god/superuser/root roles and granular admin permissions.
-
-        Args:
-            user_role: The user role to get default permissions for
-
-        Returns:
-            List of default permissions for the role
         """
         default_role_permissions = {
             # SECURITY: Admin has elevated permissions but NOT unrestricted access
@@ -429,6 +423,8 @@ class SecurityLayer:
                 "allow_kb_write",
                 "allow_shell_execute",
                 "allow_shell_moderate",
+                "allow_voice_speak",
+                "allow_voice_listen",
             ],
             "developer": [
                 "files.*",
@@ -436,6 +432,8 @@ class SecurityLayer:
                 "allow_kb_read",
                 "allow_kb_write",
                 "allow_shell_execute_safe",
+                "allow_voice_speak",
+                "allow_voice_listen",
             ],
             "user": [
                 "files.view",
@@ -445,6 +443,7 @@ class SecurityLayer:
                 "allow_voice_speak",
                 "allow_voice_listen",
             ],
+            # "readonly" has no voice rights on purpose (#24385).
             "readonly": ["files.view", "files.download"],
             "editor": [
                 "files.view",

@@ -49,7 +49,6 @@ _COMPARE_ALLOWLIST: dict[str, str] = {
     "autobot-backend/api/chat_shared_links.py::ChatSharedLink.token == token,": "SQL predicate: the share token is looked up through the database index, no in-process secret compare",
     "autobot-backend/services/chunked_upload.py::if expected_sha256 and digest != expected_sha256.lower():": "upload integrity checksum against the client-declared sha256, not an authentication secret",
     'autobot-backend/services/secrets_backup_verifier.py::and record.get("service_type") == _SECRETS': "compares a record type label to a constant",  # pragma: allowlist secret
-    'autobot-backend/services/knowledge/doc_index_orphans.py::return {i for i, m in zip(ids, metas) if run_token is None or (m or {}).get("index_run") == run_token}': "index run identifier, not a credential",
     "autobot-backend/user_management/services/session_service.py::if token_hash != except_hash:": "skips the caller's own session when blacklisting; selects entries, authenticates nothing",
     'autobot-backend/llc/adapters/subprocess_support.py::if context.get("agent_api_key") and context["agent_api_key"] != AGENT_API_KEY_PLACEHOLDER:': "comparison against the public placeholder constant",
     "autobot-backend/llc/adapters/subprocess_support.py::if api_key and api_key != AGENT_API_KEY_PLACEHOLDER:": "comparison against the public placeholder constant",

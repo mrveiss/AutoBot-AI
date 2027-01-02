@@ -27,7 +27,7 @@ from repo_tests import _reach
 from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import code_lines
-from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, has_shell_shebang, tracked_paths
 
 _WORKFLOW = repo_root() / ".github" / "workflows" / "pr-issue-validation.yml"
 
@@ -402,17 +402,15 @@ _SET_PIPEFAIL = re.compile(r"\bset\s+(?:-o\s+\w+\s+|-\w+\s+)*-\w*o\s+pipefail")
 # declared that the python filter does not cover; actionlint.yml's trigger covers `**/*.sh`, `**/*.sh.j2`
 # and the directories holding the extensionless shebang scripts (a new such directory needs adding there).
 _SHELL_SUFFIXES = (".sh", ".sh.j2")
-_SHEBANG = re.compile(rb"#!\s*(?:/usr/bin/env\s+(?:-S\s+)?)?\S*?(?:ba)?sh\b")
 
 
 def _is_shell_script(root: Path, rel: str) -> bool:
+    """The shared helper's rule, plus ``*.sh.j2``: a rendered template runs under its own pipefail."""
     name = Path(rel).name
     if name.endswith(_SHELL_SUFFIXES):
         return True
     path = root / rel
-    if "." in name or not path.is_file() or path.is_symlink():
-        return False
-    return bool(_SHEBANG.match(path.read_bytes()[:200]))
+    return not Path(name).suffix and not path.is_symlink() and has_shell_shebang(path)
 
 
 def _shell_script_paths(root: Path) -> list[Path]:

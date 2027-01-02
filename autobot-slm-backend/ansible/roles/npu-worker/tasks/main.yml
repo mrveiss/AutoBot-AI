@@ -239,7 +239,7 @@
 # #15671: ONE pip invocation, reading the worker's own manifest.
 #
 # This role used to fill the venv from two inline `name:` lists while
-# `playbooks/deploy-native-services.yml` filled the SAME venv
+# `playbooks/deploy-native-services.yml` (since #24343 it includes this role) filled the SAME venv
 # (/opt/autobot/autobot-npu-worker/venv, #13746) from
 # `autobot-npu-worker/requirements.txt`, so what a node ended up with depended
 # on which entry point had run. The role installed five packages the manifest

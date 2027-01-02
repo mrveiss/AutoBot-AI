@@ -9,11 +9,13 @@
 
 import json
 import uuid
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 import api.admin_connector_credentials as route
 from api.user_management.dependencies import get_db_session
@@ -23,6 +25,7 @@ from services import approval_execution
 from services import connector_credential_cleanup_action as action
 from services import connector_credential_scan as scan
 from services import connector_vault_import_action as vault_import
+from services import kb_cleanup_proposals
 from services.approval_gate_service import ApprovalGateService
 from testkit.approval_chain import ApprovalChain, approval_chain  # noqa: F401 -- fixture
 from testkit.canonical_gate import canonical_resolver, real_admin_gate
@@ -354,6 +357,20 @@ def test_the_vault_import_proposal_route_is_pending_and_copies_nothing(import_ru
     assert "deleted" in approval.description and import_runs == [], "proposing copies nothing (#17038)"
     assert approval.title == "Copy unexpired connector credentials into the vault"
     assert "connector credentials that have not expired" in approval.description, "what the import takes (#22647)"
+
+
+@pytest.mark.asyncio
+async def test_the_loser_of_a_vault_import_race_gets_the_open_proposal(import_runs, monkeypatch):
+    winner = SimpleNamespace(id=uuid.uuid4(), status="pending")
+    lost = AsyncMock(side_effect=IntegrityError("insert", {}, Exception("unique violation")))
+    monkeypatch.setattr(kb_cleanup_proposals, "find_pending_proposal", AsyncMock(side_effect=[None, winner]))
+    monkeypatch.setattr(ApprovalGateService, "create_approval", lost)
+    session = FakeAsyncSession()
+
+    response = await _propose_import(session)
+
+    assert (response.approval_id, response.status) == (str(winner.id), "pending")
+    assert session.rollbacks == 1 and lost.await_count == 1
 
 
 @pytest.mark.asyncio

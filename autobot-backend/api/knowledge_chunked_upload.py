@@ -67,7 +67,7 @@ def _session_of(upload_id: str, owner: str) -> uploads.UploadSession:
 def _max_bytes(body: UploadCreate) -> int:
     """Judges the name for what the file is for, and returns the size that use allows."""
     if body.target == "document":
-        from api.knowledge import require_safe_kb_name  # that module mounts this router
+        from knowledge.upload_content import require_safe_kb_name
 
         require_safe_kb_name(body.filename)
         return DOCUMENT_MAX_BYTES
