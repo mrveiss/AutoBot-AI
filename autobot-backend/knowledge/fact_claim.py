@@ -72,9 +72,9 @@ class FactClaimUnavailable(FactNotWritten):
     flag, reason = "unavailable", UNAVAILABLE
 
 
-def fact_refusal(refused: FactNotWritten) -> Dict:
-    """The error answer a knowledge-base method gives for *refused*."""
-    return {"status": "error", "message": refused.reason, refused.flag: True}
+def fact_refusal(refused: FactNotWritten, outcome: str = "") -> Dict:
+    """The error answer a knowledge-base method gives for *refused*; *outcome* comes before the fixed reason."""
+    return {"status": "error", "message": f"{outcome}{refused.reason}", refused.flag: True}
 
 
 def raise_refusal(answer: Dict) -> None:
@@ -186,7 +186,6 @@ def deleting_under_claim(delete: Callable[..., Awaitable[Dict]]) -> Callable[...
             async with fact_claim(fact_id):
                 return await delete(self, fact_id, *args, **kwargs)
         except FactNotWritten as refused:
-            answer = {**fact_refusal(refused), "fact_id": fact_id}
-            return {**answer, "message": f"Not deleted. {refused.reason}"}
+            return {**fact_refusal(refused, "Not deleted. "), "fact_id": fact_id}
 
     return claimed
