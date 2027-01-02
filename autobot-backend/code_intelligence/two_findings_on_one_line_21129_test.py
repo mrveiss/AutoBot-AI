@@ -7,6 +7,7 @@
 Lives here, not under ``api/``, because this directory's conftest is what real-loads the analyzer.
 """
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -36,7 +37,8 @@ def _unclosed_files(source: Path) -> list[dict]:
 async def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
     """Two unclosed files on one line share type, line and description; the column differs."""
     source = tmp_path / "two.py"
-    source.write_text('def f():\n    a = open("x"); b = open("y")\n', encoding="utf-8")
+    code = 'def f():\n    a = open("x"); b = open("y")\n'
+    await asyncio.to_thread(source.write_text, code, encoding="utf-8")
     found = _unclosed_files(source)
     assert len(found) == 2 and found[0]["description"] == found[1]["description"]
 
