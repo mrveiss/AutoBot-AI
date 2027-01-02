@@ -17,7 +17,8 @@ from api.codebase_analytics.problem_severity import PROBLEM_SEVERITY_ORDER
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from utils.chromadb_client import get_all_paginated
+from utils.chroma_shared_read import read_rows_shared
+from utils.io_executor import run_in_analytics_executor
 
 from ..run_status import with_run_state
 from ..storage import get_code_collection, get_redis_connection
@@ -28,7 +29,14 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-def _try_chromadb_aggregation(
+def _aggregate_rows(rows, *tallies: Dict[str, int]) -> int:
+    """Add every row to the chart tallies; return how many rows there were."""
+    for metadata in rows:
+        _aggregate_problem_data(metadata, *tallies)
+    return len(rows)
+
+
+async def _try_chromadb_aggregation(
     code_collection,
     problem_types: Dict[str, int],
     severity_counts: Dict[str, int],
@@ -58,11 +66,9 @@ def _try_chromadb_aggregation(
                 {"source_id": require_source_id(source_id, "chart where-filter")},
             ]
         }
-        results = get_all_paginated(code_collection, where=where_filter, include=["metadatas"])
-        total = 0
-        for metadata in results.get("metadatas", []):
-            total += 1
-            _aggregate_problem_data(metadata, problem_types, severity_counts, race_conditions, file_problems)
+        results = await read_rows_shared(code_collection, where_filter)
+        tallies = (problem_types, severity_counts, race_conditions, file_problems)
+        total = await run_in_analytics_executor(_aggregate_rows, results.get("metadatas", []), *tallies)
         logger.info("Aggregated chart data for %s problems", total)
         return total, True
     except Exception as chroma_error:
@@ -302,8 +308,7 @@ async def get_chart_data(
     file_problems: Dict[str, int] = {}
 
     # Try ChromaDB first (Issue #665: uses _try_chromadb_aggregation helper)
-    total_problems, success = await asyncio.to_thread(
-        _try_chromadb_aggregation,
+    total_problems, success = await _try_chromadb_aggregation(
         code_collection,
         problem_types,
         severity_counts,

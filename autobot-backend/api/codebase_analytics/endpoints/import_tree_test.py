@@ -17,11 +17,12 @@ the panel self-heals onto the fast path.
 import asyncio
 import json
 import threading
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from api.codebase_analytics.endpoints import import_tree
+from tests.fixtures.paged_collection import PagedCollection
 
 
 def _write_module(directory, filename: str, body: str) -> None:
@@ -37,10 +38,7 @@ class TestLoadImportTreeFromIndex:
         assert result is None
 
     async def test_returns_none_when_index_has_no_import_docs(self):
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", return_value={"metadatas": []}),
-        ):
+        with patch.object(import_tree, "get_code_collection", return_value=PagedCollection()):
             result = await import_tree._load_import_tree_from_index("src-A")
         assert result is None
 
@@ -49,10 +47,9 @@ class TestLoadImportTreeFromIndex:
             {"file_path": "app.py", "imports": json.dumps(["utils"])},
             {"file_path": "utils.py", "imports": json.dumps([])},
         ]
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", return_value={"metadatas": metadatas}),
-        ):
+        rows = [(f"id{i}", metadata, "") for i, metadata in enumerate(metadatas)]
+        collection = PagedCollection(rows, filter_where=False)
+        with patch.object(import_tree, "get_code_collection", return_value=collection):
             result = await import_tree._load_import_tree_from_index("src-A")
 
         assert result is not None
@@ -62,19 +59,11 @@ class TestLoadImportTreeFromIndex:
         assert file_imported_by["utils.py"][0]["file"] == "app.py"
 
     async def test_where_filter_scopes_to_source_id(self):
-        captured = {}
-
-        def _fake_get_all_paginated(collection, where=None, include=None):
-            captured["where"] = where
-            return {"metadatas": []}
-
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", side_effect=_fake_get_all_paginated),
-        ):
+        collection = PagedCollection()
+        with patch.object(import_tree, "get_code_collection", return_value=collection):
             await import_tree._load_import_tree_from_index("src-A")
 
-        assert captured["where"] == {"$and": [{"type": "import"}, {"source_id": "src-A"}]}
+        assert collection.calls[0]["where"] == {"$and": [{"type": "import"}, {"source_id": "src-A"}]}
 
 
 class TestCrossSourceIsolation:
@@ -86,14 +75,8 @@ class TestCrossSourceIsolation:
             {"file_path": "b_mod.py", "imports": json.dumps([]), "source_id": "B"},
         ]
 
-        def _fake_get_all_paginated(collection, where=None, include=None):
-            wanted = where["$and"][1]["source_id"]
-            return {"metadatas": [m for m in all_metadatas if m["source_id"] == wanted]}
-
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", side_effect=_fake_get_all_paginated),
-        ):
+        rows = [(m["file_path"], {"type": "import", **m}, "") for m in all_metadatas]
+        with patch.object(import_tree, "get_code_collection", return_value=PagedCollection(rows)):
             result_a = await import_tree._load_import_tree_from_index("A")
             result_b = await import_tree._load_import_tree_from_index("B")
 

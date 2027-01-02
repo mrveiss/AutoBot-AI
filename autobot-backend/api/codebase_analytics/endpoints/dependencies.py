@@ -30,7 +30,7 @@ from autobot_shared.release_info import describe_analyzed_tree
 from tasks.analytics_tasks import run_dependency_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
-from utils.chromadb_client import get_all_paginated
+from utils.chroma_shared_read import read_rows_shared
 
 from ..import_graph import find_import_loops, iter_import_statements, read_source_tree
 from ..run_status import with_run_state
@@ -371,11 +371,7 @@ async def _load_modules_from_chromadb(
     try:
         type_filter = {"type": {"$in": ["function", "class"]}}
         where = {"$and": [type_filter, {"source_id": source_id}]}
-        results = get_all_paginated(
-            code_collection,
-            where=where,
-            include=["metadatas"],
-        )
+        results = await read_rows_shared(code_collection, where)
         seen_files: set = set()
         for metadata in results.get("metadatas", []):
             _process_chromadb_metadata(metadata, modules, seen_files)

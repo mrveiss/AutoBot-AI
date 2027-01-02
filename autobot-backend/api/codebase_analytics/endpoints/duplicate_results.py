@@ -14,7 +14,7 @@ from pathlib import Path
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
-from utils.chromadb_client import get_all_paginated
+from utils.chroma_shared_read import read_rows_shared
 
 from ..storage import get_code_collection
 
@@ -67,7 +67,7 @@ def _make_relative_path(path: str, project_root: str) -> str:
         return path
 
 
-def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
+async def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
     """
     Get cached duplicates from ChromaDB as fallback.
 
@@ -81,13 +81,13 @@ def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
         Fallback result dict or None if unavailable
     """
     source_id = require_source_id(source_id, "duplicate fallback query")
-    code_collection = get_code_collection(source_id)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         return None
 
     try:
         where_filter = {"$and": [{"type": "duplicate"}, {"source_id": source_id}]}
-        results = get_all_paginated(code_collection, where=where_filter, include=["metadatas"])
+        results = await read_rows_shared(code_collection, where_filter)
 
         all_duplicates = []
         for metadata in results.get("metadatas", []):

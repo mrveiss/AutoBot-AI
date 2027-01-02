@@ -38,11 +38,10 @@ def run_store():
 @pytest.fixture
 def stored_duplicates():
     """The index holds one duplicate for the source; the live scan is the part that failed."""
-    with (
-        patch.object(results_mod, "get_code_collection", return_value=MagicMock()),
-        patch.object(results_mod, "get_all_paginated", return_value={"metadatas": [_STORED_DUPLICATE]}) as read,
-    ):
-        yield read
+    collection = MagicMock()
+    collection.get.return_value = {"ids": ["d1"], "metadatas": [_STORED_DUPLICATE]}
+    with patch.object(results_mod, "get_code_collection", return_value=collection):
+        yield collection.get
 
 
 async def _fallback_body(source="src") -> dict:
@@ -75,7 +74,7 @@ async def test_the_run_state_is_read_before_the_stored_findings(run_store, store
     reads_before = run_store.reads
     reads_when_findings_were_read = []
     stored_duplicates.side_effect = lambda *a, **k: (
-        reads_when_findings_were_read.append(run_store.reads) or {"metadatas": [_STORED_DUPLICATE]}
+        reads_when_findings_were_read.append(run_store.reads) or {"ids": ["d1"], "metadatas": [_STORED_DUPLICATE]}
     )
     await _fallback_body()
     assert reads_when_findings_were_read == [reads_before + 1]
