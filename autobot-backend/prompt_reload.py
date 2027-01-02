@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 import copy
 import json
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -51,6 +52,8 @@ WORKER_ID: str = uuid.uuid4().hex
 PROMPT_RELOAD_ACK_TIMEOUT_SECONDS: float = env_float_clamped(
     "AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", default=10.0, positive_finite=True
 )
+#: One reload at a time in this process, or an older read could be applied after a newer one.
+_RELOAD_LOCK = threading.Lock()
 #: While the listener stays without a subscription, how often it says so again.
 OUTAGE_LOG_INTERVAL_SECONDS: int = TTL_10_MINUTES
 
@@ -110,13 +113,14 @@ def _read_all(manager: Any) -> tuple[dict, dict, dict] | None:
 
 def reload_from_disk(manager: Any) -> bool:
     """Replace *manager*'s prompts with what is on disk now, bypassing the Redis copy; False keeps the old set."""
-    loaded = _read_all(manager)
-    if loaded is None:
-        return False
-    manager.prompts, manager.templates, manager.yaml_sections = loaded
-    # So a worker that starts later reads this set, not an older cached one.
-    manager._save_to_redis_cache(manager._get_cache_key(), {"prompts": manager.prompts})
-    manager._update_prompt_change_cache()
+    with _RELOAD_LOCK:  # every caller is a thread: the route, the listener and the catch-up
+        loaded = _read_all(manager)
+        if loaded is None:
+            return False
+        manager.prompts, manager.templates, manager.yaml_sections = loaded
+        # So a worker that starts later reads this set, not an older cached one.
+        manager._save_to_redis_cache(manager._get_cache_key(), {"prompts": manager.prompts})
+        manager._update_prompt_change_cache()
     return True
 
 
