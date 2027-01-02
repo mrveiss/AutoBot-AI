@@ -40,7 +40,7 @@ def _stored(owner):
 
 @pytest.fixture
 def stored(monkeypatch):
-    """Per-source stored analyses behind the read routes; ``analysis_holder`` finds no run."""
+    """Per-source stored analyses behind the read routes; no run is going and none ended badly."""
     from utils import cross_language_runs as runs
 
     analyses: dict = {}
@@ -50,6 +50,7 @@ def stored(monkeypatch):
 
     monkeypatch.setattr(runs, "latest_analysis", _latest)
     monkeypatch.setattr(runs, "analysis_holder", AsyncMock(return_value=None))
+    monkeypatch.setattr(runs, "last_run_problem", AsyncMock(return_value=None))
     return analyses
 
 
@@ -191,6 +192,9 @@ async def test_a_run_without_chromadb_is_stored_with_its_dto_findings(monkeypatc
     from utils import cross_language_runs as runs
 
     detector = _load_real_detector_class()(project_root=str(tmp_path), use_cache=False, source_id="A")
+    # Scan in a thread: a spawned worker cannot import the stand-in package this module loads the detector under.
+    scan_globals = sys.modules[type(detector).__module__].run_isolated.__globals__
+    monkeypatch.setitem(scan_globals, "_get_pool", AsyncMock(return_value=None))
     mismatch = types.SimpleNamespace(to_dict=lambda: {"field_name": "age"})
     monkeypatch.setattr(detector, "_find_dto_mismatches", AsyncMock(return_value=[mismatch]))
     monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(side_effect=RuntimeError(_CAUSE)))

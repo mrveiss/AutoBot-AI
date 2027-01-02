@@ -492,7 +492,7 @@ async def run_response_fields(source_id: str | None) -> dict:
         logger.warning("Run state unreadable for %s (#21003): %s", source_id, exc)
         run = None
     completed = bool(run) and run["status"] == STATUS_COMPLETED
-    note_seen_run(run, (source_id or "") if completed else "")
+    note_seen_run(run, source_id if completed else None)
     return run_fields(run)
 
 
