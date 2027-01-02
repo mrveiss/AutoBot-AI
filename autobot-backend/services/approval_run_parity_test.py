@@ -3,6 +3,7 @@
 """Each check and its handler, given the same facts, agree: both refuse, or both let it through (#24664)."""
 
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -72,11 +73,35 @@ async def test_credential_strip(monkeypatch, stored, code):
     assert done is False
 
 
+async def test_credential_strip_lets_a_record_that_still_holds_the_value_through(monkeypatch):
+    import json
+
+    from services import connector_credential_scan as scan
+
+    stored = {"connector_type": "synthetic", "secret_id": "s1", "config": {"api_key": "v"}}
+    monkeypatch.setattr(scan, "_read_raw", lambda _cid: json.dumps(stored))
+    monkeypatch.setattr(scan, "sensitive_fields_for", lambda _type: frozenset({"api_key"}))
+    monkeypatch.setattr(scan, "_secret_holds", AsyncMock(return_value=None))
+    monkeypatch.setattr(scan, "_rewrite", lambda *_args: None)
+    assert await checks.credential_strip(_approval(connector_id="c1"), None) is None
+    done, _reason = await scan.strip_sensitive_fields("c1")
+    assert done is True
+
+
 @pytest.mark.parametrize(
     "record, acceptable",
     [
         ({}, False),
         ({"status": "completed", "service_type": "secrets", "completed_at": "not a date", "integrity_ok": True}, False),
+        (
+            {
+                "status": "completed",
+                "service_type": "secrets",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "integrity_ok": True,
+            },
+            True,
+        ),
     ],
 )
 async def test_oauth_backup(monkeypatch, record, acceptable):
@@ -245,7 +270,8 @@ async def test_chat_owner(monkeypatch, exists, code):
         (None, "collection_gone"),
     ],
 )
-async def test_collection_delete(monkeypatch, state, code):
+@pytest.mark.parametrize("op, check", [("DELETE", "collection_delete"), ("BULK_DELETE", "collection_bulk_delete")])
+async def test_collection_delete(monkeypatch, op, check, state, code):
     from services import kb_collection_delete_action as action
     from services.approval_execution import ActionRefused
 
@@ -254,8 +280,8 @@ async def test_collection_delete(monkeypatch, state, code):
     monkeypatch.setattr(action, "_check_scope", lambda _op, _a: selector)
     monkeypatch.setattr(action, "collection_state", AsyncMock(return_value=state))
     request = _approval(plan={"created_at": "t1", "facts": 3})
-    assert await checks.collection_delete(request, None) == code
-    run = action._guarded_state(action.DELETE, request, None, selector, AsyncMock())
+    assert await getattr(checks, check)(request, None) == code
+    run = action._guarded_state(getattr(action, op), request, None, selector, AsyncMock())
     if code is None:
         await run
     else:
@@ -290,3 +316,90 @@ async def test_agent_pause(monkeypatch, status, same_pause, code):
     else:
         await action.resume_approved_agent(request, MagicMock(), MagicMock())
     assert resume.await_count == (0 if code else 1)
+
+
+@pytest.mark.parametrize("found, code", [(3, None), (2, None), (4, "more_than_approved"), (0, "facts_gone")])
+async def test_documents_delete(monkeypatch, found, code):
+    from services import kb_collection_delete_action as action
+    from services.approval_execution import ActionRefused
+
+    selector = action.documents_selector([str(uuid.UUID(int=1))])
+    monkeypatch.setattr(action, "_kb", AsyncMock(return_value=None))
+    monkeypatch.setattr(action, "selected_facts_count", AsyncMock(return_value=found))
+    request = _approval(plan={"selector": selector, "facts": 3})
+    assert await checks.documents_delete(request, None) == code
+    run = action._guarded_state(action.DOCUMENTS_DELETE, request, None, selector, AsyncMock())
+    if code is None:
+        assert await run == found
+    else:
+        with pytest.raises(ActionRefused):
+            await run
+
+
+@pytest.mark.parametrize(
+    "found, own_selector, code",
+    [(2, True, None), (3, True, "more_than_approved"), (2, False, "selector_changed")],
+)
+async def test_claude_md(monkeypatch, found, own_selector, code):
+    from services import claude_md_reindex_action as action
+    from services.approval_execution import ActionRefused
+
+    selector = action._selector() if own_selector else {}
+    keys = [f"doc:{n}" for n in range(found)]
+    monkeypatch.setattr(action, "default_client", lambda _database: None)
+    monkeypatch.setattr(action, "matching_chunk_keys", lambda _client: keys)
+    monkeypatch.setattr(action, "_audit", AsyncMock(return_value=True))
+    monkeypatch.setattr(action, "run_audited_delete", AsyncMock(return_value=found))
+    request = _approval(plan={"selector": selector, "indexes": [], "chunks": 2})
+    assert await checks.claude_md(request, None) == code
+
+    async def run():  # the handler's two guards, in its order
+        action._check_scope(request)
+        await action._refuse_then_delete(request, False, keys)
+
+    if code is None:
+        await run()
+    else:
+        with pytest.raises(ActionRefused):
+            await run()
+    assert action.run_audited_delete.await_count == (1 if code is None else 0)
+
+
+@pytest.mark.parametrize("named, code", [("graph", None), ("other", "wrong_collection")])
+async def test_code_graph(monkeypatch, named, code):
+    from services import code_graph_unscoped_cleanup as action
+    from services.approval_execution import ActionRefused
+
+    delete = AsyncMock(return_value=(1, None))
+    monkeypatch.setattr(action, "collection_name", lambda: "graph")
+    monkeypatch.setattr(action, "delete_unscoped_records", delete)
+    monkeypatch.setattr(action, "record_cleanup_outcome", AsyncMock())
+    request = _approval(collection=named)
+    assert await checks.code_graph(request, None) == code
+    if code is None:
+        await action.execute_unscoped_delete(request, None)
+    else:
+        with pytest.raises(ActionRefused):
+            await action.execute_unscoped_delete(request, None)
+    assert delete.await_count == (1 if code is None else 0)
+
+
+@pytest.mark.parametrize("node, code", [("here", None), ("elsewhere", "other_installation")])
+async def test_env_backup_copies(monkeypatch, node, code):
+    from services import install_cleanup_actions as action
+
+    plan = MagicMock(return_value=SimpleNamespace(refused=None, targets=[]))
+    monkeypatch.setattr(action, "node_identity", lambda: "here")
+    monkeypatch.setattr(action, "is_self_approval", AsyncMock(return_value=False))
+    monkeypatch.setattr(action, "install_root", lambda: None)
+    monkeypatch.setattr(action, "plan_env_copies", plan)
+    monkeypatch.setattr(action, "_audit", AsyncMock())
+    monkeypatch.setattr(action, "add_system_comment", AsyncMock())
+    request = _approval(node=node)
+    assert await checks.env_backup_copies(request, None) == code
+    if code is None:
+        await action.execute_env_copies_cleanup(request, None)
+    else:
+        with pytest.raises(ValueError):
+            await action.execute_env_copies_cleanup(request, None)
+    assert plan.call_count == (1 if code is None else 0)

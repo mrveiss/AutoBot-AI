@@ -26,7 +26,12 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus
 from services.approval_action_facts import blocked_reason
-from services.approval_execution import NOT_COMPLETED_COMMENT, NOT_DONE_REASON
+from services.approval_execution import (
+    NOT_COMPLETED_COMMENT,
+    NOT_DONE_REASON,
+    action_has_review,
+    unapprovable_code,
+)
 from services.approval_gate_service import ApprovalGateService
 
 router = APIRouter()
@@ -77,6 +82,13 @@ async def list_failed_outcomes(
     ]
 
 
+def _gets_verdict(approval: Approval, user: dict) -> bool:
+    """A person who may approve it; where the action has its own review, the role alone says so only for an admin."""
+    if not is_interactive_human(user) or not may_approve_action(approval, user):
+        return False
+    return is_admin_role(user.get("role")) or not action_has_review((approval.context or {}).get("action"))
+
+
 @router.get("/approval-gates/{approval_id}/runnability", response_model=RunnabilityResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR, operation="approval_runnability", error_code_prefix="APPROVAL_GATES"
@@ -92,7 +104,7 @@ async def approval_runnability(
     )
     if approval is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval {approval_id} not found")
-    decides = is_interactive_human(current_user) and may_approve_action(approval, current_user)
-    if approval.status != ApprovalStatus.PENDING.value or not decides:
+    if approval.status != ApprovalStatus.PENDING.value or not _gets_verdict(approval, current_user):
         return RunnabilityResponse()
-    return RunnabilityResponse(blocked_reason=await blocked_reason(approval, session))
+    code = await unapprovable_code((approval.context or {}).get("action"))
+    return RunnabilityResponse(blocked_reason=code or await blocked_reason(approval, session))

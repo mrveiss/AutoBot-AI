@@ -228,7 +228,12 @@ async def execute_owner_assign(approval: "Approval", session: "AsyncSession") ->
 def register_owner_assign_action() -> None:
     """Idempotent: re-registering just replaces the same key with an equal handler."""
     register_post_approval_action(
-        ACTION, execute_owner_assign, proposed_by=PROPOSED_BY, server_only=True, review=_review_owner_assign
+        ACTION,
+        execute_owner_assign,
+        proposed_by=PROPOSED_BY,
+        server_only=True,
+        admin_only=True,
+        review=_review_owner_assign,
     )
 
 

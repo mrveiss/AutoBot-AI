@@ -6112,6 +6112,7 @@
     "blocked": {
       "notice": "Cette demande ne peut pas être exécutée en l'état. {reason} Si la cause peut être corrigée, corrigez-la puis rechargez la page ; sinon, rejetez la demande pour la clore.",
       "reasons": {
+        "pause_ended": "L'agent n'est plus dans la pause désignée par cette demande.",
         "chat_gone": "La conversation n'existe plus.",
         "chat_has_company": "La conversation a déjà une entreprise.",
         "company_gone": "L'entreprise n'existe plus.",
@@ -6141,7 +6142,9 @@
         "new_store_used": "Le nouveau stockage est déjà utilisé.",
         "paths_changed": "Les chemins de stockage ont changé depuis la demande.",
         "not_kb_collection": "La collection désignée n'est pas une collection de la base de connaissances.",
-        "collection_shadowed": "Le nom appartient à la collection propre de la base de connaissances, dans un autre stockage."
+        "collection_shadowed": "Le nom appartient à la collection propre de la base de connaissances, dans un autre stockage.",
+        "action_not_loaded": "L'action désignée par cette demande n'est pas chargée ici.",
+        "package_not_enabled": "Le paquet auquel appartient cette action n'est pas activé."
       }
     },
     "outcomes": {

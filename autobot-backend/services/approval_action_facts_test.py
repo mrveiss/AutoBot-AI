@@ -60,6 +60,7 @@ async def test_a_request_that_can_no_longer_run_is_refused_with_its_code_and_aud
 
     audit = AsyncMock()
     monkeypatch.setattr(execution, "audit_log", audit)
+    monkeypatch.setitem(execution._REGISTRY, "probe", AsyncMock())
     _with_check(monkeypatch, AsyncMock(return_value="chat_gone"))
     request, session = _approval(action="probe"), AsyncMock()
     with pytest.raises(ActionBlocked) as refusal:

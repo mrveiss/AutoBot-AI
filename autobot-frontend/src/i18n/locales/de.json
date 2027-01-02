@@ -6614,6 +6614,7 @@
     "blocked": {
       "notice": "Diese Anfrage kann so nicht ausgeführt werden. {reason} Lässt sich die Ursache beheben, beheben Sie sie und laden Sie die Seite neu; andernfalls lehnen Sie die Anfrage ab, um sie zu schließen.",
       "reasons": {
+        "pause_ended": "Der Agent befindet sich nicht mehr in der Pause, die diese Anfrage nennt.",
         "chat_gone": "Der Chat existiert nicht mehr.",
         "chat_has_company": "Der Chat hat bereits ein Unternehmen.",
         "company_gone": "Das Unternehmen existiert nicht mehr.",
@@ -6643,7 +6644,9 @@
         "new_store_used": "Der neue Speicher wird bereits verwendet.",
         "paths_changed": "Die Speicherpfade haben sich seit der Anfrage geändert.",
         "not_kb_collection": "Die genannte Sammlung ist keine Sammlung der Wissensdatenbank.",
-        "collection_shadowed": "Der Name gehört zur eigenen Sammlung der Wissensdatenbank in einem anderen Speicher."
+        "collection_shadowed": "Der Name gehört zur eigenen Sammlung der Wissensdatenbank in einem anderen Speicher.",
+        "action_not_loaded": "Die in dieser Anfrage genannte Aktion ist hier nicht geladen.",
+        "package_not_enabled": "Das Paket, zu dem diese Aktion gehört, ist nicht aktiviert."
       }
     },
     "outcomes": {

@@ -109,8 +109,10 @@ async def test_a_registered_destructive_action_cannot_have_its_target_swapped(fa
     assert action in registered_action_proposers()
     reviewed = {"action": action, "collection": "kb_a", "model": "m", "dim": 384}
     approval_id = await _seed(factory, OWNER, reviewed)
-    mine = _gates_client(factory, OWNER)
-    assert _resubmit(mine, approval_id, {**reviewed, "collection": "kb_other"}).status_code == 403
+    swapped = {**reviewed, "collection": "kb_other"}
+    assert _resubmit(_gates_client(factory, OWNER), approval_id, swapped).status_code == 404  # an administrator's
+    mine = _gates_client(factory, OWNER, role="admin")
+    assert _resubmit(mine, approval_id, swapped).status_code == 403
     assert (await _rows(factory, Approval))[0].context == reviewed
 
 

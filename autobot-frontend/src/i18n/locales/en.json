@@ -7762,7 +7762,9 @@
         "new_store_used": "The new store is already in use.",
         "paths_changed": "The storage paths have changed since the request was made.",
         "not_kb_collection": "The collection named is not a knowledge base collection.",
-        "collection_shadowed": "The name belongs to the knowledge base's own collection in another store."
+        "collection_shadowed": "The name belongs to the knowledge base's own collection in another store.",
+        "action_not_loaded": "The action this request names is not loaded here.",
+        "package_not_enabled": "The package this action belongs to is not enabled."
       }
     },
     "outcomes": {

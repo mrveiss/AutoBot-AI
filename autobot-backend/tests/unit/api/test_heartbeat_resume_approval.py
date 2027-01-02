@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -33,8 +34,8 @@ from api.schemas_heartbeat import (
 )
 from models.approval import Approval, ApprovalComment, ApprovalStatus
 from models.heartbeat import AgentRuntimeState, HeartbeatStatus
-from services import budget_policy
-from services.approval_execution import is_server_only_action, set_verified_decider
+from services import approval_action_facts, budget_policy
+from services.approval_execution import ActionBlocked, is_server_only_action, set_verified_decider
 from services.approval_gate_service import ApprovalGateService
 from services.audit import audit as audit_store
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
@@ -326,10 +327,12 @@ async def test_an_approval_does_not_end_a_pause_made_after_the_request(harness, 
     await harness.call("resume")
     control_id = harness.agent(newer).control_id  # resumed meanwhile, then paused again
 
-    await harness.decide()
+    with pytest.raises(ActionBlocked) as refusal:
+        await harness.decide()
 
+    assert refusal.value.detail == {"blocked_reason": "pause_ended"}
+    assert harness.approvals[-1].status == ApprovalStatus.PENDING.value
     _assert_still_paused(harness, newer, control_id)
-    assert heartbeat_resume_request.NOT_UNDER_THIS_PAUSE_COMMENT in harness.comments
 
 
 @pytest.mark.asyncio
@@ -339,10 +342,28 @@ async def test_an_approval_changes_nothing_once_the_agent_left_the_pause(harness
     await harness.call("resume")
     state.status = status.value
 
-    await harness.decide()
+    with pytest.raises(ActionBlocked) as refusal:
+        await harness.decide()
 
+    assert refusal.value.detail == {"blocked_reason": "pause_ended"}
+    assert harness.approvals[-1].status == ApprovalStatus.PENDING.value
     assert state.status == status.value
     harness.scheduler.enable_agent.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_pause_that_changed_after_the_check_is_left_alone(harness, monkeypatch):
+    action = heartbeat_resume_request.ACTION
+    passed = replace(approval_action_facts.ACTION_FACTS[action], check=AsyncMock(return_value=None))
+    monkeypatch.setitem(approval_action_facts.ACTION_FACTS, action, passed)
+    harness.agent(BUDGET)
+    await harness.call("resume")
+    control_id = harness.agent(BUDGET).control_id  # resumed meanwhile, then paused again
+
+    await harness.decide()
+
+    _assert_still_paused(harness, BUDGET, control_id)
+    assert heartbeat_resume_request.NOT_UNDER_THIS_PAUSE_COMMENT in harness.comments
 
 
 @pytest.mark.asyncio

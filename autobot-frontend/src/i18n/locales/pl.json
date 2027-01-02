@@ -5464,6 +5464,7 @@
     "blocked": {
       "notice": "W obecnym stanie tego wniosku nie można wykonać. {reason} Jeśli przyczynę da się usunąć, usuń ją i odśwież stronę; w przeciwnym razie odrzuć wniosek, aby go zamknąć.",
       "reasons": {
+        "pause_ended": "Agent nie jest już w pauzie wskazanej w tym wniosku.",
         "chat_gone": "Czat już nie istnieje.",
         "chat_has_company": "Czat ma już firmę.",
         "company_gone": "Firma już nie istnieje.",
@@ -5493,7 +5494,9 @@
         "new_store_used": "Nowy magazyn jest już używany.",
         "paths_changed": "Ścieżki magazynu zmieniły się od złożenia wniosku.",
         "not_kb_collection": "Wskazana kolekcja nie jest kolekcją bazy wiedzy.",
-        "collection_shadowed": "Nazwa należy do własnej kolekcji bazy wiedzy w innym magazynie."
+        "collection_shadowed": "Nazwa należy do własnej kolekcji bazy wiedzy w innym magazynie.",
+        "action_not_loaded": "Działanie wskazane w tym wniosku nie jest tu załadowane.",
+        "package_not_enabled": "Pakiet, do którego należy to działanie, nie jest włączony."
       }
     },
     "outcomes": {

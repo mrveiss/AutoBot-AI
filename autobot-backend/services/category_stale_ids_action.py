@@ -97,7 +97,9 @@ def _with_result(event, removed: list[str], kept: list[str]):
 
 def register_category_stale_ids_action() -> None:
     """Idempotent. Server-only: the ids are the proposer's to name, never a caller's."""
-    register_post_approval_action(ACTION, execute_category_stale_ids_drop, proposed_by=PROPOSED_BY, server_only=True)
+    register_post_approval_action(
+        ACTION, execute_category_stale_ids_drop, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_category_stale_ids_drop", "register_category_stale_ids_action"]

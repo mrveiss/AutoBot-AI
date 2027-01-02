@@ -5827,6 +5827,7 @@
     "blocked": {
       "notice": "Este pedido não pode ser executado na situação atual. {reason} Se a causa puder ser corrigida, corrija-a e recarregue a página; caso contrário, rejeite o pedido para o fechar.",
       "reasons": {
+        "pause_ended": "O agente já não está na pausa indicada por este pedido.",
         "chat_gone": "A conversa já não existe.",
         "chat_has_company": "A conversa já tem uma empresa.",
         "company_gone": "A empresa já não existe.",
@@ -5856,7 +5857,9 @@
         "new_store_used": "O novo armazenamento já está em uso.",
         "paths_changed": "Os caminhos de armazenamento mudaram desde que o pedido foi feito.",
         "not_kb_collection": "A coleção indicada não é uma coleção da base de conhecimento.",
-        "collection_shadowed": "O nome pertence à própria coleção da base de conhecimento noutro armazenamento."
+        "collection_shadowed": "O nome pertence à própria coleção da base de conhecimento noutro armazenamento.",
+        "action_not_loaded": "A ação indicada por este pedido não está carregada aqui.",
+        "package_not_enabled": "O pacote a que esta ação pertence não está ativado."
       }
     },
     "outcomes": {

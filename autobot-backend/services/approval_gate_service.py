@@ -23,8 +23,6 @@ from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus, TaskApprovalLink
 from services.approval_execution import (
-    action_needs_elevated_approver,
-    admin_only_actions,
     release_declined_action,
     resume_decided_approval,
     review_decision,
@@ -43,7 +41,9 @@ from services.approval_record_fields import record_fields, stored_form
 from services.approval_source_policy import (
     is_restricted_source,
     open_to_non_admins_clause,
+    publishes_status_only,
     refuse_revision_without_reviser,
+    unowned_for_admins,
 )
 
 logger = get_logger(__name__)
@@ -351,14 +351,14 @@ class ApprovalGateService:
         """WHERE clauses limiting a read to the approvals *viewer* may see (#18413).
 
         One rule for every read route: an admin sees all; anyone else, never an admin-only source (#13421), sees rows
-        whose ``owner_user`` is their username plus legacy unsourced rows with no owner, unless only an admin may
-        approve what the row asks for: such a row names stored data, and a refusal stands (#24170). Company-scoped
+        whose ``owner_user`` is their username plus legacy unsourced rows with no owner, unless the row asks for an
+        action of ``unowned_for_admins``: one that only an admin may approve, or one person's. Company-scoped
         rows never reach this service (their reviewers use the tenant-checked ``llc`` routes).
         """
         if is_admin:
             return ()
         asked = func.coalesce(Approval.context["action"].astext, "")
-        legacy = and_(Approval.source.is_(None), Approval.owner_user.is_(None), asked.not_in(admin_only_actions()))
+        legacy = and_(Approval.source.is_(None), Approval.owner_user.is_(None), asked.not_in(unowned_for_admins()))
         mine = or_(Approval.owner_user == viewer, legacy) if viewer else legacy
         return (and_(mine, open_to_non_admins_clause()),)
 
@@ -371,7 +371,7 @@ class ApprovalGateService:
             return None
         owned = approval.owner_user == viewer if viewer else False
         legacy = approval.source is None and approval.owner_user is None
-        for_admins = action_needs_elevated_approver((approval.context or {}).get("action"))
+        for_admins = (approval.context or {}).get("action") in unowned_for_admins()
         return approval if owned or (legacy and not for_admins) else None
 
     async def list_pending(
@@ -556,7 +556,7 @@ class ApprovalGateService:
         try:
             from events.bus import PersistStrategy, publish_event
 
-            if is_restricted_source(approval.source):  # ``global`` reaches every client: only say a row moved
+            if publishes_status_only(approval):  # ``global`` reaches every client: only say a row moved
                 await publish_event(
                     "global",
                     event_type=event_type,

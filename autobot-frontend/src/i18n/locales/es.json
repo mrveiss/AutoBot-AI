@@ -6623,6 +6623,7 @@
     "blocked": {
       "notice": "Esta solicitud no se puede ejecutar tal como están las cosas. {reason} Si la causa se puede reparar, repárala y vuelve a cargar la página; si no, rechaza la solicitud para cerrarla.",
       "reasons": {
+        "pause_ended": "El agente ya no está en la pausa que indica esta solicitud.",
         "chat_gone": "El chat ya no existe.",
         "chat_has_company": "El chat ya tiene una empresa.",
         "company_gone": "La empresa ya no existe.",
@@ -6652,7 +6653,9 @@
         "new_store_used": "El nuevo almacén ya está en uso.",
         "paths_changed": "Las rutas de almacenamiento han cambiado desde que se hizo la solicitud.",
         "not_kb_collection": "La colección indicada no es una colección de la base de conocimiento.",
-        "collection_shadowed": "El nombre pertenece a la colección propia de la base de conocimiento en otro almacén."
+        "collection_shadowed": "El nombre pertenece a la colección propia de la base de conocimiento en otro almacén.",
+        "action_not_loaded": "La acción que indica esta solicitud no está cargada aquí.",
+        "package_not_enabled": "El paquete al que pertenece esta acción no está habilitado."
       }
     },
     "outcomes": {

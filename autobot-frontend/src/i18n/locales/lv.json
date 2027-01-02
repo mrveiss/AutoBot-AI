@@ -5484,6 +5484,7 @@
     "blocked": {
       "notice": "Pašreizējos apstākļos šo pieprasījumu nevar izpildīt. {reason} Ja cēloni var novērst, novērsiet to un pārlādējiet lapu; citādi noraidiet pieprasījumu, lai to aizvērtu.",
       "reasons": {
+        "pause_ended": "Aģents vairs nav šajā pieprasījumā norādītajā pauzē.",
         "chat_gone": "Tērzēšana vairs nepastāv.",
         "chat_has_company": "Tērzēšanai jau ir uzņēmums.",
         "company_gone": "Uzņēmums vairs nepastāv.",
@@ -5513,7 +5514,9 @@
         "new_store_used": "Jaunā krātuve jau tiek izmantota.",
         "paths_changed": "Krātuves ceļi kopš pieprasījuma ir mainījušies.",
         "not_kb_collection": "Norādītā kolekcija nav zināšanu bāzes kolekcija.",
-        "collection_shadowed": "Nosaukums pieder zināšanu bāzes pašas kolekcijai citā krātuvē."
+        "collection_shadowed": "Nosaukums pieder zināšanu bāzes pašas kolekcijai citā krātuvē.",
+        "action_not_loaded": "Šajā pieprasījumā norādītā darbība šeit nav ielādēta.",
+        "package_not_enabled": "Pakotne, kurai pieder šī darbība, nav iespējota."
       }
     },
     "outcomes": {

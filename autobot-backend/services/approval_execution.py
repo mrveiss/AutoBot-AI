@@ -230,16 +230,24 @@ async def refuse_if_blocked(approval: "Approval", session: "AsyncSession", decid
     raise ActionBlocked(code)
 
 
-async def unapprovable_reason(action: object) -> str | None:
-    """Why an approval naming *action* cannot be approved here, or None; one naming no action can (#23844).
+async def unapprovable_code(action: object) -> str | None:
+    """The fixed code for why an approval naming *action* cannot be approved here, or None (#20487).
 
-    Who may approve is known only from the loaded registration: without it, nobody does.
+    Who may approve is known only from the loaded registration: without it, nobody does (#23844).
     """
     if not isinstance(action, str) or not action:
         return None
     if action not in _REGISTRY:
-        return _NOT_APPROVABLE_NOT_LOADED
-    return _NOT_APPROVABLE_NOT_ENABLED if await _package_off("action", action) else None
+        return "action_not_loaded"
+    return "package_not_enabled" if await _package_off("action", action) else None
+
+
+async def unapprovable_reason(action: object) -> str | None:
+    """:func:`unapprovable_code` in the words a refusal carries; one naming no action can be approved."""
+    code = await unapprovable_code(action)
+    if code is None:
+        return None
+    return _NOT_APPROVABLE_NOT_LOADED if code == "action_not_loaded" else _NOT_APPROVABLE_NOT_ENABLED
 
 
 async def review_decision(approval: "Approval", session: "AsyncSession", decider: "uuid.UUID | None") -> bool:
@@ -266,6 +274,11 @@ def is_server_only_action(action: object) -> bool:
 def action_needs_elevated_approver(action: object) -> bool:
     """Whether approving *action* needs the admin role (#20046)."""
     return isinstance(action, str) and action in _ADMIN_ONLY
+
+
+def action_has_review(action: object) -> bool:
+    """Whether *action* has its own review of who decides it, so the role alone does not settle that."""
+    return isinstance(action, str) and action in _DECISION_REVIEWS
 
 
 def admin_only_actions() -> list[str]:
