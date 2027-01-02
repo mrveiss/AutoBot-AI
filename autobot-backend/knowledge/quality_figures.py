@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import hashlib
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Set
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -64,7 +64,7 @@ class _TextMark:
     __slots__ = ("_mark", "_length")
 
     def __init__(self, text: str) -> None:
-        self._mark = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+        self._mark = bytes.fromhex(content_digest(text.encode("utf-8", "surrogatepass")))
         self._length = len(text)
 
     def __len__(self) -> int:

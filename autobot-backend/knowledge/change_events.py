@@ -50,6 +50,8 @@ _OWNERSHIP_FIELDS = ("owner_id", "visibility", "access_level", "shared_with", "g
 
 #: Noted and not yet published, by (kind, id). Lost with the process; the graph's own routes stay the truth.
 _pending: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_flush_timer: Optional[asyncio.TimerHandle] = None  # runs while a window is open; a task exists only to publish
+_timer_loop: Optional[asyncio.AbstractEventLoop] = None
 _flush_task: Optional[asyncio.Task] = None
 _unlisted = False  # something changed that no ids are listed for
 
@@ -112,16 +114,28 @@ def _merged(earlier: str, later: str) -> str:
 
 
 def _ensure_flush() -> None:
-    """Have a flush task on the running loop."""
-    global _flush_task
+    """Have a window open on the running loop: what is noted is published when it ends."""
+    global _flush_timer, _timer_loop
     loop = asyncio.get_running_loop()
-    if _flush_task is None or _flush_task.done() or _flush_task.get_loop() is not loop:
-        _flush_task = fire_and_forget(_flush_after_window(), name="knowledge-change-flush")
+    if _flush_timer is None or _timer_loop is not loop:
+        _flush_timer, _timer_loop = loop.call_later(COALESCE_SECONDS, _window_ended), loop
+
+
+def _window_ended() -> None:
+    """Publish what is noted, one publish at a time: one still under way opens the next window at its end."""
+    global _flush_timer, _flush_task
+    _flush_timer = None
+    running = _flush_task is not None and not _flush_task.done()
+    if not running or _flush_task.get_loop() is not asyncio.get_running_loop():
+        _flush_task = fire_and_forget(_publish_noted(), name="knowledge-change-flush")
 
 
 async def stop_change_events() -> None:
-    """End the flush task and publish what is still noted, for app shutdown. Never raises."""
-    global _flush_task
+    """End the window and a publish under way, and publish what is still noted, for app shutdown. Never raises."""
+    global _flush_timer, _flush_task
+    timer, _flush_timer = _flush_timer, None
+    if timer is not None:
+        timer.cancel()
     task, _flush_task = _flush_task, None
     if task is not None and not task.done() and task.get_loop() is asyncio.get_running_loop():
         task.cancel()
@@ -145,12 +159,6 @@ def _note(kind: str, ident: str, change: str, scopes: Any) -> Optional[Dict[str,
     except Exception as exc:  # the write is committed: telling about it must not fail it
         logger.warning("Could not note a knowledge change (%s %s): %s", kind, change, type(exc).__name__)
         return None
-
-
-async def _flush_after_window() -> None:
-    while _pending or _unlisted:  # a note made during a publish goes out with the next window
-        await asyncio.sleep(COALESCE_SECONDS)
-        await flush()
 
 
 def _groups(taken: Dict[Tuple[str, str], Dict[str, Any]]) -> list:
@@ -192,6 +200,12 @@ def _put_back(taken: Dict[Tuple[str, str], Dict[str, Any]]) -> None:
             entry["change"] = _merged(entry["change"], newer["change"])
             entry["scopes"] |= newer["scopes"]
         _pending[key] = entry
+
+
+async def _publish_noted() -> None:
+    await flush()
+    if _pending or _unlisted:  # noted during the publish
+        _ensure_flush()
 
 
 async def flush() -> None:

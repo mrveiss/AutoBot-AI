@@ -63,8 +63,9 @@ async def nothing_pending(monkeypatch):
     yield
     change_events._pending.clear()
     change_events._unlisted = False
-    if change_events._flush_task is not None:
-        change_events._flush_task.cancel()
+    if change_events._flush_timer is not None:
+        change_events._flush_timer.cancel()
+        change_events._flush_timer = None
 
 
 @pytest.fixture(autouse=True)
@@ -252,14 +253,60 @@ async def test_only_the_one_knowledge_channel_can_be_subscribed(channel, allowed
     assert await _authorize_channel(channel, _ALICE) is allowed
 
 
-async def test_stopping_publishes_what_waits_and_ends_the_task(published) -> None:
+async def test_stopping_publishes_what_waits_and_ends_the_window(published) -> None:
     change_events.note_fact_change("f1", "added", None, _PUBLIC)
-    task = change_events._flush_task
+    timer = change_events._flush_timer
 
     await change_events.stop_change_events()
 
     published.assert_awaited_once()
-    assert task.done() and change_events._flush_task is None and change_events._pending == {}
+    assert timer.cancelled() and change_events._flush_timer is None and change_events._pending == {}
+
+
+async def test_stopping_ends_a_publish_under_way_and_tells_what_it_took(monkeypatch) -> None:
+    monkeypatch.setattr(change_events, "COALESCE_SECONDS", 0.0)
+    told, started = [], asyncio.Event()
+
+    async def publish(_channel, _event_type, payload):
+        told.append(payload)
+        if len(told) == 1:
+            started.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr("events.bus.publish_event", publish)
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+    await started.wait()
+
+    await change_events.stop_change_events()
+
+    assert told[1] == told[0] and change_events._flush_task is None
+
+
+async def test_a_note_opens_one_window_and_starts_no_task(published) -> None:
+    tasks = asyncio.all_tasks()
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+    timer = change_events._flush_timer
+    change_events.note_fact_change("f2", "added", None, _PUBLIC)
+
+    assert change_events._flush_timer is timer and asyncio.all_tasks() == tasks
+
+
+async def test_what_is_noted_during_a_publish_goes_out_with_the_next_window(monkeypatch) -> None:
+    monkeypatch.setattr(change_events, "COALESCE_SECONDS", 0.0)
+    told = []
+
+    async def publish(_channel, _event_type, payload):
+        told.append([change["id"] for group in payload["groups"] for change in group["changes"]])
+        if len(told) == 1:
+            change_events.note_fact_change("f2", "added", None, _PUBLIC)
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr("events.bus.publish_event", publish)
+    change_events.note_fact_change("f1", "added", None, _PUBLIC)
+
+    await eventually(lambda: len(told) == 2 and change_events._flush_task.done())
+
+    assert told == [["f1"], ["f2"]]
 
 
 async def test_app_shutdown_delivers_a_change_still_waiting(sockets, monkeypatch) -> None:
