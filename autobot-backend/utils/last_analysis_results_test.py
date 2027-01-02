@@ -19,6 +19,7 @@ from api import analytics_bug_prediction, analytics_quality, code_intelligence, 
 from api.codebase_analytics.endpoints import dependencies, duplicates, import_tree, last_results
 from api.source_scope import cached_task_result
 from autobot_shared.eventually import eventually
+from autobot_shared.testfile_names import is_test_filename
 from tasks import analytics_tasks
 from tasks.analytics_tasks import _kept
 from testkit.redis_standin import hand_out
@@ -182,7 +183,9 @@ def _sections_written(backend: Path) -> set[str]:
     """The section names passed to a writing call anywhere in the product code."""
     written: set[str] = set()
     for path in backend.rglob("*.py"):
-        if path.name.endswith("_test.py") or "AnalysisSection." not in (text := path.read_text(encoding="utf-8")):
+        if is_test_filename(path.name, include_js=False, include_conftest=False) or "AnalysisSection." not in (
+            text := path.read_text(encoding="utf-8")
+        ):
             continue
         for call in (node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)):
             if getattr(call.func, "id", None) in _WRITERS and call.args:
