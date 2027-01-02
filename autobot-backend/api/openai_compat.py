@@ -31,6 +31,7 @@ from api.compat_stream import (
     delta_chunk_sse,
     openai_finish_reason,
     record_quietly,
+    streamed_finish_reason,
     text_until_failure,
 )
 from api.schemas_code import (
@@ -250,6 +251,7 @@ def _build_llm_request(body: ChatCompletionRequest, resolved_model: str | None =
         presence_penalty=body.presence_penalty,
         stop=body.stop,
         stream=body.stream,
+        usage_sink={},  # a streamed answer's finish reason comes back here (#24603)
     )
 
 
@@ -356,7 +358,8 @@ async def _stream_generator(
     if failures and completion_text_parts:  # before the error, on which clients hang up; no text is no spend
         await record_quietly(record())
     # Terminal chunk
-    yield OPENAI_ERROR_LINE if failures else _sse(OAIDeltaMessage(), "stop")
+    finish_reason = openai_finish_reason(streamed_finish_reason(llm_request))
+    yield OPENAI_ERROR_LINE if failures else _sse(OAIDeltaMessage(), finish_reason)
 
     usage_line = _usage_chunk_sse(
         completion_id, created, model_name, include_usage, prompt_tokens, completion_tokens, cost_usd

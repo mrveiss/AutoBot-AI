@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from utils.async_stream_processor import iter_llm_stream, process_llm_stream
+from utils.async_stream_processor import STREAM_BROKE_OFF, iter_llm_stream, process_llm_stream
 
 _MIN_MEASURABLE_DELAY_SECONDS = 0.02
 
@@ -151,6 +151,20 @@ class TestThinkingChunksAndChunkCaps:
 _FAILED = b'{"error": "model runner stopped"}\n'
 
 
+class _DroppedResponse(_FakeResponse):
+    """A response whose connection fails once its chunks are read."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        super().__init__(chunks)
+        self.content = self._drop(chunks)
+
+    @staticmethod
+    async def _drop(chunks: list[bytes]):
+        for chunk in chunks:
+            yield chunk
+        raise ConnectionResetError("reset by peer")
+
+
 class TestAnAnswerThatStoppedEarly:
     """#24603: an error after some text is reported, and the final chunk's own text is read."""
 
@@ -161,6 +175,42 @@ class TestAnAnswerThatStoppedEarly:
 
         assert (content, completed) == ("ok", False)
         assert finish == {"error": "model runner stopped", "done_reason": "incomplete"}
+
+    @pytest.mark.parametrize(
+        ("response", "max_chunks", "error"),
+        [
+            pytest.param(lambda: _DroppedResponse([_ANSWER]), 5, {"error": STREAM_BROKE_OFF}, id="dropped"),
+            pytest.param(lambda: _FakeResponse([_ANSWER]), 5, {"error": STREAM_BROKE_OFF}, id="closed-without-done"),
+            pytest.param(lambda: _FakeResponse([_ANSWER] * 3), 1, {}, id="our-own-limit-is-no-error"),
+        ],
+    )
+    async def test_an_answer_cut_by_anything_else_is_kept_and_marked(self, response, max_chunks, error):
+        finish: dict = {}
+
+        content, completed, _ = await process_llm_stream(response(), max_chunks=max_chunks, finish_sink=finish)
+
+        assert (content, completed) == ("ok", False)
+        assert finish == {**error, "done_reason": "incomplete"}
+
+        texts: list = []
+        with pytest.raises((RuntimeError, ConnectionResetError)):
+            async for text in iter_llm_stream(response(), max_chunks=max_chunks):
+                texts.append(text)
+        assert texts == ["ok"]
+
+    async def test_a_connection_that_drops_before_any_text_leaves_no_answer(self):
+        content, completed, _ = await process_llm_stream(_DroppedResponse([]))
+
+        assert (content, completed) == ("", False)
+        with pytest.raises(ConnectionResetError):
+            _ = [text async for text in iter_llm_stream(_DroppedResponse([]))]
+
+    async def test_the_sink_of_a_streaming_caller_gets_the_reason_the_answer_ended(self):
+        sink: dict = {}
+        last = b'{"done": true, "done_reason": "length"}\n'
+
+        assert [text async for text in iter_llm_stream(_FakeResponse([_ANSWER, last]), usage_sink=sink)] == ["ok"]
+        assert sink == {"done_reason": "length"}
 
     async def test_a_streaming_caller_gets_the_text_and_then_the_error(self):
         texts: list = []

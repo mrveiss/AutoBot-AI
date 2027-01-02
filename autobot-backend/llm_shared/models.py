@@ -229,8 +229,9 @@ class LLMRequest:
     # exactly today's behaviour; background jobs set AdmissionPriority.BACKGROUND.
     priority: AdmissionPriority = AdmissionPriority.INTERACTIVE
     # #23416: a streamed call's out-channel. A provider fills it from the stream's final chunk with the token counts it
-    # reported (prompt_tokens / completion_tokens / total_tokens) and the ``model`` that answered; the caller reads it
-    # once the stream ends. ``LLMService.stream`` passes it through ``**kwargs``; the str-yield contract is unchanged.
+    # reported (prompt_tokens / completion_tokens / total_tokens), its ``done_reason`` (#24603) and the ``model`` that
+    # answered; the caller reads it once the stream ends. ``LLMService.stream`` passes it through ``**kwargs``; the
+    # str-yield contract is unchanged.
     usage_sink: Dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
 

@@ -22,7 +22,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 from __future__ import annotations
 
 import dataclasses
-import json
+import sys
 from typing import Any, AsyncIterator, Dict, List
 
 import aiohttp
@@ -42,25 +42,6 @@ from ..vision_capability import resolve_model_supports_vision
 from .chat_template_loader import render_chat_template
 
 logger = get_logger(__name__)
-
-
-async def _templated_text(resp: aiohttp.ClientResponse) -> AsyncIterator[str]:
-    """The text of a ``/api/generate`` stream; an error chunk raises, after the text already yielded (#24603)."""
-    from utils.async_stream_processor import PARTIAL_ANSWER_ERROR  # noqa: PLC0415  # lazy, as in ollama.py
-
-    yielded = False
-    async for line in resp.content:
-        decoded = line.decode("utf-8").strip()
-        if not decoded:
-            continue
-        chunk = json.loads(decoded)
-        if error := chunk.get("error"):
-            raise RuntimeError(f"{PARTIAL_ANSWER_ERROR if yielded else 'Ollama stream error'}: {error}")
-        if text := chunk.get("message", {}).get("content", "") or chunk.get("response", ""):
-            yielded = True
-            yield text
-        if chunk.get("done"):
-            break
 
 
 class OllamaProvider(BaseProvider):
@@ -300,7 +281,13 @@ class OllamaProvider(BaseProvider):
             raise
 
     async def _stream_templated(self, request: LLMRequest, model: str) -> AsyncIterator[str]:
-        """Render ``chat_template`` and stream ``/api/generate`` (#4525); the chat payload is not built here."""
+        """Render ``chat_template`` and stream ``/api/generate`` (#4525); the chat payload is not built here.
+
+        The chunks are read as a chat stream's are (``iter_llm_stream``), so an answer that breaks off ends the same
+        way and ``request.usage_sink`` gets the same report (#24603). This stream has no chunk limit.
+        """
+        from utils.async_stream_processor import iter_llm_stream  # noqa: PLC0415  # lazy, as in ollama.py
+
         raw_messages = [
             (
                 {"role": m["role"], "content": m["content"]}
@@ -326,7 +313,9 @@ class OllamaProvider(BaseProvider):
         ) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Ollama stream returned HTTP {resp.status}: {await resp.text()}")
-            async for text in _templated_text(resp):
+            if request.usage_sink is not None:
+                request.usage_sink["model"] = model
+            async for text in iter_llm_stream(resp, max_chunks=sys.maxsize, usage_sink=request.usage_sink):
                 yield text
 
     async def is_available(self) -> bool:

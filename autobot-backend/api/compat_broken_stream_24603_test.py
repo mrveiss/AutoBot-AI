@@ -68,6 +68,23 @@ async def test_a_failure_before_any_text_records_no_spend(monkeypatch, protocol)
     usage.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("protocol", "told"), [("openai", "length"), ("anthropic", "max_tokens")])
+async def test_an_answer_cut_by_its_token_limit_says_so_at_the_end_of_the_stream(monkeypatch, protocol, told):
+    module, generator = _GENERATORS[protocol]
+    monkeypatch.setattr(module, "record_token_usage", AsyncMock())
+    monkeypatch.setattr(module, "get_cost_tracker", lambda: MagicMock(calculate_cost=MagicMock(return_value=0.0)))
+
+    async def stream_completion(request):
+        yield "Hello"
+        request.usage_sink["done_reason"] = "length"
+
+    provider = SimpleNamespace(provider_name="p", stream_completion=stream_completion)
+    lines = [line async for line in generator(provider, SimpleNamespace(usage_sink={}), "id-1", "m")]
+
+    assert f'"{told}"' in "".join(lines)
+
+
 def test_our_own_finish_reasons_are_mapped_into_each_protocols_set():
     assert [openai_finish_reason(r) for r in ("incomplete", "unknown", "length", None)] == [
         "length",

@@ -21,9 +21,12 @@ import pytest
 
 from autobot_shared import chat_model_context as ctx
 from autobot_shared import ssot_config
+from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.ssot_constants import ModelConfig
+from llm_shared import base_provider
 from llm_shared.models import LLMRequest, LLMSettings
 from llm_shared.providers.ollama import OllamaRequestExecutor
+from llm_shared.providers.ollama_provider import OllamaProvider
 
 _KEEP_ALIVE = "30m"
 _NUM_GPU = 7
@@ -123,7 +126,11 @@ async def test_thinking_chunks_do_not_spend_the_content_cap_and_a_cut_with_no_an
 async def test_a_content_cap_ends_the_stream_after_the_text_already_yielded():
     lines = [_line(message={"content": str(i)}) for i in range(5)]
     executor = _executor(_Wire(lines), max_chunks=2)
-    assert await _drain(executor.stream_text(_request(), "m")) == ["0", "1"]
+    texts: list[str] = []
+    with pytest.raises(RuntimeError, match="incomplete.*size limit"):  # #24603: a cut answer is never a finished one
+        async for text in executor.stream_text(_request(), "m"):
+            texts.append(text)
+    assert texts == ["0", "1"]
 
 
 @pytest.mark.asyncio
@@ -218,6 +225,33 @@ async def test_a_blocking_turn_whose_stream_failed_after_text_carries_the_error_
     assert (response.content, response.error, response.finish_reason) == ("Hel", "model runner stopped", "incomplete")
     executor.streaming_manager.record_failure.assert_called_once_with("m")
     executor.streaming_manager.record_success.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_turn_whose_connection_closed_early_carries_the_text_and_why():
+    response = await _executor(_Wire([_line(message={"content": "Hel"})])).chat_completion(_request())
+
+    assert (response.content, response.finish_reason) == ("Hel", "incomplete")
+    assert "connection" in response.error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("lines", "healthy"), [(3, True), (1, False)], ids=["our-own-limit", "connection-ended"])
+async def test_answers_cut_at_our_own_limit_keep_their_text_and_do_not_open_the_breaker(monkeypatch, lines, healthy):
+    """An answer longer than ``max_chunks`` says nothing about the provider. Contrast: a connection that ends does."""
+    provider = OllamaProvider(settings={"base_url": "http://ollama.test"})
+    breaker = CircuitBreaker("cut-answers", CircuitBreakerConfig(failure_threshold=2, timeout=None))
+    monkeypatch.setattr(provider, "_completion_circuit_breaker", lambda: breaker)
+    gate = MagicMock(evaluate=AsyncMock(return_value=None), record=AsyncMock())
+    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: gate)
+
+    for _ in range(2):
+        provider._delegate = _executor(_Wire([_line(message={"content": "Hel"})] * lines), max_chunks=1)
+        response = await provider._guarded_completion(_request())
+        assert (response.content, response.finish_reason) == ("Hel", "incomplete")
+        assert (response.error is None) is healthy
+
+    assert breaker.is_rejecting is not healthy
 
 
 @pytest.mark.asyncio

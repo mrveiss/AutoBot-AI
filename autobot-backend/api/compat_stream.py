@@ -10,7 +10,7 @@ Each protocol gets its own error event with one fixed sentence; the exception te
 from __future__ import annotations
 
 import json
-from typing import AsyncIterator, Awaitable, List
+from typing import Any, AsyncIterator, Awaitable, List
 
 from api.schemas_code import ChatCompletionChunk, OAIDeltaMessage, OAIStreamChoice
 from autobot_shared.logging_manager import get_logger
@@ -31,6 +31,11 @@ _OPENAI_FINISH_REASONS = {INCOMPLETE_FINISH_REASON: "length", UNKNOWN_FINISH_REA
 def openai_finish_reason(finish_reason: str | None) -> str:
     """*finish_reason* as an OpenAI client understands it."""
     return _OPENAI_FINISH_REASONS.get(finish_reason or "", finish_reason or "stop")
+
+
+def streamed_finish_reason(request: Any) -> str | None:
+    """Why a streamed answer ended, as its provider reported it on *request*'s ``usage_sink``; None when it did not."""
+    return (getattr(request, "usage_sink", None) or {}).get("done_reason")
 
 
 async def text_until_failure(chunks: AsyncIterator[str], failures: List[Exception]) -> AsyncIterator[str]:

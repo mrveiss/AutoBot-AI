@@ -2,28 +2,63 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""An error inside the model's stream ends the chat turn; the answer so far is kept, marked incomplete (#24603).
+"""An answer that breaks off ends the chat turn; the answer so far is kept, marked incomplete (#24603).
 
-The chat workflow reads the model's stream itself, so an ``{"error": ...}`` line used to be skipped and the turn
-ended as a complete answer with half the text, or with none. The failed pass leaves an internal marker among the
-turn's messages: it stops the tool continuation and marks the stored reply.
+The chat workflow reads the model's stream itself. It ends early with an ``{"error": ...}`` line, or with a connection
+that closes or drops before the final ``done`` line; ``lines_until_break`` turns the second into the first, so both are
+handled in one place. The failed pass leaves an internal marker among the turn's messages: it stops the tool
+continuation and marks the stored reply.
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+import json
+from types import SimpleNamespace
+from typing import Any, AsyncIterable, AsyncIterator, Iterable
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from chat_workflow.stream_identity import stamp_lightweight
 from chat_workflow.tool_call_args import visible_answer
 from llm_shared.models import INCOMPLETE_FINISH_REASON
 from services.llm_default_route import user_error_text
-from utils.async_stream_processor import ollama_error_of
+from utils.async_stream_processor import STREAM_BROKE_OFF, ollama_error_of
 
 logger = get_logger(__name__)
 
 _MARKER_TYPE = "segment_complete"  # internal stream control: kept for persistence, never stored as a message
+
+
+def _carries_text(line: bytes) -> bool:
+    """True when a stream line holds answer text."""
+    try:
+        chunk = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(chunk, dict) and bool(chunk.get("response"))
+
+
+async def lines_until_break(lines: AsyncIterable[bytes]) -> AsyncIterator[bytes]:
+    """The stream's *lines*, then an error line when they end and the reader has not stopped at the final one.
+
+    A connection that drops before any answer text raises as it is, so another model can still answer.
+    """
+    answered = False
+    try:
+        async for line in lines:
+            answered = answered or _carries_text(line)
+            yield line
+    except Exception as exc:
+        if not answered:
+            raise
+        logger.error("The model's stream broke off inside an answer: %s", describe_failure(exc))
+    yield json.dumps({"error": STREAM_BROKE_OFF}).encode("utf-8")
+
+
+def with_break_reported(response: Any) -> SimpleNamespace:
+    """*response* for the stream loop, its content read through :func:`lines_until_break`."""
+    return SimpleNamespace(content=lines_until_break(response.content))
 
 
 def _is_failure(message: Any) -> bool:

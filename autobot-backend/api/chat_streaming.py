@@ -354,7 +354,8 @@ async def _generate_llm_stream(message, chat_history_manager, llm_service, reque
         failures: list = []
         async for event in _relay_chunks(llm_service, message, turn, request_id, usage, parts, failures):
             yield event
-        finish_reason = INCOMPLETE_FINISH_REASON if failures else "stop"
+        done_reason = usage.pop("done_reason", "stop")  # the provider's own word, and no token count
+        finish_reason = INCOMPLETE_FINISH_REASON if failures else done_reason
         end = await _end_streamed_turn(
             chat_api, message, turn, chat_history_manager, request_id, "".join(parts), usage, finish_reason
         )

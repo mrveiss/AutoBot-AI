@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""An error inside the model's stream ends the chat turn and marks what was received (#24603).
+"""An answer that breaks off, however it does, ends the chat turn and marks what was received (#24603).
 
 Drives the real ``_collect_and_validate_llm_response`` -> ``_stream_llm_response`` chain; only the provider's HTTP
 connection and the provider registry's side doors are doubles.
@@ -14,6 +14,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from async_chat_workflow import WorkflowMessage
@@ -45,10 +46,10 @@ def _ctx() -> LLMIterationContext:
     )
 
 
-async def _run(lines: list[bytes]):
-    """``(manager, ctx, yielded items)`` of one pass over a provider stream of *lines*."""
+async def _run(lines: list[bytes], then_raise: Exception | None = None):
+    """``(manager, ctx, yielded items)`` of one pass over a provider stream of *lines*, which may then drop."""
     manager, ctx = ChatWorkflowManager.__new__(ChatWorkflowManager), _ctx()
-    http = FakeHttpClient(FakeReply(200, FakeStreamBody(lines)))
+    http = FakeHttpClient(FakeReply(200, FakeStreamBody(lines, then_raise)))
     store = MagicMock(is_degraded=AsyncMock(return_value=False))
     with (  # every lookup of the pass that would reach the budget store, Redis or the model host
         patch("chat_workflow.manager.budget_refusal_message", new=AsyncMock(return_value=None)),
@@ -62,9 +63,19 @@ async def _run(lines: list[bytes]):
     return manager, ctx, items
 
 
+#: Each way an answer breaks off: what follows its text, and what the connection then raises.
+_BREAKS = [
+    pytest.param([_ERROR], None, id="error-line"),
+    pytest.param([], None, id="closed-without-done"),
+    pytest.param([], aiohttp.ClientPayloadError("cut off"), id="dropped"),
+    pytest.param([], TimeoutError("no data"), id="timed-out"),
+]
+
+
 @pytest.mark.asyncio
-async def test_an_error_after_text_keeps_the_text_marked_and_runs_no_tool():
-    manager, ctx, items = await _run([ollama_chunk(f"Half {_CALL}"), _ERROR])
+@pytest.mark.parametrize(("rest", "then_raise"), _BREAKS)
+async def test_an_answer_that_breaks_off_keeps_its_text_marked_and_runs_no_tool(rest, then_raise):
+    manager, ctx, items = await _run([ollama_chunk(f"Half {_CALL}"), *rest], then_raise)
 
     response, tool_calls, should_stop = items[-1]
     assert (response, tool_calls, should_stop) == (f"Half {_CALL}", [], True)
@@ -78,8 +89,9 @@ async def test_an_error_after_text_keeps_the_text_marked_and_runs_no_tool():
 
 
 @pytest.mark.asyncio
-async def test_an_error_as_the_first_line_is_the_error_answer_not_an_empty_reply():
-    _manager, _ctx_, items = await _run([_ERROR])
+@pytest.mark.parametrize("lines", [[_ERROR], []], ids=["error-line", "closed-without-done"])
+async def test_a_stream_without_any_text_is_the_error_answer_not_an_empty_reply(lines):
+    _manager, _ctx_, items = await _run(lines)
 
     assert items[-1] == (None, [], True)
     shown = [m for m in items[:-1] if isinstance(m, WorkflowMessage) and m.type == "error"]
@@ -87,11 +99,22 @@ async def test_an_error_as_the_first_line_is_the_error_answer_not_an_empty_reply
 
 
 @pytest.mark.asyncio
-async def test_an_interpretation_whose_stream_fails_is_closed_as_incomplete_without_raising():
+async def test_a_finished_answer_is_not_marked():
+    """Contrast: the final line ends the stream, whatever the connection does after it."""
+    _manager, ctx, items = await _run([ollama_chunk("All", done=True)], aiohttp.ClientPayloadError("late"))
+
+    assert items[-1] == ("All", [], True)
+    assert all("finish_reason" not in (m.metadata or {}) for m in items[:-1])
+    messages = [m.to_dict() for m in ctx.workflow_messages]
+    assert route_after_generation({"workflow_messages": messages}) == "reflect_on_response"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("rest", "then_raise"), _BREAKS)
+async def test_an_interpretation_that_breaks_off_is_closed_as_incomplete_without_raising(rest, then_raise):
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     handler._interpretation_think = AsyncMock(return_value={})
-    lines = [ollama_chunk("It lists"), _ERROR, ollama_chunk("never read")]
-    http = FakeHttpClient(FakeReply(200, FakeStreamBody(lines)))
+    http = FakeHttpClient(FakeReply(200, FakeStreamBody([ollama_chunk("It lists"), *rest], then_raise)))
 
     with patch("chat_workflow.llm_handler.get_http_client", return_value=http):
         chunks = [c async for c in handler._interpret_streaming("http://provider/api/generate", "m", "p", {})]

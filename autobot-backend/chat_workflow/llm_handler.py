@@ -51,7 +51,7 @@ from .models import WorkflowSession
 from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
-from .stream_failure import incomplete_interpretation, ollama_error_of
+from .stream_failure import incomplete_interpretation, lines_until_break, ollama_error_of
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
@@ -871,7 +871,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 },
                 timeout=aiohttp.ClientTimeout(total=INTERPRETATION_TIMEOUT_SECONDS),
             ) as interp_response:
-                async for line in interp_response.content:
+                async for line in lines_until_break(interp_response.content):
                     if not (line_str := line.decode("utf-8").strip()):
                         continue
                     try:

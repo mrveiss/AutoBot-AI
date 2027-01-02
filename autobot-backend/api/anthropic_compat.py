@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from api.compat_stream import ANTHROPIC_ERROR_EVENT, record_quietly, text_until_failure
+from api.compat_stream import ANTHROPIC_ERROR_EVENT, record_quietly, streamed_finish_reason, text_until_failure
 from api.openai_compat import (
     _AUTO_MODEL_NAMES,
     _enforce_virtual_key,
@@ -150,6 +150,7 @@ def _build_llm_request(body: AnthropicRequest, resolved_model: str | None = None
         top_p=body.top_p if body.top_p is not None else 1.0,
         stop=body.stop_sequences,
         stream=body.stream,
+        usage_sink={},  # a streamed answer's finish reason comes back here (#24603)
     )
 
 
@@ -262,7 +263,7 @@ async def _stream_generator_anthropic(
         "message_delta",
         {
             "type": "message_delta",
-            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "delta": {"stop_reason": _map_finish_reason(streamed_finish_reason(llm_request)), "stop_sequence": None},
             "usage": {"output_tokens": completion_tokens},
         },
     )
