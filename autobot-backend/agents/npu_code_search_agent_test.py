@@ -14,6 +14,7 @@ Covers:
 """
 
 import asyncio
+import json
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,6 +22,8 @@ import pytest
 
 from agents.base_agent_types import AgentRequest
 from agents.npu_code_search_agent import NPUCodeSearchAgent, NpuCodeSearchResult, SearchStats
+from agents.npu_code_search_scan import ScanPattern, scan_patterns
+from constants.ttl_constants import TTL_24_HOURS
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -138,12 +141,12 @@ async def test_fallback_word_matching_marks_npu_not_used():
     """_fallback_word_matching must set npu_acceleration_used=False."""
     agent = _make_agent(npu_available=True)
     agent.stats.npu_acceleration_used = True  # pretend it was set earlier
+    agent.redis_client = _FakeRedis()  # a folder indexed and holding no files
+    record = json.dumps({"key_format": 2, "indexed_files": 0})
+    agent.redis_client.setex(agent._get_index_key("/repo", "src"), TTL_24_HOURS, record)
+    agent.redis_async_client = _AsyncView(agent.redis_client)
 
-    with patch(
-        "agents.npu_code_search_agent.asyncio.to_thread",
-        new=AsyncMock(return_value=[]),  # no indexed files
-    ):
-        results = await agent._fallback_word_matching("auth", None, 10, "src")
+    results = await agent._fallback_word_matching("auth", None, 10, "src")
 
     assert results == []
     # Issue #3290: word-matching path must mark NPU as NOT used
@@ -163,7 +166,7 @@ async def test_get_index_status_exposes_npu_fields():
 
     with patch(
         "agents.npu_code_search_agent.fetch_index_status",
-        new=AsyncMock(return_value=(5, {"python": 3}, 1)),
+        new=AsyncMock(return_value=(5, {"python": 3}, 1, False)),
     ):
         agent.redis_async_client = MagicMock()
         agent._npu_by_source["src-a"] = True
@@ -183,7 +186,7 @@ async def test_get_index_status_last_device_cpu_when_not_npu():
 
     with patch(
         "agents.npu_code_search_agent.fetch_index_status",
-        new=AsyncMock(return_value=(0, {}, 0)),
+        new=AsyncMock(return_value=(0, {}, 0, False)),
     ):
         agent.redis_async_client = MagicMock()
         status = await agent.get_index_status("src-a")
@@ -283,6 +286,15 @@ class _FakeRedis:
     def scard(self, key):
         return len(self.data.get(key, ()))
 
+    def smembers(self, key):
+        return set(self.data.get(key, ()))
+
+    def delete(self, key):
+        self.data.pop(key, None)
+
+    def srem(self, key, member):
+        self.data.get(key, set()).discard(member)
+
     def keys(self, pattern):
         import fnmatch
 
@@ -302,6 +314,14 @@ class _AsyncView:
     async def scard(self, key):
         return self.fake.scard(key)
 
+    async def delete(self, *keys):
+        for key in keys:
+            self.fake.delete(key)
+        return len(keys)
+
+    async def mget(self, keys):
+        return [self.fake.get(key) for key in keys]
+
 
 def _two_roots(tmp_path):
     """Two roots holding the SAME relative path `pkg/mod.py` with different content."""
@@ -316,6 +336,7 @@ def _two_roots(tmp_path):
 
 async def _index_both_roots(agent, roots):
     agent.redis_client = _FakeRedis()
+    agent.redis_async_client = _AsyncView(agent.redis_client)
     agent._generate_and_store_embeddings = AsyncMock(return_value=0)
     identity = lambda path, allowed_roots=None: path  # noqa: E731 - tmp_path is outside the project roots
     with patch("agents.npu_code_search_agent.validate_path", identity):
@@ -333,8 +354,8 @@ async def test_two_roots_with_the_same_relative_path_are_both_retrievable(tmp_pa
 
     file_keys = sorted(agent.redis_client.keys("autobot:code:index:source_id:*:file:*"))
     assert file_keys == [
-        "autobot:code:index:source_id:src-a:file:pkg/mod.py",
-        "autobot:code:index:source_id:src-b:file:pkg/mod.py",
+        f"autobot:code:index:source_id:src-a:file:{roots['a']}/pkg/mod.py",
+        f"autobot:code:index:source_id:src-b:file:{roots['b']}/pkg/mod.py",
     ]
     with patch("agents.npu_code_search_agent.validate_path", identity):
         found_a = await agent._search_exact("only_in_a", None, 10, "src-a")
@@ -351,9 +372,10 @@ async def test_search_is_limited_to_one_source(tmp_path):
 
     with patch("agents.npu_code_search_agent.validate_path", identity):
         assert await agent._search_exact("only_in_b", None, 10, "src-a") == []
-        assert await agent._search_regex("only_in_b", None, 10, "src-a") == []
+        only_b = {"b": ScanPattern(re.compile("only_in_b")), "a": ScanPattern(re.compile("only_in_a"))}
+        scanned = await scan_patterns(agent, "src-a", only_b)
         assert await agent._fallback_word_matching("only_in_b", None, 10, "src-a") == []
-        assert len(await agent._search_regex("only_in_a", None, 10, "src-a")) == 1
+        assert scanned.hits["b"] == [] and len(scanned.hits["a"]) == 1
 
 
 @pytest.mark.asyncio
@@ -386,7 +408,7 @@ async def test_get_index_status_scopes_its_key_patterns_to_one_source():
     agent.redis_async_client = MagicMock(scan_iter=scan_iter)
     await agent.get_index_status("src-a")
     patterns = seen
-    assert any("src-a" in p for p in patterns if "file:" in p or "lang:" in p)
+    assert any("src-a" in p for p in patterns if "file:" in p or "language:" in p)
     assert not any("source_id:*" in p for p in patterns)
     assert all("src-a" in p for p in patterns)  # the search-cache count is the source's own too
     with pytest.raises(TypeError):
@@ -398,6 +420,7 @@ async def test_concurrent_index_runs_of_one_source_walk_the_tree_once(tmp_path):
     """#20402: parallel REAL index_codebase calls of one source walk once; the rest see already_indexed."""
     agent = _make_agent()
     agent.redis_client = _FakeRedis()
+    agent.redis_async_client = _AsyncView(agent.redis_client)
     roots = _two_roots(tmp_path)
     walks = []
     real_walk = agent._index_tree

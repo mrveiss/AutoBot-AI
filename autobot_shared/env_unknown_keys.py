@@ -40,6 +40,7 @@ RETIRED_ENV_KEYS: dict[str, int] = {
     "AUTOBOT_LIBRARIAN_ASSISTANT_ENDPOINT": 22121,
     "AUTOBOT_LIBRARIAN_ASSISTANT_MODEL": 22121,
     "AUTOBOT_LLM_ENDPOINT": 22121,
+    "AUTOBOT_REDIS_ENABLED": 23734,
 }
 #: ``LLMConfig.get_provider_for_agent`` reads ``AUTOBOT_<AGENT_ID>_PROVIDER`` at runtime for any agent id, so the
 #: agent segment is open-ended and cannot be listed. The ``_PROVIDER`` suffix is the contract: a key ending in it

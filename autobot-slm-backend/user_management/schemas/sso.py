@@ -144,3 +144,29 @@ class SSORotationResponse(BaseModel):
     action: str  # rotate_kek | rotate_value
     vault_id: str
     rotated_at: str
+
+
+class SSOResealProposalResponse(BaseModel):
+    """The open approval for the provider config re-seal, and whether this call created it (#20744)."""
+
+    approval_id: str
+    status: str
+    created: bool
+
+
+class SSOResealRunRequest(BaseModel):
+    """The approval a human gave for the re-seal."""
+
+    approval_id: uuid.UUID
+
+
+class SSOResealResponse(BaseModel):
+    """What the re-seal did; ``failed`` holds provider ids and field names, never values.
+
+    ``unrecorded`` counts results the audit could not record.
+    """
+
+    resealed: int
+    unchanged: int
+    unrecorded: int
+    failed: list[str]

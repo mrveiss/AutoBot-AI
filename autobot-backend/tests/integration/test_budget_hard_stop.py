@@ -13,13 +13,16 @@ Verifies:
 
 import uuid
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from api.budget_policies import resume_paused_agent
 from models.heartbeat import AgentRuntimeState, AgentWakeupRequest
+from tests.helpers._audit_double import AuditDouble
 
 # ---------------------------------------------------------------------------
 # Redis fixture: fakeredis for isolation (#11687 — same pattern as
@@ -69,7 +72,6 @@ from services.budget_policy import (
     list_policies_for_scope,
     patch_policy,
     pause_agent,
-    resume_agent,
 )
 
 
@@ -360,12 +362,13 @@ class TestPauseResume:
         await async_db_session.commit()
 
         # Resume the agent
-        success = await resume_agent(agent_id, approved_by="test_admin")
-        assert success is True
+        scheduler = MagicMock(enable_agent=AsyncMock())
+        with AuditDouble().patch():
+            answer = await resume_paused_agent(agent_id, True, {"id": "admin-1"}, async_db_session, scheduler)
+        assert answer.success is True
+        scheduler.enable_agent.assert_awaited_once_with(agent_id, 300)
 
-        # Verify the state is cleared. resume_agent committed via its OWN
-        # session; expire this session's identity map so the re-select loads
-        # fresh column values instead of the stale cached instance (#11687).
+        # Read what was committed, not the instance this session still holds.
         async_db_session.expire_all()
         result = await async_db_session.execute(select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id))
         resumed_state = result.scalar_one_or_none()
@@ -380,5 +383,5 @@ class TestPauseResume:
         agent_id = str(uuid.uuid4())
 
         # Try to resume without pausing first
-        success = await resume_agent(agent_id, approved_by="test_admin")
-        assert success is False
+        answer = await resume_paused_agent(agent_id, True, {"id": "admin-1"}, async_db_session, MagicMock())
+        assert answer.success is False

@@ -229,6 +229,7 @@ class NPUWorkerDetails(BaseModel):
             "ip_address": ip_address,
             "port": port,
             "status": self.status.status.value,
+            "error_message": self.status.error_message,
             "current_load": self.status.current_load,
             "max_capacity": self.config.max_concurrent_tasks,
             "uptime": f"{int(self.status.uptime_seconds)}s",

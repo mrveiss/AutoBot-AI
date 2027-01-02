@@ -100,3 +100,9 @@ def test_the_keys_the_backend_template_stopped_writing_are_retired_and_never_unk
     assert {key for key, issue in unknown.RETIRED_ENV_KEYS.items() if issue == 22121} == gone
     assert det._find_unknown_keys(unknown.declared_env_names(), dict.fromkeys(gone, "x")) == []
     assert not unknown.declared_env_names() & set(unknown.RETIRED_ENV_KEYS)
+
+
+def test_the_redis_on_off_key_is_retired_and_no_longer_declared() -> None:
+    """#23734: Redis is required; an old ``.env`` carrying the key still starts."""
+    assert unknown.is_retired_key("AUTOBOT_REDIS_ENABLED")
+    assert "AUTOBOT_REDIS_ENABLED" not in unknown.declared_env_names()

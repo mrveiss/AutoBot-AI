@@ -173,13 +173,13 @@ async def _gather_candidate_sources(kb: Any, fact: StoredFact) -> List[KBSource]
     return [s for s in sources if s.source_id and s.source_id != fact.fact_id]
 
 
-async def _promote_fact(kb: Any, fact: StoredFact, result: CorroborationResult) -> None:
+async def _promote_fact(kb: Any, fact: StoredFact, result: CorroborationResult) -> bool:
     """Promote a corroborated fact out of quarantine (#12623, one-way trust boundary).
 
     Reversible/auditable: records the evidence count and confidence that
-    justified promotion rather than silently moving the fact.
+    justified promotion rather than silently moving the fact. ``False`` when the write did not happen.
     """
-    await kb.update_fact(
+    outcome = await kb.update_fact(
         fact.fact_id,
         metadata={
             "collection": config.research_promoted_collection,
@@ -190,12 +190,17 @@ async def _promote_fact(kb: Any, fact: StoredFact, result: CorroborationResult) 
             "promotion_evidence_count": result.independent_agree_count,
         },
     )
+    if outcome.get("status") != "success":
+        logger.warning("ResearchOrchestrator: fact %s promotion: %s", fact.fact_id, outcome.get("message"))
+        if not outcome.get("search_stale"):  # search_stale: saved, only search is behind
+            return False
     logger.info(
         "ResearchOrchestrator: promoted fact %s (confidence=%.2f, sources=%d)",
         fact.fact_id,
         result.confidence,
         result.independent_agree_count,
     )
+    return True
 
 
 async def _flag_contradiction(kb: Any, fact: StoredFact, result: CorroborationResult) -> dict:
@@ -207,10 +212,12 @@ async def _flag_contradiction(kb: Any, fact: StoredFact, result: CorroborationRe
             "contradicts",
             metadata={"detected_by": "research_corroborator"},
         )
-    await kb.update_fact(
+    outcome = await kb.update_fact(
         fact.fact_id,
         metadata={"verification_status": "disputed", "requires_human_review": True},
     )
+    if outcome.get("status") != "success":
+        logger.warning("ResearchOrchestrator: dispute flag of %s: %s", fact.fact_id, outcome.get("message"))
     logger.warning(
         "ResearchOrchestrator: fact %s disputed by %d source(s) — staying quarantined",
         fact.fact_id,
@@ -365,8 +372,8 @@ class ResearchOrchestrator:
                 continue
             result = await verifier.corroborate(fact.content, candidates, claim_url=fact.source_url)
             if result.verified:
-                await _promote_fact(kb, fact, result)
-                confidence_overrides[fact.fact_id] = result.confidence
+                if await _promote_fact(kb, fact, result):
+                    confidence_overrides[fact.fact_id] = result.confidence
             elif result.requires_human_review:
                 contradictions.append(await _flag_contradiction(kb, fact, result))
         return contradictions, confidence_overrides

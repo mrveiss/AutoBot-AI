@@ -20,13 +20,13 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     literal_prompt_list,
-    parse_llm_json_response,
     render_prompt_sentinels,
 )
 from knowledge.pipeline.models.causal_edge import CausalEdge, EffectType
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
@@ -366,7 +366,7 @@ class CausalRelationshipExtractor(BaseCognifier):
             # #10645: parse strictly so malformed JSON surfaces as an error
             # rather than being silently coerced; a bad response for one chunk
             # must not crash the whole document pipeline, so log + skip it.
-            parsed = parse_llm_json_response(response.content, strict=True)
+            parsed = extract_json_object(response.content)
         except Exception as e:
             logger.error("Causal extraction failed for chunk (skipping): %s", e)
             return []

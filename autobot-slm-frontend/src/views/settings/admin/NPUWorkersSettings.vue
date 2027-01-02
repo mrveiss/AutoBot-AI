@@ -4,12 +4,12 @@
 
 <script setup lang="ts">
 /**
- * NPUWorkersSettings - NPU Worker Management (#729).
- * Provides management of distributed NPU workers for AI processing.
+ * NPUWorkersSettings - management of distributed NPU workers for AI processing (#729).
  */
 
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import config from '@/config/ssot-config'
 import { useAutobotApi, type NPUWorker } from '@/composables/useAutobotApi'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { BaseAlert, BaseModal, PollingPausedAlert, createLogger, httpErrorText, ownValue } from '@autobot/ui'
@@ -55,7 +55,7 @@ const workerForm = reactive({
   name: '',
   platform: 'linux',
   ip_address: '',
-  port: 8081,
+  port: config.port.npu,
   enabled: true,
   priority: 1,
   weight: 1,
@@ -64,7 +64,6 @@ const workerForm = reactive({
 // Metrics modal
 const showMetrics = ref(false)
 const selectedWorkerMetrics = ref<NPUWorker | null>(null)
-
 
 // Computed
 const healthyWorkers = computed(() =>
@@ -141,7 +140,7 @@ function openEditModal(worker: NPUWorker): void {
   const url = new URL(worker.definition.url)
   workerForm.name = worker.definition.name
   workerForm.ip_address = url.hostname
-  // URL elides a scheme's default port, so an empty port means that default, not the form's 8081.
+  // URL elides a scheme's default port, so an empty port means that default, not a new worker's.
   workerForm.port = Number(url.port) || ownValue(DEFAULT_PORTS, url.protocol, workerForm.port)
   workerForm.platform = worker.definition.platform
   workerForm.enabled = worker.definition.enabled
@@ -154,7 +153,7 @@ function resetForm(): void {
   workerForm.name = ''
   workerForm.platform = 'linux'
   workerForm.ip_address = ''
-  workerForm.port = 8081
+  workerForm.port = config.port.npu
   workerForm.enabled = true
   workerForm.priority = 1
   workerForm.weight = 1
@@ -250,7 +249,7 @@ function viewMetrics(worker: NPUWorker): void {
 function getStatusColor(status: string): string {
   switch (status) {
     case 'online': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'busy': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
+    case 'busy': case 'degraded': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'offline': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
@@ -260,7 +259,7 @@ function getStatusColor(status: string): string {
 function getStatusDot(status: string): string {
   switch (status) {
     case 'online': return 'bg-autobot-dot-ok'
-    case 'busy': return 'bg-autobot-dot-warn'
+    case 'busy': case 'degraded': return 'bg-autobot-dot-warn'
     case 'offline': return 'bg-autobot-dot-idle'
     case 'error': return 'bg-autobot-dot-bad'
     default: return 'bg-autobot-dot-idle'
@@ -458,6 +457,7 @@ onMounted(() => {
                   <span :class="['w-2 h-2 rounded-full', getStatusDot(worker.status)]"></span>
                   {{ worker.status }}
                 </span>
+                <p v-if="worker.message" data-testid="npu-state-message" class="mt-1 max-w-xs text-xs text-autobot-text-secondary">{{ worker.message }}</p>
               </td>
 
               <!-- Load -->
@@ -591,7 +591,7 @@ onMounted(() => {
               v-model.number="workerForm.port"
               type="number"
               class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
-              placeholder="8081"
+              :placeholder="String(config.port.npu)"
             />
           </div>
         </div>

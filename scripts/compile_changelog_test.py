@@ -116,6 +116,7 @@ def test_every_allowed_type_reaches_the_release_notes(tree, monkeypatch, kind):
     notes = (tree.parent / "v9.9.9.md").read_text(encoding="utf-8")
     assert f"#### {compile_changelog.TYPE_LABELS[kind]}" in notes
     assert f"A {kind} entry." in notes
+    assert notes.endswith("\n") and not notes.endswith("\n\n")
     assert (tree.parent / "v9.9.9" / "fragments" / "5-entry.md").exists()
     assert [p.name for p in tree.iterdir()] == ["TEMPLATE.md"]
 
@@ -301,3 +302,27 @@ def test_the_release_workflow_publishes_the_bounded_body_and_the_file_it_links_t
     publish = next(s["with"] for s in steps if s.get("name") == "Create GitHub Release")
     assert "dist/CHANGELOG-${{ steps.check.outputs.version }}.md" in publish["files"].split("\n")
     assert publish["body_path"] == "RELEASE_NOTES.md"
+
+
+def _ends_in_one_newline(text: str) -> bool:
+    """What the ``end-of-file-fixer`` hook accepts: one newline at the end and no blank line before it."""
+    return text.endswith("\n") and not text.endswith("\n\n")
+
+
+@pytest.mark.parametrize("cliff", [None, "## [9.9.9] - 2026-01-01\n### Bug Fixes\n- a fix\n\n\n\n"])
+def test_the_per_version_file_ends_in_exactly_one_newline(tree, tmp_path, monkeypatch, capsys, cliff):
+    _write(tree, "1-good.md", "fix")
+    argv = ["--version", "v9.9.9"]
+    if cliff is not None:
+        (tmp_path / "notes.md").write_text(cliff, encoding="utf-8")
+        argv += ["--cliff-notes", str(tmp_path / "notes.md")]
+    _run(monkeypatch, *argv, "--dry-run")
+    assert _ends_in_one_newline(capsys.readouterr().out)
+    _run(monkeypatch, *argv)
+    assert _ends_in_one_newline((tree.parent / "v9.9.9.md").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("text", ["notes\n\n", "notes\n\n\n\n", "notes"])
+def test_the_end_of_file_check_refuses_trailing_blank_lines_and_a_missing_newline(text):
+    """The contrast for the two generators' tests: the predicate they use does refuse."""
+    assert not _ends_in_one_newline(text)

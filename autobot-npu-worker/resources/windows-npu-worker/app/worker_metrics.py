@@ -97,10 +97,13 @@ class WorkerMetricsMixin:
         ]
 
         start_time = time.time()
-        embeddings = await self.generate_npu_embeddings(test_texts, "nomic-embed-text", False, "speed")
+        embeddings, mock, _ = await self._generate_npu_embeddings_with_origin(
+            test_texts, "nomic-embed-text", False, "speed"
+        )
         embedding_time = (time.time() - start_time) * 1000
 
         results["benchmarks"]["embedding_generation"] = {
+            "mock": mock,
             "texts_processed": len(test_texts),
             "total_time_ms": embedding_time,
             "avg_time_per_text_ms": embedding_time / len(test_texts),
@@ -109,12 +112,13 @@ class WorkerMetricsMixin:
 
         # Search benchmark
         start_time = time.time()
-        search_results, _, search_device = await self.perform_semantic_search(
+        search_results, search_mock, search_device = await self.perform_semantic_search(
             "test query", embeddings, [{"text": text} for text in test_texts], 3, 0.5
         )
         search_time = (time.time() - start_time) * 1000
 
         results["benchmarks"]["semantic_search"] = {
+            "mock": search_mock,
             "documents_searched": len(embeddings),
             "results_returned": len(search_results),
             "total_time_ms": search_time,

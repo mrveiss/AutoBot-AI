@@ -130,26 +130,16 @@ class GovernanceEngine:
 
 
 async def _persist_approval(approval_id: str, skill_id: str, requested_by: str, reason: str) -> None:
-    """Write a SkillApproval row to the skills DB (non-fatal on failure).
+    """Write a SkillApproval row to the skills DB; a failed write raises, so no caller gets an id without a row (#8734).
 
     Helper for GovernanceEngine._create_pending_approval (Issue #951).
     """
-    try:
-        from skills.db import skills_session_context
-        from skills.models import SkillApproval
+    from skills.db import skills_session_context
+    from skills.models import SkillApproval
 
-        async with skills_session_context() as session:
-            session.add(
-                SkillApproval(
-                    id=approval_id,
-                    skill_id=skill_id,
-                    requested_by=requested_by,
-                    reason=reason,
-                )
-            )
-        logger.debug("SkillApproval %s persisted to DB", approval_id)
-    except Exception as exc:
-        logger.warning("Failed to persist SkillApproval to DB: %s", exc)
+    async with skills_session_context() as session:
+        session.add(SkillApproval(id=approval_id, skill_id=skill_id, requested_by=requested_by, reason=reason))
+    logger.debug("SkillApproval %s persisted to DB", approval_id)
 
 
 def _locked_result() -> ActivationResult:
