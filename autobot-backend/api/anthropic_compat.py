@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from api.compat_stream import ANTHROPIC_ERROR_EVENT, text_until_failure
 from api.openai_compat import (
     _AUTO_MODEL_NAMES,
     _enforce_virtual_key,
@@ -40,7 +41,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
-from llm_shared.models import LLMRequest
+from llm_shared.models import INCOMPLETE_FINISH_REASON, LLMRequest
 from llm_shared.run_credentials import get_llm_principal, llm_principal_scope_for, stream_with_llm_principal
 from services.chat_budget_gate import enforce_chat_budget
 from services.llm_api_key_service import LLMApiKeyRecord, get_llm_api_key_service
@@ -125,7 +126,7 @@ def _extract_content_text(content: str | List[AnthropicContentBlock]) -> str:
 
 def _map_finish_reason(finish_reason: str | None) -> str:
     """Map provider finish_reason to Anthropic stop_reason vocabulary."""
-    if finish_reason in ("length", "max_tokens"):
+    if finish_reason in ("length", "max_tokens", INCOMPLETE_FINISH_REASON):
         return "max_tokens"
     if finish_reason in ("tool_calls", "tool_use"):
         return "tool_use"
@@ -201,9 +202,8 @@ async def _stream_generator_anthropic(
     # ping — Anthropic sends these periodically; one is enough for clients
     yield _sse("ping", {"type": "ping"})
 
-    async for text_chunk in provider.stream_completion(llm_request):
-        if not text_chunk:
-            continue
+    failures: List[Exception] = []
+    async for text_chunk in text_until_failure(provider.stream_completion(llm_request), failures):
         completion_text_parts.append(text_chunk)
         yield _sse(
             "content_block_delta",
@@ -214,26 +214,29 @@ async def _stream_generator_anthropic(
             },
         )
 
-    # content_block_stop
-    yield _sse("content_block_stop", {"type": "content_block_stop", "index": content_index})
+    if not failures:
+        yield _sse("content_block_stop", {"type": "content_block_stop", "index": content_index})
 
     completion_text = "".join(completion_text_parts)
     completion_tokens = _estimate_tokens(completion_text)
     tracker = get_cost_tracker()
     cost_usd = tracker.calculate_cost(model_name, prompt_tokens, completion_tokens)
 
-    # message_delta — carries final stop_reason + output token count
-    yield _sse(
-        "message_delta",
-        {
-            "type": "message_delta",
-            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-            "usage": {"output_tokens": completion_tokens},
-        },
-    )
-
-    # message_stop
-    yield _sse("message_stop", {"type": "message_stop"})
+    if failures:
+        yield ANTHROPIC_ERROR_EVENT
+        if not completion_text_parts:  # refused before any text: not spend, as in recorded_stream
+            return
+    else:
+        # message_delta — carries final stop_reason + output token count
+        yield _sse(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                "usage": {"output_tokens": completion_tokens},
+            },
+        )
+        yield _sse("message_stop", {"type": "message_stop"})
 
     # Record per-key spend and publish usage event after stream completes
     if api_key_record is not None:

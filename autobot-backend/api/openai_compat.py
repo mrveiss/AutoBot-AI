@@ -26,6 +26,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from api.compat_stream import OPENAI_ERROR_LINE, openai_finish_reason, text_until_failure
 from api.schemas_code import (
     ChatCompletionChunk,
     ChatCompletionRequest,
@@ -337,14 +338,13 @@ async def _stream_generator(
     # Opening chunk — role delta
     yield _sse(OAIDeltaMessage(role="assistant"))
 
-    async for text_chunk in provider.stream_completion(llm_request):
-        if not text_chunk:
-            continue
+    failures: List[Exception] = []
+    async for text_chunk in text_until_failure(provider.stream_completion(llm_request), failures):
         completion_text_parts.append(text_chunk)
         yield _sse(OAIDeltaMessage(content=text_chunk))
 
     # Terminal chunk
-    yield _sse(OAIDeltaMessage(), "stop")
+    yield OPENAI_ERROR_LINE if failures else _sse(OAIDeltaMessage(), "stop")
 
     prompt_tokens = _estimate_tokens(prompt_text)
     completion_tokens = _estimate_tokens("".join(completion_text_parts))
@@ -354,10 +354,12 @@ async def _stream_generator(
     usage_line = _usage_chunk_sse(
         completion_id, created, model_name, include_usage, prompt_tokens, completion_tokens, cost_usd
     )
-    if usage_line is not None:
+    if usage_line is not None and not failures:
         yield usage_line
 
     yield "data: [DONE]\n\n"
+    if failures and not completion_text_parts:  # refused before any text: not spend, as in recorded_stream
+        return
 
     await _record_key_spend(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
 
@@ -418,7 +420,7 @@ async def _completion_json_response(
                     role="assistant",
                     content=llm_response.content,
                 ),
-                finish_reason=llm_response.finish_reason or "stop",
+                finish_reason=openai_finish_reason(llm_response.finish_reason),
             )
         ],
         usage=usage,

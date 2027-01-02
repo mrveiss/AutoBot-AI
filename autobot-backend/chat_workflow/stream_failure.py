@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.stream_identity import stamp_lightweight
+from chat_workflow.tool_call_args import visible_answer
 from llm_shared.models import INCOMPLETE_FINISH_REASON
 from services.llm_default_route import user_error_text
 from utils.async_stream_processor import ollama_error_of
@@ -26,9 +27,15 @@ _MARKER_TYPE = "segment_complete"  # internal stream control: kept for persisten
 
 
 def _is_failure(message: Any) -> bool:
-    """True for the marker a failed pass leaves."""
-    completed = (getattr(message, "metadata", None) or {}).get("completed_type")
-    return getattr(message, "type", "") == _MARKER_TYPE and completed == INCOMPLETE_FINISH_REASON
+    """True for the marker a failed pass leaves, as a message or as the graph's dict."""
+    fields = message if isinstance(message, dict) else vars(message)
+    completed = (fields.get("metadata") or {}).get("completed_type")
+    return fields.get("type") == _MARKER_TYPE and completed == INCOMPLETE_FINISH_REASON
+
+
+def turn_stream_failed(messages: Iterable[Any] | None) -> bool:
+    """True when a model stream of this turn reported an error."""
+    return any(map(_is_failure, messages or []))
 
 
 def stream_failed(messages: Iterable[Any], iteration: int) -> bool:
@@ -39,7 +46,7 @@ def stream_failed(messages: Iterable[Any], iteration: int) -> bool:
 def failed_stream_items(chunk: dict, llm_response: str, streaming_msg: Any) -> list[tuple]:
     """What the stream loop yields for a line that reports an error; empty for any other line.
 
-    The marker, then the live reply marked incomplete, or, with no text yet, the error a failed request shows.
+    The marker, then the live reply marked incomplete, or, with no readable answer, the error a failed request shows.
     """
     error = ollama_error_of(chunk)
     if not error:
@@ -47,7 +54,7 @@ def failed_stream_items(chunk: dict, llm_response: str, streaming_msg: Any) -> l
     logger.error("The model's stream reported an error: %s", error)
     meta = {"completed_type": INCOMPLETE_FINISH_REASON, "internal": True}
     marker = WorkflowMessage(type=_MARKER_TYPE, content="", metadata=meta)
-    if llm_response.strip():
+    if visible_answer(llm_response):  # markup and reasoning alone are no answer
         streaming_msg.merge_metadata({"finish_reason": INCOMPLETE_FINISH_REASON})
         shown = streaming_msg.to_workflow_message()
     else:
@@ -58,11 +65,11 @@ def failed_stream_items(chunk: dict, llm_response: str, streaming_msg: Any) -> l
 def stopped_pass(ctx: Any, llm_response: str | None, iteration: int) -> tuple | None:
     """``(llm_response, tool_calls, should_stop)`` for a pass whose stream failed, else None.
 
-    No tool call of a failed answer runs and nothing is fed back; with no text the pass got no response at all.
+    No tool call of a failed answer runs and nothing is fed back; with no readable answer the pass got no response.
     """
     if not stream_failed(ctx.workflow_messages, iteration):
         return None
-    return (llm_response if (llm_response or "").strip() else None, [], True)
+    return (llm_response if visible_answer(llm_response or "") else None, [], True)
 
 
 def stamp_reply_flags(entry: dict | None, iter_messages: Iterable[WorkflowMessage]) -> None:
@@ -73,8 +80,10 @@ def stamp_reply_flags(entry: dict | None, iter_messages: Iterable[WorkflowMessag
         entry["metadata"] = {**(entry.get("metadata") or {}), "finish_reason": INCOMPLETE_FINISH_REASON}
 
 
-def incomplete_interpretation(chunk: dict) -> WorkflowMessage:
-    """The closing chunk of a command interpretation whose stream reported an error after some text."""
+def incomplete_interpretation(chunk: dict, shown: str) -> list[WorkflowMessage]:
+    """Log an interpretation stream's error; after some text, also the closing chunk that marks it incomplete."""
     logger.warning("The interpretation stream reported an error: %s", ollama_error_of(chunk))
+    if not shown:
+        return []
     meta = {"message_type": "command_interpretation", "streaming": True, "finish_reason": INCOMPLETE_FINISH_REASON}
-    return WorkflowMessage(type="stream", content="", metadata=meta)
+    return [WorkflowMessage(type="stream", content="", metadata=meta)]

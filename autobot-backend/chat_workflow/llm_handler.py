@@ -881,8 +881,8 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                     except json.JSONDecodeError:
                         continue
                     if ollama_error_of(data):  # #24603
-                        if full_response:
-                            yield incomplete_interpretation(data)
+                        for closing in incomplete_interpretation(data, full_response):
+                            yield closing
                         break
                     last, thinking_chars = data, thinking_chars + len(data.get("thinking") or "")
                     chunk = data.get("response", "")

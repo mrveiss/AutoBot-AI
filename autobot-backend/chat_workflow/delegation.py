@@ -188,6 +188,7 @@ async def _run_internal_subagent(
     from autobot_shared.ssot_config import config
     from chat_workflow import get_chat_workflow_manager
     from chat_workflow.models import LLMIterationContext, build_governed_identity
+    from chat_workflow.stream_failure import turn_stream_failed
 
     session_id = f"delegate-{agent_type}-d{depth}"
     agent_ctx, work_item_id, approval_categories = build_governed_identity({"agent_id": agent_type}, session_id)
@@ -232,6 +233,8 @@ async def _run_internal_subagent(
         # ``(all_llm_responses, execution_history, error)`` tuple.
         if isinstance(item, tuple) and len(item) == 3:
             responses = item[0] or responses
+    if turn_stream_failed(ctx.workflow_messages):  # #24603: a broken-off answer is no finished result
+        raise RuntimeError("the subagent's answer is incomplete: its model stream reported an error")
     return "\n".join(r for r in responses if r)
 
 

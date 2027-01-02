@@ -58,7 +58,7 @@ from chat_workflow.reflection_gate import evaluate_with_one_retry, reflection_up
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
-from chat_workflow.stream_failure import stream_failed
+from chat_workflow.stream_failure import stream_failed, turn_stream_failed
 from chat_workflow.stream_identity import stored_stream_marker
 from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
@@ -1032,7 +1032,7 @@ def route_after_generation(state: ChatState) -> str:
     reflect_on_response before persisting so the RLM evaluator
     can decide whether to refine the answer.
     """
-    if state.get("error"):
+    if state.get("error") or turn_stream_failed(state.get("workflow_messages")):  # #24603: nothing to reflect on
         return "persist_conversation"
 
     tool_calls = state.get("tool_calls", [])
