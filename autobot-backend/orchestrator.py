@@ -46,6 +46,7 @@ from constants.threshold_constants import LLMDefaults, TimingConstants
 from diagnostics import get_performance_diagnostics
 from events.bus import PersistStrategy
 from events.bus import publish_event as _publish_event
+from llm_shared.models import THINK_OFF_IF_CAPABLE
 from memory import LongTermMemoryManager
 
 # Issue #5040 / #10666 B3: multi-agent imports (consolidated into orchestration)
@@ -395,8 +396,11 @@ class Orchestrator(_DeprecatedRequestMixin):
                 model_name=model_name,
                 max_tokens=LLMDefaults.MINIMAL_MAX_TOKENS,
                 provider_name=OLLAMA_ONLY,  # health-checked just before; a switch must not stop startup (#23730)
+                metadata={THINK_OFF_IF_CAPABLE: True},  # the few probe tokens are for the answer, not reasoning
+                use_cache=False,  # the model must answer now, not an earlier start's stored reply
             )
-            return not response.error and bool(response.content)
+            # Cut at the token limit before any text: the model ran (some cannot switch thinking off).
+            return not response.error and (bool(response.content) or response.finish_reason == "length")
         except Exception as e:
             logger.debug("Model test failed for %s: %s", model_name, e)
             return False
@@ -406,9 +410,7 @@ class Orchestrator(_DeprecatedRequestMixin):
             logger.info("✅ Orchestrator model '%s' is working", self.config.orchestrator_llm_model)
             return
         logger.warning("⚠️ Orchestrator model '%s' test failed", self.config.orchestrator_llm_model)
-        # #13162: was the module-level singleton, which silently ignored an
-        # injected ConfigManager — the fallback model came from global config
-        # even when the caller supplied its own.
+        # The injected ConfigManager's default, not the global one (#13162).
         fallback_model = self.config_manager.get_default_llm_model()
         if await self._validate_llm_model(fallback_model):
             logger.info("✅ Using fallback model: %s", fallback_model)
@@ -424,10 +426,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                 self.memory_manager.initialize(),
                 self.agent_manager.initialize(),
             )
-            # is_provider_healthy returns (is_healthy, error_message_or_None);
-            # tuple is always truthy, so the prior `if not <tuple>:` guard
-            # never fired and ollama-down failures fell through to the
-            # less-specific model validation step.
+            # Returns (is_healthy, error_or_None): unpack it, the tuple itself is always truthy.
             ollama_connected, ollama_error = await self.llm_service.is_provider_healthy(provider_name="ollama")
             if not ollama_connected:
                 raise Exception(f"Failed to connect to Ollama: {ollama_error or 'unknown error'}")

@@ -5,7 +5,7 @@
 """Where the backend looks for plugins, and which of those places it trusts (#18094).
 
 One definition for both plugin hosts: the startup ``PluginManager`` (``initialization/lifespan.py``)
-and the API's ``PluginLoader`` (``plugin_manager.py``). They used to restate the search list each,
+and the API's ``PluginLoader`` (``api/plugins.py``). They used to restate the search list each,
 and only the API one handed credential resolvers over, so the plugin instance the backend actually
 runs never received its resolver.
 

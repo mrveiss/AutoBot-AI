@@ -53,7 +53,7 @@ Documentation (6 files - 2 NEW):
   - BUILDING.md (400+ lines)           - Build instructions (NEW)
   - PACKAGE_INFO.txt                   - This file (UPDATED)
 
-Application (14 files, decomposed by #15642 — see app/utils/ for the
+Application (16 files, decomposed by #15642 — see app/utils/ for the
 standalone Redis, telemetry and bootstrap clients):
   - app/npu_worker.py (197 lines)             - Worker assembly and uvicorn entry point
   - app/worker_settings.py (165 lines)        - Constants, YAML config, logging, device priority
@@ -69,6 +69,8 @@ standalone Redis, telemetry and bootstrap clients):
   - app/worker_startup.py (423 lines)         - Initialisation and model loading
   - app/worker_inference.py (206 lines)       - Task dispatch, embeddings, semantic search
   - app/worker_metrics.py (137 lines)         - NPU metrics, status and benchmark
+  - app/worker_caller_auth.py (150 lines)     - Which callers may pair and change models (#16658)
+  - app/inference_threads.py (68 lines)       - Model calls off the event loop (#24371)
 
 Configuration (1 file):
   - config/npu_worker.yaml (231 lines) - Windows-specific configuration

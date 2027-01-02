@@ -70,6 +70,7 @@ _NOT_LOG_ONCE = {
 
 #: Named like log-once state but a different concept (counter, time-based re-warn); reviewed, not copies.
 _OTHER_CONCEPT = {
+    ("autobot-backend/prompt_reload.py", "logged_at"): "a timestamp: says it again per interval while an outage lasts",
     ("autobot-backend/services/audit_logger.py", "_total_logged"): "a running count of rows written (a metric)",
     ("autobot-slm-backend/services/api_key_pepper.py", "_last_warned"): "a timestamp: re-warns after the cache TTL",
 }

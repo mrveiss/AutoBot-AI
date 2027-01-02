@@ -93,7 +93,7 @@ def extract_elements_by_pattern(
                     {
                         "name": name.strip(),
                         "line_number": i + 1,
-                        "context": line.strip(),
+                        "context": line.strip()[:200],
                     }
                 )
     return elements

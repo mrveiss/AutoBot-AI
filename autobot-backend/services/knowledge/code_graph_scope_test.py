@@ -96,6 +96,19 @@ async def test_a_build_that_lost_its_claim_is_failed_as_superseded_not_raised() 
 
 
 @pytest.mark.asyncio
+async def test_a_failed_build_logs_its_traceback_and_gives_the_client_a_fixed_text() -> None:
+    """#22621: the log names where it failed; the status row never carries the exception's own text."""
+    from unittest.mock import patch
+
+    with patch("api.knowledge_code_indexing.logger") as logger:
+        outcome, fail = await _run_with_indexer_raising(RecursionError("detail of the failure"))
+
+    assert outcome is False
+    logger.exception.assert_called_once()
+    assert "detail of the failure" not in fail.await_args.kwargs["error_message"]
+
+
+@pytest.mark.asyncio
 async def test_a_status_store_failure_does_not_mask_the_cancellation() -> None:
     from unittest.mock import AsyncMock, patch
 

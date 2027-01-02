@@ -13,7 +13,6 @@ missing. The decision routes also get a negative control per non-human
 credential kind, resolved by production code (tests/security/_credential_harness).
 """
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -26,7 +25,6 @@ import api.agent_terminal as terminal_api
 import api.agent_terminal_access as access
 import api.agent_terminal_host_selection as host_selection
 import api.security as security_api
-import api.websockets as websockets_api
 from api.user_management.human_decider import HUMAN_DECISION_REQUIRED
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from services.agent_terminal.models import AgentTerminalSession
@@ -322,38 +320,6 @@ def test_the_pending_list_hides_other_users_requests(terminal):
 
     assert response.json()["pending_count"] == 0
     assert request_id not in response.text
-
-
-# --- the WebSocket approval path (path 2) ---------------------------------------
-
-
-def _ws_approve(terminal, monkeypatch, user, data):
-    monkeypatch.setattr(access, "get_agent_terminal_service", lambda redis_client=None: terminal.service)
-    monkeypatch.setattr(access, "get_redis_client", lambda: None)
-    websocket = SimpleNamespace(send_json=AsyncMock())
-    asyncio.run(websockets_api._handle_command_approval(websocket, data, user))
-    return websocket.send_json.await_args.args[0]
-
-
-def test_a_websocket_approval_is_recorded_as_the_connected_owner(terminal, monkeypatch):
-    sent = _ws_approve(
-        terminal, monkeypatch, ALICE, {"terminal_session_id": "s-alice", "approved": True, "user_id": "mallory"}
-    )
-
-    assert sent["type"] == "approval_processed"
-    assert terminal.service.approve_command.await_args.kwargs["user_id"] == "alice"
-
-
-@pytest.mark.parametrize(
-    "user",
-    [BOB, {"username": "alice", "role": "user", "auth_method": "jwt_websocket"}],
-    ids=["second_user", "websocket_token_without_login_marker"],
-)
-def test_a_websocket_approval_is_refused_for_anyone_else(terminal, monkeypatch, user):
-    sent = _ws_approve(terminal, monkeypatch, user, {"terminal_session_id": "s-alice", "approved": True})
-
-    assert sent["type"] == "approval_error"
-    terminal.service.approve_command.assert_not_awaited()
 
 
 # --- /api/security/approve-command (path 3) -------------------------------------

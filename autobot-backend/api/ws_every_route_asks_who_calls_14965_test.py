@@ -52,7 +52,7 @@ _MODULES = {
     "api.transcripts": 1,
     "api.vnc_proxy": 1,
     "api.voice_stream": 1,
-    "api.websockets": 3,
+    "api.websockets": 2,
     "services.workflow_automation.routes": 1,
 }
 

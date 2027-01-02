@@ -219,7 +219,7 @@ def _frozen_keys() -> set[str]:
 
 def _additions_beyond_the_base(current: dict[str, str], base: str, frozen: set[str]) -> list[str]:
     """Baseline keys absent from *base* that the frozen re-measure does not name. The issue an entry links never matters."""
-    old_keys = uc.parse_baseline(base)
+    old_keys = uc.with_moves(uc.parse_baseline(base), repo_root())
     return sorted(k for k in current if k not in old_keys and k.rstrip() not in frozen)
 
 

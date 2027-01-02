@@ -85,11 +85,6 @@ VERDICTS = frozenset(
 _UNDETERMINED_DROP = "no determinable root means the root-relative part is dropped; the rest of the answer stands"
 
 LEDGER: dict[str, tuple[str, str]] = {
-    "autobot-backend/api/codebase_analytics/endpoints/environment.py::_get_environment_analyzer": (
-        "DEGRADES-LOGGED",
-        "broad handler around the whole analyzer load: logs a warning with the error and returns None, which the "
-        "endpoint reports as 'analyzer not available'; no path is substituted",
-    ),
     "autobot-backend/plugin_paths.py::checkout_core_root": (
         "NARROWS-SAFELY",
         "returns None (no checkout plugin root) so only the install's own plugins_path stays a trusted root; "

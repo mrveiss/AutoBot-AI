@@ -52,7 +52,6 @@ _MIGRATED_CALL_SITES = {
     # #16346: redis_service_manager reaches the SLM through SLMClient.node_service_action, whose URL is built here.
     "autobot-backend/services/slm_node_services.py": "url = self._rest_url(path)",
     "autobot-backend/services/skill_management/skill_proposer.py": 'rest_url(config.slm_url, "/api/skills/propose")',
-    "autobot-backend/services/skill_management/skill_ranker.py": 'rest_url(self.slm_host, "/api/skills/active")',
     "scripts/daily_health_check.py": 'rest_url(self.slm_url, "/api/health")',
 }
 
@@ -62,7 +61,6 @@ _PER_FILE_PATHS = {
     "autobot-backend/orchestration/dag_executor.py": "/api/nodes/node-1/execute",
     "autobot-backend/services/slm_node_services.py": "/api/nodes/node-1/services/redis-stack-server/restart",
     "autobot-backend/services/skill_management/skill_proposer.py": "/api/skills/propose",
-    "autobot-backend/services/skill_management/skill_ranker.py": "/api/skills/active",
     "scripts/daily_health_check.py": "/api/health",
 }
 

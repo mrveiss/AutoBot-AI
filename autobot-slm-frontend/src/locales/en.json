@@ -2921,6 +2921,7 @@
         "failedToSave": "Failed to save TTS worker configuration",
         "failedToApply": "Failed to apply TTS worker configuration",
         "saveBeforeApply": "Save the configuration before applying it",
+        "savedNotApplied": "Apply failed. The switch stays as saved, it is not confirmed on the nodes, and later updates will use it. {reason}",
         "retry": "Retry",
         "dismissError": "Dismiss error"
       },
