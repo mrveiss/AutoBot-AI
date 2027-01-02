@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 
 from api.chat_knowledge_manager import ChatKnowledgeManager
+from chat_history import ChatHistoryManager
 from chat_history.context_overflow import ConversationSummarizer
 from chat_history.file_io import FileIOMixin
 from chat_history.message_schema import NOTICE_MESSAGE_TYPES
@@ -61,9 +62,8 @@ async def test_a_compiled_chat_leaves_the_notice_out(kind) -> None:
     llm = _RecordingLLM()
     manager = object.__new__(ChatKnowledgeManager)
     manager.llm_interface = llm
-    spoken = {"sender": "user", "content": _SPOKEN["text"]}
-    history = {"messages": [spoken, {**_record(kind), "content": _NOTICE_TEXT}]}
-    manager.chat_history_manager = SimpleNamespace(get_chat_history=lambda _chat_id: history)
+    manager.chat_history_manager = create_autospec(ChatHistoryManager, instance=True)
+    manager.chat_history_manager.load_session.return_value = [_SPOKEN, _record(kind)]
     manager.chat_contexts, manager.file_associations = {}, {}
     store_fact = AsyncMock(return_value={"status": "success", "fact_id": "kb-1"})
     manager.knowledge_base = SimpleNamespace(store_fact=store_fact)

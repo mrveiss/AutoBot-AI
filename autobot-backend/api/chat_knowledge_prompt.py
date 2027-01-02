@@ -52,6 +52,8 @@ from typing import Any, Callable, Dict, List
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
+from chat_history.message_schema import as_llm_messages
 from chat_history.summarization_prompt import InputTooLong
 from security.injection_patterns import TRANSCRIPT_REFUSAL_PATTERNS
 from security.prompt_injection_detector import TextMode, get_prompt_injection_detector
@@ -124,6 +126,22 @@ KNOWLEDGE_ENTRY_PROMPT = (
 
 class TranscriptRefused(ValueError):
     """The transcript will not be summarised into the KB. The message is for the user."""
+
+
+async def read_conversation(history: Any, chat_id: str, include_system_messages: bool) -> List[Dict[str, str]]:
+    """What was said in the stored chat *chat_id*, as role and content; ``[]`` for a chat without messages.
+
+    The stored rows carry ``sender`` and ``text``; they are converted here, once, by the shared reader, which leaves
+    out the records of a turn (notices, terminal output, approval requests). ``load_session`` and not
+    ``get_session_messages``: the latter answers an unreadable chat with ``[]``, like one that says nothing.
+
+    Raises:
+        PermissionError, OSError, ValueError: the chat is stored but cannot be read.
+    """
+    messages = as_llm_messages(await history.load_session(chat_id))
+    if include_system_messages:
+        return messages
+    return [m for m in messages if m["role"] != CategoryDefaults.ROLE_SYSTEM]
 
 
 def _clean(text: str, strip_invisible: Callable[[str], str]) -> str:

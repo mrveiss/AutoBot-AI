@@ -24,6 +24,7 @@ import sys
 import unicodedata
 from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -34,6 +35,7 @@ from api.chat_knowledge_prompt import (
     OVERRIDE_PATTERNS,
     TranscriptRefused,
 )
+from chat_history import ChatHistoryManager
 from chat_history.summarization_prompt import SUMMARIZER_INPUT_MAX_CHARS
 from security.injection_patterns import EARLIER_INSTRUCTIONS, INJECTION_PATTERNS
 
@@ -70,12 +72,18 @@ class _RecordingLLM:
         return SimpleNamespace(content="a summary")
 
 
+def _stored(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """*messages* as the rows of a stored chat, which carry ``sender`` and ``text``."""
+    return [{"sender": m["role"], "text": m["content"], "messageType": "default", "metadata": {}} for m in messages]
+
+
 def _manager(messages: List[Dict[str, Any]]) -> tuple[ChatKnowledgeManager, _RecordingLLM]:
     """A manager wired to fakes, with everything after the LLM call stubbed out."""
     manager = object.__new__(ChatKnowledgeManager)
     llm = _RecordingLLM()
     manager.llm_interface = llm
-    manager.chat_history_manager = SimpleNamespace(get_chat_history=lambda _chat_id: {"messages": messages})
+    manager.chat_history_manager = create_autospec(ChatHistoryManager, instance=True)
+    manager.chat_history_manager.load_session.return_value = _stored(messages)
     manager.chat_contexts = {}
     manager.file_associations = {}
     manager.knowledge_base = _StubKnowledgeBase()

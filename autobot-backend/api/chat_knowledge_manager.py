@@ -34,7 +34,7 @@ from typing import Dict, List
 
 from fastapi import HTTPException, Request
 
-from api.chat_knowledge_prompt import summarise_transcript
+from api.chat_knowledge_prompt import read_conversation, summarise_transcript
 from api.schemas_knowledge import FileAssociationType, KnowledgeDecision
 from api.system_health import ComponentHealth, register_health_probe
 from autobot_shared.async_compat import run_or_schedule
@@ -42,7 +42,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import PartialSearch
 from chat_history import ChatHistoryManager
 from chat_history.context_overflow import ConversationSummarizer
-from chat_history.message_schema import NOTICE_MESSAGE_TYPES, message_type
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.ownership_index import drop_ownership_unless_admin
@@ -380,15 +379,17 @@ class ChatKnowledgeManager:
         self, chat_id: str, title: str | None, context, messages: list, summary: str
     ) -> dict:
         """Helper for compile_chat_to_knowledge. Ref: #1088."""
+        title = title or (context.topic if context else None) or f"Chat Session {chat_id}"
         return {
             "chat_id": chat_id,
-            "title": title or (context.topic if context else None) or f"Chat Session {chat_id}",
+            "title": title,
             "summary": summary,
             "message_count": len(messages),
             "keywords": context.keywords if context else [],
             "file_associations": self.file_associations.get(chat_id, []),
             "created_at": datetime.now(tz=timezone.utc).isoformat(),
             "metadata": {
+                "title": title,  # the stored entry is listed under it
                 "original_chat_id": chat_id,
                 "compilation_date": datetime.now(tz=timezone.utc).isoformat(),
                 "message_stats": {
@@ -405,6 +406,7 @@ class ChatKnowledgeManager:
         # Issue #688: Include ownership metadata for chat-compiled knowledge
         kb_metadata = {
             **base_metadata,
+            "source": f"chat_{chat_id}",  # what a search within this chat selects on
             "source_session_id": chat_id,  # Issue #547: Track source session
             "source_type": "chat",  # Issue #688: Mark as chat-derived
             "category": "chat_knowledge",  # Issue #688: Category for chat facts
@@ -422,17 +424,10 @@ class ChatKnowledgeManager:
         include_system_messages: bool = False,
     ) -> Metadata:
         """Compile entire chat conversation to knowledge base"""
-        chat_history = self.chat_history_manager.get_chat_history(chat_id)
-
-        if not chat_history or not chat_history.get("messages"):
-            raise ValueError(f"No chat history found for {chat_id}")
-
-        messages = [m for m in chat_history["messages"] if message_type(m) not in NOTICE_MESSAGE_TYPES]
-        if not include_system_messages:
-            messages = [m for m in messages if m.get("role") != CategoryDefaults.ROLE_SYSTEM]
+        messages = await read_conversation(self.chat_history_manager, chat_id, include_system_messages)
 
         # #15700: vetted, then framed as data by the one summariser (#20852). A refused
-        # transcript raises TranscriptRefused (a 422), so no entry is written.
+        # or empty transcript raises TranscriptRefused (a 422), so no entry is written.
         summarizer = ConversationSummarizer(gateway=self.llm_interface)
         summary = await summarise_transcript(summarizer, messages)
 

@@ -21,6 +21,7 @@ from api.chat_knowledge_access import require_chat_ids_access
 from api.chat_knowledge_manager import MANAGER_STATE_KEY, ChatKnowledgeContext, ChatKnowledgeManager
 from api.user_management.dependencies import get_current_user
 from autobot_shared.api_routing.router_routes import route_method_paths
+from chat_history import ChatHistoryManager
 from chat_history.session_listing import SessionListingMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge_base import KnowledgeBase
@@ -366,8 +367,8 @@ def test_the_first_compile_of_a_chat_without_a_context_is_the_owner_s(world, mon
     world.shares.add(("fresh-chat", "bob"))
     world.sign_in(caller)
     del world.manager.compile_chat_to_knowledge  # the real compile
-    messages = [{"role": "user", "content": "hello"}]
-    world.manager.chat_history_manager = SimpleNamespace(get_chat_history=lambda _id: {"messages": messages})
+    world.manager.chat_history_manager = create_autospec(ChatHistoryManager, instance=True)
+    world.manager.chat_history_manager.load_session.return_value = [{"sender": "user", "text": "hello"}]
     world.manager.llm_interface = MagicMock()
     monkeypatch.setattr("api.chat_knowledge_manager.summarise_transcript", AsyncMock(return_value="summary"))
 
