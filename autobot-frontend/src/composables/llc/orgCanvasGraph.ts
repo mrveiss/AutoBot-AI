@@ -105,6 +105,7 @@ function toPersonNode(placed: PlacedNode, leftOffset: number, topOffset: number)
       status: node.status,
       adapter_type: node.adapter_type,
       is_human: node.is_human,
+      cannot_run: node.can_run === false,
     },
     connections: (node.children ?? []).map((child) => child.id),
   }

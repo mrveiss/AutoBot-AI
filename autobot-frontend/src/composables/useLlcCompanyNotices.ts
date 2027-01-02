@@ -16,8 +16,9 @@
  * The router publishes to every member of the company; #20885 will filter by
  * recipient, after which this composable needs no change.
  */
-import { onUnmounted, watch, type Ref } from 'vue'
+import { computed, onUnmounted, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAgentRoster } from '@/composables/llc/useAgentRoster'
 import { useEventBus } from '@/composables/useEventBus'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { getEnvPositiveInt, ownValue } from '@autobot/ui'
@@ -131,6 +132,22 @@ export function useLlcCompanyNotices(companyId: Ref<string | null | undefined>):
     warning: bus.notifyWarning,
     error: bus.notifyError,
   }
+  // #20519: an event carries the agent's id; a person is told its name.
+  const roster = useAgentRoster(computed(() => companyId.value ?? ''))
+
+  function announce(notice: NoticeSpec, agent: string, name = agent && roster.label(agent)): void {
+    const key = !agent && AGENT_NOTICE_KEYS.has(notice.key) ? `${notice.key}NoAgent` : notice.key
+    notify[notice.level](t(key, { agent: name }))
+  }
+
+  /** An id the list does not hold may be an agent hired since it was read, so read it again first. */
+  async function announceAfterReread(notice: NoticeSpec, agent: string): Promise<void> {
+    const company = companyId.value
+    const read = await roster.load()
+    if (companyId.value !== company) return
+    // Only a list that was just read can say an agent is not in it.
+    announce(notice, agent, read || roster.knows(agent) ? roster.label(agent) : agent)
+  }
 
   function onEvent(ev: LiveEvent): void {
     const notice = resolveNotice(ev)
@@ -140,8 +157,8 @@ export function useLlcCompanyNotices(companyId: Ref<string | null | undefined>):
     const agent = String(fields.agent_id ?? '')
     if (isDuplicate(type, agent, String(fields.reason ?? ''))) return
     logger.debug('company notice', type)
-    const key = !agent && AGENT_NOTICE_KEYS.has(notice.key) ? `${notice.key}NoAgent` : notice.key
-    notify[notice.level](t(key, { agent }))
+    if (agent && roster.loaded.value && !roster.knows(agent)) void announceAfterReread(notice, agent)
+    else announce(notice, agent)
   }
 
   let unsubscribe: (() => void) | null = null

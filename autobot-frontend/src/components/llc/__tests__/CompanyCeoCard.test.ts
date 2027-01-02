@@ -44,8 +44,8 @@ function serve(
     if (url.endsWith('/org-chart')) {
       return Promise.resolve({
         nodes: [
-          { node_id: AGENT, name: 'Planner', is_human: false },
-          { node_id: AGENT_B, name: 'Planner', is_human: false },
+          { node_id: AGENT, name: 'Planner', is_human: false, can_run: true },
+          { node_id: AGENT_B, name: 'Planner', is_human: false, can_run: false },
         ],
       })
     }
@@ -107,10 +107,10 @@ describe('CompanyCeoCard (#15945)', () => {
     expect(wrapper.find('[data-testid="ceo-clear"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('shows a live holder by name, with the id second', async () => {
+  it('shows a live holder by its label, with the id second', async () => {
     serve(live)
     const wrapper = await mountCard()
-    expect(wrapper.find('[data-testid="ceo-name"]').text()).toBe('Planner')
+    expect(wrapper.find('[data-testid="ceo-name"]').text()).toBe('Planner #1111')
     expect(wrapper.find('[data-testid="ceo-live"]').text()).toContain(AGENT)
   })
 
@@ -118,9 +118,15 @@ describe('CompanyCeoCard (#15945)', () => {
     serve(none)
     const wrapper = await mountCard()
     const labels = wrapper.findAll('[data-option]').map((o) => o.text())
-    expect(labels).toContain('Planner (Agent) 11111111')
-    expect(labels).toContain('Planner (Agent) 22222222')
+    expect(labels).toContain('Planner #1111 (Agent)')
+    expect(labels).toContain('Planner #2222 (Cannot run) (Agent)')
     expect(labels).toContain('Ada (Person)')
+  })
+
+  it('marks a holder the server says cannot run (#20519)', async () => {
+    serve({ ...live, holder_id: AGENT_B })
+    const wrapper = await mountCard()
+    expect(wrapper.find('[data-testid="ceo-live"]').text()).toContain(en.llc.agent.cannotRun)
   })
 
   it('designates the chosen holder through PUT and reloads', async () => {
@@ -150,7 +156,7 @@ describe('CompanyCeoCard (#15945)', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="ceo-error"]').text()).toContain(reason)
-    expect(wrapper.find('[data-testid="ceo-name"]').text()).toBe('Planner')
+    expect(wrapper.find('[data-testid="ceo-name"]').text()).toBe('Planner #1111')
   })
 
   it('clears the designation through DELETE', async () => {

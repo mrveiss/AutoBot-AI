@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { UNGROUPED_TEAM_ID, contactIdOfKey } from '@/composables/llc/orgPeople'
 import type { ContactEditPatch, OrgPeopleGroup, OrgPerson, PersonKind } from '@/composables/llc/orgPeople'
 import { contactErrorList, isValidContact } from './contactValidation'
+import AgentRunBadge from './AgentRunBadge.vue'
 import { ownValue } from '@autobot/ui'
 
 const props = defineProps<{
@@ -423,6 +424,7 @@ function groupLabel(group: OrgPeopleGroup): string {
               >
                 {{ t('llc.orgPeople.unassigned') }}
               </span>
+              <AgentRunBadge v-if="person.kind === 'agent'" class="ms-2" :agent="{ ...person, id: person.key }" />
               <!-- #13956: shown, not filtered. Someone who has left keeps the
                    work items and the role they held, so removing them from the
                    chart would leave those with no visible owner. The badge is

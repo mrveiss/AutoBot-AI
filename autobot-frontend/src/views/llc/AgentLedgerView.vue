@@ -16,7 +16,7 @@
     <header class="flex flex-wrap items-baseline gap-3">
       <h1 class="m-0 text-xl text-autobot-text-primary">{{ t('llc.ledger.title') }}</h1>
       <p class="m-0 text-autobot-text-secondary">{{ t('llc.ledger.subtitle') }}</p>
-      <button type="button" class="ms-auto px-3 py-1 rounded border border-autobot-border text-autobot-text-primary" @click="ledger.refresh()">{{ t('common.refresh') }}</button>
+      <button type="button" class="ms-auto px-3 py-1 rounded border border-autobot-border text-autobot-text-primary" @click="ledger.refresh(), roster.load()">{{ t('common.refresh') }}</button>
     </header>
 
     <div class="flex gap-2 border-b border-autobot-border" role="tablist" :aria-label="t('llc.ledger.tabsAria')">
@@ -40,8 +40,8 @@
       <CompanyLedgerSectionState :section="ledger.peerMessages.value" :empty="t('llc.ledger.empty.peerMessages')">
         <ul class="m-0 ps-4">
           <li v-for="m in ledger.peerMessages.value.rows" :key="`${m.recipient_kind}:${m.recipient_name}`">
-            {{ t('llc.ledger.pendingFor', { name: m.recipient_name, n: m.pending }) }}
-            <span class="text-autobot-text-secondary">{{ t('llc.ledger.sentBy', { names: m.senders.join(', ') }) }}</span>
+            {{ t('llc.ledger.pendingFor', { name: peer(m.recipient_name), n: m.pending }) }}
+            <span class="text-autobot-text-secondary">{{ t('llc.ledger.sentBy', { names: m.senders.map(peer).join(', ') }) }}</span>
           </li>
         </ul>
       </CompanyLedgerSectionState>
@@ -49,7 +49,7 @@
       <CompanyLedgerSectionState :section="ledger.idleSubscribers.value" :empty="t('llc.ledger.empty.idleSubscribers')">
         <ul class="m-0 ps-4">
           <li v-for="s in ledger.idleSubscribers.value.rows" :key="`${s.subscriber}:${s.target_name}`">
-            {{ t('llc.ledger.waitsForIdle', { who: s.subscriber, target: s.target_name }) }}
+            {{ t('llc.ledger.waitsForIdle', { who: peer(s.subscriber), target: peer(s.target_name) }) }}
           </li>
         </ul>
       </CompanyLedgerSectionState>
@@ -67,7 +67,7 @@
         <article v-for="(s, i) in ledger.contention.value.rows" :key="s.scope" class="p-3 rounded border border-autobot-border" data-testid="ledger-scope">
           <h3 class="m-0 mb-2 text-sm"><code>{{ s.scope }}</code></h3>
           <div v-for="(h, hi) in s.holders" :key="h.task_id" class="flex flex-wrap items-center gap-2">
-            <span>{{ t('llc.ledger.heldBy', { agent: h.agent_id }) }}</span>
+            <span>{{ t('llc.ledger.heldBy', { agent: peer(h.agent_id) }) }}</span>
             <button type="button" class="ms-auto px-3 py-1 rounded border border-autobot-border text-autobot-text-primary"
               data-testid="ledger-ask" :aria-label="t('llc.ledger.askAria', { scope: s.scope })"
               :aria-describedby="`ledger-ask-status-${i}-${hi}`" :disabled="asks[askKey(s.scope, h.task_id)] === 'sending'"
@@ -78,7 +78,7 @@
             </span>
           </div>
           <ol :aria-label="t('llc.ledger.waitlistAria')">
-            <li v-for="w in s.waiters" :key="w.task_id">{{ w.agent_id }} — {{ w.intent }}</li>
+            <li v-for="w in s.waiters" :key="w.task_id">{{ peer(w.agent_id) }} — {{ w.intent }}</li>
           </ol>
         </article>
       </CompanyLedgerSectionState>
@@ -96,7 +96,7 @@
       <h2 class="mt-3 mb-0 text-base text-autobot-text-primary">{{ t('llc.ledger.recent') }}</h2>
       <CompanyLedgerSectionState :section="ledger.activity.value" :empty="t('llc.ledger.empty.activity')">
         <ul class="m-0 ps-4">
-          <li v-for="(e, i) in ledger.activity.value.rows" :key="i">{{ e.at }} — {{ e.type }} <code v-if="e.scope">{{ e.scope }}</code> {{ e.agent_id ?? '' }}</li>
+          <li v-for="(e, i) in ledger.activity.value.rows" :key="i">{{ e.at }} — {{ e.type }} <code v-if="e.scope">{{ e.scope }}</code> {{ e.agent_id ? peer(e.agent_id) : '' }}</li>
         </ul>
       </CompanyLedgerSectionState>
     </section>
@@ -109,6 +109,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseTable, ledgerAskKey, readableCount, useLedgerAsk, useRovingTabs, type BaseTableColumn } from '@autobot/ui'
 import { askHolderToRelease, useAgentLedger } from '@/composables/useAgentLedger'
 import { useUiMode } from '@/composables/useUiMode'
+import { useAgentRoster } from '@/composables/llc/useAgentRoster'
 import CompanyLedgerSectionState from '@/components/llc/ledger/CompanyLedgerSectionState.vue'
 
 type TabId = 'now' | 'claims' | 'contention' | 'activity'
@@ -116,6 +117,10 @@ type TabId = 'now' | 'claims' | 'contention' | 'activity'
 const { t } = useI18n()
 const { uiMode } = useUiMode()
 const ledger = useAgentLedger()
+// #20519: the ledger's rows carry agent ids; the company's agent list names them.
+const roster = useAgentRoster()
+/** A company agent's label; other actors (a sprint summary, a chat, a peer) keep the name they go by. */
+const peer = (name: string) => (roster.knows(name) ? roster.label(name) : name)
 
 // #17562: both ledger tables are the kit table. Row keys are the ones the old v-for used.
 const presenceColumns = computed<BaseTableColumn[]>(() => [
@@ -128,7 +133,7 @@ const presenceColumns = computed<BaseTableColumn[]>(() => [
 const presenceRows = computed(() =>
   ledger.presence.value.rows.map((a) => ({
     id: `${a.kind}:${a.name}`,
-    name: a.name,
+    name: a.kind === 'company_os' && roster.knows(a.name) ? roster.optionText(a.name) : a.name,
     kind: a.kind,
     status: a.busy ? t('llc.ledger.busy') : t('llc.ledger.idle'),
     task: a.current_task?.title ?? '',
@@ -143,7 +148,9 @@ const claimColumns = computed<BaseTableColumn[]>(() => [
   { key: 'expires_at', label: t('llc.ledger.col.expires') },
   { key: 'renewals', label: t('llc.ledger.col.renewals'), numeric: true },
 ])
-const claimRows = computed(() => ledger.claims.value.rows.map((c) => ({ ...c, id: `${c.scope}:${c.task_id}` })))
+const claimRows = computed(() =>
+  ledger.claims.value.rows.map((c) => ({ ...c, agent_id: peer(c.agent_id), id: `${c.scope}:${c.task_id}` })),
+)
 const active = ref<TabId>('now')
 
 /** #18391 AC4: one request per holder, its outcome announced; asking never releases anything. */

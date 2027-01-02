@@ -90,6 +90,7 @@ export interface CompanyDashboardData {
 // Raw backend shapes (differ from the display interfaces above).
 export interface RawAgentRow {
   id: string
+  org_node_id?: string
   name: string
   title?: string | null
   adapter_type?: string | null
@@ -121,6 +122,7 @@ export function mapAgent(r: RawAgentRow): AgentStatus {
     last_heartbeat: r.last_heartbeat_at,
     can_run: r.can_run,
     cannot_run_reason: r.cannot_run_reason,
+    suffixId: r.org_node_id,
   }
 }
 

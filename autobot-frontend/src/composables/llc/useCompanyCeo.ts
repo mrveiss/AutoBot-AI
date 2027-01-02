@@ -19,6 +19,7 @@ import { computed, ref, watch } from 'vue'
 import { isHttpError } from '@autobot/ui'
 import type { components } from '@/types/generated/api'
 import { createLogger } from '@/utils/debugUtils'
+import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 
 const logger = createLogger('useCompanyCeo')
 
@@ -46,26 +47,31 @@ export interface CeoCandidate {
 const SHORT_ID = 8
 
 /**
- * The choices for a new CEO, told apart by name. Two holders that share a name would look the
- * same, so only those get their id's first characters appended; a unique name stays clean.
+ * The choices for a new CEO, told apart by name. Agents carry the label every other picker
+ * uses and are marked when the server says they cannot run (#20519); people who share a
+ * name get their id's first characters appended.
  * The value carries the holder type the PUT needs: `agent:<id>` or `user:<id>`.
  */
 export function ceoCandidates(
-  agents: ReadonlyArray<{ id: string; name: string }>,
+  agents: ReadonlyArray<LabelledAgent>,
   people: ReadonlyArray<{ user_id: string; name: string }>,
   kindLabel: (kind: 'agent' | 'user') => string,
+  cannotRunText: string,
 ): CeoCandidate[] {
-  const all = [
-    ...agents.map((a) => ({ kind: 'agent' as const, id: a.id, name: a.name })),
-    ...people.map((p) => ({ kind: 'user' as const, id: p.user_id, name: p.name })),
-  ]
+  const labels = agentLabelMap(agents)
   const seen = new Map<string, number>()
-  for (const c of all) seen.set(c.name, (seen.get(c.name) ?? 0) + 1)
-  return all.map((c) => {
-    const base = `${c.name} (${kindLabel(c.kind)})`
-    const label = (seen.get(c.name) ?? 0) > 1 ? `${base} ${c.id.slice(0, SHORT_ID)}` : base
-    return { value: `${c.kind}:${c.id}`, label }
-  })
+  for (const p of people) seen.set(p.name, (seen.get(p.name) ?? 0) + 1)
+  return [
+    ...agents.map((a) => ({
+      value: `agent:${a.id}`,
+      label: `${agentOptionText(a, labels, cannotRunText)} (${kindLabel('agent')})`,
+    })),
+    ...people.map((p) => {
+      const base = `${p.name} (${kindLabel('user')})`
+      const label = (seen.get(p.name) ?? 0) > 1 ? `${base} ${p.user_id.slice(0, SHORT_ID)}` : base
+      return { value: `user:${p.user_id}`, label }
+    }),
+  ]
 }
 
 /** Splits a candidate value back into the body the PUT expects. */

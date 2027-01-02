@@ -27,6 +27,7 @@ import type { components } from '@/types/generated/api'
 import type { OrgNode } from '@/views/llc/OrgTreeNode.vue'
 import type { WorkItem } from '@/views/llc/workItemTypes'
 import WorkItemBadge from './WorkItemBadge.vue'
+import AgentRunBadge from './AgentRunBadge.vue'
 import HandoffModal from './HandoffModal.vue'
 import AgentHeartbeatControl from './AgentHeartbeatControl.vue'
 import {
@@ -215,6 +216,7 @@ const formatTime = createDateFormatter({ emptyText: () => t('llc.orgChart.never'
             </div>
             <div>
               <p class="font-semibold text-autobot-text-primary">{{ node.name }}</p>
+              <AgentRunBadge v-if="!node.is_human" :agent="node" />
               <p class="text-sm text-autobot-text-muted">{{ node.title }}</p>
               <p class="text-xs text-autobot-text-muted">
                 {{ node.is_human ? t('llc.orgChart.human') : t('llc.orgChart.aiAgent') }}

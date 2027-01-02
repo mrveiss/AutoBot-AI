@@ -407,7 +407,7 @@
                      is the literal "human" — untranslated in all 11 locales. This
                      mirrors the same guard in OrgTreeNode.vue; the canvas is the
                      second renderer of the same org-chart payload. -->
-                <span v-if="!nodeFlag(node, 'is_human')" class="org-adapter">{{ nodeText(node, 'adapter_type') }}</span>
+                <span v-if="!nodeFlag(node, 'is_human')" class="org-adapter">{{ nodeText(node, 'adapter_type') }}</span><span v-if="nodeFlag(node, 'cannot_run')" class="org-adapter">{{ $t('llc.agent.cannotRun') }}</span>
               </div>
             </template>
           </div>

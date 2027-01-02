@@ -30,7 +30,7 @@
             class="agent-row"
             @click="openHistory(agent)"
           >
-            <td class="agent-name">{{ agent.name }}</td>
+            <td class="agent-name">{{ labels.get(agent.id) ?? agent.name }} <AgentRunBadge :agent="agent" /></td>
             <td class="agent-adapter">{{ agent.adapter_type ?? '—' }}</td>
             <td class="agent-hb">{{ formatDate(agent.last_heartbeat_at) }}</td>
             <td>
@@ -58,7 +58,7 @@
     <div v-if="selectedAgent" class="drawer-overlay" @click.self="selectedAgent = null">
       <div class="history-drawer">
         <div class="drawer-header">
-          <h3>{{ $t('llc.heartbeat.runHistoryTitle', { name: selectedAgent.name }) }}</h3>
+          <h3>{{ $t('llc.heartbeat.runHistoryTitle', { name: labels.get(selectedAgent.id) ?? selectedAgent.name }) }}</h3>
           <button class="btn-close" @click="selectedAgent = null">✕</button>
         </div>
         <div v-if="historyLoading" class="state-msg">{{ $t('llc.heartbeat.loadingRuns') }}</div>
@@ -170,6 +170,8 @@ import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDuration as fmtDuration, createDateFormatter, DEFAULT_DATE_TIME_INTL } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
+import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
+import { agentLabelMap, type LabelledAgent } from '@/composables/llc/agentLabels'
 
 const props = defineProps<{ companyId?: string }>()
 const companyId = computed(() => props.companyId ?? '')
@@ -178,10 +180,7 @@ const logger = createLogger('HeartbeatMonitor')
 const api = useApiClient()
 const { t } = useI18n()
 
-interface Agent {
-  id: string
-  name: string
-  adapter_type?: string
+interface Agent extends LabelledAgent {
   heartbeat_enabled: boolean
   last_heartbeat_at?: string
   last_run_status?: string
@@ -238,6 +237,7 @@ const eventIdx = ref(0)
 const downloadingFixture = ref<Set<string>>(new Set())
 
 const heartbeatAgents = computed(() => agents.value.filter(a => a.heartbeat_enabled))
+const labels = computed(() => agentLabelMap(agents.value))
 
 const formatDate = createDateFormatter({ intl: DEFAULT_DATE_TIME_INTL, emptyText: '—', invalidText: '—' })
 

@@ -64,6 +64,9 @@ export interface OrgChartPersonSource {
    * reader tests `=== false` rather than falsiness.
    */
   is_active?: boolean | null
+  /** #20519: the server's verdict on an agent; absent for a person. */
+  can_run?: boolean | null
+  cannot_run_reason?: string | null
   children?: OrgChartPersonSource[]
 }
 
@@ -119,6 +122,9 @@ export interface OrgPerson {
    */
   contactEmail: string | null
   contactPhone: string | null
+  /** An agent's can-run verdict from the server, and why not (#20519). */
+  can_run?: boolean | null
+  cannot_run_reason?: string | null
   /** Set on a contact the server says this user may not edit (#15765). */
   editRefused?: boolean
   /** Set on another company's contact: no edit or delete control, because no role here would allow it. */
@@ -186,6 +192,8 @@ function collectOrgPeople(nodes: OrgChartPersonSource[], out: OrgPerson[]): void
       channel: null,
       userId: userIdOf(node),
       orgNodeId: node.id,
+      can_run: node.can_run,
+      cannot_run_reason: node.cannot_run_reason,
       // `=== false` and not falsiness: agents omit the field entirely, and so
       // does a server that predates it. Treating absent as inactive would mark
       // every agent and every person during a rolling update.

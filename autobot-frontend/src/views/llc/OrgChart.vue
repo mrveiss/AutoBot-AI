@@ -66,6 +66,7 @@ import {
   toolFilterCounts,
 } from '@/composables/llc/orgCanvasFilters'
 import { describeApiError } from '@/composables/llc/apiErrorMessage'
+import { copyRunFacts, labelOrgAgents } from '@/composables/llc/agentLabels'
 import { useCompanyWorkflows } from '@/composables/llc/useCompanyWorkflows'
 import { useOrgPeopleSources } from '@/composables/llc/useOrgPeopleSources'
 import { useOrgProcessAttachment } from '@/composables/llc/useOrgProcessAttachment'
@@ -258,19 +259,18 @@ watch(
   { immediate: true },
 )
 
-/** Current status per agent id — the one field that changes without a reload. */
-const statusById = computed<Record<string, string>>(() => {
-  const byId: Record<string, string> = {}
-  for (const [id, node] of flattenOrgNodes(tree.value)) byId[id] = node.status
-  return byId
-})
+/** Status and can-run verdict per agent id — what changes without a reload. */
+const liveById = computed(() =>
+  Object.fromEntries(
+    [...flattenOrgNodes(tree.value)].map(([id, n]) => [id, { status: n.status, cannot_run: n.can_run === false }]),
+  ),
+)
 
 // #13996: a status change is merged into the nodes already on the canvas
 // instead of relaying out, so a drag survives pause/resume.
-watch(statusById, (statuses) => {
+watch(liveById, (live) => {
   for (const node of canvasNodes.value) {
-    const status = statuses[node.id]
-    if (status !== undefined) (node.data as Record<string, unknown>).status = status
+    if (live[node.id]) Object.assign(node.data as Record<string, unknown>, live[node.id])
   }
 })
 
@@ -638,7 +638,7 @@ async function fetchTree() {
       return
     }
     const resp = await api.get<{ nodes: OrgNode[] }>(`/api/llc/companies/${cid}/org-chart`)
-    tree.value = resp?.nodes ?? []
+    tree.value = labelOrgAgents(resp?.nodes ?? [])
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     logger.error('Failed to fetch org chart:', msg)
@@ -682,8 +682,7 @@ async function toggleAgentPause(node: OrgNode) {
   const willPause = node.status !== 'paused'
   const cid = companyId.value
   try {
-    // Explicit literal paths (not a template action) so each resolves to the
-    // canonical /controls/agents/{id}/pause | /resume endpoint.
+    // Literal paths, so each resolves to the canonical pause | resume endpoint.
     if (willPause) {
       await api.post(`/api/llc/companies/${cid}/controls/agents/${node.id}/pause`, {})
     } else {
@@ -693,8 +692,10 @@ async function toggleAgentPause(node: OrgNode) {
     // copy left a second toggle updating the copy while the canvas kept the stale status.
     node.status = willPause ? 'paused' : 'idle'
     if (selectedNode.value?.id === node.id) selectedNode.value = node
+    // #20519: pausing changes whether it can run, and only the server says.
+    copyRunFacts(tree.value, (await api.get<{ nodes: OrgNode[] }>(`/api/llc/companies/${cid}/org-chart`))?.nodes ?? [])
   } catch (err: unknown) {
-    logger.error('Toggle pause failed', err)
+    logger.error('Toggle pause or its reload failed', err)
   }
 }
 
@@ -705,10 +706,8 @@ async function terminateAgent(node: OrgNode) {
   try {
     // Permanent stop — canonical /controls/agents/{id}/terminate endpoint.
     await api.post(`/api/llc/companies/${companyId.value}/controls/agents/${node.id}/terminate`, {})
-    // Reload from source of truth: GET /org-chart now honors the persisted
-    // "terminated" lifecycle state over a stale heartbeat run (#14108) — the
-    // node the refetch returns carries status="terminated", not whatever the
-    // latest heartbeat run would otherwise derive.
+    // Reload from source of truth: GET /org-chart honors the persisted "terminated" state
+    // over a stale heartbeat run (#14108).
     await fetchTree()
     closeDrawer()
   } catch (err: unknown) {

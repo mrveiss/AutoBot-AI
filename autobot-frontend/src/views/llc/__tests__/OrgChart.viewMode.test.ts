@@ -474,3 +474,41 @@ describe('OrgChart node drawer (#19198 review)', () => {
     expect((sidebar(wrapper).vm as unknown as SidebarVm).node.id).toBe('dev')
   })
 })
+
+describe('OrgChart tells same-named agents apart and marks one that cannot run (#20519)', () => {
+  const twin = (id: string, title: string, canRun: boolean) => ({
+    ...NODES[0],
+    id,
+    name: 'Alex',
+    title,
+    can_run: canRun,
+    children: [],
+  })
+  const twins = (first = true) => [twin('alex-1', 'Engineer', first), twin('alex-2', 'Analyst', false)]
+
+  it('labels both on the tree and the canvas, and marks the one that cannot run', async () => {
+    get.mockResolvedValue({ nodes: twins() })
+    const wrapper = await mountChart()
+    expect(wrapper.text()).toContain('Alex — Engineer')
+    expect(wrapper.text()).toContain('Alex — Analyst')
+    expect(wrapper.text()).toContain(en.llc.agent.cannotRun)
+
+    await wrapper.get('[data-testid="org-view-canvas"]').trigger('click')
+    expect(personNode(wrapper, 'Alex — Analyst').text()).toContain(en.llc.agent.cannotRun)
+    expect(personNode(wrapper, 'Alex — Engineer').text()).not.toContain(en.llc.agent.cannotRun)
+  })
+
+  it('reads the verdict from the server again after a pause', async () => {
+    let reads = 0
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/org-chart') ? { nodes: twins(reads++ === 0) } : {}),
+    )
+    const wrapper = await mountChart()
+    await wrapper.get('[data-testid="org-view-canvas"]').trigger('click')
+    wrapper.findComponent(WorkflowCanvas).vm.$emit('node-selected', 'alex-1')
+    await flushPromises()
+    await wrapper.get('[data-testid="org-drawer-pause"]').trigger('click')
+    await flushPromises()
+    expect(canvasNode(wrapper, 'alex-1').data).toMatchObject({ cannot_run: true })
+  })
+})

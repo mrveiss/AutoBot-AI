@@ -9330,7 +9330,8 @@
       "sprint": "A sprint was updated"
     },
     "agent": {
-      "cannotRun": "Cannot run"
+      "cannotRun": "Cannot run",
+      "notListed": "{id} (not in the agent list)"
     },
     "templates": {
       "searchPlaceholder": "Search templates...",

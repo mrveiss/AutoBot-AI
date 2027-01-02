@@ -48,7 +48,7 @@
       <h3 class="section-title">{{ $t('llc.cost.budgetHealth') }}</h3>
       <div class="budget-rows">
         <div v-for="b in budgets" :key="b.agent_id" class="budget-row">
-          <span class="budget-agent">{{ b.agent_name ?? b.agent_id }}</span>
+          <span class="budget-agent">{{ roster.label(b.agent_id) }} <AgentRunBadge :agent="roster.agent(b.agent_id)" /></span>
           <span class="mode-badge" :class="`mode-${b.budget_mode}`">
             {{ b.budget_mode === 'tokens' ? $t('llc.cost.tokensBadge') : '$' }}
           </span>
@@ -87,7 +87,7 @@
       size="sm"
       @close="closeSettings"
     >
-        <div class="modal-agent-name">{{ settingsModal.budget?.agent_name ?? settingsModal.budget?.agent_id }}</div>
+        <div class="modal-agent-name">{{ settingsModal.budget ? roster.label(settingsModal.budget.agent_id) : '' }}</div>
 
         <div class="field-group">
           <label class="field-label">{{ $t('llc.cost.budgetMode') }}</label>
@@ -189,7 +189,7 @@
     <div class="table-filters">
       <select v-model="filters.agent" class="filter-select">
         <option value="">{{ $t('llc.cost.allAgents') }}</option>
-        <option v-for="a in agentOptions" :key="a" :value="a">{{ a }}</option>
+        <option v-for="a in agentOptions" :key="a" :value="a">{{ roster.optionText(a) }}</option>
       </select>
       <!-- Hidden rather than disabled: a date filter over undated rows can
            only ever empty the table, which reads as "no data". -->
@@ -227,7 +227,7 @@
           </tr>
           <tr v-for="ev in filteredEvents" :key="ev.id">
             <td>{{ formatDate(ev.created_at) || '—' }}</td>
-            <td>{{ ev.agent_id }}</td>
+            <td>{{ roster.label(ev.agent_id) }}</td>
             <td>{{ ev.work_item_id ?? '—' }}</td>
             <td>{{ ev.model ?? '—' }}</td>
             <td>{{ ev.provider ?? '—' }}</td>
@@ -253,6 +253,8 @@ import { useI18n } from 'vue-i18n'
 import { useCostDashboardData, type BudgetEntry, type CostEvent } from '@/composables/llc/useCostDashboardData'
 import { isPendingApproval } from '@/utils/pendingApproval'
 import StepRollupSplit from '@/components/llc/cost/StepRollupSplit.vue'
+import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
+import { useAgentRoster } from '@/composables/llc/useAgentRoster'
 import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct,
   TOKEN_LIMIT_MIN, defaultBudgetForm } from './budgetLimitRequest'
 
@@ -268,6 +270,7 @@ const {
   budgets, costEvents, rollupByRole, rollupByTool, rollupTotals, rollupFailed,
   rollupLoading, isLoading, costEventsUnavailable, failed, fetchBudgets, fetchStepRollup, loadAll,
 } = useCostDashboardData(companyId)
+const roster = useAgentRoster(companyId)
 
 const filters = ref({ agent: '', dateFrom: '', dateTo: '' })
 
@@ -295,13 +298,9 @@ function formatTokens(n: number | null): string {
   return n.toLocaleString()
 }
 
-const totalTokensThisMonth = computed(() =>
-  budgets.value.reduce((s, b) => s + b.tokens_spent, 0)
-)
+const totalTokensThisMonth = computed(() => budgets.value.reduce((s, b) => s + b.tokens_spent, 0))
 
-const tokenModeAgents = computed(() =>
-  budgets.value.filter(b => b.budget_mode === 'tokens').length
-)
+const tokenModeAgents = computed(() => budgets.value.filter(b => b.budget_mode === 'tokens').length)
 
 /** A row's cost as a number, or 0 — never NaN leaking into a total. */
 function costOf(ev: CostEvent): number {
@@ -353,7 +352,7 @@ const topAgents = computed(() =>
   Object.entries(agentTotals.value)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
-    .map(([id, cost]) => ({ id, name: id, cost }))
+    .map(([id, cost]) => ({ id, name: roster.label(id), cost }))
 )
 
 const agentOptions = computed(() => [...new Set(costEvents.value.map(ev => ev.agent_id))])
@@ -408,7 +407,7 @@ function exportCsv() {
     ['Date', 'Agent', 'Work Item', 'Model', 'Provider', 'Input Tokens', 'Output Tokens', 'Cost'],
     ...filteredEvents.value.map(ev => [
       formatDate(ev.created_at),
-      ev.agent_id,
+      roster.label(ev.agent_id),
       ev.work_item_id ?? '',
       ev.model ?? '',
       ev.provider ?? '',

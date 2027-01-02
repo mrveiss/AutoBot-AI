@@ -18,6 +18,8 @@ import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseSelectMenu, BaseSpinner
 import { useApiClient } from '@/plugins/api'
 import { useCompanyPeople } from '@/composables/llc/useCompanyPeople'
 import { ceoCandidates, parseCandidate, useCompanyCeo } from '@/composables/llc/useCompanyCeo'
+import { agentLabelMap, type LabelledAgent } from '@/composables/llc/agentLabels'
+import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
 
 const props = defineProps<{ companyId: string }>()
 const { t } = useI18n()
@@ -29,7 +31,7 @@ const { state, designation, isSaving, actionError } = ceo
 // the controls stay hidden until that is known. It rides on the members response the people load makes.
 const canChange = ref(false)
 
-const agents = ref<{ id: string; name: string }[]>([])
+const agents = ref<LabelledAgent[]>([])
 const people = ref<{ user_id: string; name: string }[]>([])
 const peopleLoading = ref(false)
 const peopleFailed = ref(false)
@@ -50,7 +52,7 @@ async function loadPeople(): Promise<void> {
 }
 
 const candidates = computed(() =>
-  ceoCandidates(agents.value, people.value, (kind) => t(`llcSettings.ceo.kind.${kind}`)),
+  ceoCandidates(agents.value, people.value, (kind) => t(`llcSettings.ceo.kind.${kind}`), t('llc.agent.cannotRun')),
 )
 
 const picked = ref('')
@@ -61,11 +63,9 @@ const holder = computed(() => {
   const d = designation.value
   if (!d?.holder_id) return null
   const id = d.holder_id
-  const name =
-    d.holder_type === 'agent'
-      ? agents.value.find((a) => a.id === id)?.name
-      : people.value.find((p) => p.user_id === id)?.name
-  return { id, kind: d.holder_type ?? '', name: name ?? null }
+  const agent = d.holder_type === 'agent' ? agents.value.find((a) => a.id === id) : undefined
+  const name = agent ? agentLabelMap(agents.value).get(id) : people.value.find((p) => p.user_id === id)?.name
+  return { id, kind: d.holder_type ?? '', name: name ?? null, agent }
 })
 
 const kindText = computed(() => {
@@ -160,6 +160,7 @@ watch(
           }}</span>
           <span class="break-all text-autobot-text-muted">{{ kindText }} · {{ holder?.id }}</span>
         </div>
+        <AgentRunBadge v-if="holder?.agent" :agent="holder.agent" />
         <BaseBadge variant="success">{{ t('llcSettings.ceo.current') }}</BaseBadge>
       </div>
 

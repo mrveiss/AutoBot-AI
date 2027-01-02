@@ -3,7 +3,7 @@
 // #21045: Company OS router notices reach the user as toasts.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { reactive, nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 import { LLC_NOTICE_DEDUPE_MS } from '@/composables/useLlcCompanyNotices'
@@ -11,6 +11,7 @@ import { LLC_NOTICE_DEDUPE_MS } from '@/composables/useLlcCompanyNotices'
 type Cb = (ev: { event_type: string; payload: Record<string, unknown> }) => void
 
 const subscribe = vi.fn()
+const get = vi.fn(async (_url: string): Promise<unknown> => [])
 const notifyInfo = vi.fn()
 const notifyWarning = vi.fn()
 const notifyError = vi.fn()
@@ -25,6 +26,7 @@ const store = reactive({
   selectCompany: vi.fn(),
 })
 
+vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get }) }))
 vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe }) }))
 vi.mock('@/composables/useNotificationBus', () => ({
   useNotificationBus: () => ({ notifyInfo, notifyWarning, notifyError }),
@@ -201,5 +203,84 @@ describe('LlcCompanyLayout company notices (#21045)', () => {
     expect(notifyError).toHaveBeenCalledWith(
       'Budget exhausted: agents are stopped until the budget is raised',
     )
+  })
+})
+
+describe('company notices name the agent (#20519)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    route.params.companyId = 'c1'
+    subscribe.mockImplementation(() => vi.fn())
+  })
+
+  const alex = (id: string, title: string) => ({ id, name: 'Alex', title })
+
+  it('tells two agents of one name apart, and says so for one that is not listed', async () => {
+    get.mockResolvedValue([alex('a1', 'Engineer'), alex('a2', 'Analyst')])
+    mountHost()
+    await flushPromises()
+    callback()(wire('budget.hard_stop', { agent_id: 'a2' }))
+    callback()(wire('heartbeat_missed', { agent_id: 'gone-1' }))
+    await flushPromises()
+    expect(notifyError).toHaveBeenCalledWith(en.llc.notices.budgetHardStop.replace('{agent}', 'Alex — Analyst'))
+    const gone = en.llc.agent.notListed.replace('{id}', 'gone-1')
+    expect(notifyWarning).toHaveBeenCalledWith(en.llc.notices.heartbeatMissed.replace('{agent}', gone))
+  })
+
+  /** A read that answers when the test says so. */
+  function held() {
+    let answer: (rows: unknown[]) => void = () => {}
+    const reply = new Promise<unknown[]>((resolve) => (answer = resolve))
+    return { reply, answer }
+  }
+  const stopped = (name: string) => en.llc.notices.budgetHardStop.replace('{agent}', name)
+  const hired = [{ id: 'new-1', name: 'Robin' }, { id: 'new-2', name: 'Kim' }]
+
+  it('names two new hires when a later re-read overtakes the first', async () => {
+    const first = held()
+    const second = held()
+    get.mockResolvedValueOnce([]).mockReturnValueOnce(first.reply).mockReturnValueOnce(second.reply)
+    mountHost()
+    await flushPromises()
+    callback()(wire('budget.hard_stop', { agent_id: 'new-1' }))
+    callback()(wire('budget.hard_stop', { agent_id: 'new-2' }))
+    first.answer([])
+    await flushPromises()
+    expect(notifyError).not.toHaveBeenCalled()
+    second.answer(hired)
+    await flushPromises()
+    expect(notifyError.mock.calls.map((c) => c[0])).toEqual([stopped('Robin'), stopped('Kim')])
+  })
+
+  it('keeps the list when a re-read fails, and says nothing is missing from it', async () => {
+    get.mockResolvedValueOnce([hired[0]]).mockRejectedValue(new Error('down'))
+    mountHost()
+    await flushPromises()
+    callback()(wire('budget.hard_stop', { agent_id: 'new-2' }))
+    await flushPromises()
+    callback()(wire('budget.hard_stop', { agent_id: 'new-1' }))
+    expect(notifyError.mock.calls.map((c) => c[0])).toEqual([stopped('new-2'), stopped('Robin')])
+  })
+
+  it('drops a notice whose company was left while the list was read again', async () => {
+    const reread = held()
+    get.mockResolvedValueOnce([]).mockReturnValueOnce(reread.reply)
+    mountHost()
+    await flushPromises()
+    callback()(wire('budget.hard_stop', { agent_id: 'new-1' }))
+    route.params.companyId = 'c2'
+    await flushPromises()
+    reread.answer(hired)
+    await flushPromises()
+    expect(notifyError).not.toHaveBeenCalled()
+  })
+
+  it('reads the list again for an agent hired since it was read', async () => {
+    get.mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new-1', name: 'Robin' }])
+    mountHost()
+    await flushPromises()
+    callback()(wire('budget.hard_stop', { agent_id: 'new-1' }))
+    await flushPromises()
+    expect(notifyError).toHaveBeenCalledWith(en.llc.notices.budgetHardStop.replace('{agent}', 'Robin'))
   })
 })

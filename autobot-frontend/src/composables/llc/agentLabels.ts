@@ -18,10 +18,18 @@ export interface LabelledAgent {
   adapter_type?: string | null
   can_run?: boolean | null
   cannot_run_reason?: string | null
+  /** The id a clash suffix is cut from, when `id` is not it: the node id, so every view cuts the same one. */
+  suffixId?: string | null
+  /** The node id on a `/api/llc/agents` row, which serves as `suffixId`. */
+  org_node_id?: string | null
 }
 
 const SEPARATOR = ' — '
 const SUFFIX_LENGTH = 4
+
+function suffixSource(agent: LabelledAgent): string {
+  return agent.suffixId || agent.org_node_id || agent.id
+}
 
 function qualifier(agent: LabelledAgent): string {
   return (agent.title || agent.adapter_type || '').trim()
@@ -53,7 +61,7 @@ function suffixLength(ids: readonly string[]): number {
 export function agentLabelMap(agents: readonly LabelledAgent[]): Map<string, string> {
   const byName = countBy(agents, nameKey)
   const clashing = new Map<string, string[]>()
-  for (const a of agents) clashing.set(clashKey(a), [...(clashing.get(clashKey(a)) ?? []), a.id])
+  for (const a of agents) clashing.set(clashKey(a), [...(clashing.get(clashKey(a)) ?? []), suffixSource(a)])
   const labels = new Map<string, string>()
   for (const a of agents) {
     if ((byName.get(nameKey(a)) ?? 0) < 2) {
@@ -63,7 +71,7 @@ export function agentLabelMap(agents: readonly LabelledAgent[]): Map<string, str
     const q = qualifier(a)
     const base = q ? `${a.name}${SEPARATOR}${q}` : a.name
     const peers = clashing.get(clashKey(a)) ?? []
-    labels.set(a.id, peers.length > 1 ? `${base} #${a.id.slice(-suffixLength(peers))}` : base)
+    labels.set(a.id, peers.length > 1 ? `${base} #${suffixSource(a).slice(-suffixLength(peers))}` : base)
   }
   return labels
 }
@@ -84,4 +92,42 @@ export function agentOptionText(
 ): string {
   const label = labels.get(agent.id) ?? agent.name
   return agent.can_run === false ? `${label} (${cannotRunText})` : label
+}
+
+/** What the org-chart tree helpers below need of a node. */
+export interface AgentTreeNode extends LabelledAgent {
+  is_human: boolean
+  /** The org-chart node id: the `org_node_id` of the same agent elsewhere. */
+  node_id?: string
+  children?: AgentTreeNode[]
+}
+
+function flattenTree<T extends AgentTreeNode>(roots: readonly T[]): T[] {
+  return roots.flatMap((n) => [n, ...flattenTree((n.children ?? []) as T[])])
+}
+
+/**
+ * The org forest with every agent's name replaced by its label, so the tree, canvas,
+ * people list and drawer that all draw from it tell the same agents apart.
+ */
+export function labelOrgAgents<T extends AgentTreeNode>(roots: readonly T[]): T[] {
+  const agents = flattenTree(roots).filter((n) => !n.is_human)
+  const labels = agentLabelMap(agents.map((n) => ({ ...n, suffixId: n.node_id })))
+  const relabel = (n: T): T => ({
+    ...n,
+    name: n.is_human ? n.name : (labels.get(n.id) ?? n.name),
+    children: ((n.children ?? []) as T[]).map(relabel),
+  })
+  return roots.map(relabel)
+}
+
+/** Copy the server's can-run verdict from a fresh read of the forest onto the nodes on screen. */
+export function copyRunFacts<T extends AgentTreeNode>(onScreen: readonly T[], fresh: readonly T[]): void {
+  const byId = new Map(flattenTree(fresh).map((n) => [n.id, n]))
+  for (const node of flattenTree(onScreen)) {
+    const read = byId.get(node.id)
+    if (!read) continue
+    node.can_run = read.can_run
+    node.cannot_run_reason = read.cannot_run_reason
+  }
 }

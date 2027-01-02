@@ -5,6 +5,7 @@
 
 import { agentStatusColor } from '@/composables/llc/llcStatus'
 import type { AgentDisplayStatus } from '@/composables/llc/llcStatus'
+import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
 
 export interface OrgNode {
   id: string
@@ -26,6 +27,9 @@ export interface OrgNode {
   // #15907: the periodic heartbeat on/off (`agent_org_nodes.heartbeat_enabled`);
   // null for a person. Optional so pre-#15907 fixtures keep compiling.
   heartbeat_enabled?: boolean | null
+  // #20519: the server's verdict on whether an agent can run; absent for a person.
+  can_run?: boolean | null
+  cannot_run_reason?: string | null
   children: OrgNode[]
   parent_id: string | null
   expanded?: boolean
@@ -52,6 +56,7 @@ const emit = defineEmits<{ select: [node: OrgNode] }>()
       </div>
       <p class="text-xs font-semibold text-autobot-text-primary truncate">{{ node.name }}</p>
       <p class="text-xs text-autobot-text-muted truncate">{{ node.title }}</p>
+      <AgentRunBadge v-if="!node.is_human" :agent="node" />
       <div class="flex justify-center items-center gap-1 mt-1">
         <span class="w-2 h-2 rounded-full" :class="agentStatusColor(node.status)" />
         <!-- adapter_type is agent vocabulary; a person's card already shows their
