@@ -67,12 +67,12 @@ describe('WorkflowBuilderView start with the real composable (#21043)', () => {
     expect(toasts('success')).toEqual([en.workflow.builder.started])
   })
 
-  it('a start whose status refresh fails is reported as unconfirmed, Start stays and no card shows', async () => {
+  it('an accepted start whose status refresh fails is reported as unconfirmed, without a card or a second Start', async () => {
     answerStatus(async () => { throw new Error('status unavailable') })
     const w = await selectAndStart()
     expect(toasts('warning')).toEqual([en.workflow.builder.startUnconfirmed])
     expect(toasts('success')).toEqual([])
     expect(w.findAllComponents(StepApprovalCard)).toHaveLength(0)
-    expect(w.findAll('button').some((b) => b.text() === 'Start')).toBe(true)
+    expect(w.findAll('button').some((b) => b.text() === 'Start')).toBe(false)
   })
 })
