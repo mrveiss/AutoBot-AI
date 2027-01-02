@@ -181,7 +181,7 @@ def test_every_writing_route_of_pairing_and_models_checks_its_caller():
         for route in _Worker().app.routes
         if "POST" in (getattr(route, "methods", None) or ()) and hasattr(route, "dependant")
     }
-    assert checked == {"/pair": True, "/unpair": True, "/model/optimize": True}
+    assert checked == {"/pair": True, "/unpair": True, "/model/optimize": True, "/models/load": True}
 
 
 def test_the_backend_without_a_key_refuses_and_an_older_worker_is_still_paired(backend_key):

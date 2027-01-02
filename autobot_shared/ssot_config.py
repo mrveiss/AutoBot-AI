@@ -2349,14 +2349,14 @@ class AutoBotConfig(RedactedSettings):
     def websocket_url(self) -> str:
         """Get the WebSocket URL for real-time communication.
 
-        Issue #6232: Path corrected to /api/ws to match backend route /api/ws/live.
+        The path is the event socket, /api/ws/live (#6232, #14822).
         Issue #6302: When TLS is enabled the port is omitted so the connection
         routes through nginx on 443 (TLS termination) rather than hitting the
         uvicorn TLS listener on backend_tls_port directly.
         """
         if self.tls.backend_tls_enabled:
-            return f"wss://{self.vm.main}/api/ws"
-        return f"ws://{self.vm.main}:{self.port.backend}/api/ws"
+            return f"wss://{self.vm.main}/api/ws/live"
+        return f"ws://{self.vm.main}:{self.port.backend}/api/ws/live"
 
     @property
     def aistack_url(self) -> str:

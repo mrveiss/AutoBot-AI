@@ -15998,16 +15998,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn('operation="websocket_test_endpoint"', source)
         self.assertIn('error_code_prefix="WEBSOCKETS"', source)
 
-    def test_batch_141_websocket_endpoint_simple_pattern(self):
-        """Verify websocket_endpoint uses Simple Pattern"""
-        from api import websockets
-
-        source = inspect.getsource(websockets.websocket_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="websocket_endpoint"', source)
-        self.assertIn('error_code_prefix="WEBSOCKETS"', source)
-
     def test_batch_141_npu_workers_websocket_endpoint_simple_pattern(self):
         """Verify npu_workers_websocket_endpoint uses Simple Pattern"""
         from api import websockets
@@ -16024,7 +16014,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         endpoint_functions = [
             websockets.websocket_test_endpoint,
-            websockets.websocket_endpoint,
             websockets.npu_workers_websocket_endpoint,
         ]
 
@@ -16042,13 +16031,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         endpoint_functions = [
             websockets.websocket_test_endpoint,
-            websockets.websocket_endpoint,
             websockets.npu_workers_websocket_endpoint,
         ]
 
         migrated_count = sum(1 for func in endpoint_functions if "@with_error_handling" in inspect.getsource(func))
 
-        total_endpoints = 3
+        total_endpoints = 2
         self.assertEqual(
             migrated_count,
             total_endpoints,
@@ -16067,13 +16055,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn("WebSocketState.CONNECTED", source)
 
     def test_batch_141_migration_preserves_event_broadcasting(self):
-        """Verify migration preserves event broadcasting in main WebSocket"""
-        from api import websockets
+        """Verify the event socket announces itself and releases its client"""
+        from api import live_events
 
-        source = inspect.getsource(websockets.websocket_endpoint)
-        self.assertIn("chat_history_manager", source)
+        source = inspect.getsource(live_events.live_events_endpoint)
         self.assertIn("connection_established", source)
-        self.assertIn("broadcast_event", source)
+        self.assertIn("remove_client", source)
 
     def test_batch_141_migration_preserves_npu_worker_management(self):
         """Verify migration preserves NPU worker WebSocket management"""
@@ -16091,15 +16078,17 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         source_test = inspect.getsource(websockets.websocket_test_endpoint)
         self.assertIn("WebSocketDisconnect", source_test)
 
-        # Check main endpoint
-        source_main = inspect.getsource(websockets.websocket_endpoint)
+        # Check the event socket
+        from api import live_events
+
+        source_main = inspect.getsource(live_events.live_events_endpoint)
         self.assertIn("WebSocketState", source_main)
 
     def test_batch_141_migration_preserves_connection_state_tracking(self):
         """Verify migration preserves connection state tracking"""
-        from api import websockets
+        from api import live_events
 
-        source = inspect.getsource(websockets.websocket_endpoint)
+        source = inspect.getsource(live_events.live_events_endpoint)
         self.assertIn("websocket.client_state", source)
         self.assertIn("WebSocketState.CONNECTED", source)
 

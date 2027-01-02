@@ -9,7 +9,6 @@ Manages NPU worker registration, health monitoring, and state tracking.
 """
 
 import asyncio
-import json
 import math
 import random
 import time
@@ -21,8 +20,9 @@ import yaml
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.npu.integration import NPU_WORKERS_CONFIG
+from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.singleton_factory import async_lazy_singleton
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -37,7 +37,17 @@ from models.npu_models import (
     WorkerTestResult,
 )
 from npu_integration import NPUWorkerClient
-from services.npu_worker_status import status_of_an_answer
+from services.npu_worker_failover import move_tasks_of_worker
+from services.npu_worker_probe import CanaryOutcome, canary_failure, model_to_probe
+from services.npu_worker_probe_record import (
+    ProbeTurns,
+    add_probe_failure,
+    forget_probe_record,
+    note_not_probed,
+    probe_record_ttl,
+    read_probe_record,
+)
+from services.npu_worker_status import combined_status, status_of_an_answer
 from utils.async_initializable import AsyncInitializable
 
 logger = get_logger(__name__)
@@ -74,6 +84,10 @@ try:
     _PULSE_METRICS_AVAILABLE = True
 except Exception:
     _PULSE_METRICS_AVAILABLE = False
+
+
+#: A worker this manager did not reach at this many health checks in a row is dead: its tasks move (#24446).
+_DEAD_AFTER_CHECKS = 2
 
 
 class RegistryNotReadError(RuntimeError):
@@ -117,13 +131,16 @@ class NPUWorkerManager(AsyncInitializable):
         self._config_unread = False  # True: the file holds more than was loaded, so it is never overwritten
         self._failover_monitor_task: asyncio.Task | None = None
 
+        # #24446: health checks in a row that did not reach the worker, counted by this manager only
+        self._unreachable: Dict[str, int] = {}
+
         # Issue #699: Track consecutive failures for exponential backoff
         self._worker_failure_counts: Dict[str, int] = {}
         self._worker_next_check: Dict[str, float] = {}
 
         # GH#6739: Pulse-probe state
         self._pulse_task: asyncio.Task | None = None
-        self._pulse_failure_counts: Dict[str, int] = {}
+        self._probe_turns = ProbeTurns()  # one probe per worker and interval over all backend processes
         self._pulse_canaries: Dict[str, Any] = {}
         self._pulse_defaults: Dict[str, Any] = {}
 
@@ -241,6 +258,10 @@ class NPUWorkerManager(AsyncInitializable):
                 await self._pulse_task
             except asyncio.CancelledError:
                 logger.debug("Pulse-probe task cancelled")
+        try:  # one lease after another, and a Redis that does not answer takes longer than a shutdown step has
+            await asyncio.wait_for(self._probe_turns.release(), timeout=SHUTDOWN_SETUP_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("Not every probe turn was given back in time; each one lapses by itself")
 
         # Close all worker clients
         for client in self._worker_clients.values():
@@ -430,9 +451,8 @@ class NPUWorkerManager(AsyncInitializable):
     async def _pulse_check_worker(self, worker_id: str) -> None:
         """Send a canary inference request to verify worker correctness (GH#6739).
 
-        On failure increments pulse_failure counter; after K failures marks
-        worker DEGRADED; after M failures marks worker OFFLINE and lets the
-        existing exponential-backoff health-check path retry.
+        After K failures in a row the worker is DEGRADED, after M it is OFFLINE. Both states are kept in the probe
+        record, so the probe goes on asking a worker whose health check answers, and a pass ends them (#24441).
         """
         if not self._pulse_canaries:
             self._load_pulse_canaries()
@@ -441,14 +461,9 @@ class NPUWorkerManager(AsyncInitializable):
         if not worker_config:
             return
 
-        status = await self._get_worker_status(worker_id)
-        if status and status.status not in (WorkerStatus.ONLINE, WorkerStatus.DEGRADED):
+        status = await self._get_health_status(worker_id)
+        if status and status.status != WorkerStatus.ONLINE:
             return
-
-        degrade_k = int(self._pulse_defaults.get("degrade_after_failures", 3))
-        unhealthy_m = int(self._pulse_defaults.get("unhealthy_after_failures", 5))
-        pulse_timeout = float(self._pulse_defaults.get("pulse_timeout_seconds", 30))
-        throttle_mult = float(self._pulse_defaults.get("latency_throttle_multiplier", 3.0))
 
         # MVA-1399: heartbeat reachability check — runs before the inference
         # probe so a silent worker fails fast without consuming model resources.
@@ -458,176 +473,153 @@ class NPUWorkerManager(AsyncInitializable):
                 _pulse_failure_total.labels(
                     worker_id=worker_id, model_id="__heartbeat__", failure_class=heartbeat_failure
                 ).inc()
-            consecutive = self._pulse_failure_counts.get(worker_id, 0) + 1
-            self._pulse_failure_counts[worker_id] = consecutive
-            if consecutive >= unhealthy_m:
-                new_status = NPUWorkerStatus(
-                    id=worker_id,
-                    status=WorkerStatus.OFFLINE,
-                    error_message=f"Pulse-probe: heartbeat silent for {consecutive} consecutive checks",
-                )
-                await self._store_and_emit_status(
-                    worker_id, new_status, status.status if status else WorkerStatus.UNKNOWN
-                )
-                logger.error(
-                    "Pulse-probe: worker %s marked OFFLINE — heartbeat silent for %d checks",
-                    worker_id,
-                    consecutive,
-                )
-            elif consecutive >= degrade_k:
-                new_status = NPUWorkerStatus(
-                    id=worker_id,
-                    status=WorkerStatus.DEGRADED,
-                    error_message=f"Pulse-probe: heartbeat silent for {consecutive} consecutive checks",
-                )
-                await self._store_and_emit_status(
-                    worker_id, new_status, status.status if status else WorkerStatus.UNKNOWN
-                )
-                logger.warning(
-                    "Pulse-probe: worker %s marked DEGRADED — heartbeat silent for %d checks",
-                    worker_id,
-                    consecutive,
-                )
+            what = "heartbeat silent for {} consecutive checks"
+            await self._note_pulse_failure(worker_id, worker_config.url, what)
             return
 
-        # Pick a model to probe: prefer loaded_models from latest heartbeat, else skip
-        model_id = None
-        if status and hasattr(status, "error_message"):
-            pass  # no model list on NPUWorkerStatus — rely on client
-        # Use the client's available_models endpoint to pick one
         client = self._worker_clients.get(worker_id)
         if client is None:
             client = NPUWorkerClient(worker_config.url)
             self._worker_clients[worker_id] = client
 
-        try:
-            models_data = await asyncio.wait_for(client.get_available_models(), timeout=10)
-            models_list = models_data.get("models", [])
-            if not models_list:
-                return  # nothing to probe
-            # Random probe selection for health check, not cryptographic.
-            model_id = random.choice(models_list)  # nosec B311
-        except Exception as e:
-            logger.debug("Pulse-probe: could not fetch models for worker %s: %s", worker_id, e)
+        model_id, why_not = await model_to_probe(client)
+        if model_id is None:
+            await self._note_unprobed(worker_id, worker_config.url, why_not)
             return
+        await self._probe_model(worker_id, worker_config.url, client, model_id)
 
+    async def _probe_model(self, worker_id: str, url: str, client: NPUWorkerClient, model_id: str) -> None:
+        """One canary request to *model_id*, and what its outcome does to the worker."""
+        pulse_timeout = float(self._pulse_defaults.get("pulse_timeout_seconds", 30))
         canary = self._canary_for_model(model_id)
-        prompt = canary.get("canary_prompt", "Reply with exactly: PULSE_OK")
-        expected = canary.get("expected_token", "PULSE_OK")
-        probe_mode = canary.get("probe_mode", "inference")
-
         if _PULSE_METRICS_AVAILABLE:
             _pulse_total.labels(worker_id=worker_id, model_id=model_id).inc()
 
         start = time.monotonic()
-        failure_class: Optional[str] = None
-
         try:
-            if probe_mode == "embedding":
-                result = await asyncio.wait_for(
-                    client.offload_heavy_processing("embedding_batch", {"texts": [prompt]}),
-                    timeout=pulse_timeout,
-                )
-                embeddings = result.get("embeddings") or result.get("result", {}).get("embeddings")
-                if not embeddings or not isinstance(embeddings, list) or len(embeddings) == 0:
-                    failure_class = "malformed_response"
-            else:
-                result = await asyncio.wait_for(
-                    client.run_inference(model_id=model_id, input_text=prompt, max_tokens=16),
-                    timeout=pulse_timeout,
-                )
-                if result.get("error"):
-                    failure_class = "inference_error"
-                else:
-                    text = result.get("output") or result.get("text") or str(result)
-                    if expected not in text:
-                        failure_class = "canary_token_missing"
+            outcome = await canary_failure(client, model_id, canary, pulse_timeout)
         except asyncio.TimeoutError:
-            failure_class = "timeout"
+            outcome = CanaryOutcome(failure="timeout")
         except Exception as e:
             logger.debug("Pulse-probe exception for worker %s model %s: %s", worker_id, model_id, e)
-            failure_class = "exception"
+            outcome = CanaryOutcome(failure="exception")
+
+        if outcome.not_probed:
+            await self._note_unprobed(worker_id, url, outcome.not_probed, outcome.answered)
+            return
+        if not self._still_probed(worker_id, url):
+            return
+        failure_class = outcome.failure
 
         latency_s = time.monotonic() - start
         await self._store_pulse_latency(worker_id, model_id, latency_s)
-
         if _PULSE_METRICS_AVAILABLE:
             _pulse_latency.labels(worker_id=worker_id, model_id=model_id).observe(latency_s)
-
-        # Throttling detection: p95 > multiplier * pool_median → treat as failure
-        if failure_class is None and latency_s < pulse_timeout:
-            p95 = await self._get_pulse_p95_latency(worker_id, model_id)
-            pool_med = await self._get_pool_median_latency(model_id)
-            if p95 is not None and pool_med is not None and pool_med > 0:
-                if p95 > throttle_mult * pool_med:
-                    failure_class = "throttling"
+        if failure_class is None:
+            await self._log_if_far_slower(worker_id, model_id)
 
         if failure_class:
-            logger.warning(
-                "Pulse-probe FAILED worker=%s model=%s latency=%.2fs class=%s",
-                worker_id,
-                model_id,
-                latency_s,
-                failure_class,
-                extra={
-                    "worker_id": worker_id,
-                    "model_id": model_id,
-                    "latency_s": latency_s,
-                    "failure_class": failure_class,
-                },
-            )
-            if _PULSE_METRICS_AVAILABLE:
-                _pulse_failure_total.labels(worker_id=worker_id, model_id=model_id, failure_class=failure_class).inc()
-
-            consecutive = self._pulse_failure_counts.get(worker_id, 0) + 1
-            self._pulse_failure_counts[worker_id] = consecutive
-
-            if consecutive >= unhealthy_m:
-                new_status = NPUWorkerStatus(
-                    id=worker_id,
-                    status=WorkerStatus.OFFLINE,
-                    error_message=f"Pulse-probe: {consecutive} consecutive failures (last: {failure_class})",
-                )
-                await self._store_and_emit_status(
-                    worker_id, new_status, status.status if status else WorkerStatus.UNKNOWN
-                )
-                logger.error(
-                    "Pulse-probe: worker %s marked OFFLINE after %d consecutive failures",
-                    worker_id,
-                    consecutive,
-                )
-            elif consecutive >= degrade_k:
-                new_status = NPUWorkerStatus(
-                    id=worker_id,
-                    status=WorkerStatus.DEGRADED,
-                    error_message=f"Pulse-probe: {consecutive} consecutive failures (last: {failure_class})",
-                )
-                await self._store_and_emit_status(
-                    worker_id, new_status, status.status if status else WorkerStatus.UNKNOWN
-                )
-                logger.warning(
-                    "Pulse-probe: worker %s marked DEGRADED after %d consecutive failures",
-                    worker_id,
-                    consecutive,
-                )
+            await self._record_canary_failure(worker_id, url, model_id, latency_s, failure_class)
         else:
-            if worker_id in self._pulse_failure_counts:
-                del self._pulse_failure_counts[worker_id]
-            # Recover DEGRADED → ONLINE on a clean pass
-            if status and status.status == WorkerStatus.DEGRADED:
-                new_status = NPUWorkerStatus(
-                    id=worker_id,
-                    status=WorkerStatus.ONLINE,
-                    error_message=None,
-                )
-                await self._store_and_emit_status(worker_id, new_status, WorkerStatus.DEGRADED)
-                logger.info("Pulse-probe: worker %s recovered (DEGRADED → ONLINE)", worker_id)
-            logger.debug(
-                "Pulse-probe OK worker=%s model=%s latency=%.2fs",
+            await self._record_canary_pass(worker_id, url, model_id, latency_s)
+
+    async def _log_if_far_slower(self, worker_id: str, model_id: str) -> None:
+        """Log a worker whose p95 latency is over the multiplier times the pool's median; it marks nothing.
+
+        It answered correctly, and slowness alone is no fault: a processor beside an accelerator is always slower.
+        """
+        throttle_mult = float(self._pulse_defaults.get("latency_throttle_multiplier", 3.0))
+        p95 = await self._get_pulse_p95_latency(worker_id, model_id)
+        pool_med = await self._get_pool_median_latency(model_id)
+        if p95 is not None and pool_med is not None and pool_med > 0 and p95 > throttle_mult * pool_med:
+            logger.warning(
+                "Pulse-probe: worker %s answers %s far slower than the pool (p95 %.2fs, median %.2fs)",
                 worker_id,
                 model_id,
-                latency_s,
+                p95,
+                pool_med,
             )
+
+    async def _record_canary_failure(
+        self,
+        worker_id: str,
+        url: str,
+        model_id: str,
+        latency_s: float,
+        failure_class: str,
+    ) -> None:
+        """Log and count a failed canary."""
+        logger.warning(
+            "Pulse-probe FAILED worker=%s model=%s latency=%.2fs class=%s",
+            worker_id,
+            model_id,
+            latency_s,
+            failure_class,
+            extra={
+                "worker_id": worker_id,
+                "model_id": model_id,
+                "latency_s": latency_s,
+                "failure_class": failure_class,
+            },
+        )
+        if _PULSE_METRICS_AVAILABLE:
+            _pulse_failure_total.labels(worker_id=worker_id, model_id=model_id, failure_class=failure_class).inc()
+        await self._note_pulse_failure(worker_id, url, f"{{}} consecutive failures (last: {failure_class})")
+
+    def _still_probed(self, worker_id: str, url: str) -> bool:
+        """Whether the worker is still registered at the URL a probe asked; else its answer is not written."""
+        config = self._workers.get(worker_id)
+        return config is not None and config.url == url
+
+    async def _note_pulse_failure(self, worker_id: str, url: str, what: str) -> None:
+        """One more failure in a row: DEGRADED after K of them, OFFLINE after M. *what* takes the number."""
+        marks = (
+            int(self._pulse_defaults.get("degrade_after_failures", 3)),
+            WorkerStatus.DEGRADED.value,
+            int(self._pulse_defaults.get("unhealthy_after_failures", 5)),
+            WorkerStatus.OFFLINE.value,
+        )
+        before = await self._get_worker_status(worker_id)
+        if not self._still_probed(worker_id, url):
+            return
+        ttl_s = probe_record_ttl(self._pulse_defaults)
+        state = await add_probe_failure(self.redis_client, worker_id, f"Pulse-probe: {what}", marks, ttl_s)
+        if state:
+            await self._emit_if_changed(worker_id, before.status if before else WorkerStatus.UNKNOWN)
+            logger.warning("Pulse-probe: worker %s marked %s", worker_id, state)
+
+    async def _record_canary_pass(self, worker_id: str, url: str, model_id: str, latency_s: float) -> None:
+        """End the run of failures and whatever state it gave."""
+        before = await self._get_worker_status(worker_id)
+        if not self._still_probed(worker_id, url):
+            return
+        await forget_probe_record(self.redis_client, worker_id)
+        if before and before.status != WorkerStatus.ONLINE:
+            await self._emit_if_changed(worker_id, before.status)
+            logger.info("Pulse-probe: worker %s recovered (%s → ONLINE)", worker_id, before.status.name)
+        logger.debug("Pulse-probe OK worker=%s model=%s latency=%.2fs", worker_id, model_id, latency_s)
+
+    async def _note_unprobed(self, worker_id: str, url: str, why: str, answered: bool = False) -> None:
+        """Say why the worker was not judged; a request it *answered* without an error ends the run of failures."""
+        before = await self._get_worker_status(worker_id)
+        if not self._still_probed(worker_id, url):
+            return
+        if answered:
+            await forget_probe_record(self.redis_client, worker_id)
+        await note_not_probed(self.redis_client, worker_id, why, probe_record_ttl(self._pulse_defaults))
+        if before:
+            await self._emit_if_changed(worker_id, before.status)
+
+    async def _probe_round(self) -> None:
+        """Probe each enabled worker whose turn this process holds."""
+        for worker_id, cfg in list(self._workers.items()):
+            if not cfg.enabled:
+                continue
+            try:
+                if await self._probe_turns.take(self.redis_client, worker_id, self._pulse_defaults):
+                    await self._pulse_check_worker(worker_id)
+            except Exception as e:
+                logger.debug("Pulse-probe error for worker %s: %s", worker_id, e)
 
     async def _pulse_probe_loop(self) -> None:
         """Background loop: probe each healthy worker at a jittered 5-minute cadence (GH#6739)."""
@@ -638,13 +630,7 @@ class NPUWorkerManager(AsyncInitializable):
 
         while self._running:
             try:
-                for worker_id, cfg in list(self._workers.items()):
-                    if not cfg.enabled:
-                        continue
-                    try:
-                        await self._pulse_check_worker(worker_id)
-                    except Exception as e:
-                        logger.debug("Pulse-probe error for worker %s: %s", worker_id, e)
+                await self._probe_round()
 
                 # Jitter: ±20 % of base_interval
                 jitter = base_interval * 0.2 * (random.random() * 2 - 1)  # nosec B311  # interval jitter to prevent
@@ -726,6 +712,7 @@ class NPUWorkerManager(AsyncInitializable):
 
             # Build status from health data
             status = status_of_an_answer(worker_id, health_data)
+            self._count_reach(worker_id, status.status != WorkerStatus.OFFLINE)
             await self._store_and_emit_status(worker_id, status, prev_status_value)
 
             # Issue #699: Reset backoff on successful health check
@@ -743,10 +730,10 @@ class NPUWorkerManager(AsyncInitializable):
                 status=WorkerStatus.OFFLINE,
                 error_message="Health check timeout",
             )
-            await self._store_and_emit_status(worker_id, status, prev_status_value)
-
-            # Issue #699: Apply exponential backoff for consecutive failures
+            # Issue #699: Apply exponential backoff; before the store, whose lifetime covers the wait (#24446)
             self._record_worker_failure(worker_id)
+            self._count_reach(worker_id, False)
+            await self._store_and_emit_status(worker_id, status, prev_status_value)
 
         except Exception as e:
             # Issue #699: NPU workers are optional - log at DEBUG to avoid spam
@@ -756,11 +743,11 @@ class NPUWorkerManager(AsyncInitializable):
                 worker_id,
                 e,
             )
-            status = NPUWorkerStatus(id=worker_id, status=WorkerStatus.ERROR, error_message=str(e))
-            await self._store_and_emit_status(worker_id, status, prev_status_value)
-
+            failed = f"Health check failed ({type(e).__name__})"  # the console shows it: no exception text
+            status = NPUWorkerStatus(id=worker_id, status=WorkerStatus.ERROR, error_message=failed)
             # Issue #699: Apply exponential backoff for consecutive failures
             self._record_worker_failure(worker_id)
+            await self._store_and_emit_status(worker_id, status, prev_status_value)
 
     async def _store_and_emit_status(
         self,
@@ -768,14 +755,24 @@ class NPUWorkerManager(AsyncInitializable):
         status: NPUWorkerStatus,
         prev_status_value: WorkerStatus,
     ) -> None:
-        """Store status and emit change event if needed (Issue #665: extracted helper)."""
+        """Store the health status, and emit a change event if the state shown has changed (#665, #24441)."""
         await self._store_worker_status(worker_id, status)
+        if status.status != WorkerStatus.ONLINE:  # unreachable or unwell: that state wins, and the run ends
+            await forget_probe_record(self.redis_client, worker_id)
+        shown = combined_status(status, await read_probe_record(self.redis_client, worker_id))
+        if prev_status_value != shown.status:
+            await self._emit_status_changed(worker_id)
 
-        # Emit status change event if status actually changed
-        if prev_status_value != status.status:
-            worker_details = await self.get_worker(worker_id)
-            if worker_details:
-                await self._emit_worker_event("worker.status.changed", worker_details)
+    async def _emit_if_changed(self, worker_id: str, previous: WorkerStatus) -> None:
+        """A change event when the state shown is no longer *previous*."""
+        current = await self._get_worker_status(worker_id)
+        if current and current.status != previous:
+            await self._emit_status_changed(worker_id)
+
+    async def _emit_status_changed(self, worker_id: str) -> None:
+        worker_details = await self.get_worker(worker_id)
+        if worker_details:
+            await self._emit_worker_event("worker.status.changed", worker_details)
 
     async def _store_worker_status(self, worker_id: str, status: NPUWorkerStatus) -> None:
         """Store worker status in Redis"""
@@ -786,8 +783,9 @@ class NPUWorkerManager(AsyncInitializable):
             key = f"npu:worker:{worker_id}:status"
             value = status.model_dump_json()
 
-            # Store with TTL (2x health check interval)
-            ttl = self._load_balancing_config.health_check_interval * 2
+            # Two intervals past the next check that is due, which the backoff puts further off (#24446)
+            wait = max(0.0, self._worker_next_check.get(worker_id, 0) - time.time())
+            ttl = self._load_balancing_config.health_check_interval * 2 + math.ceil(wait)
             await self.redis_client.setex(key, ttl, value)
 
         except Exception as e:
@@ -890,7 +888,14 @@ class NPUWorkerManager(AsyncInitializable):
             logger.error("Failed to emit worker event: %s", e, exc_info=True)
 
     async def _get_worker_status(self, worker_id: str) -> NPUWorkerStatus | None:
-        """Get worker status from Redis"""
+        """The state the worker is shown and routed with: its health status and its probe record, combined."""
+        health = await self._get_health_status(worker_id)
+        if health is None:
+            return None
+        return combined_status(health, await read_probe_record(self.redis_client, worker_id))
+
+    async def _get_health_status(self, worker_id: str) -> NPUWorkerStatus | None:
+        """What the worker's health check or heartbeat last said, from Redis."""
         if not self.redis_client:
             return None
 
@@ -956,7 +961,8 @@ class NPUWorkerManager(AsyncInitializable):
         if not test_result.success:
             raise ValueError(f"Worker connection test failed: {test_result.error_message}")
 
-        # Add to registry
+        # Add to registry, without what the probe found about an earlier worker of this ID
+        await forget_probe_record(self.redis_client, worker_config.id)
         self._workers[worker_config.id] = worker_config
 
         # Save to config file
@@ -985,8 +991,14 @@ class NPUWorkerManager(AsyncInitializable):
         if not test_result.success:
             raise ValueError(f"Worker connection test failed: {test_result.error_message}")
 
-        # Update configuration
+        # Update configuration; what the probe found at another URL says nothing about this one
+        previous = self._workers[worker_id]
+        moved = previous.url != worker_config.url
         self._workers[worker_id] = worker_config
+        if moved or previous.enabled != worker_config.enabled:  # the checks missed before say nothing now
+            self._unreachable.pop(worker_id, None)
+        if moved:
+            await forget_probe_record(self.redis_client, worker_id)
 
         # Close existing client if URL changed
         if worker_id in self._worker_clients:
@@ -1026,7 +1038,11 @@ class NPUWorkerManager(AsyncInitializable):
         )
 
         # Store in Redis
+        if status.status == WorkerStatus.ONLINE:
+            self._count_reach(worker_id, True)
         await self._store_worker_status(worker_id, status)
+        if status.status != WorkerStatus.ONLINE:
+            await forget_probe_record(self.redis_client, worker_id)
         # #10697, #10698: produce per-worker metrics (including avg_response_time_ms
         # from pulse p95 aggregation) so npu.worker.metrics.updated subscribers
         # (live UI, cache invalidation) receive accurate data.
@@ -1048,6 +1064,9 @@ class NPUWorkerManager(AsyncInitializable):
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
         del self._workers[worker_id]
+        await forget_probe_record(self.redis_client, worker_id)
+        await self._probe_turns.release(worker_id)
+        self._unreachable.pop(worker_id, None)
 
         # Close and remove client
         if worker_id in self._worker_clients:
@@ -1147,71 +1166,25 @@ class NPUWorkerManager(AsyncInitializable):
 
         return None
 
-    async def _is_worker_heartbeat_expired(self, worker_id: str) -> bool:
-        """Return True if the worker's heartbeat key has expired or is missing (#1769).
+    def _count_reach(self, worker_id: str, reached: bool) -> None:
+        """Keep the run of health checks that did not reach the worker (#24446)."""
+        if reached:
+            self._unreachable.pop(worker_id, None)
+        else:
+            self._unreachable[worker_id] = self._unreachable.get(worker_id, 0) + 1
 
-        Args:
-            worker_id: ID of the worker to check
+    async def _is_worker_dead(self, worker_id: str) -> bool:
+        """An enabled worker this manager missed at its last checks, that no other process has as online (#24446).
+
+        A worker not checked since this manager started has no such run, and a missing status key says nothing.
         """
-        if not self.redis_client:
+        config = self._workers.get(worker_id)
+        if not self.redis_client or not config or not config.enabled:
             return False
-        try:
-            key = f"npu:worker:{worker_id}:status"
-            ttl = await self.redis_client.ttl(key)
-            # ttl == -2 means key does not exist; ttl == -1 means no expiry (treat as alive)
-            return ttl == -2
-        except Exception as e:
-            logger.error("Failed to check heartbeat TTL for worker %s: %s", worker_id, e)
+        if self._unreachable.get(worker_id, 0) < _DEAD_AFTER_CHECKS:
             return False
-
-    async def _migrate_running_task(
-        self,
-        task_id: str,
-        running_key: str,
-        pending_key: str,
-        failed_key: str,
-        tasks_hash: str,
-        max_retries: int,
-    ) -> None:
-        """Move one task from running back to pending or to failed (#1769).
-
-        Args:
-            task_id: Task identifier
-            running_key: Redis key for the running ZSET
-            pending_key: Redis key for the pending ZSET
-            failed_key: Redis key for the failed ZSET
-            tasks_hash: Redis hash storing task data
-            max_retries: Maximum allowed retries before moving to failed
-        """
-        try:
-            raw = await self.redis_client.hget(tasks_hash, task_id)
-            task_data = json.loads(raw) if raw else {}
-            metadata = task_data.get("metadata") or {}
-            retry_count = metadata.get("retry_count", 0) + 1
-
-            await self.redis_client.zrem(running_key, task_id)
-
-            if retry_count <= max_retries:
-                metadata["retry_count"] = retry_count
-                task_data["metadata"] = metadata
-                await self.redis_client.hset(tasks_hash, task_id, json.dumps(task_data))
-                score = int(time.time())
-                await self.redis_client.zadd(pending_key, {task_id: score})
-                logger.info(
-                    "Failover: re-queued task %s (retry %d/%d)",
-                    task_id,
-                    retry_count,
-                    max_retries,
-                )
-            else:
-                await self.redis_client.zadd(failed_key, {task_id: int(time.time())})
-                logger.warning(
-                    "Failover: task %s exceeded max_retries (%d), moved to failed",
-                    task_id,
-                    max_retries,
-                )
-        except Exception as e:
-            logger.error("Failed to migrate task %s during failover: %s", task_id, e)
+        health = await self._get_health_status(worker_id)
+        return health is None or health.status != WorkerStatus.ONLINE
 
     def _worker_tasks_key(self, queue_name: str, worker_id: str) -> str:
         """Return the Redis SET key that tracks tasks assigned to a worker (#2496).
@@ -1269,68 +1242,21 @@ class NPUWorkerManager(AsyncInitializable):
         except Exception as e:
             logger.error("Failed to release task %s from worker %s: %s", task_id, worker_id, e)
 
-    async def _failover_dead_worker(
-        self,
-        worker_id: str,
-        queue_name: str,
-        max_retries: int,
-    ) -> None:
-        """Re-queue only the dead worker's tasks and remove it from the registry (#1769, #2496).
+    async def _failover_dead_worker(self, worker_id: str, queue_name: str, max_retries: int) -> None:
+        """Move a dead worker's tasks (#1769, #2496).
 
-        Primary source: per-worker task SET ({queue}:worker:{worker_id}:tasks),
-        populated by assign_task_to_worker() callers (#2944).  When the SET is
-        empty (e.g. on existing deployments before callers were wired) the method
-        falls back to the global {queue}:running ZSET so that task migration is
-        never silently skipped.
-
-        Args:
-            worker_id: ID of the dead worker
-            queue_name: Base name for the task queue Redis keys
-            max_retries: Maximum retries before a task is moved to failed
+        The worker stays registered and configured, and shown as its health check found it, so the next check that
+        reaches it puts it back to work; only a person removes a worker (#24446). Its probe record is already gone,
+        dropped by that health check, and its probe turn is kept, as the probe asks no worker that is not online.
         """
-        running_key = f"{queue_name}:running"
-        pending_key = f"{queue_name}:pending"
-        failed_key = f"{queue_name}:failed"
-        tasks_hash = f"{queue_name}:tasks"
-        worker_tasks_key = self._worker_tasks_key(queue_name, worker_id)
+        tasks_key = self._worker_tasks_key(queue_name, worker_id)
+        await move_tasks_of_worker(self.redis_client, tasks_key, queue_name, worker_id, max_retries)
 
-        task_ids = await self.redis_client.smembers(worker_tasks_key)
-        if not task_ids:
-            # Per-worker SET is empty.  In a multi-worker deployment the global
-            # running ZSET contains tasks from ALL live workers, so migrating it
-            # would incorrectly steal work from healthy workers (#2985).  Instead,
-            # log a WARNING and skip migration — stale running tasks will be
-            # reclaimed by the global retry/timeout mechanism.
-            logger.warning(
-                "Failover: per-worker SET empty for %s — skipping migration to "
-                "avoid stealing tasks from other workers. Stale tasks will be "
-                "reclaimed by the global retry mechanism (#2985).",
-                worker_id,
-            )
-            task_ids = set()
-        else:
-            logger.info(
-                "Failover: migrating %d tasks from per-worker SET for worker %s",
-                len(task_ids),
-                worker_id,
-            )
-
-        for task_id in task_ids:
-            await self._migrate_running_task(
-                task_id,
-                running_key,
-                pending_key,
-                failed_key,
-                tasks_hash,
-                max_retries,
-            )
-
-        # Remove per-worker task set and worker status/registry
-        await self.redis_client.delete(worker_tasks_key)
-        await self.redis_client.delete(f"npu:worker:{worker_id}:status")
-        await self.redis_client.delete(f"npu:worker:{worker_id}:metrics")
-        self._workers.pop(worker_id, None)
-        logger.info("Failover: removed dead worker %s from registry", worker_id)
+    async def _failover_round(self, queue_name: str, max_retries: int) -> None:
+        """Move the tasks of every worker that is dead now."""
+        for worker_id in list(self._workers):
+            if await self._is_worker_dead(worker_id):
+                await self._failover_dead_worker(worker_id, queue_name, max_retries)
 
     async def failover_monitor(
         self,
@@ -1340,10 +1266,9 @@ class NPUWorkerManager(AsyncInitializable):
     ) -> None:
         """Periodically detect dead workers and re-queue their tasks (#1769).
 
-        Scans registered workers for expired heartbeat keys. When a heartbeat
-        has expired the worker is considered dead: its running tasks are moved
-        back to pending (up to max_retries) or to failed when retries are
-        exhausted.
+        A worker this manager's health checks stopped reaching is considered
+        dead: its running tasks are moved back to pending (up to max_retries)
+        or to failed when retries are exhausted.
 
         Args:
             queue_name: Base name for the task queue Redis keys
@@ -1357,14 +1282,7 @@ class NPUWorkerManager(AsyncInitializable):
         )
         while True:
             try:
-                worker_ids = list(self._workers.keys())
-                for worker_id in worker_ids:
-                    if await self._is_worker_heartbeat_expired(worker_id):
-                        logger.warning(
-                            "Failover: worker %s heartbeat expired, starting failover",
-                            worker_id,
-                        )
-                        await self._failover_dead_worker(worker_id, queue_name, max_retries)
+                await self._failover_round(queue_name, max_retries)
             except Exception:
                 logger.exception("Failover monitor encountered an unexpected error")
             await asyncio.sleep(check_interval)
@@ -1386,7 +1304,13 @@ from autobot_shared.ssot_constants import TTL_24_HOURS
 
 
 async def _build_worker_manager(redis_client=None) -> NPUWorkerManager:
-    """One loaded and monitoring manager. Only the client of the call that builds it counts."""
+    """One loaded and monitoring manager. Only the client of the call that builds it counts.
+
+    Without a Redis client nothing the probe finds is kept (#24441), so a first caller that passes none gets the
+    shared one. Start-up gives its client to a manager that still has none (``_wire_npu_task_queue``).
+    """
+    if redis_client is None:
+        redis_client = await get_async_redis_client(database="main")
     manager = NPUWorkerManager(redis_client=redis_client)
     await manager.ensure_initialized()
     await manager.start_health_monitoring()
