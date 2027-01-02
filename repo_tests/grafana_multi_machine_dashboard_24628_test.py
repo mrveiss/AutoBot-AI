@@ -7,11 +7,11 @@
 import json
 import re
 import sys
-from pathlib import Path
 
 import pytest
+from repo_tests._paths import repo_root
 
-_REPO = Path(__file__).resolve().parents[1]
+_REPO = repo_root()
 sys.path.insert(0, str(_REPO / "tools" / "lint"))
 
 from check_fleet_addressing_uncovered import private_address_lines  # noqa: E402
