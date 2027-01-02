@@ -289,7 +289,7 @@ async def test_a_platform_admin_activates_it_through_the_route(monkeypatch, get_
         response = await client.post(f"/organizations/{ORG}/activate", headers=token_headers(0, "root", "admin"))
 
     assert response.status_code == 200 and response.json()["is_active"] is True
-    assert org.is_active is True and session.commits == 1
+    assert org.is_active is True and session.commits == 2  # the route's own, then the end of the request's session
 
 
 @pytest.mark.asyncio
