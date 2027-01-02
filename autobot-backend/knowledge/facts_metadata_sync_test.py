@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from knowledge import facts as facts_module
+from knowledge.fact_delete import delete_fact_vector
 from knowledge.facts import FactsMixin
 from knowledge.ownership import AccessLevel, VisibilityLevel
 from knowledge.reindex_source import context_group
@@ -379,13 +380,45 @@ async def test_a_waiting_write_is_discarded_before_the_row_is_written(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_a_new_text_without_an_embedding_removes_rows_that_cannot_be_read(monkeypatch):
+async def test_a_new_text_without_an_embedding_removes_the_row_even_when_rows_cannot_be_read(monkeypatch):
     kb = _enriched_kb(monkeypatch, AsyncMock(return_value=[]))
     kb.vector_store.get = MagicMock(side_effect=RuntimeError("read failed"))
 
-    assert (await kb.update_fact("fact-1", content="new text"))["search_stale"]
+    result = await kb.update_fact("fact-1", content="new text")
 
+    assert result["status"] == "error"  # whether older rows are left is not known
     assert kb.vector_store.rows == {}
+
+
+def _document_rows(kb: _KB) -> dict:
+    """Chunk 0, an older row of it, and another chunk, all after a metadata update wrote the document id."""
+    rows = kb.vector_store.rows
+    rows["fact-1"][1]["document_id"] = "fact-1"
+    rows["uuid-1"] = ["unchanged content", {"document_id": "fact-1"}, _OLD_VECTOR]
+    rows["fact-1__chunk1"] = ["next chunk", {"fact_id": "fact-1__chunk1", "document_id": "fact-1"}, _OLD_VECTOR]
+    return rows
+
+
+@pytest.mark.asyncio
+async def test_deleting_chunk_0_leaves_the_rows_of_the_other_chunks(monkeypatch):
+    """#24644: chunk 0's fact id is the document id."""
+    kb = _enriched_kb(monkeypatch, AsyncMock(return_value=_NEW_VECTOR))
+    rows = _document_rows(kb)
+
+    await delete_fact_vector(kb.vector_store, "fact-1")
+
+    assert list(rows) == ["fact-1__chunk1"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_text_of_chunk_0_leaves_the_rows_of_the_other_chunks(monkeypatch):
+    kb = _enriched_kb(monkeypatch, AsyncMock(return_value=_NEW_VECTOR))
+    rows = _document_rows(kb)
+
+    assert (await kb.update_fact("fact-1", content="new text"))["status"] == "success"
+
+    assert sorted(rows) == ["fact-1", "fact-1__chunk1"]
+    assert rows["fact-1"][0] == "new text"
 
 
 @pytest.mark.asyncio

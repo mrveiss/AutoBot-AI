@@ -162,7 +162,7 @@ class _DeleteKB(FactsMixin):
         cleanup_error: Exception | None = None,
     ):
         self.vector_store = MagicMock()
-        self.vector_store.delete.side_effect = vector_error
+        self.vector_store._collection.delete.side_effect = vector_error
         self.row_deleted = False
         self.stats: list = []
         self._row_error = row_error

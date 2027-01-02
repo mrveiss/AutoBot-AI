@@ -37,7 +37,8 @@ SEARCH_FILTER_KEYS = frozenset(
 )
 
 #: A failed write is cured by a resend. A row that cannot be shown to be the fact's is not: saving the fact's text
-#: again is, since that deletes every row naming the fact and writes one new row (``delete_fact_vector``).
+#: again is, since that deletes the fact's rows, also those that only name it, and writes one new row
+#: (``delete_fact_vector``).
 _STALE_MESSAGE = (
     "The change is saved, but search may not be up to date with it. Send it again. "
     "If this message comes back, save the text of the fact again: that rebuilds its search entry."
@@ -99,16 +100,21 @@ def holds_only_text(collection: Any, fact_id: str, text: str) -> bool:
     return bool(documents) and all(document == text for document in documents)
 
 
-def _other_rows(collection: Any, fact_id: str) -> Optional[List[str]]:
-    """Ids of the fact's other rows; ``None`` without a row under its own id.
+def other_rows_of(collection: Any, fact_id: str) -> List[str]:
+    """Ids of the fact's rows other than the one under its id: what may be removed as the fact's.
 
     A row with another ``fact_id`` is left even when its ``document_id`` is this fact: chunk 0's fact id is the
     document id, which the other chunks carry there.
     """
-    if fact_id not in _rows(collection.get(ids=[fact_id], include=["metadatas"])):
-        return None
     rows = _rows_where(collection, {"$or": [{"fact_id": fact_id}, {"document_id": fact_id}]})
     return [i for i, row in rows.items() if i != fact_id and (row or {}).get("fact_id") in (None, "", fact_id)]
+
+
+def _other_rows(collection: Any, fact_id: str) -> Optional[List[str]]:
+    """:func:`other_rows_of`, or ``None`` without a row under the fact's own id."""
+    if fact_id not in _rows(collection.get(ids=[fact_id], include=["metadatas"])):
+        return None
+    return other_rows_of(collection, fact_id)
 
 
 async def refresh_row(
@@ -117,8 +123,7 @@ async def refresh_row(
     """Give the row under the fact id its new vector in place; ``None`` when there is none.
 
     The metadata goes first, and ``has_context`` is cleared only in the write that brings the vector, so after a
-    failure (``ROWS_KEPT``) the row still says its context is outdated. Never ``vector_store.delete``: it goes by
-    ``document_id``, which the metadata sync may have set to the row's own id.
+    failure (``ROWS_KEPT``) the row still says its context is outdated.
     """
     others = await asyncio.to_thread(_other_rows, collection, fact_id)
     if others is None:

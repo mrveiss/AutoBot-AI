@@ -31,6 +31,9 @@ class _Raw:
     def __init__(self, error=None):
         self.error, self.deleted = error, []
 
+    def get(self, **_kwargs):
+        return {"ids": [], "metadatas": []}
+
     def delete(self, **kwargs):
         if self.error:
             raise self.error
@@ -142,4 +145,4 @@ async def test_a_missing_fact_id_never_reaches_the_store(no_id):
 
     await delete_fact_vector(store, "f1")
     assert raw.deleted == [{"ids": ["f1"]}]
-    store.delete.assert_called_once_with("f1")
+    assert not store.delete.called  # by ids only: delete(ref_doc_id) also takes other chunks' rows (#24644)

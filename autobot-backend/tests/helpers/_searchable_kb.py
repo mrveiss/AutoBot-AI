@@ -21,7 +21,10 @@ class _Vectors:
 
     def __init__(self):
         self.texts: dict = {}
-        self._collection = SimpleNamespace(delete=lambda ids: [self.texts.pop(i, None) for i in ids])
+        self._collection = SimpleNamespace(
+            get=lambda **_: {"ids": [], "metadatas": []},  # one row per fact, under its id
+            delete=lambda ids: [self.texts.pop(i, None) for i in ids],
+        )
 
     def delete(self, fact_id):
         self.texts.pop(fact_id, None)
