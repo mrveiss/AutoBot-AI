@@ -7,6 +7,7 @@
 // still does not offer the same control again (#21142).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { HttpError } from '@autobot/ui'
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 
@@ -72,6 +73,34 @@ describe('run controls re-read the shown workflow (#21142)', () => {
     const builder = builderShowing('wf-1')
     await expect(builder.cancelWorkflow('wf-1')).resolves.toBe(false)
     expect(builder.currentWorkflow.value).toMatchObject({ is_cancelled: false })
+    expect(http.get).not.toHaveBeenCalled()
+  })
+})
+
+describe('a start without an answer asks the workflow (#21142)', () => {
+  beforeEach(() => {
+    http.get.mockReset()
+    http.post.mockReset().mockRejectedValue(new Error('network down'))
+  })
+
+  it('is confirmed when the workflow says it started', async () => {
+    answerStatus(async () => ({ workflow: flow('wf-1', { started_at: '2026-12-01T10:00:00Z' }) }))
+    await expect(useWorkflowBuilder().startWorkflow('wf-1')).resolves.toBe('confirmed')
+  })
+
+  it('has failed when the workflow says it did not start', async () => {
+    answerStatus(async () => ({ workflow: flow('wf-1') }))
+    await expect(useWorkflowBuilder().startWorkflow('wf-1')).resolves.toBe('failed')
+  })
+
+  it('is not reported as failed when the workflow cannot be read either', async () => {
+    answerStatus(failedRead)
+    await expect(useWorkflowBuilder().startWorkflow('wf-1')).rejects.toThrow('no answer')
+  })
+
+  it('has failed at once when the server refused it', async () => {
+    http.post.mockRejectedValue(new HttpError(409, 'Conflict'))
+    await expect(useWorkflowBuilder().startWorkflow('wf-1')).resolves.toBe('failed')
     expect(http.get).not.toHaveBeenCalled()
   })
 })
