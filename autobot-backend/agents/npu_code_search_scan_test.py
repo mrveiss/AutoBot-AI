@@ -315,7 +315,14 @@ async def test_a_file_that_became_blank_loses_its_entry(tmp_path, indexer):
 async def test_a_cache_that_cannot_be_read_is_skipped(tmp_path, indexer):
     root = _write(tmp_path, _SHOP)
     await indexer.index_codebase(root, source_id="src-a")
-    indexer.redis_client.get = MagicMock(side_effect=ConnectionError("down"))
+    index = dict(indexer.redis_client.data)
+
+    def only_the_index(key):
+        if key not in index:
+            raise ConnectionError("down")
+        return index[key]
+
+    indexer.redis_client.get = MagicMock(side_effect=only_the_index)
 
     assert await indexer.search_code("class Invoice", "exact", source_id="src-a")
 
@@ -514,7 +521,7 @@ async def test_the_search_route_answers_409_with_a_fixed_text(refusal, said):
     request = CodeSearchRequest(query="a", source_id="src-a", search_type="exact")
     with patch.object(mod, "authorize_source_access", AsyncMock()), patch.object(mod, "search_codebase", stale):
         with pytest.raises(HTTPException) as refused:
-            await mod.search_code(request, {"u": 1})
+            await mod.search_code(request, {"user_id": "u1"})
 
     assert refused.value.status_code == 409
     assert said in refused.value.detail and "Dev Tools" in refused.value.detail

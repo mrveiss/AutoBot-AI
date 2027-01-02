@@ -8,11 +8,11 @@ A fresh interpreter, because pytest's own root handlers would turn ``basicConfig
 
 from __future__ import annotations
 
-import os
 import subprocess  # nosec B404  # runs this interpreter on a constant script
 import sys
 
-from autobot_shared.paths import infrastructure_dir
+from autobot_shared.paths import infrastructure_dir, project_root
+from testkit.isolated_child import isolated_child_env
 
 _PROBE = """
 import logging, sys
@@ -22,11 +22,14 @@ assert logging.getLogger().handlers == [], logging.getLogger().handlers
 """
 
 
-def test_importing_the_phase_validator_adds_no_root_handler():
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-
+def test_importing_the_phase_validator_adds_no_root_handler(tmp_path):
     result = subprocess.run(  # nosec B603  # fixed argv, no shell
-        [sys.executable, "-c", _PROBE, str(infrastructure_dir())], env=env, capture_output=True, text=True, timeout=120
+        [sys.executable, "-c", _PROBE, str(infrastructure_dir())],
+        cwd=tmp_path,
+        env=isolated_child_env(tmp_path, [project_root() / "autobot-backend", project_root()]),
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
 
     assert result.returncode == 0, result.stderr
