@@ -71,7 +71,7 @@ async def test_simple_terminal():
             first = json.loads(await asyncio.wait_for(websocket.recv(), timeout=CONNECT_TIMEOUT_SECONDS))
             assert first.get("type") in ("connected", "output"), f"the terminal did not start: {first}"
             await _run_command(websocket, "echo sum-$((6*7))", "sum-42")
-            await _run_command(websocket, "cd /tmp && echo dir=$(pwd)", "dir=/tmp")  # nosec B108
+            await _run_command(websocket, "cd /usr && echo dir=$(pwd)", "dir=/usr")
             await _run_command(websocket, "ls -la", "drwx")
     finally:
         await _delete_session_via_rest(session_id)
