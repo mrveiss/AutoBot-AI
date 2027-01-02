@@ -17,3 +17,5 @@ class TurnCancelData(BaseModel):
     session_id: str
     status: Literal["cancelled", "no_active_turn", "unconfirmed"]
     cancelled_turns: int
+    #: Stopped, but not ended yet: a write that had begun is still finishing. The cleanup goes on (#16805).
+    finishing: bool = False

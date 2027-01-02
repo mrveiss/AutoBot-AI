@@ -231,3 +231,30 @@ for _name, _provider in (
         "credentials belong in the secrets service.",
         "image_generation",
     )
+
+# --- The backend's attempts on NPU workers (#24454) ---------------------------
+
+_register(
+    "AUTOBOT_NPU_ATTEMPT_SHARE",
+    float,
+    2 / 3,
+    "Of the time left for a request, the part one NPU worker gets while another waits behind it (0.5 to 0.9); the "
+    "last worker gets all that is left (autobot-backend/services/npu_worker_routing.py).",
+    "npu",
+)
+_register(
+    "AUTOBOT_NPU_CONNECT_TIMEOUT_SECONDS",
+    float,
+    5.0,
+    "How long a connection to an NPU worker may take, within the request's own limit "
+    "(autobot-backend/services/npu_worker_routing.py).",
+    "npu",
+)
+_register(
+    "AUTOBOT_NPU_LOG_LEVEL_TIMEOUT_SECONDS",
+    float,
+    5.0,
+    "How long the backend waits for an NPU worker when it reads or sets its log level "
+    "(autobot-backend/services/npu_worker_logging.py).",
+    "npu",
+)

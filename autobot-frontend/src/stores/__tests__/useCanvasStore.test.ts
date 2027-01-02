@@ -77,17 +77,92 @@ describe('useCanvasStore', () => {
   it('upsertStreamCell creates new cell when not found', () => {
     const store = useCanvasStore()
     store.setCanvas({ id: 'c1', title: '', cells: [], version: 1, updatedAt: '' })
-    store.upsertStreamCell({ cellId: 'c2', seq: 1, delta: 'hello ', state: 'partial' })
-    store.upsertStreamCell({ cellId: 'c2', seq: 2, delta: 'world', state: 'partial' })
+    store.upsertStreamCell({ cellId: 'c2', seq: 1, content: 'hello', state: 'partial' })
+    store.upsertStreamCell({ cellId: 'c2', seq: 2, content: 'hello world', state: 'partial' })
     const cell = store.cells.find(c => c.id === 'c2')
     expect(cell?.content).toBe('hello world')
     expect(cell?.streamState).toBe('partial')
   })
 
+  it('shows the text of an updated cell once, and has nothing of it to save', () => {
+    const store = useCanvasStore()
+    store.setCanvas({ id: 'c1', title: '', cells: [mockCell()], version: 1, updatedAt: '' })
+
+    store.upsertStreamCell({ cellId: 'cell-1', seq: 2, content: '# Hello again', state: 'committed' })
+
+    expect(store.cells[0].content).toBe('# Hello again')
+    expect(store.cells[0].streamState).toBe('complete')
+    expect(store.isDirty).toBe(false)
+    expect(store.pendingWrites()).toEqual({ created: [], changed: [] })
+  })
+
+  it('keeps text that is not saved yet when an update of the cell arrives', () => {
+    const store = useCanvasStore()
+    store.setCanvas({ id: 'c1', title: '', cells: [mockCell()], version: 1, updatedAt: '' })
+    store.updateCellContent('cell-1', 'mine')
+
+    store.upsertStreamCell({ cellId: 'cell-1', seq: 2, content: 'theirs', state: 'complete' })
+
+    expect(store.cells[0].content).toBe('mine')
+    expect(store.pendingWrites().changed.map(c => c.content)).toEqual(['mine'])
+  })
+
+  const served = (id: string, position: number, over: Record<string, unknown> = {}) => ({
+    id, position, type: 'text', content: id, state: 'complete', owner: 'agent', version: 1, created_at: 'x', updated_at: 'y', ...over,
+  })
+
+  it('removes a discarded cell on an event and on a reread, and never adds one', () => {
+    const store = useCanvasStore()
+    const a = { ...mockCell(), id: 'a' }
+    const b = { ...mockCell(), id: 'b' }
+    store.setCanvas({ id: 'c1', title: '', cells: [a, b], version: 1, updatedAt: '' })
+
+    store.upsertStreamCell({ cellId: 'a', seq: 2, content: 'a', state: 'cancelled' })
+    store.applyAgentCells([served('b', 20, { state: 'cancelled' }), served('z', 30, { state: 'cancelled' })])
+    store.upsertStreamCell({ cellId: 'y', seq: 1, content: 'y', state: 'cancelled' })
+
+    expect(store.cells).toEqual([])
+    expect(store.pendingWrites()).toEqual({ created: [], changed: [] })
+  })
+
+  it('adds a cell made elsewhere with its type and payload', () => {
+    const store = useCanvasStore()
+    store.setCanvas({ id: 'c1', title: '', cells: [], version: 1, updatedAt: '' })
+
+    store.upsertStreamCell({ cellId: 'k', seq: 1, content: 'x = 1', state: 'committed', owner: 'user', type: 'code', position: 10, rich_payload: { language: 'python' } })
+
+    expect(store.cells[0].contentType).toBe('code')
+    expect(store.cells[0].richPayload).toEqual({ language: 'python' })
+  })
+
+  it("keeps the server's positions, so the order on screen is the order after a reload", () => {
+    const store = useCanvasStore()
+    const at = (id: string, position: number) => ({ ...mockCell(), id, content: id, position })
+    store.setCanvas({ id: 'c1', title: '', cells: [at('a', 10), at('b', 20), at('c', 30)], version: 1, updatedAt: '' })
+
+    store.moveCell('c', 'up')
+
+    expect(store.cells.map(c => c.id)).toEqual(['a', 'c', 'b'])
+    expect(store.pendingWrites().changed.map(c => [c.id, c.position])).toEqual([['b', 31]])
+  })
+
+  it("takes the server's version with the id of a new cell", () => {
+    const store = useCanvasStore()
+    store.setCanvas({ id: 'c1', title: '', cells: [], version: 1, updatedAt: '' })
+    store.addCell('user')
+    store.addCell('user')
+    const [{ localId, request }] = store.pendingWrites().created.slice(-1)
+
+    store.adopt(localId, { id: 'server-1', version: 1 }, request)
+    store.upsertStreamCell({ cellId: 'server-1', seq: 1, content: 'from elsewhere', state: 'committed' })
+
+    expect(store.cells.find(c => c.id === 'server-1')?.content).toBe('from elsewhere')
+  })
+
   it('upsertStreamCell with state=complete marks complete', () => {
     const store = useCanvasStore()
     store.setCanvas({ id: 'c1', title: '', cells: [], version: 1, updatedAt: '' })
-    store.upsertStreamCell({ cellId: 'c2', seq: 1, delta: 'done', state: 'complete' })
+    store.upsertStreamCell({ cellId: 'c2', seq: 1, content: 'done', state: 'complete' })
     const cell = store.cells.find(c => c.id === 'c2')
     expect(cell?.streamState).toBe('complete')
   })
@@ -107,7 +182,7 @@ describe('useCanvasStore', () => {
   it('triggerConflict pauses streaming cell', () => {
     const store = useCanvasStore()
     store.setCanvas({ id: 'c1', title: '', cells: [], version: 1, updatedAt: '' })
-    store.upsertStreamCell({ cellId: 'c2', seq: 1, delta: '...', state: 'partial' })
+    store.upsertStreamCell({ cellId: 'c2', seq: 1, content: '...', state: 'partial' })
     store.triggerConflict('c2', 1)
     expect(store.conflict?.cellId).toBe('c2')
     expect(store.cells.find(c => c.id === 'c2')?.streamState).toBe('complete')
@@ -116,7 +191,7 @@ describe('useCanvasStore', () => {
   it('resolveConflict clears conflict state', () => {
     const store = useCanvasStore()
     store.setCanvas({ id: 'c1', title: '', cells: [], version: 1, updatedAt: '' })
-    store.upsertStreamCell({ cellId: 'c2', seq: 1, delta: '...', state: 'partial' })
+    store.upsertStreamCell({ cellId: 'c2', seq: 1, content: '...', state: 'partial' })
     store.triggerConflict('c2', 1)
     store.resolveConflict()
     expect(store.conflict).toBeNull()

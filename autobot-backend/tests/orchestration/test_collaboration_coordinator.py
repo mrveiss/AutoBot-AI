@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from orchestration.collaboration_coordinator import CollaborationCoordinator
 
 # ---------------------------------------------------------------------------
@@ -24,21 +25,35 @@ def _make_message(msg_type: str, data: dict) -> dict:
     return {"type": msg_type, "data": json.dumps(data)}
 
 
+class _Replay(QueuePubSub):
+    """Delivers *messages*, then reports no subscription, so the coordination ends."""
+
+    def __init__(self, messages: list):
+        super().__init__()
+        self.left = len(messages)
+        self.subscribe = AsyncMock(side_effect=self.channels.append)  # the test gives every message
+        self.unsubscribe = AsyncMock()
+        for message in messages:
+            self.queue.put_nowait(message)
+
+    async def get_message(self, ignore_subscribe_messages=False, timeout=0.0):
+        message = await super().get_message(timeout=timeout)
+        if message is not None:
+            self.left -= 1
+        return message
+
+    @property
+    def subscribed(self):
+        return self.left > 0
+
+
 def _make_redis(messages: list):
     """Build a minimal fake Redis client whose pubsub replays `messages`.
 
     redis.pubsub() is synchronous in redis-py, so pubsub must be a MagicMock
     returned from a MagicMock call (not an awaited AsyncMock).
     """
-    pubsub = MagicMock()
-    pubsub.subscribe = AsyncMock()
-    pubsub.unsubscribe = AsyncMock()
-
-    async def _listen():
-        for msg in messages:
-            yield msg
-
-    pubsub.listen = _listen
+    pubsub = _Replay(messages)
     redis = AsyncMock()
     redis.pubsub = MagicMock(return_value=pubsub)
     redis.publish = AsyncMock()
@@ -110,14 +125,8 @@ async def test_coordinate_collaboration_skips_bad_json():
 async def test_coordinate_collaboration_unsubscribes_on_cancellation():
     """pubsub must be unsubscribed even when the task is cancelled (#6419)."""
 
-    async def _infinite_listen():
-        await asyncio.sleep(9999)
-        yield  # pragma: no cover
-
-    pubsub = MagicMock()
-    pubsub.subscribe = AsyncMock()
+    pubsub = QueuePubSub()
     pubsub.unsubscribe = AsyncMock()
-    pubsub.listen = _infinite_listen
     redis = AsyncMock()
     redis.pubsub = MagicMock(return_value=pubsub)
 
@@ -135,14 +144,9 @@ async def test_coordinate_collaboration_unsubscribes_on_cancellation():
 async def test_coordinate_collaboration_unsubscribes_on_redis_error():
     """pubsub must be unsubscribed when a non-CancelledError exception fires (#6419)."""
 
-    async def _error_listen():
-        raise ConnectionError("Redis dropped")
-        yield  # make this an async generator
-
-    pubsub = MagicMock()
-    pubsub.subscribe = AsyncMock()
+    pubsub = QueuePubSub()
     pubsub.unsubscribe = AsyncMock()
-    pubsub.listen = _error_listen
+    pubsub.fail(ConnectionError("Redis dropped"))
     redis = AsyncMock()
     redis.pubsub = MagicMock(return_value=pubsub)
 

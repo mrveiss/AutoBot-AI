@@ -30,6 +30,7 @@ from typing import Any, AsyncIterator
 
 from autobot_shared.models.service_message import ServiceMessage
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 
 logger = logging.getLogger(__name__)
@@ -208,7 +209,7 @@ class ServiceMessageBus:
         await pubsub.subscribe(self.config.pubsub_channel)
 
         try:
-            async for raw_message in pubsub.listen():
+            async for raw_message in subscription_messages(pubsub):
                 if raw_message["type"] != "message":
                     continue
                 msg = self._parse_pubsub(raw_message)

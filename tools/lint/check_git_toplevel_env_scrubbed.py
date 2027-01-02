@@ -58,7 +58,7 @@ SCOPE, AND WHAT IS DELIBERATELY NOT SCOPED
 ------------------------------------------
 * **Python AND shell, two different scanners.** #15176 covered only ``.py``
   files, noting fourteen shell call sites as an unclosed gap; #15245 closed
-  it. Shell has no ``ast`` module available here, so ``.sh`` files are
+  it. Shell has no ``ast`` module available here, so shell scripts are
   scanned as text for ``rev-parse`` and ``--show-toplevel`` appearing
   together on one non-comment line (:func:`scan_shell`), rather than parsed.
   The shell fix is ``scripts/lib/git-root.sh``'s ``git_repo_root`` — the same
@@ -182,7 +182,8 @@ SHELL_HELPER = "git_repo_root"
 #: `git … ls-files`, anchored on `git` in VERB position: `\bgit\b` cannot match
 #: inside `git_tracked_files`, so no exemption is needed and an approving comment
 #: can no longer excuse a raw call, which the old substring test allowed (#15506).
-SHELL_LS_FILES_CALL = re.compile(r"\bgit\b[^\n;|&]*\bls-files\b")
+#: The match runs to the end of the command, so INDEX_READS is compared with all of it.
+SHELL_LS_FILES_CALL = re.compile(r"\bgit\b[^\n;|&]*\bls-files\b[^\n;|&)]*")
 
 #: Name this guard reports under.
 HOOK_ID = "git-toplevel-env-scrubbed"
@@ -231,7 +232,7 @@ INHERITED_ENV_MESSAGE = (
     "this gate existed: #13882/#13983, #15176, #15245/#15303, #15777 (#15783)."
 )
 
-from _git_scrub_allowlist import ALLOWLIST  # noqa: E402
+from _git_scrub_allowlist import ALLOWLIST, INDEX_READS  # noqa: E402
 
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402
 
@@ -440,8 +441,13 @@ def scan_shell(path: Path, repo_root: Path) -> List[Tuple[int, str]]:
     except (OSError, UnicodeDecodeError):
         return []
     findings: List[Tuple[int, str]] = []
+    index_read = INDEX_READS.get(rel)
     for line_no, line in code_lines("\n".join(lines)):
-        if SHELL_LS_FILES_CALL.search(line):
+        calls = [call.strip() for call in SHELL_LS_FILES_CALL.findall(line)]
+        if index_read in calls:
+            calls.remove(index_read)
+            index_read = None  # the recorded call is allowed once
+        if calls:
             findings.append(
                 (
                     line_no,

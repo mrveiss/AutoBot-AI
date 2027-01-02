@@ -15,7 +15,7 @@ import pytest
 from fakeredis.aioredis import FakeRedis
 
 from autobot_shared.eventually import eventually
-from services.knowledge import doc_index_orphans
+from services.knowledge import doc_index_batches, doc_index_orphans
 from services.knowledge import sync_queue_in_work as in_work
 from services.knowledge.doc_indexer import DocIndexerService
 from services.knowledge.sync_queue import MAX_ATTEMPTS, DocumentSyncQueue, SyncQueueEntry, SyncReason, SyncStatus
@@ -96,15 +96,16 @@ async def test_the_indexer_writes_no_further_chunk_and_drops_none(queue, monkeyp
     monkeypatch.setattr(in_work, "extend", _held)
     monkeypatch.setattr(doc_index_orphans, "existing_ids", lambda *_: {"old"})
     monkeypatch.setattr(doc_index_orphans, "drop_stale_chunks", drop)
-    chunks = [{"section": "s0"}, {"section": "s1"}]
+    pieces = [_piece("s0"), _piece("s1")]
+    monkeypatch.setattr(doc_index_batches, "BATCH_SIZE", 1)
 
-    def _index_chunk(chunk, *_) -> bool:
-        written.append(chunk["section"])
-        return True
+    def _store(batch) -> set:
+        written.extend(piece.chunk_id for piece in batch)
+        return {piece.chunk_id for piece in batch}
 
     async def _index() -> None:
         reindex = doc_index_orphans.reindex_file.__wrapped__  # without the cache invalidation around it
-        await reindex(MagicMock(), _index_chunk, chunks, "a.md", [], 3)
+        await reindex(MagicMock(), lambda _run: pieces, _store, "a.md")
 
     await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
     entry = await queue.claim_next_pending()
@@ -115,25 +116,27 @@ async def test_the_indexer_writes_no_further_chunk_and_drops_none(queue, monkeyp
     drop.assert_not_called()
 
 
-async def test_a_thread_that_splits_a_chunk_writes_no_further_piece_once_the_claim_is_lost(queue) -> None:
+async def test_a_thread_that_splits_a_chunk_writes_no_further_piece_once_the_claim_is_lost(queue, monkeypatch) -> None:
     written, first_written, given_up, ended = [], threading.Event(), threading.Event(), threading.Event()
     indexer = DocIndexerService.__new__(DocIndexerService)
-    indexer._embed_progress = MagicMock()
 
-    def _embed(content: str) -> list:
-        if len(content) > 4:
+    def _embed(texts: list) -> list:
+        if any(len(text) > 4 for text in texts):
             raise ValueError("input too long")
-        if written:  # the second piece
-            first_written.set()
-            given_up.wait(5)
-        return [0.0]
+        return [[0.0] for _ in texts]
 
-    indexer._embed_model = MagicMock(get_text_embedding=_embed)
+    def _after_the_first_row() -> None:  # between two writes: the second comes after the claim is gone
+        first_written.set()
+        given_up.wait(5)
+
+    indexer._embed_model = MagicMock(get_text_embedding_batch=_embed)
     indexer._collection = MagicMock(upsert=lambda ids, **_: written.extend(ids))
+    indexer._embed_progress = MagicMock(tick=_after_the_first_row)
+    monkeypatch.setattr(doc_index_batches, "BATCH_SIZE", 1)
 
     def _split() -> None:
         try:
-            indexer._split_and_embed("abcdefgh", "c1", {}, "a.md")
+            doc_index_batches.store_batch(indexer, "a.md", [_piece("c1", "abcdefgh")])
         finally:
             ended.set()
 
@@ -184,10 +187,18 @@ class _CutOff:
         return await self.queue.claim_next_pending()
 
 
+def _piece(chunk_id: str, content: str = "text") -> doc_index_batches.Piece:
+    return doc_index_batches.Piece(chunk_id, content, {}, chunk_id)
+
+
+def _store_one(indexer: DocIndexerService) -> set:
+    return doc_index_batches.store_batch(indexer, "a.md", [_piece("c1")])
+
+
 def _one_chunk_indexer(embed, upsert) -> DocIndexerService:
     indexer = DocIndexerService.__new__(DocIndexerService)
     indexer._embed_progress = MagicMock()
-    indexer._embed_model = MagicMock(get_text_embedding=embed)
+    indexer._embed_model = MagicMock(get_text_embedding_batch=lambda texts: [embed(text) for text in texts])
     indexer._collection = MagicMock(upsert=upsert)
     return indexer
 
@@ -203,9 +214,7 @@ async def test_an_embedding_that_outlives_the_time_of_its_entry_is_not_written(q
     indexer = _one_chunk_indexer(lambda _: cut.stand_still() or [0.0], upsert)
     await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
 
-    first = asyncio.create_task(
-        queue.process_one(lambda _: asyncio.to_thread(indexer._embed_and_upsert, "text", "c1", {}))
-    )
+    first = asyncio.create_task(queue.process_one(lambda _: asyncio.to_thread(_store_one, indexer)))
     second = await cut.taken_by_another()
     cut.resume.set()
     await asyncio.wait_for(first, timeout=5)
@@ -215,21 +224,21 @@ async def test_an_embedding_that_outlives_the_time_of_its_entry_is_not_written(q
 
 
 async def test_rows_are_not_dropped_once_another_worker_may_have_written_them(queue, monkeypatch) -> None:
-    """The look at what the run wrote takes long; by its end an old ID may be a row of the other worker's."""
+    """The delete starts late; by then an old ID may be a row of the other worker's."""
     cut, collection = _CutOff(queue, monkeypatch), MagicMock()
+    delete_rows = doc_index_orphans._delete_rows
 
-    def _ids_for(_collection, _path, run_token=None) -> set:
-        if run_token is None:
-            return {"old"}
+    def _late(rows_of, ids) -> None:
         cut.stand_still()
-        return set()
+        delete_rows(rows_of, ids)
 
-    monkeypatch.setattr(doc_index_orphans, "_ids_for", _ids_for)
+    monkeypatch.setattr(doc_index_orphans, "existing_ids", lambda *_: {"old"})
+    monkeypatch.setattr(doc_index_orphans, "_delete_rows", _late)
     reindex = doc_index_orphans.reindex_file.__wrapped__  # without the cache invalidation around it
     await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
 
     first = asyncio.create_task(
-        queue.process_one(lambda _: reindex(collection, lambda *_: True, [{"section": "s"}], "a.md", [], 3))
+        queue.process_one(lambda _: reindex(collection, lambda _: [_piece("s")], lambda _: {"s"}, "a.md"))
     )
     second = await cut.taken_by_another()
     cut.resume.set()
@@ -248,9 +257,7 @@ async def test_a_write_that_ends_after_its_time_has_the_document_indexed_once_mo
     indexer = _one_chunk_indexer(lambda _: [0.0], lambda **_: cut.stand_still())
     await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
 
-    first = asyncio.create_task(
-        queue.process_one(lambda _: asyncio.to_thread(indexer._embed_and_upsert, "text", "c1", {}))
-    )
+    first = asyncio.create_task(queue.process_one(lambda _: asyncio.to_thread(_store_one, indexer)))
     second = await cut.taken_by_another()
     await queue.mark_done(second.id, claim=second.claim)
     if answers_again:
@@ -268,9 +275,7 @@ async def test_work_whose_claim_could_not_be_confirmed_goes_back_to_the_queue(qu
     indexer = _one_chunk_indexer(lambda _: cut.stand_still() or [0.0], upsert)
     await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
 
-    first = asyncio.create_task(
-        queue.process_one(lambda _: asyncio.to_thread(indexer._embed_and_upsert, "text", "c1", {}))
-    )
+    first = asyncio.create_task(queue.process_one(lambda _: asyncio.to_thread(_store_one, indexer)))
     assert await asyncio.to_thread(cut.no_answer.wait, 5)
     (entry,) = await queue.list_entries(SyncStatus.PROCESSING)
     until = time.time() + in_work.LEASE_S  # no request that went through before gave it longer

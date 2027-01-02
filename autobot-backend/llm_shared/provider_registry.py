@@ -43,7 +43,7 @@ from autobot_shared.llm_provider_candidates import (
     describe_exclusions,
     describe_exhaustion,
 )
-from autobot_shared.llm_provider_names import former_provider_name
+from autobot_shared.llm_provider_names import current_provider_name
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_attribution import registering_for_host
 from llm_shared.model_param_registry import apply_model_defaults, apply_prompt_prefix
@@ -274,8 +274,8 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         """
         from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
-        classes = ephemeral_provider_classes()  # one is still listed under the name it had before a rename
-        provider_class = classes.get(provider_name) or classes.get(former_provider_name(provider_name))
+        # A run may bring its settings under the name a provider had before a rename.
+        provider_class = ephemeral_provider_classes().get(current_provider_name(provider_name))
         if provider_class is None:
             logger.warning("Unknown provider for ephemeral instantiation: %s", provider_name)
             return None

@@ -32,11 +32,17 @@ TRUE_CACHES: dict[str, str] = {
     "process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.detection_failed": (
         "the detector kinds that failed at the last detection; detection at the next start writes it again"
     ),
+    "process autobot-backend/llm_shared/vision_capability.py:_cache": (
+        "what a runtime said a model can do, with a time limit; the next image asks the runtime again"
+    ),
     "process autobot-backend/tools/tool_records.py:_cache": (
         "views derived from the tool declarations in the code; the first access after a start builds them again"
     ),
     "process autobot_shared/llm_provider_names.py:_KNOWN_NAMES": (
         "provider names safe to repeat in a message; registering the providers at the next start adds them again"
+    ),
+    "process autobot_shared/npu/worker_requests.py:_task_types": (
+        "the task types each worker listed in its last health answer; the next health check asks the worker again"
     ),
     "redis ?autobot-backend/tools/description_compressor.py": (
         "compressed tool descriptions under a hash of the tool spec, with a TTL; a miss compresses it again. "

@@ -290,10 +290,9 @@ class WorkflowRunner:
         return {"resumed": True, "result": result}
 
     async def _rebind_blocked_tasks(self, plan: WorkflowPlan) -> None:
-        """Re-run ``_bind_skill_to_task`` for every task in a freshly-unblocked
-        plan. Used by ``try_resume_blocked_plan`` to reconcile the plan with
-        the current SkillRegistry contents (which may have grown since the
-        plan was originally constructed)."""
+        """Re-run ``_bind_skill_to_task`` for every task in a freshly-unblocked plan.
+        Used by ``try_resume_blocked_plan`` to reconcile the plan with the current
+        SkillRegistry contents (which may have grown since it was constructed)."""
         any_pending = False
         for task in plan.tasks:
             # Reset only the binding fields; leave inputs/dependencies/etc alone.
@@ -520,6 +519,7 @@ class WorkflowRunner:
                 return replan_result
 
         for fallback in plan.fallback_plans or []:
+            fallback.metadata["max_parallel_tasks"] = plan.metadata.get("max_parallel_tasks")  # #24510
             try:
                 return await self.execute_workflow(fallback, _depth + 1)
             except Exception as fe:

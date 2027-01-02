@@ -39,6 +39,22 @@ UNFINISHED_TEXT: Dict[str, str] = {
     REASON_TIMEOUT: "This turn did not finish: it ran out of time before the assistant gave an answer." + _STEPS_NOTE,
     REASON_ERROR: "This turn did not finish: an error stopped it before the assistant gave an answer." + _STEPS_NOTE,
 }
+NOT_STARTED_TEXT = "This message was stopped before the assistant started on it. Your message is saved."
+STILL_RUNNING = "Still running when this turn stopped waiting for it: {what}. Its result is added when it ends."
+
+
+def _note(content: str, kind: str = MessageTypes.SYSTEM.value) -> WorkflowMessage:
+    return WorkflowMessage(type=kind, content=content, metadata={UNFINISHED_METADATA_KEY: True})
+
+
+async def record_note(manager: Any, session_id: str, content: str, kind: str = MessageTypes.SYSTEM.value) -> None:
+    """Add one entry about a turn to the chat."""
+    await manager._persist_workflow_messages(session_id, [_note(content, kind)], [], selected_model="")
+
+
+def write_notes(writes: list, strays: list) -> List[WorkflowMessage]:
+    """What was carried out after the last checkpoint, and what is still running (#16805)."""
+    return [_note(line) for line in writes] + [_note(STILL_RUNNING.format(what=what)) for _task, what in strays]
 
 
 def _approval_line(step: Dict[str, Any]) -> str:
@@ -84,7 +100,27 @@ async def previous_turn_id(graph: Any, session_id: str, prior: Dict[str, str]) -
         logger.warning("Could not read the previous turn's checkpoint for session %s: %s", session_id, exc)
 
 
-async def _checkpointed(graph: Any, session_id: str, prior: Dict[str, str] | None) -> Dict[str, Any] | None:
+async def owns_checkpoint(graph: Any, session_id: str, own: str, prior: Dict[str, str] | None) -> bool:
+    """True when the thread's checkpoint is this turn's to drop, or holds no turn at all (#16805).
+
+    *own* is the turn's id once it has one. Without it, a new turn owns only an id the thread did not carry
+    before it began (*prior*), and a resume that never read its id owns none.
+    """
+    try:
+        found = str((await _snapshot_values(graph, session_id))[1].get("turn_id") or "")
+    except Exception as exc:  # noqa: BLE001 - unknown is not ours
+        logger.warning("Could not read whose checkpoint session %s carries: %s", session_id, exc)
+        return False
+    if not found:
+        return True
+    if own:
+        return found == own
+    return prior is not None and "turn_id" in prior and found != prior["turn_id"]
+
+
+async def _checkpointed(
+    graph: Any, session_id: str, prior: Dict[str, str] | None, own: str = ""
+) -> Dict[str, Any] | None:
     """The last checkpointed state of *this* turn; None when the graph already finished it.
 
     *prior* is None for a resume (the checkpoint is the turn's own). For a new turn it holds the turn id the thread
@@ -98,6 +134,8 @@ async def _checkpointed(graph: Any, session_id: str, prior: Dict[str, str] | Non
         return {}
     if prior is not None and ("turn_id" not in prior or values.get("turn_id", "") == prior["turn_id"]):
         return {}
+    if own and values.get("turn_id", "") not in ("", own):
+        return {}  # another turn's: its steps are not this one's to store
     if values and snapshot is not None and not getattr(snapshot, "next", True):
         return None  # persist_conversation ran: the turn's record is already stored
     return values
@@ -124,15 +162,29 @@ def _iteration_responses(state: Dict[str, Any]) -> List[str]:
     return responses + [""] * (last - len(responses))
 
 
+async def record_ending(manager: Any, session_id: str, reason: str, notes: List[WorkflowMessage]) -> None:
+    """The record of a turn that has no checkpoint: what was carried out, and that it did not finish."""
+    entries = [*notes, _closing_entry(reason, "")]
+    await manager._persist_workflow_messages(session_id, entries, [], selected_model="")
+
+
 async def record_unfinished_turn(
-    manager: Any, graph: Any, session_id: str, reason: str, prior: Dict[str, str] | None = None
+    manager: Any,
+    graph: Any,
+    session_id: str,
+    reason: str,
+    prior: Dict[str, str] | None = None,
+    own: str = "",
+    notes: List[WorkflowMessage] | None = None,
 ) -> None:
     """Store the steps a turn ran plus a closing "did not finish" entry (#22018).
 
     Called from the turn's own teardown, so the cancelled / disconnected / timed-out / failed endings all share it.
     The closing entry carries ``metadata.turn_unfinished`` and ``reason`` so a client can key off them to localise.
     """
-    state = await _checkpointed(graph, session_id, prior)
+    state = await _checkpointed(graph, session_id, prior, own)
+    if notes:  # carried out since the last checkpoint; stored whatever the checkpoint says
+        await manager._persist_workflow_messages(session_id, notes, [], selected_model="")
     if state is None:
         return
     model = (state.get("llm_params") or {}).get("selected_model", "")

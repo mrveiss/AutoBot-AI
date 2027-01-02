@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import numpy as np
+from device_kind import device_kind
 from model_conversion import ModelConversionMixin
 from onnx_device_selection import OpenVINODeviceSelectionMixin
 from worker_settings import MODELS_DIR, SUPPORTED_MODELS
@@ -251,9 +252,9 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
                     "DmlExecutionProvider",
                     "CPUExecutionProvider",
                 ],
-                "is_npu": selected == "NPU",
-                "is_gpu": selected in ["GPU", "DirectML", "CUDA"],
-                "is_cpu": selected == "CPU",
+                "is_npu": device_kind(selected) == "NPU",
+                "is_gpu": device_kind(selected) == "GPU",
+                "is_cpu": device_kind(selected) == "CPU",
                 "backend": "ONNX Runtime + OpenVINO EP",
                 "device_full_names": self._device_full_names,
             }

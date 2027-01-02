@@ -334,6 +334,13 @@ export interface PatternMatch {
   metadata?: Record<string, string>
 }
 
+/** The detail lists of a cross-language result, each read by its own request. */
+export type CrossLanguageSection =
+  | 'dto_mismatches'
+  | 'api_contract_mismatches'
+  | 'validation_duplications'
+  | 'pattern_matches'
+
 export interface CrossLanguageAnalysisResult {
   analysis_id: string
   scan_timestamp: string
@@ -350,6 +357,10 @@ export interface CrossLanguageAnalysisResult {
   api_contract_mismatches: APIContractMismatch[]
   pattern_matches: PatternMatch[]
   analysis_time_ms: number
+  /** Semantic steps that failed during the run; the other findings are complete. */
+  incomplete?: string[]
+  /** Detail lists whose read failed: unknown, not empty. */
+  unread_sections?: CrossLanguageSection[]
 }
 
 // --- Code smells types ---

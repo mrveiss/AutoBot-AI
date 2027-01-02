@@ -43,6 +43,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.worker_requests import takes_nothing
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL
 from autobot_shared.ssot_config import config as _ssot_config
@@ -55,6 +56,7 @@ from models.npu_models import (
     WorkerHeartbeat,
     WorkerTestResult,
 )
+from services.npu_worker_logging import change_worker_log_level, read_worker_log_level
 from services.npu_worker_manager import get_worker_manager
 from services.npu_worker_pairing import paired_device_info, pairing_headers, upgrade_notice
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
@@ -393,8 +395,6 @@ async def get_worker_log_level(
         404: If worker not found
         500: If request fails
     """
-    import httpx
-
     try:
         manager = await get_worker_manager()
         worker = await manager.get_worker(worker_id)
@@ -402,33 +402,13 @@ async def get_worker_log_level(
         if not worker:
             raise_not_found("Worker", worker_id)
 
-        worker_url = f"http://{worker.config.ip_address}:{worker.config.port}"
-
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            # pending #18257: node-registry provider / admin-only pairing to a registered node
-            response = await client.get(f"{worker_url}/config/logging")
-            if response.status_code != 200:
-                raise_internal_error(f"Worker returned error: {response.status_code}")
-            return response.json()
+        return await read_worker_log_level(worker.config.url)
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Failed to get log level for worker %s: %s", worker_id, e)
         raise_internal_error("Failed to get log level")
-
-
-async def _send_log_level_to_worker(worker_url: str, level: str, worker_id: str) -> dict:
-    """Helper for set_worker_log_level. Ref: #1088."""
-    import httpx
-
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        # pending #18257: node-registry provider / admin-only pairing to a registered node
-        response = await client.put(f"{worker_url}/config/logging", params={"level": level})
-        if response.status_code != 200:
-            raise_internal_error(f"Worker returned error: {response.status_code}")
-        logger.info("Set log level to %s for worker %s", level, worker_id)
-        return response.json()
 
 
 @router.put("/npu/workers/{worker_id}/logging", response_model=Dict[str, Any])
@@ -472,8 +452,7 @@ async def set_worker_log_level(
         if not worker:
             raise_not_found("Worker", worker_id)
 
-        worker_url = f"http://{worker.config.ip_address}:{worker.config.port}"
-        return await _send_log_level_to_worker(worker_url, level, worker_id)
+        return await change_worker_log_level(worker.config.url, level)
 
     except HTTPException:
         raise
@@ -580,15 +559,18 @@ async def get_npu_status(admin_check: bool = Depends(check_admin_permission)):
 
         # Aggregate statistics
         total_workers = len(workers)
-        online_workers = sum(1 for w in workers if w.status.status == "online")
-        total_capacity = sum(w.config.max_concurrent_tasks for w in workers if w.config.enabled)
+        reachable = sum(1 for w in workers if w.status.status == "online")
+        # A worker that takes no task adds nothing to what the pool can do (#24449)
+        usable = [w for w in workers if not takes_nothing(w.config.url)]
+        online_workers = sum(1 for w in usable if w.status.status == "online")
+        total_capacity = sum(w.config.max_concurrent_tasks for w in usable if w.config.enabled)
         current_load = sum(w.status.current_load for w in workers)
 
         return {
             "status": "healthy" if online_workers > 0 else "degraded",
             "total_workers": total_workers,
             "online_workers": online_workers,
-            "offline_workers": total_workers - online_workers,
+            "offline_workers": total_workers - reachable,
             "total_capacity": total_capacity,
             "current_load": current_load,
             "utilization_percent": round((current_load / total_capacity * 100) if total_capacity > 0 else 0, 2),

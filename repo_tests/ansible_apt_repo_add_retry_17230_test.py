@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 yaml = pytest.importorskip("yaml")
 
@@ -203,7 +204,7 @@ def _var_files(root: Path) -> list[Path]:
     base = root / "autobot-slm-backend" / "ansible"
     if not base.is_dir():
         return []
-    return [p for p in sorted(base.rglob("*")) if p.is_file() and _is_var_file(p)]
+    return [p for p in tracked_paths_under(base) if _is_var_file(p)]
 
 
 #: The override sweep's reach (#15826): an empty or broken walk must fail here rather than

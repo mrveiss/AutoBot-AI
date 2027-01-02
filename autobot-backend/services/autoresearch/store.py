@@ -92,8 +92,9 @@ class ExperimentStore(AsyncRedisClientMixin):
                     str(experiment.result.val_bpb),
                 )
 
-        # Index completed experiments in ChromaDB for semantic search
-        if experiment.state in (ExperimentState.COMPLETED, ExperimentState.KEPT):
+        # Index completed experiments in ChromaDB for semantic search. One leaving ``completed`` was
+        # indexed then, so it is indexed again under its new state, discarded included.
+        if ExperimentState.COMPLETED in (experiment.state, old_state) or experiment.state == ExperimentState.KEPT:
             await self._index_in_chromadb(experiment)
 
         logger.info(

@@ -22,9 +22,11 @@ import { useFleetStore } from '@/stores/fleet'
 import { slmApiClient } from '@/utils/ApiClient'
 import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
 import { useNodeServices } from '@/composables/useNodeServices'
+import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetTools } from '@/composables/useFleetTools'
 
 const fleetStore = useFleetStore()
+const api = useSlmApi()
 const { t } = useI18n()
 
 // Tool definitions - all tools integrated into SLM (Issue #729)
@@ -73,12 +75,9 @@ const tools = [
   },
 ]
 
-// #16704: the shared implementation, not a second copy of it. This view is
-// the one FleetToolsTab was extracted FROM, and #16239's consolidation onto
-// useFleetTools lost this file to a merge-conflict reconciliation in #16702.
-// The composable's own names are kept where they match; the two this view
-// has always called something else are renamed here rather than in the
-// composable, so FleetToolsTab is untouched.
+// #16704: the shared implementation, not a second copy of it. The composable's
+// own names are kept where they match; the one this view has always called
+// something else is renamed here.
 const {
   activeTool,
   loading,
@@ -99,8 +98,8 @@ const {
   runShellCommand: runAnsibleCommand,
 } = useFleetTools()
 
-// Shared with FleetToolsTab (#16256): one fetch path, one set of failure
-// semantics for the node's service journal, instead of a second direct call.
+// #16256: one fetch path, one set of failure semantics for the node's service
+// journal, instead of a second direct call.
 const nodeServices = useNodeServices(selectedNode)
 
 // What this view alone offers, built on the shared `runTool`/`requireInput`
@@ -148,16 +147,7 @@ async function runNetworkTest(): Promise<void> {
 async function runHealthCheck(): Promise<void> {
   if (!requireInput(!!selectedNode.value, 'toolsView.pleaseSelectANode')) return
   await runTool(async () => {
-    const response = await slmApiClient.rawRequest(
-      `/nodes/${selectedNode.value}/health`,
-      { timeout: REMOTE_EXEC_TIMEOUT_MS }
-    )
-
-    if (!response.ok) {
-      throw new Error(t('toolsView.healthCheckFailed'))
-    }
-
-    const data = await response.json()
+    const data = await api.getNodeHealth(selectedNode.value)
     return t('toolsView.healthCheckResult', {
       status: data.status || t('toolsView.unknown'),
       cpu: data.cpu_percent?.toFixed(1) || 'N/A',
@@ -170,7 +160,7 @@ async function runHealthCheck(): Promise<void> {
 }
 
 // A failed fetch rethrows (#15620), so runTool shows it instead of
-// "No logs available" -- the same shape FleetToolsTab already uses.
+// "No logs available".
 async function getServiceLogs(): Promise<void> {
   if (!requireInput(!!selectedNode.value && !!selectedService.value, 'toolsView.pleaseSelectANodeAndService')) return
   await runTool(

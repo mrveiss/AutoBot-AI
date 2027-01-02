@@ -8,7 +8,7 @@
 class and only the Chroma client is faked, so ``_handle_dim_mismatch`` itself deletes the collection.
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -57,6 +57,12 @@ def _indexer(stored_dim: int) -> tuple[DocIndexerService, _Client]:
     return svc, client
 
 
+@pytest.fixture(autouse=True)
+def _hash_file(tmp_path, monkeypatch):
+    """The handler tries the hash file before it deletes the collection (#24613)."""
+    monkeypatch.setattr(doc_indexer, "HASH_CACHE_FILE", tmp_path / "hashes.json")
+
+
 @pytest.fixture
 def auto_reindex(monkeypatch):
     monkeypatch.setenv(AUTO_REINDEX_ON_DIM_MISMATCH_ENV, "true")
@@ -71,6 +77,17 @@ async def test_real_handler_recreates_and_bumps_the_epoch(auto_reindex):
     assert resolved is client.collections[_NAME]  # recreated at the new dimension
     assert svc._needs_reindex is True
     bump.assert_awaited_once_with(_REASON)
+
+
+@pytest.mark.asyncio
+async def test_an_unwritable_hash_file_keeps_the_collection(auto_reindex, monkeypatch):
+    svc, client = _indexer(_OLD_DIM)
+    monkeypatch.setattr(doc_indexer, "write_atomically", Mock(side_effect=PermissionError("read-only")))
+    with patch(_BUMP, new=AsyncMock(return_value=True)) as bump:
+        with pytest.raises(PermissionError):
+            await resolve_collection(svc, "new-model", _NEW_DIM)
+    assert client.deleted == [] and svc._needs_reindex is False
+    bump.assert_not_awaited()
 
 
 @pytest.mark.asyncio

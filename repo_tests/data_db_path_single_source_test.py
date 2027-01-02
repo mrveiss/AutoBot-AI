@@ -20,6 +20,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -62,7 +63,7 @@ def _discover(root: Path) -> list[Path]:
         base = root / sub
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*.py")):
+        for path in tracked_paths_under(base, "*.py"):
             parts = set(path.parts)
             if "tests" in parts or "node_modules" in parts or path.name.endswith("_test.py"):
                 continue
@@ -76,7 +77,7 @@ def _all_python(root: Path) -> int:
     for sub in _ROOTS:
         base = root / sub
         if base.is_dir():
-            total += sum(1 for p in base.rglob("*.py") if "node_modules" not in p.parts)
+            total += sum(1 for p in tracked_paths_under(base, "*.py") if "node_modules" not in p.parts)
     return total
 
 

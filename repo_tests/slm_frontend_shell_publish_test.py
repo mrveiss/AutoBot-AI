@@ -56,6 +56,7 @@ from repo_tests._paths import repo_root
 from repo_tests.slm_frontend_publish_contract import CLAUSES
 
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import tracked_shell_scripts
 
 _REPO_ROOT = repo_root()
 
@@ -74,10 +75,6 @@ _ENTRY_POINTS: dict[str, Path] = {
 #: was dropped or renamed without this guard being told, not that the defect
 #: is gone.
 _EXPECTED_ENTRY_POINTS = 2
-
-#: Directories excluded from the repo-wide shell sweep: not part of this
-#: checkout's own tree, or vendored.
-_EXCLUDED_PARTS = {"node_modules", ".worktrees", ".claude", ".git"}
 
 #: This repo carries ~210 tracked shell scripts. Well below this and the sweep
 #: collapsed (a moved directory, a broken glob) rather than the tree being
@@ -205,25 +202,8 @@ def _publishes_unstaged(text: str) -> list[str]:
 
 
 def _shell_files() -> list[Path]:
-    """Every tracked-tree shell script, addressed relative to `_REPO_ROOT`.
-
-    Exclusion is checked against the RELATIVE path, not the absolute one: this
-    checkout itself may live under a `.worktrees/<name>/` directory (every
-    session's does), so filtering on `path.parts` directly would match that
-    ancestor segment and exclude everything -- the #15650 review found exactly
-    this bug in an earlier draft of this sweep.
-    """
-    kept: list[Path] = []
-    for path in _REPO_ROOT.rglob("*.sh"):
-        if not path.is_file():
-            continue
-        rel_parts = path.relative_to(_REPO_ROOT).parts
-        if _EXCLUDED_PARTS.intersection(rel_parts):
-            continue
-        if any(part.startswith("venv") or part.endswith(".venv") for part in rel_parts):
-            continue
-        kept.append(path)
-    return sorted(kept)
+    """Every tracked shell script, addressed relative to `_REPO_ROOT`."""
+    return [_REPO_ROOT / rel for rel in tracked_shell_scripts(_REPO_ROOT)]
 
 
 _SWEPT = _shell_files()

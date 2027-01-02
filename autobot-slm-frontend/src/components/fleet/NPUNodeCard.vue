@@ -13,6 +13,7 @@
 
 import { computed } from 'vue'
 import { useFigureText } from '@/composables/useFigureText'
+import NPUNoTasksBadge from './NPUNoTasksBadge.vue'
 import NPUUsageBar from './NPUUsageBar.vue'
 import type { SLMNode, NPUNodeStatus } from '@/types/slm'
 
@@ -92,9 +93,12 @@ const detectionStatus = computed(() => {
         <h3 class="font-medium text-autobot-text-primary">{{ node.hostname }}</h3>
         <p class="text-sm text-autobot-text-tertiary">{{ node.ip_address }}</p>
       </div>
-      <span :class="['px-2 py-1 rounded-full text-xs font-medium', statusColor]">
-        {{ node.status }}
-      </span>
+      <div class="flex flex-col items-end gap-1">
+        <span :class="['px-2 py-1 rounded-full text-xs font-medium', statusColor]">
+          {{ node.status }}
+        </span>
+        <NPUNoTasksBadge :npu-status="npuStatus" />
+      </div>
     </div>
 
     <!-- Device Type Badge -->
