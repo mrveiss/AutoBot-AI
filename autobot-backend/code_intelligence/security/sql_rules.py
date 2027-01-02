@@ -12,8 +12,9 @@ import ast
 import re
 from typing import Dict, Iterator, List, Set, Tuple
 
+from autobot_shared.ast_own_scope import owned_nodes
 from code_intelligence.shared.ast_names import get_call_name
-from code_intelligence.shared.scope_walk import bound_names, read_names, walk_own_scope
+from code_intelligence.shared.scope_walk import bound_names, read_names
 
 from .constants import SecuritySeverity, VulnerabilityType
 from .finding import SecurityFinding, build_security_finding
@@ -100,7 +101,7 @@ def _assignments(scope: ast.AST) -> Dict[str, List[ast.expr | None]]:
         for arg in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]:
             if arg is not None:
                 values[arg.arg] = [None]
-    nodes = list(walk_own_scope(scope))
+    nodes = list(owned_nodes(scope))
     for node in nodes:
         if isinstance(node, ast.Assign):
             for target in node.targets:
@@ -135,7 +136,7 @@ def _safe_names(scope: ast.AST, inherited: Set[str]) -> Set[str]:
 def _queries(scope: ast.AST, inherited: Set[str]) -> Iterator[Tuple[ast.Call, Set[str]]]:
     """Each SQL call with the fixed names its own function sees."""
     safe = _safe_names(scope, inherited)
-    for node in walk_own_scope(scope):
+    for node in owned_nodes(scope):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             yield from _queries(node, safe)
         elif isinstance(node, ast.Call) and node.args:

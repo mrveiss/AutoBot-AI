@@ -7,8 +7,9 @@
 import ast
 from typing import Dict, Iterator, List, Set, Tuple
 
+from autobot_shared.ast_own_scope import owned_nodes
 from code_intelligence.shared.ast_names import get_call_name
-from code_intelligence.shared.scope_walk import dotted_name, walk_own_scope
+from code_intelligence.shared.scope_walk import dotted_name
 
 from .rule_context import RuleContext
 from .types import PerformanceIssue, PerformanceIssueType, PerformanceSeverity
@@ -29,10 +30,10 @@ _EXPENSIVE_WORDS = frozenset(
 
 def _scope_nodes(scope: ast.AST) -> List[ast.AST]:
     """The nodes of *scope*, lambda bodies included: a handle opened there has no other owner."""
-    nodes = list(walk_own_scope(scope))
+    nodes = list(owned_nodes(scope))
     for node in nodes:  # grows while read, so lambdas inside lambdas are reached
         if isinstance(node, ast.Lambda):
-            nodes.extend([node.body, *walk_own_scope(node.body)])
+            nodes.extend([node.body, *owned_nodes(node.body)])
     return nodes
 
 
@@ -117,7 +118,7 @@ def _is_computation(call: ast.Call, name: str) -> bool:
 def find_repeated_computations(ctx: RuleContext, function: ast.AST) -> Iterator[PerformanceIssue]:
     """The same call with the same arguments written three times in one function."""
     same: Dict[str, List[ast.Call]] = {}
-    for node in walk_own_scope(function):
+    for node in owned_nodes(function):
         name = get_call_name(node) if isinstance(node, ast.Call) else None
         if name and _is_computation(node, name):
             same.setdefault(ast.dump(node), []).append(node)

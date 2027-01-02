@@ -7,8 +7,9 @@
 import ast
 from typing import Dict, Iterator, List, Set, Tuple
 
+from autobot_shared.ast_own_scope import owned_nodes
 from code_intelligence.shared.ast_names import get_call_name, is_enum_class
-from code_intelligence.shared.scope_walk import NodeContext, dotted_name, iter_in_context, walk_own_scope
+from code_intelligence.shared.scope_walk import NodeContext, dotted_name, iter_in_context
 
 from .constants import (
     DEBUG_MODE_VARS,
@@ -122,7 +123,7 @@ def find_weak_encryption(file_path: str, lines: List[str], tree: ast.AST) -> Ite
 
 def _settings_statements(node: ast.AST) -> Iterator[ast.AST]:
     """Module level and class bodies, where settings live; not function locals or enum members."""
-    for child in walk_own_scope(node):
+    for child in owned_nodes(node):
         yield child
         if isinstance(child, ast.ClassDef) and not is_enum_class(child):
             yield from _settings_statements(child)

@@ -49,14 +49,6 @@ def _descend(node: ast.AST, function: ast.AST | None, loops: Tuple[ast.AST, ...]
                 yield from _descend(child, function, inner)
 
 
-def walk_own_scope(node: ast.AST) -> Iterator[ast.AST]:
-    """Descendants of *node* in source order, without entering a nested function or class."""
-    for child in ast.iter_child_nodes(node):
-        yield child
-        if not isinstance(child, _NEW_SCOPES):
-            yield from walk_own_scope(child)
-
-
 def read_names(node: ast.AST) -> Set[str]:
     """Every plain name that appears in *node*."""
     return {child.id for child in ast.walk(node) if isinstance(child, ast.Name)}

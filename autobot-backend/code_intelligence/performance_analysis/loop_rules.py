@@ -7,6 +7,7 @@
 import ast
 from typing import Iterator, List, Set, Tuple
 
+from autobot_shared.ast_own_scope import owned_nodes
 from code_intelligence.shared.ast_names import get_call_name
 from code_intelligence.shared.scope_walk import (
     FOR_LOOPS,
@@ -16,7 +17,6 @@ from code_intelligence.shared.scope_walk import (
     flowing_names,
     pipeline_names,
     read_names,
-    walk_own_scope,
 )
 
 from .patterns import (
@@ -95,14 +95,14 @@ def _is_independent(loop: ast.AST, outer: Tuple[ast.AST, ...]) -> bool:
         return False
     if not outer:
         return True
-    if _is_window(loop.iter, flowing_names(walk_own_scope(outer[0]), _index_names(outer))):
+    if _is_window(loop.iter, flowing_names(owned_nodes(outer[0]), _index_names(outer))):
         return False
     sizes = _sized_by(loop.iter)
     # ``range(i)`` is the lower half of all pairs, although ``i`` comes from the outer loop.
     if any(isinstance(size, ast.Name) and size.id in _index_names(outer) for size in sizes):
         return True
     seeds = set().union(*(bound_names(each) for each in outer))
-    derived = flowing_names(walk_own_scope(outer[0]), seeds)
+    derived = flowing_names(owned_nodes(outer[0]), seeds)
     return any(not read_names(size) & derived for size in sizes)
 
 
@@ -269,7 +269,7 @@ def _appended(node: ast.AST) -> Tuple[str, ast.expr] | None:
 
 def _grows_across_iterations(name: str, loop: ast.AST) -> bool:
     """False when the loop gives *name* a fresh value each iteration."""
-    for node in walk_own_scope(loop):
+    for node in owned_nodes(loop):
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and name in bound_names(node) and not _appended(node):
             return False
     return name not in bound_names(loop)
@@ -281,7 +281,7 @@ def _starts_as_text(name: str, scope: ast.AST) -> bool:
         and name in bound_names(node)
         and node.value is not None
         and _is_text(node.value)
-        for node in walk_own_scope(scope)
+        for node in owned_nodes(scope)
     )
 
 

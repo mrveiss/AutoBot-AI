@@ -7,8 +7,9 @@
 import ast
 from typing import List, Set
 
+from autobot_shared.ast_own_scope import owned_nodes
 from code_intelligence.shared.ast_names import get_call_name
-from code_intelligence.shared.scope_walk import bound_names, flowing_names, read_names, walk_own_scope
+from code_intelligence.shared.scope_walk import bound_names, flowing_names, read_names
 
 from .examples import lua_example, stampede_example
 from .types import OptimizationSeverity, RedisOperation, RedisOptimizationResult, RedisOptimizationType
@@ -148,7 +149,7 @@ def find_read_then_write(
         )
         if write is None:
             continue
-        nodes = list(walk_own_scope(functions.get(read.scope, tree)))
+        nodes = list(owned_nodes(functions.get(read.scope, tree)))
         result = _classify(file_path, read, write, nodes, source_lines)
         if result:
             results.append(result)
